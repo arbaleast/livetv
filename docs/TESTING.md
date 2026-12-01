@@ -129,7 +129,7 @@ testImplementation("org.json:json:20231013")
 
 - Leanback 焦点在 `ListRow` 之间的移动与记忆；
 - `ChannelCardPresenter` 的 `onBindViewHolder` / `onUnbindViewHolder` 是否被正确回调；
-- `PlayerActivity` 在 `onStart`/`onStop` 之间是否正确创建/释放播放器（可用计数 fake 验证）。
+- `NativePlayerHostActivity` 在 `onStart`/`onStop` 之间是否正确创建/释放播放器（可用计数 fake 验证）。
 
 不适合 L2 的场景（应当下沉到 L1）：解析、映射、状态机、排序、过滤。
 
@@ -156,7 +156,7 @@ testImplementation("org.json:json:20231013")
 |---|---|---|---|
 | 1 | 冷启动 | 显示"电视节目"标题、分类行、焦点落在首个分类 | ✅ 通过：标题 + 3 行（新闻/体育/卫视），焦点在「新闻」 |
 | 2 | 方向键 | 上/下在行间移动，左/右在行内移动卡片，焦点样式可见 | ✅ 通过：header ↔ 卡片行切换正常，卡片激活后抬高 |
-| 3 | OK 键 | 跳转到 `PlayerActivity`，左上角显示频道名 | ✅ 通过：进入播放页，左上角显示「综合新闻」 |
+| 3 | OK 键 | 跳转到 `TvPlayerActivity`，左上角显示频道名 | ✅ 通过：进入播放页，左上角显示「综合新闻」 |
 | 4 | Back 键 | 从播放页返回浏览页，焦点位置与进入前一致 | ✅ 通过：焦点恢复到进入前的首张卡片 |
 | 5 | 播放 | HLS 直播流实际出画 | ⚠️ **无法验证**：设备无外网，DNS 解析失败，所有源均进入 Error 态 |
 | 6 | 屏幕常亮 | 播放期间屏幕不自动熄灭 | ✅ 代码生效（`FLAG_KEEP_SCREEN_ON`）；实测期间屏幕未熄灭（曾因系统休眠进入 Dozing，已用 `svc power stayon` 保持） |
@@ -180,7 +180,7 @@ testImplementation("org.json:json:20231013")
 
 | # | 缺陷 | 现象 | 修复 |
 |---|---|---|---|
-| D1 | **上下键切台完全失效** | Media3 `PlayerView.dispatchKeyEvent` 抢先消费方向键（`maybeShowController`）后返回 true，`Activity.onKeyDown` 收不到事件 | 改为在 `PlayerActivity.dispatchKeyEvent` 中于视图树分发前拦截 |
+| D1 | **上下键切台完全失效** | Media3 `PlayerView.dispatchKeyEvent` 抢先消费方向键（`maybeShowController`）后返回 true，`Activity.onKeyDown` 收不到事件 | 改为在 `TvPlayerActivity.dispatchKeyEvent`（触控端对应 `MobileNativePlayerActivity.dispatchKeyEvent`）中于视图树分发前拦截 |
 | D2 | **Error 态 OK 重试失效** | 同上，OK 键也被 `PlayerView` 消费 | 同上，OK/ENTER 一并前移到 `dispatchKeyEvent` |
 | D3 | **"已切换到"提示一帧都看不到** | `showChannelSwitchedHint()` 在 `playerManager.switchChannel()` 之前调用，后者同步派发 Loading 覆盖 `statusText` | 调换调用顺序 |
 | D4 | **连续换台只切一台** | 切换媒体源后 Media3 异步弹起控制器，后续方向键被控制器吞掉 | `controllerAutoShow = false` + 切台后不依赖控制器状态，改用"用户是否主动呼出控制器"标记 |
@@ -223,7 +223,7 @@ testImplementation("org.json:json:20231013")
   改为断言 `sourceRequestHeaders()` 映射内容 + 只在链路上验证 `Referer`。
   先红后绿证据：两处初始失败（`Origin` 受限头、`ftp://` 的 host 提取预期错误）在修正测试与抽出纯函数后转绿。
 - **L1 单测无法覆盖的层次已被真机暴露**：D1/D2/D3/D4 都属于 Activity 与 Media3 之间的事件/时序问题，
-  纯 JVM 用例在结构上不可能发现。后续再改 `PlayerActivity` 的按键或状态渲染时，必须做真机回归。
+  纯 JVM 用例在结构上不可能发现。后续再改 `TvPlayerActivity` / `MobileNativePlayerActivity` 的按键或状态渲染时，必须做真机回归。
   阶段七同理：触控浮层与抽屉的真实布局、`isControllerOpenedByUser` 与抽屉的 BACK 优先级、
   以及"离开错误态后重试按钮残留"问题，全部是真机截图才发现的——**改 `ui/mobile/` 或触控浮层后必须真机验收**。
 - 仍未建立 L2（`androidTest` 源集与 `androidx.test` 依赖均不存在）。

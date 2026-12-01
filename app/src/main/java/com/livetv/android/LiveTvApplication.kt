@@ -9,11 +9,13 @@ import com.livetv.android.data.mgtv.MgtvCatalogFetcher
 import com.livetv.android.data.mgtv.MgtvProvider
 import com.livetv.android.data.mgtv.MgtvStreamResolver
 import com.livetv.android.data.mgtv.SharedPrefsMgtvDeviceId
+import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.repository.ChannelCatalogStore
 import com.livetv.android.domain.repository.CompositeCatalogCoordinator
 import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.stream.StaticStreamResolver
 import com.livetv.android.domain.stream.StreamResolver
+import com.livetv.android.logging.AppLogSinkFactory
 
 /**
  * 应用入口：持有全局唯一的频道目录、CCTV/MGTV 目录协调器与播放源解析器。
@@ -26,6 +28,11 @@ import com.livetv.android.domain.stream.StreamResolver
  * 装配在 `by lazy` 中完成：**首次访问**时才创建，避免 Application 启动阶段就发起网络请求。
  */
 class LiveTvApplication : Application() {
+
+    /**
+     * 应用级分模块日志端口：Debug 走 Logcat（支持按模块裁剪），Release 剥离 d/i。
+     */
+    val logSink: LogSink by lazy { AppLogSinkFactory.create() }
 
     /**
      * 应用级频道目录：CCTV + MGTV 合并后的唯一快照。
@@ -68,7 +75,7 @@ class LiveTvApplication : Application() {
         MgtvCatalogCoordinator(
             provider = MgtvProvider(
                 catalogLoader = {
-                    when (val result = MgtvCatalogFetcher().fetchCatalog()) {
+                    when (val result = MgtvCatalogFetcher(logSink = logSink).fetchCatalog()) {
                         is MgtvCatalogFetcher.Result.Success -> result.rawBody
                         else -> null
                     }
@@ -89,7 +96,10 @@ class LiveTvApplication : Application() {
      */
     val streamResolver: StreamResolver by lazy {
         RoutingStreamResolver(
-            mgtvResolver = MgtvStreamResolver(HttpMgtvSourceFetcher(SharedPrefsMgtvDeviceId(this))),
+            mgtvResolver = MgtvStreamResolver(
+                sourceFetcher = HttpMgtvSourceFetcher(SharedPrefsMgtvDeviceId(this)),
+                logSink = logSink,
+            ),
             fallbackResolver = StaticStreamResolver,
         )
     }

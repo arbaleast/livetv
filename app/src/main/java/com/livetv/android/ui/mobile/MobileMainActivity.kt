@@ -26,7 +26,11 @@ import com.livetv.android.data.mgtv.MgtvStreamResolver
 import com.livetv.android.databinding.ActivityMobileMainBinding
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
-import com.livetv.android.ui.PlayerActivity
+import com.livetv.android.ui.player.NativePlayerHostActivity
+import com.livetv.android.ui.shared.ChannelCategoryPolicy
+import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
+import com.livetv.android.ui.shared.PlayerTransitionHelper
+import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.webplayer.CctvWebChannel
 import com.livetv.android.webplayer.CctvWebPlayerActivity
 import com.livetv.android.webplayer.CctvWebWarmup
@@ -38,7 +42,7 @@ import com.livetv.android.util.HeaderAutoHidePolicy
  * - **紧凑竖屏（`< 600dp`）**：顶部横向分类胶囊条 + 满宽自适应网格（可用宽度 < 360dp 时单列）；
  * - **宽屏 / 横屏（`>= 600dp`）**：左侧竖排分类栏 + 右侧浮动单行顶栏与多列网格；
  * - 数据统一来自应用级 [com.livetv.android.domain.repository.ChannelCatalogStore]（订阅/缓存 + MGTV 目录）；
- * - 上次播放频道与收藏列表通过 [MobileUiPreferences] 与 `PlayerActivity` 双向同步。
+ * - 上次播放频道与收藏列表通过 [PlayerUiPreferences] 与 `MobileNativePlayerActivity` 双向同步。
  */
 class MobileMainActivity : AppCompatActivity() {
 
@@ -125,8 +129,8 @@ class MobileMainActivity : AppCompatActivity() {
 
         selectedCategoryId = savedInstanceState?.getString(STATE_SELECTED_CATEGORY_ID)
         lastPlayedChannelId = savedInstanceState?.getString(STATE_LAST_PLAYED_ID)
-            ?: MobileUiPreferences.getLastPlayedChannelId(this)
-        favoriteIds = MobileUiPreferences.getFavoriteChannelIds(this)
+            ?: PlayerUiPreferences.getLastPlayedChannelId(this)
+        favoriteIds = PlayerUiPreferences.getFavoriteChannelIds(this)
         isSearchMode = savedInstanceState?.getBoolean(STATE_SEARCH_MODE, false) ?: false
         searchQuery = savedInstanceState?.getString(STATE_SEARCH_QUERY).orEmpty()
         pendingScrollPosition = savedInstanceState?.getInt(STATE_SCROLL_POSITION, RecyclerView.NO_POSITION)
@@ -159,13 +163,13 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun syncPreferencesFromPlayer() {
-        val latestPlayed = MobileUiPreferences.getLastPlayedChannelId(this)
+        val latestPlayed = PlayerUiPreferences.getLastPlayedChannelId(this)
         if (latestPlayed != lastPlayedChannelId) {
             lastPlayedChannelId = latestPlayed
             channelAdapter.setLastPlayedChannelId(latestPlayed)
             updateContinueCard()
         }
-        val latestFavorites = MobileUiPreferences.getFavoriteChannelIds(this)
+        val latestFavorites = PlayerUiPreferences.getFavoriteChannelIds(this)
         if (latestFavorites != favoriteIds) {
             favoriteIds = latestFavorites
             channelAdapter.setFavoriteChannelIds(latestFavorites)
@@ -362,7 +366,7 @@ class MobileMainActivity : AppCompatActivity() {
             catalogLoading = false
             if (isFinishing || isDestroyed) return@refresh
             setReloadingState(false)
-            categories = MobileChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
+            categories = ChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
             applyCategories()
             if (!silent) {
                 val total = categories.sumOf { it.channels.size }
@@ -602,7 +606,7 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun loadChannels() {
-        categories = MobileChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
+        categories = ChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
         val needsLoad = categories.isEmpty() && !catalogLoading
         if (needsLoad) {
             catalogLoading = true
@@ -614,7 +618,7 @@ class MobileMainActivity : AppCompatActivity() {
                 catalogLoading = false
                 if (isFinishing || isDestroyed) return@refresh
                 setReloadingState(false)
-                categories = MobileChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
+                categories = ChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
                 applyCategories()
             }
         }
@@ -746,8 +750,8 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun toggleFavoriteChannel(channel: Channel) {
-        val nowFavorite = MobileUiPreferences.toggleFavoriteChannel(this, channel.id)
-        favoriteIds = MobileUiPreferences.getFavoriteChannelIds(this)
+        val nowFavorite = PlayerUiPreferences.toggleFavoriteChannel(this, channel.id)
+        favoriteIds = PlayerUiPreferences.getFavoriteChannelIds(this)
         channelAdapter.setFavoriteChannelIds(favoriteIds)
         applyCategories()
         toast(
@@ -763,7 +767,7 @@ class MobileMainActivity : AppCompatActivity() {
         if (nowMs - lastOpenChannelElapsedMs < 500L) return
         lastOpenChannelElapsedMs = nowMs
         if (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX)) {
-            MobilePlayerTransitionHelper.dismissOtherEngineBeforeLaunch(CctvWebPlayerActivity::class.java)
+            PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(CctvWebPlayerActivity::class.java)
             startActivity(
                 Intent(this, CctvWebPlayerActivity::class.java)
                     .putExtra(CctvWebPlayerActivity.EXTRA_CHANNEL_ID, channel.id),
@@ -776,19 +780,19 @@ class MobileMainActivity : AppCompatActivity() {
             return
         }
         rememberLastPlayed(channel.id)
-        MobilePlayerTransitionHelper.dismissOtherEngineBeforeLaunch(PlayerActivity::class.java)
+        PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(MobileNativePlayerActivity::class.java)
         startActivity(
-            Intent(this, PlayerActivity::class.java)
-                .putExtra(PlayerActivity.EXTRA_CHANNEL_ID, channel.id)
-                .putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, channel.name)
-                .putExtra(PlayerActivity.EXTRA_STREAM_URL, channel.streamUrl),
+            Intent(this, MobileNativePlayerActivity::class.java)
+                .putExtra(NativePlayerHostActivity.EXTRA_CHANNEL_ID, channel.id)
+                .putExtra(NativePlayerHostActivity.EXTRA_CHANNEL_NAME, channel.name)
+                .putExtra(NativePlayerHostActivity.EXTRA_STREAM_URL, channel.streamUrl),
         )
     }
 
     private fun rememberLastPlayed(channelId: String) {
         lastPlayedChannelId = channelId
         channelAdapter.setLastPlayedChannelId(channelId)
-        MobileUiPreferences.setLastPlayedChannelId(this, channelId)
+        PlayerUiPreferences.setLastPlayedChannelId(this, channelId)
         updateContinueCard()
     }
 

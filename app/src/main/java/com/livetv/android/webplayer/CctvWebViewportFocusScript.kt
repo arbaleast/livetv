@@ -513,4 +513,172 @@ object CctvWebViewportFocusScript {
   }
 })();
 """.trimIndent()
+
+    /**
+     * 预热槽软挂起脚本：放行 VDN 鉴权与清单，记录 MANIFEST_READY，并暂存媒体分片请求至 heldQueue（仅保留最新 1 条）。
+     */
+    val WARM_HOLD_SCRIPT: String = """
+(function () {
+  if (window.__livetvWarm) {
+    window.__livetvWarm.hold = true;
+    return;
+  }
+  var M3U8_SUFFIX = '.' + 'm3u' + '8';
+  var SEG_RE = /\.(ts|m4s|cmfv|cmfa|mp4|flv)(\?|#|$)/i;
+  var w = {
+    hold: true,
+    stage: 'INIT',
+    manifestReadyAt: 0,
+    lastM3u8Url: '',
+    heldQueue: []
+  };
+  window.__livetvWarm = w;
+
+  function cleanUrl(u) {
+    return typeof u === 'string' ? u.toLowerCase().split('?')[0].split('#')[0] : '';
+  }
+  function isM3u8(u) {
+    var c = cleanUrl(u);
+    return c.length >= M3U8_SUFFIX.length && c.slice(-M3U8_SUFFIX.length) === M3U8_SUFFIX;
+  }
+  function isSegment(u) {
+    return typeof u === 'string' && SEG_RE.test(u);
+  }
+  function enqueueHeld(fn) {
+    while (w.heldQueue.length >= 1) { w.heldQueue.shift(); }
+    w.heldQueue.push(fn);
+  }
+  function markManifest(u) {
+    w.stage = 'MANIFEST_READY';
+    w.manifestReadyAt = Date.now();
+    w.lastM3u8Url = u || '';
+  }
+
+  if (typeof window.fetch === 'function' && !window.__livetvWarmFetchHooked) {
+    window.__livetvWarmFetchHooked = true;
+    var origFetch = window.fetch;
+    window.fetch = function (input, init) {
+      var url = typeof input === 'string' ? input : (input && input.url) || '';
+      if (w.hold && (isSegment(url) || (isM3u8(url) && w.stage === 'MANIFEST_READY'))) {
+        return new Promise(function (resolve, reject) {
+          enqueueHeld(function () {
+            try {
+              origFetch.call(window, input, init).then(resolve, reject);
+            } catch (e) {
+              reject(e);
+            }
+          });
+        });
+      }
+      return origFetch.call(window, input, init).then(function (resp) {
+        if (resp && resp.ok && isM3u8(url)) {
+          markManifest(url);
+        }
+        return resp;
+      });
+    };
+  }
+
+  if (window.XMLHttpRequest && XMLHttpRequest.prototype && !window.__livetvWarmXhrHooked) {
+    window.__livetvWarmXhrHooked = true;
+    var origOpen = XMLHttpRequest.prototype.open;
+    var origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__livetvUrl = typeof url === 'string' ? url : '';
+      return origOpen.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      var xhr = this;
+      var url = xhr.__livetvUrl || '';
+      var sendArgs = arguments;
+      if (w.hold && (isSegment(url) || (isM3u8(url) && w.stage === 'MANIFEST_READY'))) {
+        enqueueHeld(function () {
+          try {
+            if (xhr.readyState === 1) {
+              origSend.apply(xhr, sendArgs);
+            }
+          } catch (e) {}
+        });
+        return;
+      }
+      if (!xhr.__livetvLoadBound) {
+        xhr.__livetvLoadBound = true;
+        xhr.addEventListener('load', function () {
+          if (xhr.status >= 200 && xhr.status < 300 && isM3u8(url)) {
+            markManifest(url);
+          }
+        });
+      }
+      return origSend.apply(this, arguments);
+    };
+  }
+})();
+""".trimIndent()
+
+    /**
+     * 预热槽热拉起脚本：解除 hold 并按 L1(hot_resume) / L2(edge_refresh) / L3(not_ready) 恢复播放。
+     */
+    val WARM_RESUME_SCRIPT: String = """
+(function () {
+  var w = window.__livetvWarm;
+  if (!w) { return 'not_ready:-1'; }
+  w.hold = false;
+  window.__livetvMuted = false;
+  var staleMs = w.manifestReadyAt > 0 ? Math.max(0, Date.now() - w.manifestReadyAt) : -1;
+  if (w.stage !== 'MANIFEST_READY') {
+    return 'not_ready:' + staleMs;
+  }
+
+  function flushQueue() {
+    var q = w.heldQueue || [];
+    w.heldQueue = [];
+    for (var i = 0; i < q.length; i++) {
+      try { q[i](); } catch (e) {}
+    }
+  }
+
+  var videos = document.querySelectorAll('video');
+  var hasMediaError = false;
+  for (var i = 0; i < videos.length; i++) {
+    if (videos[i].error) { hasMediaError = true; }
+  }
+
+  if (staleMs >= 0 && staleMs <= 8000 && !hasMediaError) {
+    flushQueue();
+    for (var j = 0; j < videos.length; j++) {
+      var v = videos[j];
+      v.muted = false;
+      v.removeAttribute('muted');
+      v.volume = 1;
+      if (v.paused) {
+        try {
+          var p = v.play();
+          if (p && typeof p.catch === 'function') { p.catch(function () {}); }
+        } catch (e) {}
+      }
+    }
+    return 'hot_resume:' + staleMs;
+  }
+
+  flushQueue();
+  var retryBtn = document.querySelector('.retry,.reload,[class*="retry"],[class*="reload"]');
+  if (retryBtn && typeof retryBtn.click === 'function') {
+    try { retryBtn.click(); } catch (e) {}
+  }
+  for (var k = 0; k < videos.length; k++) {
+    var vk = videos[k];
+    vk.muted = false;
+    vk.removeAttribute('muted');
+    vk.volume = 1;
+    if (vk.src && vk.src.indexOf('blob:') !== 0) {
+      try { vk.load(); } catch (e) {}
+    }
+    try {
+      var pk = vk.play();
+      if (pk && typeof pk.catch === 'function') { pk.catch(function () {}); }
+    } catch (e) {}
+  }
+  return 'edge_refresh:' + staleMs;
+})();
+""".trimIndent()
 }

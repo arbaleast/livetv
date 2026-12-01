@@ -3,6 +3,7 @@ package com.livetv.android.ui.mobile
 import android.graphics.Typeface
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import com.livetv.android.ui.shared.ChannelDrawerFilterChip
 import androidx.recyclerview.widget.RecyclerView
 import com.livetv.android.databinding.ItemPlayerDrawerFilterChipBinding
 

@@ -12,8 +12,12 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.livetv.android.R
 import com.livetv.android.databinding.ViewMobilePlayerChromeBinding
-import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
+import com.livetv.android.player.PlayerAction
+import com.livetv.android.ui.shared.ChannelDrawerAdapter
+import com.livetv.android.ui.shared.ChannelDrawerModel
+import com.livetv.android.ui.shared.ChannelDrawerRow
+import com.livetv.android.util.VideoEnhanceMode
 
 /**
  * 手机端共享播放器 UI 外框控制器（MGTV 原生页与 CCTV WebView 页共用）。
@@ -28,24 +32,41 @@ internal class MobilePlayerChromeController(
     private val capabilities: PlayerChromeCapabilities,
     private val callbacks: Callbacks,
     initialPlaying: Boolean = true,
+    initialAdAutoMuteEnabled: Boolean = false,
 ) {
 
+    /**
+     * 外框回调。
+     *
+     * 播放控制类操作（播放/暂停、上一台/下一台、收藏、重载、超分、广告静音、选台）全部收敛为
+     * 唯一入口 [onAction]（`PlayerAction` 意图）；这里只保留纯壳层交互。
+     */
     interface Callbacks {
+        /** 播放控制意图（唯一入口）。 */
+        fun onAction(action: PlayerAction)
+
+        /** 关闭/返回。 */
         fun onBack()
-        fun onToggleFavorite()
+
+        /** 横竖屏切换。 */
         fun onRotate()
-        fun onChannelPicked(channel: Channel)
-        fun onErrorRetry()
-        fun onLockStateChanged(locked: Boolean) {}
-        fun onPrevChannel() {}
-        fun onNextChannel() {}
-        fun onTogglePlayPause() {}
+
+        /** 进入画中画。 */
+        fun onEnterPip()
+
+        /** 画面比例切换（FIT / FILL / ZOOM）。 */
         fun onCycleAspect() {}
-        fun onCycleVideoEnhance() {}
+
+        /** 信息浮层开关。 */
         fun onToggleVideoInfo() {}
+
+        /** CCTV 网页端「原控 / 纯画」切换（纯壳层）。 */
         fun onToggleWebControls() {}
-        fun onReload() {}
-        fun onEnterPip() {}
+
+        /** 防误触锁屏状态回传。 */
+        fun onLockStateChanged(locked: Boolean) {}
+
+        /** 抽屉开合状态回传。 */
         fun onDrawerVisibilityChanged(open: Boolean) {}
     }
 
@@ -56,13 +77,20 @@ internal class MobilePlayerChromeController(
 
     private val handler = Handler(Looper.getMainLooper())
     private val stateMachine = MobilePlayerChromeStateMachine(capabilities, initialPlaying)
+    private var adMutedBadgeActive = false
+
+    /** 广告自动静音开关的上一次已知状态（点击时取反生成意图）。 */
+    private var adAutoMuteEnabled: Boolean = initialAdAutoMuteEnabled
+
+    /** 超分档位的上一次已知状态（点击时取下一档生成意图）。 */
+    private var enhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
 
     private val filterAdapter = ChannelDrawerFilterAdapter { categoryId ->
         selectedCategoryId = categoryId
         renderDrawerData(scrollToCurrent = true)
     }
     private val drawerAdapter = ChannelDrawerAdapter { channel ->
-        callbacks.onChannelPicked(channel)
+        callbacks.onAction(PlayerAction.SelectChannel(channel))
     }
 
     private var categories: List<ChannelCategory> = emptyList()
@@ -119,6 +147,7 @@ internal class MobilePlayerChromeController(
         binding.chromePlayPause.visibility = transportVis
         binding.chromeNext.visibility = transportVis
 
+        binding.chromeAdMute.visibility = if (capabilities.showAdMuteToggle) View.VISIBLE else View.GONE
         binding.chromeInfo.visibility = if (capabilities.showVideoEnhance) View.VISIBLE else View.GONE
         binding.chromeEnhance.visibility = if (capabilities.showVideoEnhance) View.VISIBLE else View.GONE
         binding.chromeAspect.visibility = if (capabilities.showAspectRatio) View.VISIBLE else View.GONE
@@ -143,26 +172,30 @@ internal class MobilePlayerChromeController(
     private fun bindClickListeners() {
         binding.chromeBack.setOnClickListener { callbacks.onBack() }
         binding.chromeFavorite.setOnClickListener {
-            callbacks.onToggleFavorite()
+            callbacks.onAction(PlayerAction.ToggleFavorite)
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeChannels.setOnClickListener { openDrawer() }
         binding.chromeWebControls.setOnClickListener { callbacks.onToggleWebControls() }
 
         binding.chromePrev.setOnClickListener {
-            callbacks.onPrevChannel()
+            callbacks.onAction(PlayerAction.SwitchChannel(direction = -1))
             rescheduleAutoHideIfNeeded()
         }
         binding.chromePlayPause.setOnClickListener {
-            callbacks.onTogglePlayPause()
+            callbacks.onAction(PlayerAction.PlayPause)
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeNext.setOnClickListener {
-            callbacks.onNextChannel()
+            callbacks.onAction(PlayerAction.SwitchChannel(direction = 1))
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeReload.setOnClickListener {
-            callbacks.onReload()
+            callbacks.onAction(PlayerAction.Reload)
+            rescheduleAutoHideIfNeeded()
+        }
+        binding.chromeAdMute.setOnClickListener {
+            callbacks.onAction(MobilePlayerChromeActionPolicy.toggleAdAutoMute(adAutoMuteEnabled))
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeInfo.setOnClickListener {
@@ -170,7 +203,7 @@ internal class MobilePlayerChromeController(
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeEnhance.setOnClickListener {
-            callbacks.onCycleVideoEnhance()
+            callbacks.onAction(MobilePlayerChromeActionPolicy.cycleVideoEnhance(enhanceMode))
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeAspect.setOnClickListener {
@@ -186,7 +219,7 @@ internal class MobilePlayerChromeController(
         }
         binding.chromeLock.setOnClickListener { toggleScreenLock() }
 
-        binding.chromeErrorRetry.setOnClickListener { callbacks.onErrorRetry() }
+        binding.chromeErrorRetry.setOnClickListener { callbacks.onAction(PlayerAction.Reload) }
         binding.chromeErrorChannels.setOnClickListener { openDrawer() }
         binding.chromeDrawerScrim.setOnClickListener { closeDrawer() }
     }
@@ -264,12 +297,14 @@ internal class MobilePlayerChromeController(
             hideViewImmediately(binding.chromeDrawerScrim)
             hideViewImmediately(binding.chromeDrawerPanel)
             hideViewImmediately(binding.chromeVideoInfo)
+            hideViewImmediately(binding.chromeAdMuteBadge)
             binding.chromeDrawerPanel.translationX = 0f
             binding.chromeErrorCard.visibility = View.GONE
         } else {
             if (stateMachine.state.isErrorVisible) {
                 binding.chromeErrorCard.visibility = View.VISIBLE
             }
+            binding.chromeAdMuteBadge.visibility = if (adMutedBadgeActive) View.VISIBLE else View.GONE
             syncBarVisibility(animate = false)
             rescheduleAutoHideIfNeeded()
         }
@@ -300,9 +335,10 @@ internal class MobilePlayerChromeController(
         binding.chromeAspectLabel.text = label
     }
 
-    fun updateEnhanceLabel(label: String, active: Boolean) {
+    fun updateEnhanceLabel(label: String, mode: VideoEnhanceMode) {
+        enhanceMode = mode
         binding.chromeEnhanceLabel.text = label
-        binding.chromeEnhance.isSelected = active
+        binding.chromeEnhance.isSelected = mode != VideoEnhanceMode.OFF
     }
 
     fun updateVideoInfoOverlay(visible: Boolean, text: String?) {
@@ -313,6 +349,17 @@ internal class MobilePlayerChromeController(
             binding.chromeVideoInfo.text = text
             binding.chromeVideoInfo.visibility = View.VISIBLE
         }
+    }
+
+    fun setAdAutoMuteEnabled(enabled: Boolean) {
+        adAutoMuteEnabled = enabled
+        binding.chromeAdMute.isSelected = enabled
+    }
+
+    fun setAdMutedBadgeVisible(visible: Boolean) {
+        adMutedBadgeActive = visible
+        binding.chromeAdMuteBadge.visibility =
+            if (visible && !stateMachine.state.isInPictureInPicture) View.VISIBLE else View.GONE
     }
 
     fun setPlaying(playing: Boolean) {
@@ -715,6 +762,7 @@ internal class MobilePlayerChromeController(
         val pillViews = listOf(
             binding.chromeWebControls,
             binding.chromeChannels,
+            binding.chromeAdMute,
             binding.chromeInfo,
             binding.chromeEnhance,
             binding.chromeAspect,

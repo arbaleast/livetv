@@ -10,8 +10,10 @@ Android TV 直播客户端原型，**单 `app` 模块、无 DI 框架、不拆�
 - 频道数据来自 **CCTV 静态目录（P1，仅元数据）+ MGTV 公开目录**，两源由
   `CompositeCatalogCoordinator` 分槽合并后写入 `LiveTvApplication.catalogStore`；
   CCTV 频道 `streamUrl` 恒为空，播放地址要等 P2（VDN）→ `docs/ARCHITECTURE.md` §2–§3
-- 播放页按键拦截在 `PlayerActivity.dispatchKeyEvent`（**不是** `onKeyDown`）——Media3 会抢先吞掉方向键 → `docs/TV-INTERACTION.md` §4.1
-- 入口按设备形态分流：`MainActivity` 判定 TV 后走 Leanback、触控设备走 `ui/mobile/`；**播放页两端共用** → `docs/ARCHITECTURE.md` §7
+- 播放页按键拦截在 TV 端 `ui/tv/TvPlayerActivity.dispatchKeyEvent`（**不是** `onKeyDown`）——Media3 会抢先吞掉方向键；
+  触控端对应 `ui/mobile/MobileNativePlayerActivity.dispatchKeyEvent`，同样在 `onKeyDown` 之前 → `docs/TV-INTERACTION.md` §4.1
+- 入口按设备形态分流：`MainActivity` 判定 TV 后走 Leanback、触控设备走 `ui/mobile/`；播放页共享 `ui/player/NativePlayerHostActivity`
+  宿主，TV 端 `ui/tv/TvPlayerActivity`、手机端 `ui/mobile/MobileNativePlayerActivity` 各自承接专属交互 → `docs/ARCHITECTURE.md` §7
 
 > **真机回归要求**：改动播放页的按键处理、控制器可见性或状态文案顺序后，纯 JVM 单测在结构上
 > 无法发现问题（阶段 5.5 的 D1–D4 全是这类），必须做一次真机实测。
@@ -26,8 +28,11 @@ Android TV 直播客户端原型，**单 `app` 模块、无 DI 框架、不拆�
 | `data/` | `domain/` + 纯 Kotlin | 直接依赖 UI 层 |
 | `domain/` | 纯 Kotlin | 依赖 `data/` 或 `android.*` |
 | `ui/` | `domain/` + 必要的 `data/` 实现类 | 硬编码业务数据；自行拼装 `ChannelDataSource` |
+| `ui/player/`（`NativePlayerHostActivity.kt`） | `domain/` + Android View + `PlayerManager` | 设备形态判断（分端交互由 `ui/tv/`、`ui/mobile/` 子类承接）；业务数据硬编码 |
+| `ui/tv/`（`TvPlayerActivity.kt`） | `domain/` + Android View（Leanback 按键 / 焦点 / 控制条） | 触控专用控件与手势；绕过 `PlayerManager` 直接驱动 Media3 |
 | `util/` | 纯 Kotlin（判定逻辑）+ 框架门面 | 在 `util/` 里塞业务逻辑 |
-| `ui/mobile/`（除 `MobileChannelList.kt`） | `domain/` + Android View | **改动 `PlayerActivity` / `PlayerManager`**；引入图片加载库等重型依赖 |
+| `ui/mobile/`（除 `MobileChannelList.kt`） | `domain/` + Android View | **改动 `ui/player/NativePlayerHostActivity`、`PlayerManager` 与 `ui/shared/`**；引入图片加载库等重型依赖 |
+| `ui/shared/`（`PlayerTransitionHelper` / `PlayerUiPreferences` / `PlayerTransitionAndPipPolicy` / `ChannelDrawerModel` / `ChannelDrawerAdapter` / `ChannelCategoryPolicy`） | `domain/` + 框架门面（Activity / SharedPreferences / 纯策略） | 直接依赖 `ui/mobile/` 或 `ui/tv/`——它要被两端与 `webplayer/` 共用 |
 
 ## 2. 核心行为准则（强制）
 

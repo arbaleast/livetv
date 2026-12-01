@@ -15,12 +15,28 @@ import java.net.URI
  */
 internal object CctvWebResourceBlocker {
 
-    enum class BlockResponseKind(val mimeType: String, val statusCode: Int, val body: ByteArray) {
+    enum class BlockResponseKind(
+        val mimeType: String,
+        val statusCode: Int,
+        val body: ByteArray,
+        val reasonPhrase: String = if (statusCode == 204) "No Content" else "OK",
+        val headers: Map<String, String> = mapOf("Access-Control-Allow-Origin" to "*"),
+    ) {
         EMPTY_JS("application/javascript", 200, ByteArray(0)),
         EMPTY_CSS("text/css", 200, ByteArray(0)),
         EMPTY_HTML("text/html", 200, ByteArray(0)),
         EMPTY_JSON("application/json", 200, "{}".toByteArray(Charsets.UTF_8)),
         NO_CONTENT("text/plain", 204, ByteArray(0)),
+        WARM_PRELOAD_GATE(
+            mimeType = "text/plain",
+            statusCode = 503,
+            body = ByteArray(0),
+            reasonPhrase = "Warm Preload Gate",
+            headers = mapOf(
+                "Access-Control-Allow-Origin" to "*",
+                "Cache-Control" to "no-store",
+            ),
+        ),
     }
 
     /** CT 扫描实证的外围非播放 JS（登录/加密/导航/分享/轮播/滚动条/二维码/重复 jQuery）。 */
@@ -72,23 +88,32 @@ internal object CctvWebResourceBlocker {
     /**
      * 判断给定完整 URL 是否应被拦截；空串、畸形或非 http(s) URL 安全放行（返回 `null`）。
      */
-    fun matchUrl(url: String?): BlockResponseKind? {
+    fun matchUrl(url: String?, isWarmPreloadOnly: Boolean = false): BlockResponseKind? {
         val raw = url?.trim().orEmpty()
         if (raw.isEmpty()) return null
         val parsed = runCatching { URI(raw) }.getOrNull() ?: return null
         val scheme = parsed.scheme?.lowercase().orEmpty()
         if (scheme != "http" && scheme != "https") return null
-        return match(parsed.host, parsed.rawPath, parsed.rawQuery)
+        return match(parsed.host, parsed.rawPath, parsed.rawQuery, isWarmPreloadOnly = isWarmPreloadOnly)
     }
 
     /**
      * 判断给定子资源请求是否应被拦截；返回 `null` 表示放行。
      */
-    fun match(host: String?, path: String?, query: String?): BlockResponseKind? {
+    fun match(
+        host: String?,
+        path: String?,
+        query: String?,
+        isWarmPreloadOnly: Boolean = false,
+    ): BlockResponseKind? {
         val h = host?.trim()?.lowercase().orEmpty()
         val p = path?.trim()?.lowercase().orEmpty()
         val q = query?.trim()?.lowercase().orEmpty()
         if (h.isEmpty()) return null
+
+        if (isWarmPreloadOnly && isWarmPreloadBlockedMedia(p, q)) {
+            return BlockResponseKind.WARM_PRELOAD_GATE
+        }
 
         // 1. P2P 模块：阻断后官方播放器平滑回退纯 CDN 拉流，消除 WebRTC/STUN 报错与开销
         if (p.endsWith("/hlsp2p.js")) return BlockResponseKind.EMPTY_JS
@@ -182,6 +207,17 @@ internal object CctvWebResourceBlocker {
         if (!lowerPath.endsWith(".css")) return false
         if (lowerPath in PERIPHERAL_IMG_CSS_PATHS) return true
         return lowerPath.startsWith("/newcctv/tv/live/") && lowerPath.endsWith("/m/style/style.css")
+    }
+
+    private val WARM_MEDIA_EXTENSIONS = setOf("ts", "m4s", "cmfv", "cmfa", "mp4", "flv")
+
+    private fun isWarmPreloadBlockedMedia(lowerPath: String, lowerQuery: String): Boolean {
+        val ext = lowerPath.substringAfterLast('/', "").substringAfterLast('.', "")
+        if (ext in WARM_MEDIA_EXTENSIONS) return true
+        if (lowerQuery.contains("video/") || lowerQuery.contains("audio/")) {
+            return true
+        }
+        return false
     }
 
     private fun isNonEssentialPageImage(lowerPath: String): Boolean {

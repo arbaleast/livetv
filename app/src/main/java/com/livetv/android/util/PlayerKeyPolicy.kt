@@ -34,7 +34,8 @@ object PlayerKeyPolicy {
 
     fun resolveDispatchKeyDown(
         keyCode: Int,
-        isTouchDevice: Boolean,
+        /** 是否由触控端共享外框接管按键语义（手机端传 `true`，TV 端传 `false`）。 */
+        isTouchChrome: Boolean,
         isDrawerOpen: Boolean,
         isControllerOpenedByUser: Boolean,
         isErrorState: Boolean,
@@ -46,7 +47,7 @@ object PlayerKeyPolicy {
             return KeyAction.PASS_THROUGH
         }
         if (isDrawerOpen) {
-            return if (!isTouchDevice && keyCode == KEYCODE_DPAD_RIGHT) {
+            return if (!isTouchChrome && keyCode == KEYCODE_DPAD_RIGHT) {
                 KeyAction.CLOSE_DRAWER
             } else {
                 KeyAction.PASS_THROUGH
@@ -59,7 +60,7 @@ object PlayerKeyPolicy {
             KEYCODE_DPAD_UP -> KeyAction.SWITCH_PREV_CHANNEL
             KEYCODE_DPAD_DOWN -> KeyAction.SWITCH_NEXT_CHANNEL
             KEYCODE_DPAD_LEFT, KEYCODE_MENU ->
-                if (!isTouchDevice) KeyAction.OPEN_DRAWER else KeyAction.PASS_THROUGH
+                if (!isTouchChrome) KeyAction.OPEN_DRAWER else KeyAction.PASS_THROUGH
             KEYCODE_DPAD_CENTER, KEYCODE_ENTER ->
                 if (isErrorState) KeyAction.MANUAL_RESET else KeyAction.OPEN_CONTROLLER
             else -> KeyAction.PASS_THROUGH
@@ -67,12 +68,12 @@ object PlayerKeyPolicy {
     }
 
     fun resolveBackKeyDown(
-        isTouchDevice: Boolean,
+        isTouchChrome: Boolean,
         isScreenLocked: Boolean,
         isDrawerOpen: Boolean,
         isControllerVisible: Boolean,
     ): KeyAction = when {
-        isTouchDevice && isScreenLocked -> KeyAction.SHOW_LOCKED_HINT
+        isTouchChrome && isScreenLocked -> KeyAction.SHOW_LOCKED_HINT
         isDrawerOpen -> KeyAction.CLOSE_DRAWER
         isControllerVisible -> KeyAction.CLOSE_CONTROLLER
         else -> KeyAction.PASS_THROUGH

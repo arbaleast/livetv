@@ -46,7 +46,13 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.LiveTv.Player" />
         <activity
-            android:name=".ui.PlayerActivity"
+            android:name=".ui.tv.TvPlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.LiveTv.Player" />
+        <activity
+            android:name=".ui.mobile.MobileNativePlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:launchMode="singleTask"

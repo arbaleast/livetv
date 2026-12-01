@@ -173,6 +173,25 @@ class CctvWebViewportFocusScriptTest {
         )
     }
 
+    @Test
+    fun `warm hold and resume scripts cover L1 hot_resume L2 edge_refresh and L3 not_ready`() {
+        val hold = CctvWebViewportFocusScript.WARM_HOLD_SCRIPT
+        val resume = CctvWebViewportFocusScript.WARM_RESUME_SCRIPT
+
+        assertTrue(hold.contains("window.__livetvWarm"))
+        assertTrue(hold.contains("MANIFEST_READY"))
+        assertTrue(hold.contains("heldQueue"))
+        assertTrue(hold.contains("window.fetch"))
+        assertTrue(hold.contains("XMLHttpRequest"))
+        assertFalse(hold.contains(".m3u8"))
+
+        assertTrue(resume.contains("hot_resume:"))
+        assertTrue(resume.contains("edge_refresh:"))
+        assertTrue(resume.contains("not_ready:"))
+        assertTrue(resume.contains("8000"))
+        assertFalse(resume.contains(".m3u8"))
+    }
+
     private fun assertEqualsIgnoringSpace(expected: String, actual: String) {
         org.junit.Assert.assertEquals(expected, actual.replace(" ", ""))
     }

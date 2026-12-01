@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [MobileChannelCategoryPolicy] 纯 JVM 单元测试。
+ * [ChannelCategoryPolicy] 纯 JVM 单元测试。
  *
  * 覆盖：
  * 1. 央视多细分分组归拢为「央视」，芒果/卫视多细分分组归拢为「卫视·芒果」；
@@ -15,7 +15,7 @@ import org.junit.Test
  * 3. 「其他」或任意大类为空时自动隐藏，不渲染空标签；
  * 4. 固定大类展示顺序（「央视」→「卫视·芒果」→「其他」）、按频道 id 去重及幂等性。
  */
-class MobileChannelCategoryPolicyTest {
+class ChannelCategoryPolicyTest {
 
     private fun ch(id: String, name: String) =
         Channel(id = id, name = name, description = "", streamUrl = "")
@@ -36,18 +36,18 @@ class MobileChannelCategoryPolicyTest {
             cat("mgtv:hot", "热门", ch("mgtv:344", "湖南娱乐")),
         )
 
-        val merged = MobileChannelCategoryPolicy.merge(raw)
+        val merged = ChannelCategoryPolicy.merge(raw)
 
         assertEquals(2, merged.size)
-        assertEquals(MobileChannelCategoryPolicy.ID_CCTV, merged[0].id)
-        assertEquals(MobileChannelCategoryPolicy.NAME_CCTV, merged[0].name)
+        assertEquals(ChannelCategoryPolicy.ID_CCTV, merged[0].id)
+        assertEquals(ChannelCategoryPolicy.NAME_CCTV, merged[0].name)
         assertEquals(
             listOf("cctv:cctv1", "cctv:cctv13", "cctv:cctv3", "cctv:cctv5", "cctv:cctv4k"),
             merged[0].channels.map { it.id },
         )
 
-        assertEquals(MobileChannelCategoryPolicy.ID_SATELLITE, merged[1].id)
-        assertEquals(MobileChannelCategoryPolicy.NAME_SATELLITE, merged[1].name)
+        assertEquals(ChannelCategoryPolicy.ID_SATELLITE, merged[1].id)
+        assertEquals(ChannelCategoryPolicy.NAME_SATELLITE, merged[1].name)
         assertEquals(
             listOf("mgtv:287", "mgtv:261", "mgtv:280", "mgtv:484", "mgtv:344"),
             merged[1].channels.map { it.id },
@@ -63,13 +63,13 @@ class MobileChannelCategoryPolicyTest {
             cat("custom:other", "音乐影视", ch("custom:m1", "经典电影台")),
         )
 
-        val merged = MobileChannelCategoryPolicy.merge(raw)
+        val merged = ChannelCategoryPolicy.merge(raw)
 
         assertEquals(
             listOf(
-                MobileChannelCategoryPolicy.NAME_CCTV,
-                MobileChannelCategoryPolicy.NAME_SATELLITE,
-                MobileChannelCategoryPolicy.NAME_OTHER,
+                ChannelCategoryPolicy.NAME_CCTV,
+                ChannelCategoryPolicy.NAME_SATELLITE,
+                ChannelCategoryPolicy.NAME_OTHER,
             ),
             merged.map { it.name },
         )
@@ -84,7 +84,7 @@ class MobileChannelCategoryPolicyTest {
             cat("empty1", "空分组1"),
             cat("empty2", "空分组2"),
         )
-        assertTrue(MobileChannelCategoryPolicy.merge(raw).isEmpty())
+        assertTrue(ChannelCategoryPolicy.merge(raw).isEmpty())
     }
 
     @Test
@@ -95,8 +95,8 @@ class MobileChannelCategoryPolicyTest {
             cat("custom:x", "其他", ch("custom:u1", "城市频道")),
         )
 
-        val once = MobileChannelCategoryPolicy.merge(raw)
-        val twice = MobileChannelCategoryPolicy.merge(once)
+        val once = ChannelCategoryPolicy.merge(raw)
+        val twice = ChannelCategoryPolicy.merge(once)
 
         assertEquals(once, twice)
         assertEquals(2, once[0].channels.size)

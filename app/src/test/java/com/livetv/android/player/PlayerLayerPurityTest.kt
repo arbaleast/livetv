@@ -10,13 +10,16 @@ import java.io.File
  * 纯策略层的**架构约束**测试。
  *
  * 任务书要求：`RetryPolicy` / `ChannelNavigator` / `PlaybackState` / `PlaybackReducer` /
- * `PlaybackError` / `PlaybackErrorMapper` 不得引用 `android.*`、`android.os.Handler`、
+ * `PlaybackError` / `PlaybackErrorMapper` 以及阶段二新增的 `PlayerAction` / `PlayerEvent` /
+ * `NativePlayerUiState` / `VideoInfoSnapshot` 不得引用 `android.*`、`android.os.Handler`、
  * `androidx.media3.*`。这里用源码扫描把该约束固化成可回归的测试。
  */
 class PlayerLayerPurityTest {
 
     /** 必须保持纯 Kotlin（不依赖 Android / Media3）的源文件。 */
     private val pureFiles = listOf(
+        "AdAudioDetector.kt",
+        "AdMuteStateMachine.kt",
         "PlaybackState.kt",
         "PlaybackEvent.kt",
         "PlaybackReducer.kt",
@@ -24,6 +27,11 @@ class PlayerLayerPurityTest {
         "PlaybackErrorMapper.kt",
         "RetryPolicy.kt",
         "ChannelNavigator.kt",
+        // 阶段二：单一观察 / 控制口的纯 Kotlin 载体
+        "PlayerAction.kt",
+        "PlayerEvent.kt",
+        "NativePlayerUiState.kt",
+        "VideoInfoSnapshot.kt",
     )
 
     private fun sourceOf(fileName: String): String {

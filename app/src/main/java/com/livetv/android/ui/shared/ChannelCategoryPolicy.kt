@@ -1,7 +1,14 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
+
+/**
+ * 本地收藏虚拟分组 ID（与 [com.livetv.android.ui.mobile.MobileChannelList.FAVORITE_CATEGORY_ID] 同值）。
+ *
+ * 归并分类时必须跳过它，否则「收藏」里的频道会被重复计入大类。
+ */
+const val FAVORITE_CATEGORY_ID = "__favorites__"
 
 /**
  * 手机端展示层频道分类合并策略（纯 Kotlin，无 Android 依赖，绝不触碰 TV 端与底层数据源）。
@@ -12,7 +19,7 @@ import com.livetv.android.domain.model.ChannelCategory
  * 3. 「其他」（[ID_OTHER]）：兜底未命中上述两类的自定义 M3U / 其他地方台；
  *    任意大类下频道数为 0 时自动隐藏，绝不渲染空分组。
  */
-object MobileChannelCategoryPolicy {
+object ChannelCategoryPolicy {
 
     const val ID_CCTV = "mobile:cctv"
     const val NAME_CCTV = "央视"
@@ -41,7 +48,7 @@ object MobileChannelCategoryPolicy {
         val seenIds = HashSet<String>()
 
         for (category in rawCategories) {
-            if (category.id == MobileChannelList.FAVORITE_CATEGORY_ID) continue
+            if (category.id == FAVORITE_CATEGORY_ID) continue
             for (channel in category.channels) {
                 if (!seenIds.add(channel.id)) continue
                 when (classify(category, channel)) {

@@ -133,7 +133,7 @@ class CctvWebWarmupTest {
         val tvFiles = listOf(
             "src/main/java/com/livetv/android/MainActivity.kt",
             "src/main/java/com/livetv/android/ui/MainBrowseFragment.kt",
-            "src/main/java/com/livetv/android/ui/PlayerActivity.kt",
+            "src/main/java/com/livetv/android/ui/tv/TvPlayerActivity.kt",
         )
         tvFiles.forEach { path ->
             val src = File(path).readText(Charsets.UTF_8)

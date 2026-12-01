@@ -120,4 +120,11 @@ class CctvWebWarmPoolPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `preload blocks media decoder until promoted`() {
+        assertTrue(CctvWebWarmPoolPolicy.PRELOAD_BLOCKS_MEDIA_DECODER)
+        assertTrue(CctvWebWarmPoolPolicy.shouldBlockMediaDuringPreload(isWarmPreloadOnly = true))
+        assertFalse(CctvWebWarmPoolPolicy.shouldBlockMediaDuringPreload(isWarmPreloadOnly = false))
+    }
 }

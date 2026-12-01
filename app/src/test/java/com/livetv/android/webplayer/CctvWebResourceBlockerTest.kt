@@ -182,4 +182,40 @@ class CctvWebResourceBlockerTest {
         assertNull(CctvWebResourceBlocker.matchUrl("https://fakeapi.cntv.cn/epg/nowepg"))
         assertNull(CctvWebResourceBlocker.matchUrl("https://my-ydh5.yangshipin.cn/brochure/bannerH5/"))
     }
+
+    @Test
+    fun `blocks media segments with 503 no-store during warm preload while allowing vdn and m3u8`() {
+        val segmentUrls = listOf(
+            "https://cdn.liveplay.myqcloud.com/live/seg_001.ts",
+            "https://cdn.liveplay.myqcloud.com/live/chunk.m4s",
+            "https://cdn.liveplay.myqcloud.com/live/video.cmfv",
+            "https://cdn.liveplay.myqcloud.com/live/audio.cmfa",
+            "https://cdn.liveplay.myqcloud.com/live/vod.mp4",
+            "https://cdn.liveplay.myqcloud.com/live/stream.flv",
+        )
+        segmentUrls.forEach { url ->
+            val blocked = CctvWebResourceBlocker.matchUrl(url, isWarmPreloadOnly = true)
+            assertEquals("预热期应拦截媒体分片: $url", CctvWebResourceBlocker.BlockResponseKind.WARM_PRELOAD_GATE, blocked)
+            assertEquals(503, blocked?.statusCode)
+            assertEquals("Warm Preload Gate", blocked?.reasonPhrase)
+            assertEquals("no-store", blocked?.headers?.get("Cache-Control"))
+            assertNull("转正后应放行媒体分片: $url", CctvWebResourceBlocker.matchUrl(url, isWarmPreloadOnly = false))
+        }
+
+        val coreAllowedDuringWarm = listOf(
+            "https://tv.cctv.com/live/cctv1/m/",
+            "https://js.player.cntv.cn/creator/liveplayer.js",
+            "https://js.player.cntv.cn/creator/live.worker.wasm",
+            "https://vdn.live.cntv.cn/api/v3/vdn/live",
+            "https://vdnx.live.cntv.cn/api/v3/vdn/live",
+            "https://vdn.apps.cntv.cn/api/getHttpVideoInfo.do?pid=123",
+            "https://cdn.liveplay.myqcloud.com/live/stream.m3u8?auth=1",
+        )
+        coreAllowedDuringWarm.forEach { url ->
+            assertNull(
+                "预热期核心 HTML/JS/WASM/VDN/m3u8 清单必须放行: $url",
+                CctvWebResourceBlocker.matchUrl(url, isWarmPreloadOnly = true),
+            )
+        }
+    }
 }

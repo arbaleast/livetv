@@ -7,10 +7,15 @@ import org.junit.Test
 import java.io.File
 
 /**
- * CCTV WebView 原型的**源码守卫**。
+ * CCTV WebView 原型的**源码守卫**（阶段三拆分后版本）。
  *
- * 边界约束：
- * - 只允许 `CctvWebPlayerActivity` 调用 `CctvWebViewportFocusScript` 中的**静态常量**脚本；
+ * 阶段三把 `CctvWebPlayerActivity` 拆成三层：
+ * - `CctvWebPlayerActivity.kt`：薄 UI 壳层（外框/遮罩视觉/手势/PiP/生命周期转发）；
+ * - `CctvWebEngine.kt`：WebView 实例、代际门控、首帧轮询、预热池、资源拦截链；
+ * - `CrossEngineSwitchCoordinator.kt`：CCTV → MGTV/IPTV 跨引擎尾帧交接。
+ *
+ * 边界约束（与拆分前等价，仅把断言目标改到真实落点）：
+ * - 只允许 `CctvWebEngine` 调用 `CctvWebViewportFocusScript` 中的**静态常量**脚本；
  * - 严禁耦合播放引擎与动态解析管线（`PlayerManager` / `RoutingStreamResolver` / `StreamRefreshCoordinator`）；
  * - 允许只读访问 `ChannelCatalogStore` 用于选台抽屉展示列表（禁止写入 `update`）；
  * - 强制校验休眠冻结定时器、保留磁盘缓存与 `onRenderProcessGone` 彻底销毁。
@@ -18,6 +23,15 @@ import java.io.File
 class CctvWebPrototypeGuardTest {
 
     private val dir = File("src/main/java/com/livetv/android/webplayer")
+
+    private val activitySrc: String by lazy { File(dir, "CctvWebPlayerActivity.kt").readText(Charsets.UTF_8) }
+    private val engineSrc: String by lazy { File(dir, "CctvWebEngine.kt").readText(Charsets.UTF_8) }
+    private val coordinatorSrc: String by lazy {
+        File(dir, "CrossEngineSwitchCoordinator.kt").readText(Charsets.UTF_8)
+    }
+
+    /** CCTV 播放页三件套的合并视图：用于「播放页整体行为」类断言。 */
+    private val playerSrc: String by lazy { activitySrc + "\n" + engineSrc + "\n" + coordinatorSrc }
 
     private fun sources(): List<File> {
         assertTrue("原型目录应存在: ${dir.absolutePath}", dir.isDirectory)
@@ -50,8 +64,8 @@ class CctvWebPrototypeGuardTest {
             val text = file.readText(Charsets.UTF_8)
             if (text.contains("evaluateJavascript")) {
                 assertTrue(
-                    "只有 CctvWebPlayerActivity 允许调用 evaluateJavascript，实际: ${file.name}",
-                    file.name == "CctvWebPlayerActivity.kt",
+                    "只有 CctvWebEngine 允许调用 evaluateJavascript，实际: ${file.name}",
+                    file.name == "CctvWebEngine.kt",
                 )
                 assertFalse(
                     "${file.name} 不得传入字符串字面量 JS（只能使用脚本常量）",
@@ -60,11 +74,15 @@ class CctvWebPrototypeGuardTest {
             }
         }
 
-        val activity = File(dir, "CctvWebPlayerActivity.kt").readText(Charsets.UTF_8)
-        assertTrue(activity.contains("CctvWebViewportFocusScript.FOCUS_SCRIPT"))
-        assertTrue(activity.contains("CctvWebViewportFocusScript.CHECK_STATE_SCRIPT"))
-        assertTrue(activity.contains("CctvWebViewportFocusScript.SET_PURE_VIDEO_ON_SCRIPT"))
-        assertTrue(activity.contains("CctvWebViewportFocusScript.SET_PURE_VIDEO_OFF_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.FOCUS_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.CHECK_STATE_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.SET_PURE_VIDEO_ON_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.SET_PURE_VIDEO_OFF_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.MUTE_MEDIA_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.UNMUTE_MEDIA_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.WARM_HOLD_SCRIPT"))
+        assertTrue(engineSrc.contains("CctvWebViewportFocusScript.WARM_RESUME_SCRIPT"))
+        assertFalse("壳层不得再直接执行 JS", activitySrc.contains("evaluateJavascript"))
     }
 
     @Test
@@ -85,35 +103,60 @@ class CctvWebPrototypeGuardTest {
     }
 
     @Test
-    fun `activity pauses timers preserves disk cache and destroys webview on render process gone`() {
-        val activity = File(dir, "CctvWebPlayerActivity.kt").readText(Charsets.UTF_8)
+    fun `engine and coordinator stay free of Activity types and the shell stays thin`() {
+        // 拆分结构守卫：引擎/协调器不得依赖任何 Activity 类型，也不得反向持有 Activity
+        assertFalse("CctvWebEngine 不得继承 Activity", engineSrc.contains("AppCompatActivity"))
+        assertFalse("CctvWebEngine 不得持有 Activity 强引用", engineSrc.contains("Activity)"))
+        assertFalse("CctvWebEngine 不得引入 android.app.Activity", engineSrc.contains("import android.app.Activity"))
+        assertFalse("CrossEngineSwitchCoordinator 不得继承 Activity", coordinatorSrc.contains("AppCompatActivity"))
+        assertFalse(
+            "CrossEngineSwitchCoordinator 不得引入 android.app.Activity",
+            coordinatorSrc.contains("import android.app.Activity"),
+        )
+        assertFalse(
+            "CrossEngineSwitchCoordinator 不得持有 Activity 强引用（只能走回调）",
+            coordinatorSrc.contains("private val activity"),
+        )
+        assertTrue("引擎必须通过 Host 回调与壳层交互", engineSrc.contains("interface Host"))
+        assertTrue("协调器必须通过 Host 回调与壳层交互", coordinatorSrc.contains("interface Host"))
 
-        assertTrue(activity.contains("onRenderProcessGone"))
-        assertTrue(activity.contains("didCrash()"))
-        assertTrue(activity.contains("isForMainFrame"))
-        assertTrue(activity.contains("R.string.cctv_web_load_failed"))
-        assertTrue(activity.contains("R.string.cctv_web_renderer_gone"))
+        // 壳层行数硬上限：拆分后必须显著变薄
+        val activityLines = activitySrc.lines().size
+        assertTrue("CctvWebPlayerActivity 拆分后应 <= 900 行，实际 $activityLines", activityLines <= 900)
+        assertFalse("壳层不得再持有 WebView 字段", activitySrc.contains("private var webView"))
+        assertFalse("壳层不得再持有预热槽", activitySrc.contains("WarmSlot"))
+        assertFalse("壳层不得再持有导航代际", activitySrc.contains("webViewNavigationGeneration"))
+        assertFalse("壳层不得再持有轮询实现", activitySrc.contains("CHECK_STATE_SCRIPT"))
+    }
+
+    @Test
+    fun `activity pauses timers preserves disk cache and destroys webview on render process gone`() {
+        assertTrue(engineSrc.contains("onRenderProcessGone"))
+        assertTrue(engineSrc.contains("didCrash()"))
+        assertTrue(engineSrc.contains("isForMainFrame"))
+        assertTrue(engineSrc.contains("R.string.cctv_web_load_failed"))
+        assertTrue(engineSrc.contains("R.string.cctv_web_renderer_gone"))
 
         // 性能与生命周期加固
-        assertTrue("onPause 应冻结 JS 定时器", activity.contains("pauseTimers()"))
-        assertTrue("onResume 应恢复 JS 定时器", activity.contains("resumeTimers()"))
-        assertTrue("应显式设置 WebSettings.LOAD_DEFAULT", activity.contains("WebSettings.LOAD_DEFAULT"))
+        assertTrue("onPause 应冻结 JS 定时器", engineSrc.contains("pauseTimers()"))
+        assertTrue("onResume 应恢复 JS 定时器", engineSrc.contains("resumeTimers()"))
+        assertTrue("应显式设置 WebSettings.LOAD_DEFAULT", engineSrc.contains("WebSettings.LOAD_DEFAULT"))
 
-        val goneStart = activity.indexOf("override fun onRenderProcessGone")
+        val goneStart = engineSrc.indexOf("override fun onRenderProcessGone")
         assertTrue(goneStart >= 0)
-        val goneBlock = activity.substring(goneStart, minOf(activity.length, goneStart + 900))
+        val goneBlock = engineSrc.substring(goneStart, minOf(engineSrc.length, goneStart + 900))
         assertTrue("onRenderProcessGone 必须从父容器移除 WebView", goneBlock.contains("removeView("))
         assertTrue("onRenderProcessGone 必须清理子视图", goneBlock.contains("removeAllViews()"))
         assertTrue("onRenderProcessGone 必须调用 destroy() 彻底销毁", goneBlock.contains(".destroy()"))
 
         // 触控容器拦截、共享外框挂载与挖孔安全区
-        assertTrue("应使用 CctvTouchContainer 拦截手势", activity.contains("onInterceptTouchEvent"))
-        assertTrue("抽屉打开时触控容器必须放行不拦截", activity.contains("if (chrome.isDrawerOpen"))
+        assertTrue("应使用 CctvTouchContainer 拦截手势", activitySrc.contains("onInterceptTouchEvent"))
+        assertTrue("抽屉打开时触控容器必须放行不拦截", activitySrc.contains("if (chrome.isDrawerOpen"))
         assertTrue(
             "CCTV 播放页应接入共享 MobilePlayerChromeController",
-            activity.contains("MobilePlayerChromeController") && activity.contains("PlayerChromeCapabilities.CCTV"),
+            activitySrc.contains("MobilePlayerChromeController") && activitySrc.contains("PlayerChromeCapabilities.CCTV"),
         )
-        assertTrue("共享外框应作为 root 兄弟视图挂载", activity.contains("root.addView(chromeBinding.chromeRoot"))
+        assertTrue("共享外框应作为 root 兄弟视图挂载", activitySrc.contains("root.addView(chromeBinding.chromeRoot"))
 
         val chromeFile = File("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromeController.kt")
         assertTrue("应存在 MobilePlayerChromeController.kt", chromeFile.isFile)
@@ -146,60 +189,85 @@ class CctvWebPrototypeGuardTest {
             cctvManifestBlock.contains("screenLayout") && cctvManifestBlock.contains("smallestScreenSize"),
         )
 
-        val playerActivityIdx = manifest.indexOf(".ui.PlayerActivity")
-        assertTrue(playerActivityIdx >= 0)
-        val playerActivityEnd = manifest.indexOf("/>", playerActivityIdx)
-        assertTrue(playerActivityEnd > playerActivityIdx)
-        val playerManifestBlock = manifest.substring(playerActivityIdx, playerActivityEnd)
+        val mobilePlayerIdx = manifest.indexOf(".ui.mobile.MobileNativePlayerActivity")
+        assertTrue(mobilePlayerIdx >= 0)
+        val mobilePlayerEnd = manifest.indexOf("/>", mobilePlayerIdx)
+        assertTrue(mobilePlayerEnd > mobilePlayerIdx)
+        val mobilePlayerManifestBlock = manifest.substring(mobilePlayerIdx, mobilePlayerEnd)
         assertTrue(
-            "PlayerActivity 清单必须开启 supportsPictureInPicture",
-            playerManifestBlock.contains("android:supportsPictureInPicture=\"true\""),
+            "MobileNativePlayerActivity 清单必须开启 supportsPictureInPicture",
+            mobilePlayerManifestBlock.contains("android:supportsPictureInPicture=\"true\""),
         )
         assertTrue(
-            "PlayerActivity 清单必须使用 singleTask 防止 PiP 双实例双音轨",
-            playerManifestBlock.contains("android:launchMode=\"singleTask\""),
+            "MobileNativePlayerActivity 清单必须使用 singleTask 防止 PiP 双实例双音轨",
+            mobilePlayerManifestBlock.contains("android:launchMode=\"singleTask\""),
+        )
+
+        val tvPlayerIdx = manifest.indexOf(".ui.tv.TvPlayerActivity")
+        assertTrue(tvPlayerIdx >= 0)
+        val tvPlayerEnd = manifest.indexOf("/>", tvPlayerIdx)
+        assertTrue(tvPlayerEnd > tvPlayerIdx)
+        val tvPlayerManifestBlock = manifest.substring(tvPlayerIdx, tvPlayerEnd)
+        assertFalse(
+            "TvPlayerActivity 清单不得开启 supportsPictureInPicture",
+            tvPlayerManifestBlock.contains("android:supportsPictureInPicture"),
+        )
+        assertTrue(
+            "TvPlayerActivity 清单必须使用 singleTask 与手机端保持同一 Task 语义",
+            tvPlayerManifestBlock.contains("android:launchMode=\"singleTask\""),
         )
 
         // PiP 生命周期防冻死、防 5s 漏音与单实例守卫
-        assertTrue("CctvWebPlayerActivity 应重写 onNewIntent 复用单实例", activity.contains("override fun onNewIntent"))
-        assertTrue("CctvWebPlayerActivity 应重写 onUserLeaveHint 支持回桌面自动进小窗", activity.contains("override fun onUserLeaveHint"))
-        assertTrue("CctvWebPlayerActivity 应重写 onPictureInPictureModeChanged", activity.contains("override fun onPictureInPictureModeChanged"))
-        val pauseStart = activity.indexOf("override fun onPause()")
-        val stopStart = activity.indexOf("override fun onStop()")
+        assertTrue("CctvWebPlayerActivity 应重写 onNewIntent 复用单实例", activitySrc.contains("override fun onNewIntent"))
+        assertTrue("CctvWebPlayerActivity 应重写 onUserLeaveHint 支持回桌面自动进小窗", activitySrc.contains("override fun onUserLeaveHint"))
+        assertTrue("CctvWebPlayerActivity 应重写 onPictureInPictureModeChanged", activitySrc.contains("override fun onPictureInPictureModeChanged"))
+        val pauseStart = activitySrc.indexOf("override fun onPause()")
+        val stopStart = activitySrc.indexOf("override fun onStop()")
         assertTrue(pauseStart >= 0 && stopStart > pauseStart)
-        val pauseBlock = activity.substring(pauseStart, stopStart)
+        val pauseBlock = activitySrc.substring(pauseStart, stopStart)
         assertTrue(
             "onPause 必须判断 isInPictureInPictureMode 防止小窗播放被冻结",
             pauseBlock.contains("isInPictureInPictureMode"),
         )
-        val destroyWebStart = activity.indexOf("private fun destroyWebView()", stopStart)
-        assertTrue(destroyWebStart > stopStart)
-        val stopBlock = activity.substring(stopStart, destroyWebStart)
+        assertTrue(
+            "onPause 必须把 PiP 判定透传给引擎（引擎内据此跳过暂停）",
+            pauseBlock.contains("engine.onHostPause("),
+        )
+        val activityStopBlock = activitySrc.substring(stopStart, minOf(activitySrc.length, stopStart + 320))
+        assertTrue(
+            "onStop 必须把暂停/后台休眠编排交给引擎",
+            activityStopBlock.contains("engine.onHostStop(isChangingConfigurations)"),
+        )
+        val engineStopStart = engineSrc.indexOf("fun onHostStop(")
+        assertTrue("引擎应实现 onHostStop", engineStopStart >= 0)
+        val engineStopEnd = engineSrc.indexOf("fun onTrimMemory(", engineStopStart)
+        assertTrue("onHostStop 边界应存在", engineStopEnd > engineStopStart)
+        val engineStopBlock = engineSrc.substring(engineStopStart, engineStopEnd)
         assertTrue(
             "onStop 必须兜底 pause WebView 与定时器，防止划掉小窗后 5 秒后台漏音",
-            stopBlock.contains("webView?.onPause()") && stopBlock.contains("webView?.pauseTimers()"),
+            engineStopBlock.contains("webView?.onPause()") && engineStopBlock.contains("webView?.pauseTimers()"),
         )
         assertFalse(
             "跨引擎接管不得调用 finishAndRemoveTask() 误杀同 Task 新拉起的另一播放页",
-            activity.contains("finishAndRemoveTask()"),
+            activitySrc.contains("finishAndRemoveTask()"),
         )
 
         // 网页控件持久化与文案守卫
         assertTrue(
             "CctvWebPlayerActivity 初始化应读取持久化网页控件状态",
-            activity.contains("MobileUiPreferences.isCctvWebControlsVisible"),
+            activitySrc.contains("PlayerUiPreferences.isCctvWebControlsVisible"),
         )
         assertTrue(
             "CctvWebPlayerActivity 切换网页控件应立即持久化写入",
-            activity.contains("MobileUiPreferences.setCctvWebControlsVisible"),
+            activitySrc.contains("PlayerUiPreferences.setCctvWebControlsVisible"),
         )
-        val reloadStart = activity.indexOf("private fun reloadChannel(")
-        assertTrue(reloadStart >= 0)
-        val reloadEnd = activity.indexOf("private fun injectFocusScript(", reloadStart)
+        val reloadStart = engineSrc.indexOf("fun reloadChannel(")
+        assertTrue("引擎应承接 reloadChannel", reloadStart >= 0)
+        val reloadEnd = engineSrc.indexOf("private fun captureLastFrameAndLoad(", reloadStart)
         assertTrue(reloadEnd > reloadStart)
         assertFalse(
             "reloadChannel 切台/硬休眠恢复不得硬重置 nativeControlsVisible = false",
-            activity.substring(reloadStart, reloadEnd).contains("nativeControlsVisible = false"),
+            engineSrc.substring(reloadStart, reloadEnd).contains("nativeControlsVisible = false"),
         )
 
         val strings = File("src/main/res/values/strings.xml").readText(Charsets.UTF_8)
@@ -207,55 +275,56 @@ class CctvWebPrototypeGuardTest {
         assertTrue("网页控件态按钮文案应为「退出原控」", strings.contains(">退出原控</string>"))
 
         // R3 awaitingPageCommit 异常/超时路径必须复位防卡死
-        val errorStart = activity.indexOf("override fun onReceivedError")
-        val httpErrorStart = activity.indexOf("override fun onReceivedHttpError")
-        val failureStart = activity.indexOf("private fun showLoadFailure")
-        val timeoutLine = activity.indexOf("private val revealTimeoutRunnable")
+        val errorStart = engineSrc.indexOf("override fun onReceivedError")
+        val httpErrorStart = engineSrc.indexOf("override fun onReceivedHttpError")
+        val failureStart = engineSrc.indexOf("private fun showLoadFailure")
+        val timeoutLine = engineSrc.indexOf("private val revealTimeoutRunnable")
         assertTrue(errorStart >= 0 && httpErrorStart > errorStart && failureStart > 0 && timeoutLine > 0)
         assertTrue(
             "onReceivedError 主帧异常必须复位 awaitingPageCommit",
-            activity.substring(errorStart, httpErrorStart).contains("awaitingPageCommit = false"),
+            engineSrc.substring(errorStart, httpErrorStart).contains("awaitingPageCommit = false"),
         )
         assertTrue(
             "onReceivedHttpError 主帧异常必须复位 awaitingPageCommit",
-            activity.substring(httpErrorStart, minOf(activity.length, httpErrorStart + 450)).contains("awaitingPageCommit = false"),
+            engineSrc.substring(httpErrorStart, minOf(engineSrc.length, httpErrorStart + 450)).contains("awaitingPageCommit = false"),
         )
         assertTrue(
             "showLoadFailure 必须复位 awaitingPageCommit",
-            activity.substring(failureStart, minOf(activity.length, failureStart + 450)).contains("awaitingPageCommit = false"),
+            engineSrc.substring(failureStart, minOf(engineSrc.length, failureStart + 450)).contains("awaitingPageCommit = false"),
         )
         assertTrue(
             "7s 超时兜底 revealTimeoutRunnable 必须复位 awaitingPageCommit",
-            activity.substring(timeoutLine, minOf(activity.length, timeoutLine + 350)).contains("awaitingPageCommit = false"),
+            engineSrc.substring(timeoutLine, minOf(engineSrc.length, timeoutLine + 350)).contains("awaitingPageCommit = false"),
         )
 
         // 最终收口守卫：主帧放行、不锁 60Hz（防 ColorOS 120Hz 回退）、保留 25fps 帧率投票与后台硬休眠
-        val interceptStart = activity.indexOf("override fun shouldInterceptRequest")
+        val interceptStart = engineSrc.indexOf("override fun shouldInterceptRequest")
         assertTrue("应实现 shouldInterceptRequest", interceptStart >= 0)
-        val interceptHead = activity.substring(interceptStart, minOf(activity.length, interceptStart + 260))
+        val interceptHead = engineSrc.substring(interceptStart, minOf(engineSrc.length, interceptStart + 260))
         assertTrue("shouldInterceptRequest 首行必须校验 isForMainFrame 放行主帧", interceptHead.contains("isForMainFrame"))
 
-        assertFalse("严禁保留 preferredDisplayModeId（ColorOS 强锁 60Hz 会反升 120Hz）", activity.contains("preferredDisplayModeId"))
-        assertFalse("严禁保留 preferredRefreshRate 窗口强锁", activity.contains("preferredRefreshRate"))
-        assertTrue("应保留 API 35+ View 级 setRequestedFrameRate(25f)", activity.contains("setRequestedFrameRate"))
-        assertTrue("应保留后台 5s 硬休眠 RENDERER_PRIORITY_WAIVED", activity.contains("RENDERER_PRIORITY_WAIVED"))
-        assertTrue("onDestroy 应取消后台休眠回调", activity.contains("backgroundSuspendRunnable"))
+        assertFalse("严禁保留 preferredDisplayModeId（ColorOS 强锁 60Hz 会反升 120Hz）", playerSrc.contains("preferredDisplayModeId"))
+        assertFalse("严禁保留 preferredRefreshRate 窗口强锁", playerSrc.contains("preferredRefreshRate"))
+        assertTrue("应保留 API 35+ View 级 setRequestedFrameRate(25f)", engineSrc.contains("setRequestedFrameRate"))
+        assertTrue("应保留后台 5s 硬休眠 RENDERER_PRIORITY_WAIVED", engineSrc.contains("RENDERER_PRIORITY_WAIVED"))
+        assertTrue("onDestroy 应取消后台休眠回调", engineSrc.contains("backgroundSuspendRunnable"))
 
-        // 黑幕撤除对齐首帧守卫：短轮询 + 200ms 丝滑淡出 + STATE_READY 不提前撤幕 + 分模式兜底超时
-        assertTrue("就绪前轮询间隔应收紧至 80ms", activity.contains("POLL_INTERVAL_MS = 80L"))
+        // 黑幕撤除对齐首帧守卫：放缓轮询减轻 IPC + 200ms 丝滑淡出 + STATE_READY 不提前撤幕 + 分模式兜底超时
+        assertTrue("首帧前快速轮询间隔应为 100ms", engineSrc.contains("FAST_POLL_INTERVAL_MS = 100L"))
+        assertTrue("就绪前常规轮询间隔应为 150ms", engineSrc.contains("POLL_INTERVAL_MS = 150L"))
         assertTrue(
             "尾帧与加载遮罩淡出动画时长应统一对齐 MobileLoadingScenePolicy.FADE_DURATION_MS (200ms)",
-            activity.contains("OVERLAY_FADE_MS = MobileLoadingScenePolicy.FADE_DURATION_MS") ||
-                activity.contains("OVERLAY_FADE_MS = 200L"),
+            engineSrc.contains("OVERLAY_FADE_MS = MobileLoadingScenePolicy.FADE_DURATION_MS") ||
+                engineSrc.contains("OVERLAY_FADE_MS = 200L"),
         )
-        assertTrue("黑幕超时兜底应通过 CctvWebChannel.focusTimeoutMs 分流（直播 7s / 4K 点播 12s）", activity.contains("CctvWebChannel.focusTimeoutMs("))
-        val readyBranchStart = activity.indexOf("STATE_READY -> {")
+        assertTrue("黑幕超时兜底应通过 CctvWebChannel.focusTimeoutMs 分流（直播 7s / 4K 点播 12s）", engineSrc.contains("CctvWebChannel.focusTimeoutMs("))
+        val readyBranchStart = engineSrc.indexOf("STATE_READY -> {")
         assertTrue("pollState 应包含 STATE_READY 分支", readyBranchStart >= 0)
-        val readyBranchEnd = activity.indexOf("else -> {", readyBranchStart)
+        val readyBranchEnd = engineSrc.indexOf("else -> {", readyBranchStart)
         assertTrue("pollState 应包含 else 分支", readyBranchEnd > readyBranchStart)
         assertFalse(
             "STATE_READY 分支不得提前调用 reveal() 暴露未出画加载态",
-            activity.substring(readyBranchStart, readyBranchEnd).contains("reveal()"),
+            engineSrc.substring(readyBranchStart, readyBranchEnd).contains("reveal()"),
         )
 
         val blockerFile = File(dir, "CctvWebResourceBlocker.kt")
@@ -270,23 +339,24 @@ class CctvWebPrototypeGuardTest {
         assertFalse("CctvWebWarmup 严禁调用 WebSettings.getDefaultUserAgent", warmup.contains("WebSettings.getDefaultUserAgent"))
         assertFalse("CctvWebWarmup 严禁调用 CookieManager.getInstance", warmup.contains("CookieManager.getInstance"))
         assertFalse("CctvWebWarmup 严禁构造 WebView 实例", warmup.contains("WebView("))
+        assertFalse("CctvWebWarmup 严禁引入 android.webkit", warmup.contains("android.webkit."))
 
         // switchGeneration 防竞态 + PixelCopy 2-Vsync 纯净尾帧虚化 + 双端共享四场景加载组件与暗黑抽屉配色守卫
         val mobileOverlayFile = File("src/main/java/com/livetv/android/ui/mobile/MobilePlayerLoadingOverlay.kt")
         assertTrue("应存在双端共享加载过渡控制器 MobilePlayerLoadingOverlay.kt", mobileOverlayFile.isFile)
         val mobileOverlay = mobileOverlayFile.readText(Charsets.UTF_8)
-        val combinedLoadingSrc = activity + "\n" + mobileOverlay
+        val combinedLoadingSrc = activitySrc + "\n" + mobileOverlay
 
-        assertTrue("CctvWebPlayerActivity 应使用 CctvWebSwitchGeneration 防竞态", activity.contains("CctvWebSwitchGeneration"))
-        assertTrue("切台时应递增 switchGeneration", activity.contains("switchGeneration.nextGeneration()"))
-        assertTrue("异步回调应校验 switchGeneration.isCurrent", activity.contains("switchGeneration.isCurrent("))
-        assertTrue("同页切台应使用 PixelCopy.request 捕获尾帧", activity.contains("PixelCopy.request("))
-        assertTrue("PixelCopy 捕获前应同步隐藏全部外框与抽屉", activity.contains("chrome.dismissAllImmediately()"))
-        assertTrue("PixelCopy 捕获前应将 chrome.rootView 同步置 View.GONE", activity.contains("chrome.rootView.visibility = View.GONE"))
-        assertTrue("PixelCopy 捕获前应使用 Choreographer 连续等待 2 个 Vsync 帧", activity.contains("Choreographer.getInstance().postFrameCallback"))
+        assertTrue("CctvWebPlayerActivity 应使用 CctvWebSwitchGeneration 防竞态", activitySrc.contains("CctvWebSwitchGeneration"))
+        assertTrue("切台时应递增 switchGeneration", engineSrc.contains("switchGeneration.nextGeneration()"))
+        assertTrue("异步回调应校验 switchGeneration.isCurrent", engineSrc.contains("switchGeneration.isCurrent("))
+        assertTrue("同页切台应使用 PixelCopy.request 捕获尾帧", playerSrc.contains("PixelCopy.request("))
+        assertTrue("PixelCopy 捕获前应同步隐藏全部外框与抽屉", activitySrc.contains("chrome.dismissAllImmediately()"))
+        assertTrue("PixelCopy 捕获前应将 chrome.rootView 同步置 View.GONE", activitySrc.contains("chrome.rootView.visibility = View.GONE"))
+        assertTrue("PixelCopy 捕获前应使用 Choreographer 连续等待 2 个 Vsync 帧", engineSrc.contains("Choreographer.getInstance().postFrameCallback"))
         assertFalse(
             "reloadChannel 切台加载态不得主动弹出顶/底栏控制条与加载胶囊重叠",
-            activity.substring(reloadStart, reloadEnd).contains("chrome.showControls("),
+            engineSrc.substring(reloadStart, reloadEnd).contains("chrome.showControls("),
         )
         assertTrue("API 31+ 尾帧应施加轻量高斯模糊 RenderEffect", combinedLoadingSrc.contains("RenderEffect.createBlurEffect("))
         assertTrue("尾帧淡出清理必须释放 RenderEffect", combinedLoadingSrc.contains("lastFrameImageView.setRenderEffect(null)"))
@@ -305,17 +375,35 @@ class CctvWebPrototypeGuardTest {
         )
         assertTrue(
             "CCTV 与 MGTV 必须收敛共用单一 MobilePlayerLoadingOverlay 组件",
-            activity.contains("MobilePlayerLoadingOverlay(") &&
-                File("src/main/java/com/livetv/android/ui/PlayerActivity.kt").readText(Charsets.UTF_8).contains("MobilePlayerLoadingOverlay("),
+            activitySrc.contains("MobilePlayerLoadingOverlay(") &&
+                File("src/main/java/com/livetv/android/ui/mobile/MobileNativePlayerActivity.kt")
+                    .readText(Charsets.UTF_8)
+                    .contains("MobilePlayerLoadingOverlay("),
         )
         assertTrue(
-            "shouldInterceptRequest 仅做只读网络阶段信号观察，核心资源继续返回 null 走原生缓存",
-            activity.contains("MobileLoadingScenePolicy.classifyCctvNetworkSignal("),
+            "shouldInterceptRequest 仅做只读网络阶段信号观察，核心资源通过 getIfPresent 只读内存命中",
+            engineSrc.contains("MobileLoadingScenePolicy.classifyCctvNetworkSignal(") &&
+                engineSrc.contains("CctvWebStaticResourceCache.getIfPresent("),
         )
+        assertTrue(
+            "buildWebView 应使用 MutableContextWrapper(applicationContext) 隔离 Activity 引用，并在销毁时回退 applicationContext",
+            engineSrc.contains("MutableContextWrapper(applicationContext)") &&
+                engineSrc.contains("baseContext = applicationContext"),
+        )
+        assertFalse("严禁直接传入 Activity this 构造 WebView(this)", playerSrc.contains("WebView(this)"))
         assertEquals(
-            "严禁引入双 WebView（仅允许 buildWebView 一处构造 WebView(this)）",
+            "严禁引入多处 WebView 构造（仅允许 buildWebView 一处构造 WebView(contextWrapper)）",
             1,
-            Regex("WebView\\(this\\)").findAll(activity).count(),
+            Regex("WebView\\(contextWrapper\\)").findAll(playerSrc).count(),
+        )
+        assertFalse("壳层不得构造 WebView", activitySrc.contains("WebView(contextWrapper)"))
+        val promoteStart = engineSrc.indexOf("private fun promoteWarmSlot(")
+        assertTrue("应存在 promoteWarmSlot", promoteStart >= 0)
+        val promoteEnd = engineSrc.indexOf("private fun keepAsPreviousSlot(", promoteStart)
+        assertTrue("promoteWarmSlot 边界应存在", promoteEnd > promoteStart)
+        assertTrue(
+            "promoteWarmSlot 必须同步更新 webViewNavigationGeneration = generation",
+            engineSrc.substring(promoteStart, promoteEnd).contains("webViewNavigationGeneration = generation"),
         )
 
         val capsuleFile = File("src/main/res/drawable/bg_player_loading_capsule.xml")
@@ -338,13 +426,15 @@ class CctvWebPrototypeGuardTest {
         assertTrue("顶部分类胶囊选中态应使用 #59FFFFFF 描边", chipXml.contains("#59FFFFFF", ignoreCase = true))
         assertTrue("顶部分类胶囊未选中态应使用 #12FFFFFF 底", chipXml.contains("#12FFFFFF", ignoreCase = true))
 
-        val playerActivitySrc = File("src/main/java/com/livetv/android/ui/PlayerActivity.kt").readText(Charsets.UTF_8)
+        val playerActivitySrc = File("src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt")
+            .readText(Charsets.UTF_8)
         assertTrue(
             "MGTV <-> CCTV 跨引擎切台应通过 stashCrossEngineLastFrame / consumeCrossEngineLastFrame 移交上一台虚化尾帧",
             playerActivitySrc.contains("stashCrossEngineLastFrame(") &&
                 playerActivitySrc.contains("consumeCrossEngineLastFrame(") &&
-                activity.contains("stashCrossEngineLastFrame(") &&
-                activity.contains("consumeCrossEngineLastFrame("),
+                coordinatorSrc.contains("stashCrossEngineLastFrame(") &&
+                engineSrc.contains("consumeCrossEngineLastFrame(") &&
+                activitySrc.contains("consumeCrossEngineLastFrame("),
         )
 
         // 校核全部四场景与炉石风 Tips 文案池已写入 strings.xml

@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
@@ -42,7 +42,7 @@ object ChannelDrawerModel {
 
     /**
      * 生成手机端抽屉顶部的分组筛选胶囊列表：
-     * 先经 [MobileChannelCategoryPolicy.merge] 归并大类，「全部」置顶、自动跳过空大类；
+     * 先经 [ChannelCategoryPolicy.merge] 归并大类，「全部」置顶、自动跳过空大类；
      * 若 `selectedCategoryId` 已不在有效分组中，自动回退选中「全部」。
      */
     fun buildFilterChips(
@@ -50,7 +50,7 @@ object ChannelDrawerModel {
         selectedCategoryId: String?,
         allLabel: String = DEFAULT_ALL_LABEL,
     ): List<ChannelDrawerFilterChip> {
-        val merged = MobileChannelCategoryPolicy.merge(categories)
+        val merged = ChannelCategoryPolicy.merge(categories)
         val effectiveSelectedId = selectedCategoryId?.takeIf { id -> merged.any { it.id == id } }
         val chips = ArrayList<ChannelDrawerFilterChip>(merged.size + 1)
         chips += ChannelDrawerFilterChip(
@@ -78,7 +78,7 @@ object ChannelDrawerModel {
         currentChannelId: String?,
         selectedCategoryId: String?,
     ): List<ChannelDrawerRow> {
-        val merged = MobileChannelCategoryPolicy.merge(categories)
+        val merged = ChannelCategoryPolicy.merge(categories)
         val target = selectedCategoryId?.let { id ->
             merged.firstOrNull { it.id == id && it.channels.isNotEmpty() }
         } ?: return buildRows(merged, currentChannelId)

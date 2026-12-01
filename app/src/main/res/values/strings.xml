@@ -154,4 +154,10 @@
     <string name="player_pip_unsupported">当前设备不支持小窗播放</string>
     <string name="player_pip_not_ready">画面起播后可开启小窗</string>
     <string name="player_position_format">%1$s · %2$d/%3$d</string>
+    <string name="player_ad_mute_button">广告静音</string>
+    <string name="player_ad_mute_on">广告自动静音 已开启</string>
+    <string name="player_ad_mute_off">广告自动静音 已关闭</string>
+    <string name="player_cd_ad_mute">切换广告自动静音</string>
+    <string name="player_ad_muted_badge">检测到广告 · 已自动静音</string>
+    <string name="player_ad_mute_override_hud">已恢复音量</string>
 </resources>

@@ -17,7 +17,7 @@
 
 - **不允许**用触摸手势作为唯一交互路径；所有操作必须能用 D-Pad + OK 完成。
 - 焦点项必须有**可见的焦点态**（缩放、描边或高亮），当前由 `ImageCardView` 默认焦点态提供。
-- 播放页（`PlayerActivity`）进入后应把焦点交给播放器控件或明确的返回入口，Back 必须能退出。
+- 播放页（TV 端 `TvPlayerActivity`，共享宿主 `NativePlayerHostActivity`）进入后应把焦点交给播放器控件或明确的返回入口，Back 必须能退出。
 
 ## 2. 焦点记忆原则
 
@@ -70,7 +70,8 @@
 
 ### 4.1 播放页按键映射（阶段 5.5 真机校准）
 
-> **实现位置是 `PlayerActivity.dispatchKeyEvent`，不是 `onKeyDown`。**
+> **实现位置是 `TvPlayerActivity.dispatchKeyEvent`，不是 `onKeyDown`。**
+> 触控端同一原理对应 `MobileNativePlayerActivity.dispatchKeyEvent`。
 > Media3 的 `PlayerView.dispatchKeyEvent` 会先于 `Activity.onKeyDown` 拿到事件，
 > 并在"收到方向键且控制器未完全可见"时调用 `maybeShowController()` 后**吞掉事件**。
 > 只在 `onKeyDown` 里处理会导致真机上切台与 OK 重试完全失效（阶段 5.5 实测发现 D1/D2）。
@@ -110,16 +111,16 @@
 
 | 项 | 规范 | 现状 |
 |---|---|---|
-| 进入 | OK 触发后由 `MainBrowseFragment` `startActivity(PlayerActivity)`，通过 `EXTRA_CHANNEL_ID` / `EXTRA_CHANNEL_NAME` / `EXTRA_STREAM_URL` 传参 | 已实现（阶段三新增 `EXTRA_CHANNEL_ID`） |
+| 进入 | OK 触发后由 `MainBrowseFragment` `startActivity(TvPlayerActivity)`，通过 `EXTRA_CHANNEL_ID` / `EXTRA_CHANNEL_NAME` / `EXTRA_STREAM_URL` 传参（解析在共享宿主 `NativePlayerHostActivity` 的 `onCreate`） | 已实现（阶段三新增 `EXTRA_CHANNEL_ID`） |
 | 频道定位 | 用 `EXTRA_CHANNEL_ID` 在仓库中定位完整频道（含 `backupUrls` / `headers`）；未命中则按地址匹配；再未命中用 Extra 构造临时单频道 | 已实现，保证旧调用 100% 兼容 |
 | 返回 | Back 退出播放页回到浏览页，焦点按第 2 节规则恢复 | 依赖 Leanback/系统默认，**需真机验证** |
 | 全屏 | 隐藏状态栏与导航栏（沉浸式） | 已实现：改用 `WindowInsetsControllerCompat` + `WindowCompat.setDecorFitsSystemWindows(window, false)`，并处理 `displayCutout` / `systemBars` 安全区 |
 | 屏幕方向 | TV 端锁定横屏；触控设备播放页默认正/反横屏进入（支持手动横竖屏切换，不中断播放、不丢当前频道） | 已实现：`PlayerOrientationPolicy` 分端设 `requestedOrientation`（TV 锁 `LANDSCAPE`，触控默认 `SENSOR_LANDSCAPE`），配合 `configChanges` + `onConfigurationChanged` 无缝旋转与 `onSaveInstanceState` 频道恢复 |
-| 屏幕常亮 | 播放期间禁止自动熄屏 | 已实现：`PlayerActivity.onCreate` 里 `window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)` |
+| 屏幕常亮 | 播放期间禁止自动熄屏 | 已实现：`NativePlayerHostActivity.onCreate` 里 `window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)` |
 | 加载/缓冲提示 | Loading / Buffering / 自动重试 / 切备用线时显示提示，Playing 时隐藏 | 已实现（阶段三新增 `statusText`，文案见 `strings.xml` 的 `player_*`） |
 | 错误提示 | 按错误分类给出说明 + "按确认键重试 · 按上下键切换频道"指引 | 已实现（阶段三改为按 `PlaybackError` 分类，文案全部走 `strings.xml`） |
 | 菜单 | Menu 键呼出播放设置（码率/线路） | **未实现** |
-| 触控浮层 | 仅触控设备启用；TV 端所有触控视图 `GONE`，不参与焦点 | 已实现（阶段七）：`PlayerActivity.setupTouchUi()` |
+| 触控浮层 | 仅触控设备启用；TV 端所有触控视图 `GONE`，不参与焦点 | 已实现（阶段七）：`MobileNativePlayerActivity.setupTouchUi()`，浮层显隐由 `MobilePlayerChromeController` 承载 |
 | 触控切台 | 底部"上一台/下一台"复用 `switchChannel(direction)`，与遥控器同一条状态流 | 已实现（阶段七） |
 | 触控抽屉 | 右侧 280dp 分类抽屉，当前频道标"播放中"并自动滚动定位 | 已实现（阶段七）：`openDrawer()` + `ChannelDrawerModel` |
 
@@ -151,7 +152,7 @@
 **文案分端**：触控端错误提示是 `点按「重试」重新连接 · 用下方按钮切换频道`（`player_error_hint_touch`），
 TV 端仍是 `按确认键重试 · 按上下键切换频道`（`player_error_hint`）。
 
-**横屏播放与旋转（仅播放页）**：`PlayerActivity` 与 `CctvWebPlayerActivity` 在 `AndroidManifest.xml` 中声明
+**横屏播放与旋转（仅播放页）**：`TvPlayerActivity` / `MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 在 `AndroidManifest.xml` 中声明
 `configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"`；
 进入时通过 `PlayerOrientationPolicy.resolveRequestedOrientation(isTvDevice)` 动态设置方向——
 TV 端继续锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`），触控端默认以正/反横屏进入（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`），

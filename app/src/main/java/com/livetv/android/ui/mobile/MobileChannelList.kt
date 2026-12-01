@@ -258,7 +258,7 @@ object MobileChannelList {
     const val ALL_CATEGORY_NAME = "全部"
 
     /** 本地收藏虚拟分组 ID 与名称。 */
-    const val FAVORITE_CATEGORY_ID = "__favorites__"
+    const val FAVORITE_CATEGORY_ID = com.livetv.android.ui.shared.FAVORITE_CATEGORY_ID
     const val FAVORITE_CATEGORY_NAME = "收藏"
 
     /**

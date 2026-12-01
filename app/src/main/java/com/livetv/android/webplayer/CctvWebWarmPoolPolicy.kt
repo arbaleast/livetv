@@ -81,6 +81,12 @@ internal object CctvWebWarmPoolPolicy {
 
     private const val MIN_TRANSITION_CONFIDENCE = 2
 
+    /** 后台预热仅加载 DOM/JS/WASM、拦截媒体分片，转正后才允许视频解码器起播。 */
+    const val PRELOAD_BLOCKS_MEDIA_DECODER: Boolean = true
+
+    fun shouldBlockMediaDuringPreload(isWarmPreloadOnly: Boolean): Boolean =
+        PRELOAD_BLOCKS_MEDIA_DECODER && isWarmPreloadOnly
+
     /** 仅在直播台前台稳定播放且非 PiP / 非休眠 / 非切源时允许启动 1-Slot 预热。 */
     fun shouldWarm(
         isPlaying: Boolean,

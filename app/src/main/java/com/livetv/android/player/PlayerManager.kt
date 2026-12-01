@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -14,8 +13,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
+import com.livetv.android.domain.logging.LogSanitizer
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.LogTag
+import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.stream.SessionGenerationGate
 import com.livetv.android.domain.stream.StreamResolveError
@@ -25,6 +31,7 @@ import com.livetv.android.domain.stream.StaticStreamResolver
 import com.livetv.android.domain.stream.StreamRefreshCoordinator
 import com.livetv.android.domain.stream.StreamResolver
 import com.livetv.android.domain.stream.StreamTypeDetector
+import com.livetv.android.media.AdAudioTapProcessor
 import com.livetv.android.media.Anime4kCnnGlEffect
 import com.livetv.android.media.NoRetryOnClientErrorPolicy
 import com.livetv.android.media.ScopedHeaderDataSourceFactory
@@ -42,19 +49,23 @@ import java.util.concurrent.Executors
  * - 把 Media3 回调翻译成纯策略层事件，交给 [PlaybackReducer]；
  * - 用独立的 `retryHandler` 调度重试延时，切台 / 手动重连 / `onStop` 时清理待执行任务。
  *
+ * 对外只有**一个观察口** [listener]（[NativePlayerUiState] 快照 + [PlayerEvent] 一次性事件）
+ * 与**一个控制口** [dispatch]（[PlayerAction]）。旧的 5 个状态/提示回调已删除，
+ * 仅保留 [onPlayerChanged]（Surface 绑定必需，是唯一携带 Media3 类型的回调）。
+ *
  * 纯策略逻辑（重试与主备源切换）全部在 [RetryPolicy] 中，本类只负责调度。
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerManager(
     context: Context,
-    private val onStateChanged: (PlaybackState) -> Unit,
-    private val onChannelChanged: (Channel) -> Unit,
     /**
      * 播放会话解析器：普通 IPTV 用 [StaticStreamResolver]（行为与改造前一致），
      * 动态签名地址（如 MGTV）由具体实现解析出带有效期的会话。
      */
     private val streamResolver: StreamResolver = StaticStreamResolver,
-    clock: Clock = MonotonicClock,
+    private val clock: Clock = MonotonicClock,
+    adAudioDetector: AdAudioDetector = NoOpAdAudioDetector,
+    private val logSink: LogSink = NoOpLogSink,
 ) {
 
     companion object {
@@ -87,11 +98,12 @@ class PlayerManager(
         /** 遍历 cause 链的最大深度，防止异常成环时死循环。 */
         const val MAX_CAUSE_DEPTH = 10
 
-        /** logcat tag：播放/会话诊断。 */
-        private const val TAG = "LiveTvPlayer"
-
         /** 向动态源（如 MGTV）请求首选清晰度编号（3=720P），服务端未开放时自动回退至最高可用清晰度。 */
         private const val DEFAULT_PREFERRED_DEFINITION = "3"
+
+        private const val AD_VOLUME_FADE_MS = 200L
+        private const val AD_VOLUME_FADE_STEPS = 10
+        private const val AD_MUTE_TICK_INTERVAL_MS = 1_000L
 
     }
 
@@ -103,6 +115,46 @@ class PlayerManager(
     private var player: ExoPlayer? = null
     private var videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
     private var hasAppliedVideoEffectsOnce: Boolean = false
+
+    /** 最近一次采样的视频信息快照（由 Media3 回调触发更新，随状态一起推送）。 */
+    private var videoInfo: VideoInfoSnapshot? = null
+
+    /**
+     * **单一观察口**：状态快照 + 一次性事件。
+     *
+     * 取代旧的 `onStateChanged` / `onChannelChanged` 构造参数与 5 个可变回调。
+     * 允许为空：宿主在 `onCreate` 里创建完实例后立刻赋值，早于任何 `start()`。
+     */
+    var listener: PlayerManagerListener? = null
+
+    /** 播放控制意图 → 既有能力的纯转发器（不含业务判断）。 */
+    private val actionRouter = PlayerActionRouter(
+        object : PlayerActionRouter.Controls {
+            override fun togglePlayPause() {
+                this@PlayerManager.togglePlayPause()
+            }
+
+            override fun selectChannel(channel: Channel) {
+                switchChannel(channel)
+            }
+
+            override fun reload() {
+                manualReset()
+            }
+
+            override fun setVideoEnhanceMode(mode: VideoEnhanceMode) {
+                this@PlayerManager.setVideoEnhanceMode(mode)
+            }
+
+            override fun setAdAutoMuteEnabled(enabled: Boolean) {
+                this@PlayerManager.setAdAutoMuteEnabled(enabled)
+            }
+
+            override fun notifyUserVolumeOverride() {
+                this@PlayerManager.notifyUserVolumeOverride()
+            }
+        },
+    )
 
     /** 当前播放的频道。 */
     var currentChannel: Channel? = null
@@ -136,6 +188,24 @@ class PlayerManager(
     /** 当前生效的播放会话（静态频道为 null，动态频道为解析结果）。 */
     private var activeSession: PlaybackSession? = null
 
+    private val adMuteStateMachine = AdMuteStateMachine()
+    private val adAudioTapProcessor = AdAudioTapProcessor(adAudioDetector) { signal ->
+        retryHandler.post { handleAdAudioSignal(signal) }
+    }
+    private var volumeFadeRunnable: Runnable? = null
+    private val adMuteTickRunnable = object : Runnable {
+        override fun run() {
+            val prev = adMuteStateMachine.state
+            val next = adMuteStateMachine.onEvent(AdMuteStateMachine.Event.Tick(clock.nowMs()))
+            applyAdMuteTransition(prev, next)
+            if (next.status == AdMuteStateMachine.Status.MUTED_BY_AD ||
+                next.status == AdMuteStateMachine.Status.USER_OVERRIDDEN_COOLDOWN
+            ) {
+                retryHandler.postDelayed(this, AD_MUTE_TICK_INTERVAL_MS)
+            }
+        }
+    }
+
     /**
      * 解析后的播放会话快照。
      *
@@ -155,45 +225,17 @@ class PlayerManager(
         val dynamic: Boolean,
     )
 
-    /** 频道切换回调（用于更新 UI 提示）。 */
-    var onChannelSwitched: ((Channel) -> Unit)? = null
-
-    /** 自动重试提示回调（已重试次数, 最大重试次数）。 */
-    var onRetrying: ((Int, Int) -> Unit)? = null
-
-    /** 切换到备用线路的提示回调（备用源下标）。 */
-    var onSwitchingSource: ((Int) -> Unit)? = null
-
-    /** ExoPlayer 实例创建或释放时的回调，供 UI 绑定/解绑 `PlayerView.player`。 */
+    /**
+     * `ExoPlayer` 实例创建或释放时的回调，供 UI 绑定/解绑 `PlayerView.player`。
+     *
+     * 这是**唯一**允许携带 Media3 类型的回调（Surface 绑定必需）；
+     * 其余状态与事件一律走 [listener]。
+     */
     var onPlayerChanged: ((ExoPlayer?) -> Unit)? = null
-
-    /** 视频流格式/尺寸变更回调，供信息浮层即时刷新。 */
-    var onVideoMetadataChanged: (() -> Unit)? = null
-
-    data class VideoInfoSnapshot(
-        val inputWidth: Int,
-        val inputHeight: Int,
-        val outputWidth: Int,
-        val outputHeight: Int,
-        val formatFps: Float,
-        val codecMime: String?,
-        val videoCodecs: String?,
-        val bitrateBps: Int,
-        val audioMime: String?,
-        val audioCodecs: String?,
-        val audioBitrateBps: Int,
-        val renderedFrames: Int,
-        val droppedFrames: Int,
-        val bufferedMs: Long,
-        val streamHost: String?,
-        val streamType: String,
-        val enhanceMode: VideoEnhanceMode,
-        val glPipelineActive: Boolean,
-    )
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
-            onVideoMetadataChanged?.invoke()
+            emitVideoMetadata()
             when (playbackState) {
                 Player.STATE_BUFFERING -> dispatch(PlaybackEvent.Buffering)
                 Player.STATE_READY -> dispatch(PlaybackEvent.Ready)
@@ -214,16 +256,16 @@ class PlayerManager(
             if (isPlaying) {
                 markPlaying()
             }
-            onVideoMetadataChanged?.invoke()
+            emitVideoMetadata()
             dispatch(if (isPlaying) PlaybackEvent.Playing else PlaybackEvent.Paused)
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            onVideoMetadataChanged?.invoke()
+            emitVideoMetadata()
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            onVideoMetadataChanged?.invoke()
+            emitVideoMetadata()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -241,8 +283,20 @@ class PlayerManager(
     fun start(channel: Channel?) {
         if (player == null) {
             hasAppliedVideoEffectsOnce = false
-            player = ExoPlayer.Builder(appContext).build().apply {
+            val renderersFactory = object : DefaultRenderersFactory(appContext) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                ): AudioSink = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(adAudioTapProcessor))
+                    .build()
+            }
+            player = ExoPlayer.Builder(appContext, renderersFactory).build().apply {
                 playWhenReady = true
+                volume = AdMuteStateMachine.VOLUME_FULL
                 addListener(playerListener)
                 if (VideoEnhancePolicy.shouldApplyOnPlayerStart(videoEnhanceMode)) {
                     applyEffectsToPlayer(this, videoEnhanceMode)
@@ -250,8 +304,13 @@ class PlayerManager(
             }
         }
         onPlayerChanged?.invoke(player)
+        emitEvent(PlayerEvent.PlayerChanged)
         if (channel != null) {
+            // 切台链路自己会推一次状态（Loading），这里不再额外推 Idle：
+            // 保留"start → 直接进入 Loading"的既有渲染时序（遮罩/尾帧交接依赖它）。
             switchChannel(channel)
+        } else {
+            emitState()
         }
     }
 
@@ -262,13 +321,18 @@ class PlayerManager(
      */
     fun stop() {
         retryHandler.removeCallbacksAndMessages(null)
+        volumeFadeRunnable = null
         generationGate.next()
+        resetAdMuteState(AdMuteStateMachine.Event.Stopped)
         onPlayerChanged?.invoke(null)
+        emitEvent(PlayerEvent.PlayerChanged)
         player?.let {
+            it.volume = AdMuteStateMachine.VOLUME_FULL
             it.removeListener(playerListener)
             it.release()
         }
         player = null
+        videoInfo = null
         currentChannel = null
         retryState = RetryPolicy.RetryState()
         activeSession = null
@@ -282,6 +346,99 @@ class PlayerManager(
     fun release() {
         stop()
         resolutionExecutor.shutdownNow()
+        adAudioTapProcessor.release()
+    }
+
+    // ---------------- 广告语音自动静音 ----------------
+
+    fun setAdAutoMuteEnabled(enabled: Boolean) {
+        adAudioTapProcessor.setEnabled(enabled)
+        val prev = adMuteStateMachine.state
+        val next = adMuteStateMachine.onEvent(AdMuteStateMachine.Event.SetEnabled(enabled))
+        applyAdMuteTransition(prev, next)
+    }
+
+    fun notifyUserVolumeOverride() {
+        val prev = adMuteStateMachine.state
+        val next = adMuteStateMachine.onEvent(AdMuteStateMachine.Event.UserVolumeOverride(clock.nowMs()))
+        logSink.i(LogTag.AD_KWS) {
+            "UserVolumeOverride state=${prev.status}->${next.status} vol=${prev.targetVolume}->${next.targetVolume}"
+        }
+        applyAdMuteTransition(prev, next)
+    }
+
+    fun isMutedByAd(): Boolean =
+        adMuteStateMachine.state.status == AdMuteStateMachine.Status.MUTED_BY_AD
+
+    private fun handleAdAudioSignal(signal: AdAudioSignal) {
+        val prev = adMuteStateMachine.state
+        val next = adMuteStateMachine.onEvent(
+            AdMuteStateMachine.Event.SignalReceived(
+                signal = signal,
+                strongKeyword = signal.score >= AdMuteStateMachine.DEFAULT_STRONG_SCORE_THRESHOLD,
+            ),
+        )
+        applyAdMuteTransition(prev, next)
+    }
+
+    private fun resetAdMuteState(event: AdMuteStateMachine.Event) {
+        retryHandler.removeCallbacks(adMuteTickRunnable)
+        val prev = adMuteStateMachine.state
+        val next = adMuteStateMachine.onEvent(event)
+        if (prev != next) {
+            logSink.i(LogTag.AD_KWS) {
+                "adMute state=${prev.status}->${next.status} vol=${prev.targetVolume}->${next.targetVolume}"
+            }
+            emitState()
+        }
+    }
+
+    private fun applyAdMuteTransition(
+        prev: AdMuteStateMachine.State,
+        next: AdMuteStateMachine.State,
+    ) {
+        if (prev.targetVolume != next.targetVolume) {
+            fadePlayerVolumeTo(next.targetVolume)
+        }
+        retryHandler.removeCallbacks(adMuteTickRunnable)
+        if (next.status == AdMuteStateMachine.Status.MUTED_BY_AD ||
+            next.status == AdMuteStateMachine.Status.USER_OVERRIDDEN_COOLDOWN
+        ) {
+            retryHandler.postDelayed(adMuteTickRunnable, AD_MUTE_TICK_INTERVAL_MS)
+        }
+        if (prev != next) {
+            logSink.i(LogTag.AD_KWS) {
+                "adMute state=${prev.status}->${next.status} vol=${prev.targetVolume}->${next.targetVolume}"
+            }
+            emitState()
+        }
+    }
+
+    private fun fadePlayerVolumeTo(target: Float) {
+        volumeFadeRunnable?.let { retryHandler.removeCallbacks(it) }
+        val activePlayer = player ?: return
+        val start = activePlayer.volume
+        if (kotlin.math.abs(start - target) < 0.01f) {
+            activePlayer.volume = target
+            return
+        }
+        val stepIntervalMs = AD_VOLUME_FADE_MS / AD_VOLUME_FADE_STEPS
+        var step = 0
+        val runnable = object : Runnable {
+            override fun run() {
+                val p = player ?: return
+                step++
+                val progress = (step.toFloat() / AD_VOLUME_FADE_STEPS).coerceIn(0f, 1f)
+                p.volume = start + (target - start) * progress
+                if (step < AD_VOLUME_FADE_STEPS) {
+                    retryHandler.postDelayed(this, stepIntervalMs)
+                } else {
+                    volumeFadeRunnable = null
+                }
+            }
+        }
+        volumeFadeRunnable = runnable
+        retryHandler.post(runnable)
     }
 
     // ---------------- 频道 / 源操作 ----------------
@@ -346,16 +503,20 @@ class PlayerManager(
      */
     fun switchChannel(channel: Channel) {
         retryHandler.removeCallbacksAndMessages(null)
+        volumeFadeRunnable = null
+        resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
         currentChannel = channel
         activeSession = null
         val generation = generationGate.next()
         // 切台即刻停止旧频道并切入 Loading，避免后台解析动态源（1~3 秒）期间
         // 画面仍停留在旧频道或旧错误提示上导致“切台无响应”的错觉。
-        player?.stop()
-        player?.clearMediaItems()
-        onChannelChanged(channel)
-        onChannelSwitched?.invoke(channel)
+        player?.let {
+            it.volume = AdMuteStateMachine.VOLUME_FULL
+            it.stop()
+            it.clearMediaItems()
+        }
         dispatch(PlaybackEvent.SwitchChannel)
+        emitEvent(PlayerEvent.ChannelSwitched(channel))
         resolutionExecutor.execute {
             streamCoordinator.resetSession()
             val resolution = resolveSession(channel)
@@ -399,18 +560,17 @@ class PlayerManager(
     ) {
         when (resolution) {
             is SessionResolution.Failed -> {
-                Log.w(TAG, "会话解析失败：channel=${channel.id} error=${resolution.error}")
+                logSink.w(LogTag.PLAYER) { "会话解析失败：channel=${channel.id} error=${resolution.error}" }
                 // 动态源解析失败：直接给出精确错误，不再回退到空地址
                 dispatch(PlaybackEvent.Fatal(resolution.error))
             }
 
             is SessionResolution.Ready -> {
                 resolution.session?.let { s ->
-                    Log.i(
-                        TAG,
-                        "会话就绪：channel=${channel.id} host=${hostOf(s.url)} " +
-                            "mime=${s.mimeType} dynamic=${s.dynamic} def=${s.headers.size} headers",
-                    )
+                    logSink.i(LogTag.PLAYER) {
+                        "会话就绪：channel=${channel.id} url=${LogSanitizer.sanitizeUrl(s.url)} " +
+                            "mime=${s.mimeType} dynamic=${s.dynamic} ${LogSanitizer.sanitizeHeaders(s.headers)}"
+                    }
                 }
                 activeSession = resolution.session
                 val candidates = candidatesFor(resolution.session, channel)
@@ -457,11 +617,6 @@ class PlayerManager(
         }
         return SessionResolution.Failed(mapResolveError(failure))
     }
-
-    /** 把会话解析错误映射成播放错误（用于精确文案）。 */
-    /** 只取 host 打日志，避免把带签名的完整 URL 写进 logcat。 */
-    private fun hostOf(url: String): String =
-        runCatching { java.net.URI(url).host }.getOrNull() ?: "?"
 
     private fun mapResolveError(
         failure: com.livetv.android.domain.stream.StreamResolveResult.Failure,
@@ -555,6 +710,7 @@ class PlayerManager(
                 delegate = baseFactory.setAllowCrossProtocolRedirects(false),
                 headers = headers,
                 allowedHostSuffixes = allowedHosts,
+                logSink = logSink,
             )
         }
         val mediaItem = MediaItem.Builder()
@@ -609,7 +765,9 @@ class PlayerManager(
      */
     private fun applyResolvedStream(stream: com.livetv.android.domain.stream.ResolvedStream) {
         val channel = currentChannel ?: return
-        Log.i(TAG, "403 重解析就绪：channel=${channel.id} host=${Uri.parse(stream.url).host.orEmpty()}")
+        logSink.i(LogTag.PLAYER) {
+            "403 重解析就绪：channel=${channel.id} url=${LogSanitizer.sanitizeUrl(stream.url)}"
+        }
         activeSession = PlaybackSession(
             url = stream.url,
             headers = stream.headers,
@@ -635,14 +793,19 @@ class PlayerManager(
             is RetryPolicy.RetryOutcome.Retry -> {
                 retryState = retryState.copy(retryCount = retryState.retryCount + 1)
                 dispatch(PlaybackEvent.Failed(mapped))
-                onRetrying?.invoke(retryState.retryCount, RetryPolicy.MAX_RETRIES_PER_SOURCE)
+                emitEvent(
+                    PlayerEvent.Retrying(
+                        attempt = retryState.retryCount,
+                        max = RetryPolicy.MAX_RETRIES_PER_SOURCE,
+                    ),
+                )
                 scheduleReload(outcome.delayMs)
             }
 
             is RetryPolicy.RetryOutcome.SwitchSource -> {
-                dispatch(PlaybackEvent.Failed(mapped))
                 retryState = retryState.copy(sourceIndex = outcome.index, retryCount = 0)
-                onSwitchingSource?.invoke(outcome.index)
+                dispatch(PlaybackEvent.Failed(mapped))
+                emitEvent(PlayerEvent.SwitchingSource(outcome.index))
                 scheduleReload(SWITCH_SOURCE_DELAY_MS)
             }
 
@@ -665,7 +828,7 @@ class PlayerManager(
         when (val outcome = RetryPolicy.onFailure(retryState, mapped)) {
             is RetryPolicy.RetryOutcome.SwitchSource -> {
                 retryState = retryState.copy(sourceIndex = outcome.index, retryCount = 0)
-                onSwitchingSource?.invoke(outcome.index)
+                emitEvent(PlayerEvent.SwitchingSource(outcome.index))
                 scheduleReload(FAST_FAIL_SWITCH_DELAY_MS)
             }
 
@@ -770,10 +933,60 @@ class PlayerManager(
         }
     }
 
-    /** 派发事件并更新状态。 */
+    // ---------------- 单一观察口：状态推送 / 事件 / 意图 ----------------
+
+    /**
+     * 执行一次播放控制**意图**。
+     *
+     * 只做转发：`when` 分派在 [PlayerActionRouter] 里，重试/切源/错误映射仍留在原处，
+     * 本方法不含任何业务判断。分派完成后补推一次状态，保证 `isPlaying` / `videoEnhanceMode`
+     * 这类"没有独立状态机事件"的字段也能及时到达宿主（重复推送由宿主按字段 diff 去重）。
+     *
+     * 线程：主线程直接执行（保持与改造前同步调用一致的时序）；其它线程 `post` 回主线程。
+     */
+    fun dispatch(action: PlayerAction) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dispatchOnMain(action)
+        } else {
+            retryHandler.post { dispatchOnMain(action) }
+        }
+    }
+
+    private fun dispatchOnMain(action: PlayerAction) {
+        actionRouter.dispatch(action)
+        emitState()
+    }
+
+    /** 推送一份完整状态快照。 */
+    private fun emitState() {
+        listener?.onStateChanged(currentUiState())
+    }
+
+    /** 推送一次性事件。 */
+    private fun emitEvent(event: PlayerEvent) {
+        listener?.onEvent(event)
+    }
+
+    /** 重新采样视频信息后推送状态（对应 Media3 的尺寸/轨道/播放状态回调）。 */
+    private fun emitVideoMetadata() {
+        videoInfo = getVideoInfoSnapshot()
+        emitState()
+    }
+
+    private fun currentUiState(): NativePlayerUiState = NativePlayerUiState(
+        channel = currentChannel,
+        playbackState = playbackState,
+        retryState = retryState,
+        adMuteState = adMuteStateMachine.state,
+        videoEnhanceMode = videoEnhanceMode,
+        isPlaying = player?.playWhenReady == true && playbackState != PlaybackState.Paused,
+        videoInfo = videoInfo,
+    )
+
+    /** 派发纯策略层事件并更新状态。 */
     private fun dispatch(event: PlaybackEvent) {
         playbackState = PlaybackReducer.reduce(playbackState, event)
-        onStateChanged(playbackState)
+        emitState()
     }
 
     /** MediaSource 构建的薄封装：使用 DefaultMediaSourceFactory 自动支持 HLS (.m3u8) 与渐进式流。 */

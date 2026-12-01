@@ -15,7 +15,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
-import android.util.Log
 import android.view.Gravity
 import android.view.PixelCopy
 import android.view.SurfaceView
@@ -28,6 +27,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import com.livetv.android.R
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.LogTag
+import com.livetv.android.domain.logging.NoOpLogSink
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
@@ -48,6 +50,7 @@ internal class MobilePlayerLoadingOverlay(
     parentRoot: FrameLayout,
     chromeRoot: View,
     private val onOverlayTap: () -> Unit,
+    private val logSink: LogSink = NoOpLogSink,
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -347,7 +350,9 @@ internal class MobilePlayerLoadingOverlay(
             litCount = litCount,
             breathingIndex = breathingIdx,
         )
-        Log.i(TAG, "scene start gen=$generation scene=$scene stage=$currentStage lit=$litCount breathIdx=$breathingIdx")
+        logSink.i(LogTag.UI_MOBILE) {
+            "scene start gen=$generation scene=$scene stage=$currentStage lit=$litCount breathIdx=$breathingIdx"
+        }
         resetProgramInfoCard()
         showScrim(scrimColor = scrimColor, hasLastFrame = hasLastFrame, animateEntry = animateEntry)
         scheduleSceneTimers(spec, generation)
@@ -390,7 +395,9 @@ internal class MobilePlayerLoadingOverlay(
         animateSegmentBarTo(litCount = litCount, breathingIndex = breathingIdx)
         val text = stageTextFor(next)
         val source = if (fromSoftWatchdog) "soft" else "real"
-        Log.i(TAG, "stage advance ($source) gen=$generation scene=$activeScene stage=$next lit=$litCount breathIdx=$breathingIdx")
+        logSink.i(LogTag.UI_MOBILE) {
+            "stage advance ($source) gen=$generation scene=$activeScene stage=$next lit=$litCount breathIdx=$breathingIdx"
+        }
         crossfadeTextView(stageView, text)
         scheduleSoftStageAdvance(generation)
     }
@@ -527,7 +534,7 @@ internal class MobilePlayerLoadingOverlay(
             if (!completed.compareAndSet(false, true)) return@Runnable
             pixelCopyTimeoutRunnable = null
             if (!MobileLoadingScenePolicy.isGenerationValid(activeGeneration, generation)) return@Runnable
-            Log.w(TAG, "mgtv pixelCopy timeout gen=$generation -> fallback black scrim")
+            logSink.w(LogTag.UI_MOBILE) { "mgtv pixelCopy timeout gen=$generation -> fallback black scrim" }
             clearLastFrameView()
             enterSceneA(
                 channelName = channelName,
@@ -561,10 +568,9 @@ internal class MobilePlayerLoadingOverlay(
                     val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                     val nonBlack = copyResult == PixelCopy.SUCCESS && isBitmapNonBlack(bitmap)
                     if (nonBlack) {
-                        Log.i(
-                            TAG,
-                            "mgtv pixelCopy ok gen=$generation w=${bitmap.width} h=${bitmap.height} ms=$elapsedMs nonBlack=true",
-                        )
+                        logSink.i(LogTag.UI_MOBILE) {
+                            "mgtv pixelCopy ok gen=$generation w=${bitmap.width} h=${bitmap.height} ms=$elapsedMs nonBlack=true"
+                        }
                         applyLastFrameBitmap(bitmap)
                         enterSceneA(
                             channelName = channelName,
@@ -575,10 +581,9 @@ internal class MobilePlayerLoadingOverlay(
                         )
                     } else {
                         if (!bitmap.isRecycled) bitmap.recycle()
-                        Log.w(
-                            TAG,
-                            "mgtv pixelCopy fallback gen=$generation result=$copyResult ms=$elapsedMs",
-                        )
+                        logSink.w(LogTag.UI_MOBILE) {
+                            "mgtv pixelCopy fallback gen=$generation result=$copyResult ms=$elapsedMs"
+                        }
                         clearLastFrameView()
                         enterSceneA(
                             channelName = channelName,
@@ -688,7 +693,7 @@ internal class MobilePlayerLoadingOverlay(
             if (!completed.compareAndSet(false, true)) return@Runnable
             pixelCopyTimeoutRunnable = null
             if (!MobileLoadingScenePolicy.isGenerationValid(activeGeneration, generation)) return@Runnable
-            Log.w(TAG, "mgtv->cctv pixelCopy timeout gen=$generation")
+            logSink.w(LogTag.UI_MOBILE) { "mgtv->cctv pixelCopy timeout gen=$generation" }
             showForCctvScene(
                 scene = MobileLoadingScene.SCENE_C_CROSS_ENGINE_TO_CCTV,
                 channelName = channelName,
@@ -721,10 +726,9 @@ internal class MobilePlayerLoadingOverlay(
                     val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
                     val nonBlack = copyResult == PixelCopy.SUCCESS && isBitmapNonBlack(bitmap)
                     if (nonBlack) {
-                        Log.i(
-                            TAG,
-                            "mgtv->cctv pixelCopy ok gen=$generation w=${bitmap.width} h=${bitmap.height} ms=$elapsedMs nonBlack=true",
-                        )
+                        logSink.i(LogTag.UI_MOBILE) {
+                            "mgtv->cctv pixelCopy ok gen=$generation w=${bitmap.width} h=${bitmap.height} ms=$elapsedMs nonBlack=true"
+                        }
                         val handoffCopy = runCatching { bitmap.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
                         applyLastFrameBitmap(bitmap)
                         showForCctvScene(
@@ -994,7 +998,9 @@ internal class MobilePlayerLoadingOverlay(
             litCount = litCount,
             breathingIndex = breathingIdx,
         )
-        Log.i(TAG, "scene start gen=$generation scene=$activeScene stage=$currentStage lit=$litCount breathIdx=$breathingIdx")
+        logSink.i(LogTag.UI_MOBILE) {
+            "scene start gen=$generation scene=$activeScene stage=$currentStage lit=$litCount breathIdx=$breathingIdx"
+        }
         resetProgramInfoCard()
         val hasLastFrame = hasVisibleLastFrame()
         showScrim(scrimColor = scrimColor, hasLastFrame = hasLastFrame, animateEntry = animateEntry)
@@ -1163,7 +1169,7 @@ internal class MobilePlayerLoadingOverlay(
         if (nextIndex < 0) return
         lastTipIndex = nextIndex
         val tipText = context.getString(pool[nextIndex])
-        Log.i(TAG, "tip shown gen=$generation scene=${spec.scene} idx=$nextIndex")
+        logSink.i(LogTag.UI_MOBILE) { "tip shown gen=$generation scene=${spec.scene} idx=$nextIndex" }
 
         if (!animateCrossfade) {
             tipsView.animate().cancel()
@@ -1406,7 +1412,6 @@ internal class MobilePlayerLoadingOverlay(
     private fun dpFloat(value: Float): Float = value * density
 
     companion object {
-        private const val TAG = "MobileLoadingOverlay"
         private const val OVERLAY_FADE_MS = MobileLoadingScenePolicy.FADE_DURATION_MS
         private const val PIXEL_COPY_TIMEOUT_MS = 180L
         private const val MAX_LAST_FRAME_EDGE_PX = 1280

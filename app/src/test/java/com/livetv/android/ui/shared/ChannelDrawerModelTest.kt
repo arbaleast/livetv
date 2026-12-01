@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
@@ -106,11 +106,11 @@ class ChannelDrawerModelTest {
         assertEquals(3, chips.size)
         assertEquals(ChannelDrawerFilterChip(null, "全部", selected = true), chips[0])
         assertEquals(
-            ChannelDrawerFilterChip(MobileChannelCategoryPolicy.ID_CCTV, MobileChannelCategoryPolicy.NAME_CCTV, selected = false),
+            ChannelDrawerFilterChip(ChannelCategoryPolicy.ID_CCTV, ChannelCategoryPolicy.NAME_CCTV, selected = false),
             chips[1],
         )
         assertEquals(
-            ChannelDrawerFilterChip(MobileChannelCategoryPolicy.ID_SATELLITE, MobileChannelCategoryPolicy.NAME_SATELLITE, selected = false),
+            ChannelDrawerFilterChip(ChannelCategoryPolicy.ID_SATELLITE, ChannelCategoryPolicy.NAME_SATELLITE, selected = false),
             chips[2],
         )
     }
@@ -138,7 +138,7 @@ class ChannelDrawerModelTest {
         val rows = ChannelDrawerModel.buildFilteredRows(
             categories = raw,
             currentChannelId = "mgtv:287",
-            selectedCategoryId = MobileChannelCategoryPolicy.ID_SATELLITE,
+            selectedCategoryId = ChannelCategoryPolicy.ID_SATELLITE,
         )
 
         assertEquals(1, rows.size)
@@ -162,7 +162,7 @@ class ChannelDrawerModelTest {
         // 2 个合并分类头（央视 + 卫视·芒果）+ 3 个频道 = 5 行
         assertEquals(5, allRows.size)
         assertEquals(
-            ChannelDrawerRow.CategoryHeader(MobileChannelCategoryPolicy.ID_CCTV, MobileChannelCategoryPolicy.NAME_CCTV),
+            ChannelDrawerRow.CategoryHeader(ChannelCategoryPolicy.ID_CCTV, ChannelCategoryPolicy.NAME_CCTV),
             allRows[0],
         )
         assertEquals(2, ChannelDrawerModel.currentRowIndex(allRows))

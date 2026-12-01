@@ -1,8 +1,11 @@
 package com.livetv.android.webplayer
 
 import android.os.Looper
-import android.util.Log
+import com.livetv.android.domain.logging.LogTag
+import com.livetv.android.logging.AppLogSinkFactory
 import java.net.InetSocketAddress
+import java.net.URI
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SNIHostName
@@ -21,19 +24,30 @@ internal class CctvWebWarmupCoordinator(
     private val asyncRunner: (Runnable) -> Unit,
     private val hosts: List<String> = DEFAULT_PRECONNECT_HOSTS,
     private val timeoutMs: Int = PRECONNECT_TIMEOUT_MS,
+    private val onPreconnectComplete: (() -> Unit)? = null,
 ) {
     private val triggered = AtomicBoolean(false)
 
     /** 在单进程生命周期内最多执行一次；返回 `true` 表示本次实际触发。 */
     fun triggerOnce(): Boolean {
         if (!triggered.compareAndSet(false, true)) return false
+        val remaining = AtomicInteger(hosts.size)
         hosts.forEach { host ->
-            runCatching {
+            val dispatched = runCatching {
                 asyncRunner(
                     Runnable {
-                        runCatching { hostPreconnector(host, timeoutMs) }
+                        try {
+                            runCatching { hostPreconnector(host, timeoutMs) }
+                        } finally {
+                            if (remaining.decrementAndGet() == 0) {
+                                runCatching { onPreconnectComplete?.invoke() }
+                            }
+                        }
                     },
                 )
+            }.isSuccess
+            if (!dispatched && remaining.decrementAndGet() == 0) {
+                runCatching { onPreconnectComplete?.invoke() }
             }
         }
         return true
@@ -57,11 +71,16 @@ internal class CctvWebWarmupCoordinator(
  */
 internal object CctvWebWarmup {
 
-    private const val TAG = "CctvWebWarmup"
     private const val HTTPS_PORT = 443
 
     private val scheduled = AtomicBoolean(false)
     private val threadIndex = AtomicInteger(1)
+
+    private val prefetchExecutor = Executor { task ->
+        val thread = Thread(task, "cctv-prefetch-${threadIndex.getAndIncrement()}")
+        thread.isDaemon = true
+        thread.start()
+    }
 
     private val coordinator: CctvWebWarmupCoordinator by lazy {
         CctvWebWarmupCoordinator(
@@ -73,8 +92,25 @@ internal object CctvWebWarmup {
                 thread.isDaemon = true
                 thread.start()
             },
+            onPreconnectComplete = {
+                CctvWebStaticResourceCache.prefetchAsync(
+                    urls = CORE_STATIC_ASSET_TARGETS.map { (host, path) ->
+                        URI("https", host, path, null).toASCIIString()
+                    },
+                    executor = prefetchExecutor,
+                )
+            },
         )
     }
+
+    private val CORE_STATIC_ASSET_TARGETS: List<Pair<String, String>> = listOf(
+        "js.player.cntv.cn" to "/creator/swfobject.js",
+        "js.player.cntv.cn" to "/creator/liveplayer.js",
+        "js.player.cntv.cn" to "/creator/liveplayer_controls.js",
+        "r.img.cctvpic.com" to "/photoAlbum/templet/common/DEPA1486437585241505/configtoolV1.1.js",
+        "r.img.cctvpic.com" to "/library/script/jquery-1.7.2.min.js",
+        "r.img.cctvpic.com" to "/photoAlbum/templet/js/jquery-1.7.2.min.js",
+    )
 
     /**
      * 在主线程消息队列首次空闲时触发一次 4 核心域名并发预建连（单进程仅注册一次，不阻塞首屏渲染）。
@@ -105,7 +141,7 @@ internal object CctvWebWarmup {
             socket.connect(InetSocketAddress(host, HTTPS_PORT), timeoutMs)
             socket.startHandshake()
             val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
-            Log.i(TAG, "preconnect ok host=$host ms=$elapsedMs")
+            AppLogSinkFactory.create().i(LogTag.CCTV_WEB) { "preconnect ok host=$host ms=$elapsedMs" }
         } finally {
             runCatching { socket.close() }
         }

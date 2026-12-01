@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import com.livetv.android.util.PlayerOrientationPolicy
 import com.livetv.android.webplayer.CctvWebChannel

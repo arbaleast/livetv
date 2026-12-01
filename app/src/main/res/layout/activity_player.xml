@@ -39,6 +39,23 @@
         android:textSize="22sp"
         android:textStyle="bold" />
 
+    <!-- TV 端右上角轻量广告自动静音徽章 -->
+    <TextView
+        android:id="@+id/tv_ad_mute_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_margin="24dp"
+        android:background="@drawable/bg_player_badge"
+        android:paddingStart="14dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="8dp"
+        android:text="@string/player_ad_muted_badge"
+        android:textColor="#FFFBBF24"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
     <!-- 加载 / 缓冲 / 切台状态胶囊（含转圈指示器） -->
     <LinearLayout
         android:id="@+id/status_container"

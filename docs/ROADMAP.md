@@ -39,20 +39,20 @@
 | 播放状态机：Idle / Loading / Buffering / Playing / Paused / Error（含致命错误） | `PlaybackState`、`PlaybackReducer`、`PlaybackReducerTest` |
 | 主备源自动重试与切换：每源最多重试 2 次（1500/3000ms 退避），耗尽后切备用源，全耗尽则致命错误 | `RetryPolicy`、`PlayerManager`、`RetryPolicyTest` |
 | 自定义 HTTP 请求头走 DataSource 层（含 10s 连接/读取超时、允许跨协议重定向） | `PlayerManager.buildMediaSource()` |
-| 遥控器切台：播放页上下键循环切台、OK 手动重试、Back 先关控制器 | `PlayerActivity.dispatchKeyEvent()`、`docs/TV-INTERACTION.md` §4.1 |
+| 遥控器切台：播放页上下键循环切台、OK 手动重试、Back 先关控制器 | `TvPlayerActivity.dispatchKeyEvent()`、`docs/TV-INTERACTION.md` §4.1 |
 | 播放错误分类提示（网络 / HTTP 码 / 源解析 / 超时 / 未知）+ 操作指引，全部走 `strings.xml` | `PlaybackErrorMapper`、`strings.xml` 的 `player_*` |
 | OK 键进入播放页；无播放源时 Toast 提示 | `MainBrowseFragment.setupEventListeners()` |
-| HLS 直播流播放（Media3 ExoPlayer + `HlsMediaSource` + `DefaultHttpDataSource`） | `PlayerActivity.initializePlayer()` |
-| 播放进度与 `playWhenReady` 跨生命周期保存 | `PlayerActivity.releasePlayer()` |
-| 播放失败在页面显示错误文案 | `PlayerActivity` 的 `Player.Listener.onPlayerError` |
-| 播放页屏幕常亮 | `PlayerActivity.onCreate` 的 `FLAG_KEEP_SCREEN_ON` |
+| HLS 直播流播放（Media3 ExoPlayer + `HlsMediaSource` + `DefaultHttpDataSource`） | `PlayerManager.start()`、`PlayerManager.buildMediaSource()` |
+| 播放进度与 `playWhenReady` 跨生命周期保存 | `PlayerManager.stop()` / `release()` |
+| 播放失败在页面显示错误文案 | `PlayerManager` 的 `Player.Listener.onPlayerError` |
+| 播放页屏幕常亮 | `NativePlayerHostActivity.onCreate` 的 `FLAG_KEEP_SCREEN_ON` |
 | 领域模型已预留主备源 / 请求头 / 图标 / EPG 字段 | `domain/model/Channel.kt` |
 | **双端 UI 分流**：`MainActivity` 按设备形态分流——TV 走 Leanback `MainBrowseFragment`，手机/平板走 `MobileMainActivity`（`RecyclerView` + `GridLayoutManager` 网格，分类标题跨整行） | `util/DeviceUtils`、`ui/mobile/` |
 | 手机端分类胶囊筛选（全部 / 按分类，选中蓝底白字）+ 总频道数胶囊（阶段七） | `MobileMainActivity.setupCategoryPills()`、`MobileChannelList.filterRows()` |
 | 手机端徽章信息卡：分类强调色徽章、两位序号、副标题三级兜底（阶段七） | `MobileChannelAdapter`、`MobileChannelList.extractChannelBadge/formatChannelSubtitle` |
-| 手机端播放页触控浮层：返回 / 上一台 / 下一台 / 重试，5 秒自动隐藏（错误态常驻）（阶段七） | `PlayerActivity.setupTouchUi()/showTouchOverlay()` |
-| 手机端频道抽屉：按分类列出全部频道、当前频道标"播放中"并自动滚动定位，点选即切台（阶段七） | `PlayerActivity.openDrawer()`、`ChannelDrawerModel`、`ChannelDrawerAdapter` |
-| 两端共用同一份数据与同一个播放页（`LiveTvApplication.channelRepository` + `PlayerActivity`） | `LiveTvApplication`、`ui/mobile/MobileMainActivity.kt` |
+| 手机端播放页触控浮层：返回 / 上一台 / 下一台 / 重试，5 秒自动隐藏（错误态常驻）（阶段七） | `MobileNativePlayerActivity.setupTouchUi()`、浮层显隐与自动隐藏由 `MobilePlayerChromeController` 承载 |
+| 手机端频道抽屉：按分类列出全部频道、当前频道标"播放中"并自动滚动定位，点选即切台（阶段七） | `MobileNativePlayerActivity.openDrawer()`、`ChannelDrawerModel`、`ChannelDrawerAdapter` |
+| 两端共用同一份数据与同一个播放页宿主（`LiveTvApplication.channelRepository` + `NativePlayerHostActivity`，TV 端 `TvPlayerActivity` / 手机端 `MobileNativePlayerActivity` 各自承接专属交互） | `LiveTvApplication`、`ui/player/NativePlayerHostActivity.kt`、`ui/mobile/MobileMainActivity.kt` |
 | 手机端订阅源管理：顶栏「刷新」「订阅源」按钮 + 暗色订阅对话框（保存并刷新 / 恢复内置源 / 取消），启动时先渲染内存快照再静默后台刷新（阶段八） | `ui/mobile/MobileMainActivity.kt`、`data/SubscriptionCoordinator.kt` |
 | Debug 源集**仅本机地址**放行明文 HTTP（`127.0.0.1` / `localhost`），Release 无任何明文例外（阶段八） | `app/src/debug/res/xml/network_security_config.xml`、`app/src/debug/AndroidManifest.xml` |
 | HTTP 401/403/429 **快速失败**：不消耗 1500/3000ms 退避，有备用源立即切换，否则进入致命错误（阶段八） | `RetryPolicy.isFastFailHttpStatus()`、`PlayerManager.handleFastFail()` |
@@ -104,7 +104,7 @@
       `LocalAssetChannelSource` / `DefaultChannelRepository`
 - [x] `assets/channels.json`：默认频道配置，阶段一 6 个硬编码频道**无损迁移**
 - [x] UI 解耦：`MainBrowseFragment` 移除 `sampleNewsChannels()` / `sampleSportsChannels()`，
-      改由 `ChannelRepository` 提供分类；`PlayerActivity` 的 Intent Extra 与播放链路保持不变
+      改由 `ChannelRepository` 提供分类；`NativePlayerHostActivity` 的 Intent Extra 与播放链路保持不变
 - [x] 领域模型前瞻字段：`backupUrls` / `headers` / `logo` / `epgId` / `enabled`
 - [x] 安全容错：URL 仅允许 `http/https`（忽略大小写），非法频道与空分类被过滤，
       缺省字段回退默认值，异常 JSON 返回空列表且不崩溃
@@ -122,7 +122,7 @@
 
 ## 阶段三（本次交付）：播放器状态机封装、错误恢复与遥控器切台
 
-目标：把 `PlayerActivity` 里的 Media3 逻辑抽离成独立 `player/` 包，建立可测的状态机、
+目标：把播放页（现 `NativePlayerHostActivity`）里的 Media3 逻辑抽离成独立 `player/` 包，建立可测的状态机、
 主备源自动重试与切换，并实现符合 TV 直觉的遥控器切台。
 
 - [x] `player/` 纯策略层（**不依赖 `android.*` / `media3.*`**，由 `PlayerLayerPurityTest` 固化）：
@@ -179,7 +179,7 @@
 - [x] `assets/sample.m3u`：2 个分类 / 4 个频道的示例播放列表
 - [x] `DefaultChannelRepository` 升级为**多数据源**：按分类名合并同名分类（先到先得 id）、
       同名分类内去重、单源异常只跳过该源
-- [x] `MainBrowseFragment` / `PlayerActivity` 改为同时挂载 JSON 源与 M3U 源
+- [x] `MainBrowseFragment` / `NativePlayerHostActivity` 改为同时挂载 JSON 源与 M3U 源
 - [x] 纯 JVM 单测 **27 个新增用例**（M3U 解析 17 / 仓库合并 5 / 示例 M3U 文件 3 + 仓库原有 2），
       用例总数 79 → **104**
 - [x] 先红后绿两次红检（关闭属性提取 → 6 个失败；关闭分类合并 → 2 个失败）
@@ -203,7 +203,7 @@
       `refresh()` 强制重算、`invalidateCache()` 作废缓存
 - [x] 新增 `LiveTvApplication`（`android.app.Application`）：`by lazy` 持有全局
       `ChannelRepository`（JSON 源 + M3U 源），并在 `AndroidManifest.xml` 注册
-- [x] `MainBrowseFragment` / `PlayerActivity` 收敛到 `(application as LiveTvApplication).channelRepository`，
+- [x] `MainBrowseFragment` / `NativePlayerHostActivity` 收敛到 `(application as LiveTvApplication).channelRepository`，
       UI 层不再各自拼装数据源（解决技术债 #20）
 - [x] `M3uPlaylistParser` 支持 **`#EXTVLCOPT:` / `#KODIPROP:`** 指令与 **`#EXTINF` 行内属性**
       -> `Channel.headers`（`User-Agent` / `Referer` / `Origin`），
@@ -256,7 +256,7 @@
 - [x] `ui/mobile/MobileChannelList`（纯 Kotlin）：`buildRows(categories)` 展开成"分类标题 + 频道卡片"行序列（跳过空分类），`gridSpanCount(screenWidthDp)` 决定列数（>=840dp→4，>=600dp→3，其余→2），`pxToDp(px, density)` 负责 px→dp 换算（**除以** density，不能用 `TypedValue.applyDimension`，那是 dp→px）
 - [x] `ui/mobile/MobileChannelAdapter`：`RecyclerView.Adapter`，分类标题用 `SpanSizeLookup` 跨满整行，频道卡片各占一格
 - [x] `ui/mobile/MobileMainActivity`：`RecyclerView` + `GridLayoutManager`；从 `LiveTvApplication.channelRepository` 取数；空结果显示 `mobile_empty_channels`
-- [x] 点击卡片带 `EXTRA_CHANNEL_ID` / `EXTRA_CHANNEL_NAME` / `EXTRA_STREAM_URL` 启动**共用**的 `PlayerActivity`；播放页逻辑**一行未改**
+- [x] 点击卡片带 `EXTRA_CHANNEL_ID` / `EXTRA_CHANNEL_NAME` / `EXTRA_STREAM_URL` 启动**共用**的播放页（共享宿主 `NativePlayerHostActivity` + TV `TvPlayerActivity` / 手机 `MobileNativePlayerActivity`）；播放页逻辑**一行未改**
 - [x] `MainActivity` 分流：TV 分支强制横屏并装载原 `MainBrowseFragment`；手机分支启动 `MobileMainActivity` 后 `finish()`
 - [x] Manifest：`leanback` required 改 **false**；`MainActivity` 同时带 `LAUNCHER` + `LEANBACK_LAUNCHER`（单一入口双端各一个图标）；移除 manifest 级 landscape（避免手机启动旋转）；新增 `MobileMainActivity`（exported=false，`Theme.LiveTv.Mobile`）
 - [x] 新增资源：`activity_mobile_main.xml` / `item_mobile_channel.xml` / `item_mobile_category_header.xml` / `ic_channel_placeholder.xml` / `bg_mobile_channel_card.xml` / `Theme.LiveTv.Mobile` / 移动端颜色与字符串
@@ -295,7 +295,7 @@
 
 ### 播放页触控浮层与抽屉（仅触控设备）
 
-- [x] `PlayerActivity` 按 `!DeviceUtils.isTvDevice(this)` 启用触控 UI；所有触控视图 XML 默认 `GONE`，TV 端不参与焦点/点击
+- [x] `MobileNativePlayerActivity` 按 `!DeviceUtils.isTvDevice(this)` 启用触控 UI；所有触控视图 XML 默认 `GONE`，TV 端不参与焦点/点击
 - [x] 顶栏：返回（`finish()`）、`频道名 · 位置/总数`、频道列表（打开抽屉）
 - [x] 底栏：上一台 / 重试（仅错误态可见）/ 下一台；上一台/下一台复用 `switchChannel(direction)` → `switchToChannel(channel)`，与遥控器同一条状态流
 - [x] 轻触画面切换浮层显隐；5 秒无操作自动隐藏；**错误态不自动隐藏**（否则"重试"点不到）；
@@ -342,7 +342,7 @@
       M3U 原文存 `filesDir/remote_playlist.m3u`，**临时文件 + rename** 原子替换
 - [x] `data/repository/SubscriptionChannelRepository.kt`：`SubscriptionRepository` 实现，
       `@Volatile` 快照 + `lock` 串行写；`getCategories()` / `findChannelById()` 保持**同步且线程安全**，
-      因此 `PlayerActivity`、`MainBrowseFragment` 无需改动即可消费订阅频道
+      因此 `NativePlayerHostActivity`、`MainBrowseFragment` 无需改动即可消费订阅频道
 - [x] 兜底链：**远程订阅 → 本地有效缓存 → 内置 assets**
       - 初始化：仅当"已配置非空 URL"且"缓存 M3U 可解析出 ≥1 频道"时用缓存，否则用内置
       - `refreshSubscription()`：未配置 URL → `BuiltinOnly(n)`；
@@ -502,7 +502,7 @@
 | P1-9 | 沉浸式全屏现代化 | `systemUiVisibility` → `WindowInsetsController`（API 30+ 正确行为） |
 | P1-10 | 错误文案本地化 | **阶段三已完成**（播放页文案全部移入 `strings.xml`） |
 | P1-11 | 焦点与遥控器细节完善 | **阶段三完成播放页上下键切台**；浏览页焦点兜底、刷新后焦点恢复、Menu 键入口仍待做 |
-| P1-12 | 播放页主题统一 | `PlayerActivity` 与主界面共用 Leanback 主题/品牌色 |
+| P1-12 | 播放页主题统一 | `TvPlayerActivity` 与主界面共用 Leanback 主题/品牌色 |
 
 ## P2：扩展能力
 

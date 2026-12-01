@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import android.graphics.Typeface
 import android.view.LayoutInflater

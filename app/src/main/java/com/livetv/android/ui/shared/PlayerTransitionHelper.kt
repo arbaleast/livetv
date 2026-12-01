@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import android.app.Activity
 import android.app.ActivityOptions
@@ -17,7 +17,7 @@ import java.lang.ref.WeakReference
  * - 跨引擎 PiP 单实例保护：当某一引擎悬浮在小窗中、用户从首页打开另一引擎频道时，
  *   立即清理并关闭悬浮中的旧播放页，杜绝双实例双音轨叠音。
  */
-internal object MobilePlayerTransitionHelper {
+internal object PlayerTransitionHelper {
 
     private var activePlayerRef: WeakReference<Activity>? = null
     private var activeDismissAction: (() -> Unit)? = null

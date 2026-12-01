@@ -33,7 +33,7 @@
 
 - **`cctv4k` / `cctv8k`**：官方直播页实测 404，入口与抽屉均提前短路提示「该频道暂不支持网页播放」，不拉起 Chromium。
 - **首次起播 / 切台交互**：受合规红线约束（严禁模拟 `.click()` / `.play()`），需用户轻点一次官方播放键起播（设备允许无手势自动播放时可自动起播）；起播后自动进入纯视频态并隐藏官方控制栏。
-- **Android TV 端**：不引入 WebView；`MainBrowseFragment` 主页与 `PlayerActivity` 侧边选台/上下切台均经 `TvChannelRoutePolicy` 拦截 `cctv:` 频道并弹出「电视端暂不支持央视频道播放」，不打断当前页面或正在播放的 MGTV/IPTV 节目。
+- **Android TV 端**：不引入 WebView；`MainBrowseFragment` 主页与 `TvPlayerActivity` 侧边选台/上下切台均经 `TvChannelRoutePolicy` 拦截 `cctv:` 频道并弹出「电视端暂不支持央视频道播放」，不打断当前页面或正在播放的 MGTV/IPTV 节目。
 - **真机性能优化收口对比（PKG110，冷启稳播 `cctv1` 30s + `cctv1 -> cctv13` + 退后台 10s）**：
 
 | 阶段 / 组合 | 刷新率（物理 / 投票） | Chromium E/W 报错 | 主进程 CPU（Top3 渲染线程） | 渲染进程 PSS（Private Other）/ CPU | 后台 10s CPU（主 / 渲染） |
@@ -340,7 +340,7 @@ HLS 模块；解析链路中**不得**为了"看一眼清单"再发一次请求�
 
 | 阶段 | 新增文件 | 修改文件 | 职责 | 前置依赖 |
 |---|---|---|---|---|
-| **P1** 目录 | `data/cctv/CctvChannelCatalog.kt`、`data/cctv/CctvCatalogCoordinator.kt`、`data/catalog/CompositeCatalogCoordinator.kt`、`domain/repository/ChannelCatalogMerger.kt`（`assets/cctv_channels.json` 仅在 §4 末尾的落点规则判定为静态目录时新增） | `LiveTvApplication.kt`（分槽聚合装配）、`MobileMainActivity.kt`、`MainBrowseFragment.kt`、**`PlayerActivity.kt`**（`ensureMgtvCatalogLoaded()` 必须改为同时补载 CCTV，避免播放页只刷 MGTV 导致 CCTV 目录丢失） | `cctv:` 前缀目录；手机/TV 共用；不新增 UI 页面 | 权威频道表（U9）+ **G1/G2（§6.2）** |
+| **P1** 目录 | `data/cctv/CctvChannelCatalog.kt`、`data/cctv/CctvCatalogCoordinator.kt`、`data/catalog/CompositeCatalogCoordinator.kt`、`domain/repository/ChannelCatalogMerger.kt`（`assets/cctv_channels.json` 仅在 §4 末尾的落点规则判定为静态目录时新增） | `LiveTvApplication.kt`（分槽聚合装配）、`MobileMainActivity.kt`、`MainBrowseFragment.kt`、**`ui/player/NativePlayerHostActivity.kt`**（`ensureCatalogLoaded()` 必须改为同时补载 CCTV，避免播放页只刷 MGTV 导致 CCTV 目录丢失） | `cctv:` 前缀目录；手机/TV 共用；不新增 UI 页面 | 权威频道表（U9）+ **G1/G2（§6.2）** |
 | **P2** 解析 | `data/cctv/{CctvEndpoints,CctvAuth,CctvHttpClient,CctvVdnFetcher,CctvJsonParser,CctvModels,CctvStreamResolver}.kt` | — | VDN v3 请求/解析；认证与 HTTP 分离；`AUTH_UNAVAILABLE` fail-closed；**超时 connect 3s / read 5s** | **G1 + G2 + G3** |
 | **P3** HLS/CDN | `data/cctv/{CctvManifestParser,CctvCdnPolicy}.kt` | — | **仅按 §3.7 的触发条件**解析/改写清单、提取 CDN Host；不重复造 HLS 播放器；不预抓起播清单 | G2 + G4 |
 | **P4** 会话 | — | `domain/stream/RoutingStreamResolver.kt`（加 `cctv:` 分支）、`LiveTvApplication.kt`（装配 `cctvResolver`）、`CctvVdnFetcher` / `CctvHttpClient`（取消能力） | 输出 `ResolvedStream`；TTL 降级；403 有限刷新；切台防覆盖；**必须实现切台主动取消（`disconnect()` 或隔离可取消任务）** | P2/P3 + G2 |

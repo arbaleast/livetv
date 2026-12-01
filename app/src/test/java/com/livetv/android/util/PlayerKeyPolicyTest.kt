@@ -15,7 +15,7 @@ class PlayerKeyPolicyTest {
             KeyAction.SWITCH_PREV_CHANNEL,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_UP,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = false,
@@ -25,7 +25,7 @@ class PlayerKeyPolicyTest {
             KeyAction.SWITCH_NEXT_CHANNEL,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_DOWN,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = false,
@@ -35,7 +35,7 @@ class PlayerKeyPolicyTest {
             KeyAction.OPEN_DRAWER,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_LEFT,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = false,
@@ -45,7 +45,7 @@ class PlayerKeyPolicyTest {
             KeyAction.OPEN_DRAWER,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_MENU,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = false,
@@ -55,7 +55,7 @@ class PlayerKeyPolicyTest {
             KeyAction.OPEN_CONTROLLER,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_CENTER,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = false,
@@ -65,7 +65,7 @@ class PlayerKeyPolicyTest {
             KeyAction.PASS_THROUGH,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_RIGHT,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = false,
@@ -79,7 +79,7 @@ class PlayerKeyPolicyTest {
             KeyAction.MANUAL_RESET,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_CENTER,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = true,
@@ -89,7 +89,7 @@ class PlayerKeyPolicyTest {
             KeyAction.MANUAL_RESET,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_ENTER,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = true,
@@ -110,7 +110,7 @@ class PlayerKeyPolicyTest {
                 KeyAction.PASS_THROUGH,
                 PlayerKeyPolicy.resolveDispatchKeyDown(
                     keyCode = code,
-                    isTouchDevice = false,
+                    isTouchChrome = false,
                     isDrawerOpen = true,
                     isControllerOpenedByUser = false,
                     isErrorState = false,
@@ -121,7 +121,7 @@ class PlayerKeyPolicyTest {
             KeyAction.CLOSE_DRAWER,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_RIGHT,
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isDrawerOpen = true,
                 isControllerOpenedByUser = false,
                 isErrorState = false,
@@ -143,7 +143,7 @@ class PlayerKeyPolicyTest {
                 KeyAction.PASS_THROUGH,
                 PlayerKeyPolicy.resolveDispatchKeyDown(
                     keyCode = code,
-                    isTouchDevice = false,
+                    isTouchChrome = false,
                     isDrawerOpen = false,
                     isControllerOpenedByUser = true,
                     isErrorState = false,
@@ -169,7 +169,7 @@ class PlayerKeyPolicyTest {
                 KeyAction.PASS_THROUGH,
                 PlayerKeyPolicy.resolveDispatchKeyDown(
                     keyCode = keyCode,
-                    isTouchDevice = true,
+                    isTouchChrome = true,
                     isDrawerOpen = false,
                     isControllerOpenedByUser = false,
                     isErrorState = false,
@@ -186,7 +186,7 @@ class PlayerKeyPolicyTest {
             KeyAction.PASS_THROUGH,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_CENTER,
-                isTouchDevice = true,
+                isTouchChrome = true,
                 isDrawerOpen = false,
                 isControllerOpenedByUser = false,
                 isErrorState = true,
@@ -200,7 +200,7 @@ class PlayerKeyPolicyTest {
         assertEquals(
             KeyAction.SHOW_LOCKED_HINT,
             PlayerKeyPolicy.resolveBackKeyDown(
-                isTouchDevice = true,
+                isTouchChrome = true,
                 isScreenLocked = true,
                 isDrawerOpen = false,
                 isControllerVisible = false,
@@ -209,7 +209,7 @@ class PlayerKeyPolicyTest {
         assertEquals(
             KeyAction.CLOSE_DRAWER,
             PlayerKeyPolicy.resolveBackKeyDown(
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isScreenLocked = false,
                 isDrawerOpen = true,
                 isControllerVisible = false,
@@ -218,7 +218,7 @@ class PlayerKeyPolicyTest {
         assertEquals(
             KeyAction.CLOSE_DRAWER,
             PlayerKeyPolicy.resolveBackKeyDown(
-                isTouchDevice = true,
+                isTouchChrome = true,
                 isScreenLocked = false,
                 isDrawerOpen = true,
                 isControllerVisible = true,
@@ -227,7 +227,7 @@ class PlayerKeyPolicyTest {
         assertEquals(
             KeyAction.CLOSE_CONTROLLER,
             PlayerKeyPolicy.resolveBackKeyDown(
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isScreenLocked = false,
                 isDrawerOpen = false,
                 isControllerVisible = true,
@@ -236,7 +236,7 @@ class PlayerKeyPolicyTest {
         assertEquals(
             KeyAction.PASS_THROUGH,
             PlayerKeyPolicy.resolveBackKeyDown(
-                isTouchDevice = false,
+                isTouchChrome = false,
                 isScreenLocked = false,
                 isDrawerOpen = false,
                 isControllerVisible = false,

@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,11 +7,11 @@ import org.junit.Test
 import java.io.File
 
 /**
- * [MobileUiPreferenceStore] 与 [MobileUiPreferences] CCTV 网页控件状态持久化的纯 JVM 单元测试。
+ * [PlayerUiPreferenceStore] 与 [PlayerUiPreferences] CCTV 网页控件状态持久化的纯 JVM 单元测试。
  */
-class MobileUiPreferencesTest {
+class PlayerUiPreferencesTest {
 
-    private class InMemoryStore : MobileUiPreferenceBackend {
+    private class InMemoryStore : PlayerUiPreferenceBackend {
         private val strings = mutableMapOf<String, String>()
         private val stringSets = mutableMapOf<String, Set<String>>()
         private val booleans = mutableMapOf<String, Boolean>()
@@ -39,7 +39,7 @@ class MobileUiPreferencesTest {
     @Test
     fun `cctv web controls preference defaults to false and persists round-trip`() {
         val backend = InMemoryStore()
-        val store = MobileUiPreferenceStore(backend)
+        val store = PlayerUiPreferenceStore(backend)
 
         assertFalse("默认应为纯净模式（false）", store.isCctvWebControlsVisible())
 
@@ -47,16 +47,16 @@ class MobileUiPreferencesTest {
         assertTrue(store.isCctvWebControlsVisible())
 
         // 模拟杀进程重建新实例，底层持久化仍保留为 true
-        val reopened = MobileUiPreferenceStore(backend)
+        val reopened = PlayerUiPreferenceStore(backend)
         assertTrue(reopened.isCctvWebControlsVisible())
 
         reopened.setCctvWebControlsVisible(false)
-        assertFalse(MobileUiPreferenceStore(backend).isCctvWebControlsVisible())
+        assertFalse(PlayerUiPreferenceStore(backend).isCctvWebControlsVisible())
     }
 
     @Test
     fun `favorite and last played helpers remain consistent on the shared preference store`() {
-        val store = MobileUiPreferenceStore(InMemoryStore())
+        val store = PlayerUiPreferenceStore(InMemoryStore())
         assertEquals(null, store.getLastPlayedChannelId())
         store.setLastPlayedChannelId("cctv:cctv13")
         assertEquals("cctv:cctv13", store.getLastPlayedChannelId())
@@ -68,8 +68,8 @@ class MobileUiPreferencesTest {
     }
 
     @Test
-    fun `MobileUiPreferences exposes context APIs with false default`() {
-        val src = File("src/main/java/com/livetv/android/ui/mobile/MobileUiPreferences.kt")
+    fun `PlayerUiPreferences exposes context APIs with false default`() {
+        val src = File("src/main/java/com/livetv/android/ui/shared/PlayerUiPreferences.kt")
             .readText(Charsets.UTF_8)
         assertTrue(src.contains("fun isCctvWebControlsVisible("))
         assertTrue(src.contains("fun setCctvWebControlsVisible("))
@@ -79,26 +79,39 @@ class MobileUiPreferencesTest {
     @Test
     fun `video enhance mode preference defaults to OFF and persists round-trip`() {
         val backend = InMemoryStore()
-        val store = MobileUiPreferenceStore(backend)
+        val store = PlayerUiPreferenceStore(backend)
         assertEquals("off", store.getVideoEnhanceModeStorageValue())
 
         store.setVideoEnhanceModeStorageValue("standard")
-        assertEquals("standard", MobileUiPreferenceStore(backend).getVideoEnhanceModeStorageValue())
+        assertEquals("standard", PlayerUiPreferenceStore(backend).getVideoEnhanceModeStorageValue())
 
         store.setVideoEnhanceModeStorageValue("strong")
-        assertEquals("strong", MobileUiPreferenceStore(backend).getVideoEnhanceModeStorageValue())
+        assertEquals("strong", PlayerUiPreferenceStore(backend).getVideoEnhanceModeStorageValue())
     }
 
     @Test
     fun `video info overlay preference defaults to true and persists round-trip`() {
         val backend = InMemoryStore()
-        val store = MobileUiPreferenceStore(backend)
+        val store = PlayerUiPreferenceStore(backend)
         assertTrue(store.isVideoInfoVisible())
 
         store.setVideoInfoVisible(false)
-        assertFalse(MobileUiPreferenceStore(backend).isVideoInfoVisible())
+        assertFalse(PlayerUiPreferenceStore(backend).isVideoInfoVisible())
 
         store.setVideoInfoVisible(true)
-        assertTrue(MobileUiPreferenceStore(backend).isVideoInfoVisible())
+        assertTrue(PlayerUiPreferenceStore(backend).isVideoInfoVisible())
+    }
+
+    @Test
+    fun `ad auto mute preference defaults to false and persists round-trip`() {
+        val backend = InMemoryStore()
+        val store = PlayerUiPreferenceStore(backend)
+        assertFalse(store.isAdAutoMuteEnabled())
+
+        store.setAdAutoMuteEnabled(true)
+        assertTrue(PlayerUiPreferenceStore(backend).isAdAutoMuteEnabled())
+
+        store.setAdAutoMuteEnabled(false)
+        assertFalse(PlayerUiPreferenceStore(backend).isAdAutoMuteEnabled())
     }
 }

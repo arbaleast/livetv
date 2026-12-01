@@ -1,5 +1,7 @@
 package com.livetv.android.ui.mobile
 
+import com.livetv.android.player.PlayerAction
+import com.livetv.android.util.VideoEnhanceMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -18,6 +20,7 @@ class MobilePlayerChromePolicyTest {
         assertTrue(mgtv.showVideoEnhance)
         assertFalse(mgtv.showWebControlToggle)
         assertFalse(mgtv.showReload)
+        assertTrue(mgtv.showAdMuteToggle)
 
         val cctv = PlayerChromeCapabilities.CCTV
         assertFalse(cctv.showTransportControls)
@@ -25,6 +28,7 @@ class MobilePlayerChromePolicyTest {
         assertFalse(cctv.showVideoEnhance)
         assertTrue(cctv.showWebControlToggle)
         assertTrue(cctv.showReload)
+        assertFalse(cctv.showAdMuteToggle)
     }
 
     @Test
@@ -193,5 +197,30 @@ class MobilePlayerChromePolicyTest {
         val tapped = sm.toggleControls()
         assertTrue(tapped.topBarVisible)
         assertFalse(tapped.bottomBarVisible)
+    }
+
+    @Test
+    fun `chrome clicks produce the exact player intents`() {
+        assertEquals(
+            PlayerAction.SetVideoEnhance(VideoEnhanceMode.STANDARD),
+            MobilePlayerChromeActionPolicy.cycleVideoEnhance(VideoEnhanceMode.OFF),
+        )
+        assertEquals(
+            PlayerAction.SetVideoEnhance(VideoEnhanceMode.STRONG),
+            MobilePlayerChromeActionPolicy.cycleVideoEnhance(VideoEnhanceMode.STANDARD),
+        )
+        assertEquals(
+            PlayerAction.SetVideoEnhance(VideoEnhanceMode.OFF),
+            MobilePlayerChromeActionPolicy.cycleVideoEnhance(VideoEnhanceMode.STRONG),
+        )
+
+        assertEquals(
+            PlayerAction.SetAdAutoMute(true),
+            MobilePlayerChromeActionPolicy.toggleAdAutoMute(currentEnabled = false),
+        )
+        assertEquals(
+            PlayerAction.SetAdAutoMute(false),
+            MobilePlayerChromeActionPolicy.toggleAdAutoMute(currentEnabled = true),
+        )
     }
 }

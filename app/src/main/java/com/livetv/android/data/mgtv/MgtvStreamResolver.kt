@@ -1,5 +1,9 @@
 package com.livetv.android.data.mgtv
 
+import com.livetv.android.domain.logging.LogSanitizer
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.LogTag
+import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.stream.Clock
 import com.livetv.android.domain.stream.MonotonicClock
@@ -46,6 +50,7 @@ class MgtvStreamResolver(
     private val sourceFetcher: MgtvSourceFetcher = HttpMgtvSourceFetcher(),
     private val clock: Clock = MonotonicClock,
     private val allowedHeaderHosts: Set<String> = DEFAULT_ALLOWED_HEADER_HOSTS,
+    private val logSink: LogSink = NoOpLogSink,
 ) : StreamResolver {
 
     /** 每个频道上一次响应里的 npuk 与 host：仅在 `rotateNode = true`（403 重解析）时用于换节点。 */
@@ -95,7 +100,9 @@ class MgtvStreamResolver(
         cameraId: String,
         preferredDefinition: String?,
         npuk: String?,
-    ): StreamResolveResult = when (val fetched = sourceFetcher.fetchSourceJson(cameraId, preferredDefinition, npuk)) {
+    ): StreamResolveResult {
+        val startNs = System.nanoTime()
+        val result = when (val fetched = sourceFetcher.fetchSourceJson(cameraId, preferredDefinition, npuk)) {
 
             is MgtvSourceFetchResult.AuthUnavailable -> StreamResolveResult.Failure(
                 error = StreamResolveError.AUTH_UNAVAILABLE,
@@ -119,6 +126,18 @@ class MgtvStreamResolver(
 
             is MgtvSourceFetchResult.RawJson -> parseAndSelect(fetched.body, preferredDefinition, cameraId)
         }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        when (result) {
+            is StreamResolveResult.Success -> logSink.i(LogTag.MGTV) {
+                "source resolved cameraId=$cameraId def=${result.stream.definitionLabel.orEmpty()} " +
+                    "url=${LogSanitizer.sanitizeUrl(result.stream.url)} ms=$elapsedMs"
+            }
+            is StreamResolveResult.Failure -> logSink.w(LogTag.MGTV) {
+                "source resolve failed cameraId=$cameraId error=${result.error} msg=${result.message} ms=$elapsedMs"
+            }
+        }
+        return result
+    }
 
     private fun parseAndSelect(
         rawJson: String,
@@ -144,6 +163,10 @@ class MgtvStreamResolver(
                 error = StreamResolveError.UNSUPPORTED_SOURCE,
                 message = "no eligible non-P2P/non-HDCP HTTPS .m3u8 source available",
             )
+        val selectedIndex = parsed.sources.indexOfFirst { it === selected }
+        logSink.d(LogTag.MGTV) {
+            "source selected cameraId=$cameraId index=$selectedIndex/${parsed.sources.size} def=${selected.name}"
+        }
 
         // 记录本次的 npuk 与 host，供后续 403 "换节点重试" 使用
         selected.npuk.takeIf { it.isNotBlank() }?.let { lastNpuk[cameraId] = it }

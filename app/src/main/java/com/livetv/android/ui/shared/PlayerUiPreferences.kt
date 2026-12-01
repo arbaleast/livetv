@@ -1,4 +1,4 @@
-package com.livetv.android.ui.mobile
+package com.livetv.android.ui.shared
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -6,7 +6,7 @@ import android.content.SharedPreferences
 /**
  * 轻量偏好读写后端接口（纯 Kotlin，便于纯 JVM 单元测试）。
  */
-internal interface MobileUiPreferenceBackend {
+internal interface PlayerUiPreferenceBackend {
     fun getString(key: String, defaultValue: String?): String?
     fun putString(key: String, value: String)
     fun getStringSet(key: String, defaultValue: Set<String>): Set<String>
@@ -18,8 +18,8 @@ internal interface MobileUiPreferenceBackend {
 /**
  * 手机端 UI 偏好的纯 Kotlin 存取逻辑（可独立单测）。
  */
-internal class MobileUiPreferenceStore(
-    private val backend: MobileUiPreferenceBackend,
+internal class PlayerUiPreferenceStore(
+    private val backend: PlayerUiPreferenceBackend,
 ) {
     fun getLastPlayedChannelId(): String? =
         backend.getString(KEY_LAST_PLAYED, null)
@@ -66,6 +66,14 @@ internal class MobileUiPreferenceStore(
 
     fun setVideoInfoVisible(visible: Boolean) {
         backend.putBoolean(KEY_VIDEO_INFO_VISIBLE, visible)
+    }
+
+    /** 原生播放器广告语音自动静音开关（默认 `false`）。 */
+    fun isAdAutoMuteEnabled(): Boolean =
+        backend.getBoolean(KEY_AD_AUTO_MUTE_ENABLED, false)
+
+    fun setAdAutoMuteEnabled(enabled: Boolean) {
+        backend.putBoolean(KEY_AD_AUTO_MUTE_ENABLED, enabled)
     }
 
     /** 记录 CCTV 频道访问频次与跳转习惯（from -> to），用于概率命中预热。 */
@@ -131,6 +139,7 @@ internal class MobileUiPreferenceStore(
         const val KEY_CCTV_WEB_CONTROLS_VISIBLE = "cctv_web_controls_visible"
         const val KEY_VIDEO_ENHANCE_MODE = "video_enhance_mode"
         const val KEY_VIDEO_INFO_VISIBLE = "video_info_visible"
+        const val KEY_AD_AUTO_MUTE_ENABLED = "ad_auto_mute_enabled"
         const val KEY_CCTV_CHANNEL_FREQ = "cctv_channel_freq"
         const val KEY_CCTV_CHANNEL_TRANSITIONS = "cctv_channel_transitions"
         private const val MAX_FREQ_ENTRIES = 24
@@ -142,7 +151,7 @@ internal class MobileUiPreferenceStore(
 /**
  * 手机/平板与播放页共享的本地轻量 UI 偏好（上次播放频道 + 本地收藏 + CCTV 网页控件模式）。
  */
-object MobileUiPreferences {
+object PlayerUiPreferences {
 
     private const val PREFS_NAME = "livetv_mobile_ui"
 
@@ -191,6 +200,15 @@ object MobileUiPreferences {
         store(context).setVideoInfoVisible(visible)
     }
 
+    /** 读取广告语音自动静音开关（默认 `false`）。 */
+    fun isAdAutoMuteEnabled(context: Context): Boolean =
+        store(context).isAdAutoMuteEnabled()
+
+    /** 持久化保存广告语音自动静音开关。 */
+    fun setAdAutoMuteEnabled(context: Context, enabled: Boolean) {
+        store(context).setAdAutoMuteEnabled(enabled)
+    }
+
     /** 记录 CCTV 频道访问频次与跳转习惯（from -> to）。 */
     fun recordCctvSwitch(context: Context, fromChannelId: String?, toChannelId: String) {
         store(context).recordCctvSwitch(fromChannelId, toChannelId)
@@ -204,15 +222,15 @@ object MobileUiPreferences {
     fun getCctvChannelTransitions(context: Context): Map<String, Int> =
         store(context).getCctvChannelTransitions()
 
-    private fun store(context: Context): MobileUiPreferenceStore =
-        MobileUiPreferenceStore(SharedPrefsBackend(prefs(context)))
+    private fun store(context: Context): PlayerUiPreferenceStore =
+        PlayerUiPreferenceStore(SharedPrefsBackend(prefs(context)))
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private class SharedPrefsBackend(
         private val prefs: SharedPreferences,
-    ) : MobileUiPreferenceBackend {
+    ) : PlayerUiPreferenceBackend {
         override fun getString(key: String, defaultValue: String?): String? =
             prefs.getString(key, defaultValue)
 

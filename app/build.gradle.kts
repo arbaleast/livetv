@@ -39,6 +39,15 @@ android {
         versionName = "1.0"
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = false
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
@@ -87,6 +96,8 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
     implementation("androidx.media3:media3-effect:1.4.1")
+    // 端侧中文广告语音关键词唤醒（KWS）：官方 v2.0.3 Android AAR 未托管在 Maven Central，随 libs/ 引入并配合 arm64-v8a 分包控制体积
+    implementation(files("libs/sherpa-onnx-2.0.3.aar"))
 
     // 纯 JVM 单元测试（app/src/test）；不引入模拟器/仪器测试依赖
     testImplementation("junit:junit:4.13.2")

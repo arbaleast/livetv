@@ -28,7 +28,9 @@ import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.ui.mobile.MobileChannelList
-import com.livetv.android.ui.mobile.MobileUiPreferences
+import com.livetv.android.ui.shared.PlayerUiPreferences
+import com.livetv.android.ui.player.NativePlayerHostActivity
+import com.livetv.android.ui.tv.TvPlayerActivity
 import com.livetv.android.util.FocusRestorePolicy
 import com.livetv.android.util.TvChannelRouteAction
 import com.livetv.android.util.TvChannelRoutePolicy
@@ -63,7 +65,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
     override fun onResume() {
         super.onResume()
-        val currentFavorites = context?.let { MobileUiPreferences.getFavoriteChannelIds(it) }.orEmpty()
+        val currentFavorites = context?.let { PlayerUiPreferences.getFavoriteChannelIds(it) }.orEmpty()
         if (currentFavorites != lastKnownFavorites) {
             loadRows(preserveFocus = true)
         }
@@ -84,7 +86,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
         val rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
         val baseCategories = app.catalogStore.getAllCategories().filter { it.channels.isNotEmpty() }
-        val favoriteIds = context?.let { MobileUiPreferences.getFavoriteChannelIds(it) }.orEmpty()
+        val favoriteIds = context?.let { PlayerUiPreferences.getFavoriteChannelIds(it) }.orEmpty()
         lastKnownFavorites = favoriteIds
         val categories = MobileChannelList.prependFavoritesCategory(baseCategories, favoriteIds)
 
@@ -241,10 +243,10 @@ class MainBrowseFragment : BrowseSupportFragment() {
             }
 
             TvChannelRouteAction.PlayNative -> {
-                startActivity(Intent(requireContext(), PlayerActivity::class.java).apply {
-                    putExtra(PlayerActivity.EXTRA_CHANNEL_ID, channel.id)
-                    putExtra(PlayerActivity.EXTRA_CHANNEL_NAME, channel.name)
-                    putExtra(PlayerActivity.EXTRA_STREAM_URL, channel.streamUrl)
+                startActivity(Intent(requireContext(), TvPlayerActivity::class.java).apply {
+                    putExtra(NativePlayerHostActivity.EXTRA_CHANNEL_ID, channel.id)
+                    putExtra(NativePlayerHostActivity.EXTRA_CHANNEL_NAME, channel.name)
+                    putExtra(NativePlayerHostActivity.EXTRA_STREAM_URL, channel.streamUrl)
                 })
             }
 

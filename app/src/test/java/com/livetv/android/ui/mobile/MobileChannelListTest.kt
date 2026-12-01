@@ -1,5 +1,6 @@
 package com.livetv.android.ui.mobile
 
+import com.livetv.android.ui.shared.ChannelCategoryPolicy
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
 import org.junit.Assert.assertEquals
@@ -486,8 +487,8 @@ class MobileChannelListTest {
         val cctv4 = Channel(id = "cctv:cctv4", name = "CCTV-4 中文国际", description = "", streamUrl = "")
         val hunan = Channel(id = "mgtv:280", name = "湖南经视", description = "", streamUrl = "")
         val categories = listOf(
-            category(MobileChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1, cctv4)),
-            category(MobileChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
+            category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1, cctv4)),
+            category(ChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
         )
 
         // 命中历史记录：显示「继续观看」+ 对应频道全称
@@ -516,8 +517,8 @@ class MobileChannelListTest {
         val cctv1 = Channel(id = "cctv:cctv1", name = "CCTV-1 综合", description = "", streamUrl = "")
         val hunan = Channel(id = "mgtv:280", name = "湖南经视", description = "", streamUrl = "")
         val categories = listOf(
-            category(MobileChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1)),
-            category(MobileChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
+            category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1)),
+            category(ChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
         )
 
         // 收藏里残留已下架的 mgtv:229：不产生空的「收藏」分组，分类原样返回
@@ -536,8 +537,8 @@ class MobileChannelListTest {
         val cctv4 = channel("cctv:cctv4", "CCTV-4 中文国际")
         val hunan = channel("mgtv:280", "湖南经视")
         val categories = listOf(
-            category(MobileChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1, cctv4)),
-            category(MobileChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
+            category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1, cctv4)),
+            category(ChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
         )
 
         val capsulesNoFav = MobileChannelList.buildHomeCategoryCapsules(
@@ -549,8 +550,8 @@ class MobileChannelListTest {
             listOf(
                 null,
                 MobileChannelList.FAVORITE_CATEGORY_ID,
-                MobileChannelCategoryPolicy.ID_CCTV,
-                MobileChannelCategoryPolicy.ID_SATELLITE,
+                ChannelCategoryPolicy.ID_CCTV,
+                ChannelCategoryPolicy.ID_SATELLITE,
             ),
             capsulesNoFav.map { it.id },
         )
@@ -586,8 +587,8 @@ class MobileChannelListTest {
         val cctv1 = channel("cctv:cctv1", "CCTV-1 综合")
         val hunan = channel("mgtv:280", "湖南经视")
         val categories = listOf(
-            category(MobileChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1)),
-            category(MobileChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
+            category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1)),
+            category(ChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
         )
 
         val allWall = MobileChannelList.buildWallRows(categories, favoriteIds = setOf("mgtv:280"), selectedCategoryId = null)

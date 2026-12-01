@@ -1,5 +1,8 @@
 package com.livetv.android.ui.mobile
 
+import com.livetv.android.player.PlayerAction
+import com.livetv.android.util.VideoEnhanceMode
+
 /**
  * 手机端共享播放器外框的能力插槽配置（纯 Kotlin，可纯 JVM 单测）。
  *
@@ -17,6 +20,8 @@ data class PlayerChromeCapabilities(
     val showWebControlToggle: Boolean,
     /** 是否在底栏显示刷新重载按钮（CCTV 网页重载）。 */
     val showReload: Boolean,
+    /** 是否显示广告语音自动静音开关（仅原生 Media3 引擎启用）。 */
+    val showAdMuteToggle: Boolean = false,
 ) {
     companion object {
         val MGTV = PlayerChromeCapabilities(
@@ -25,6 +30,7 @@ data class PlayerChromeCapabilities(
             showVideoEnhance = true,
             showWebControlToggle = false,
             showReload = false,
+            showAdMuteToggle = true,
         )
 
         val CCTV = PlayerChromeCapabilities(
@@ -33,6 +39,7 @@ data class PlayerChromeCapabilities(
             showVideoEnhance = false,
             showWebControlToggle = true,
             showReload = true,
+            showAdMuteToggle = false,
         )
     }
 }
@@ -263,4 +270,22 @@ class MobilePlayerChromeStateMachine(
         isDrawerOpen: Boolean,
         isWebNativeControlsVisible: Boolean,
     ): Boolean = !isScreenLocked && !isDrawerOpen && !isWebNativeControlsVisible
+}
+
+/**
+ * 共享外框「点击 → 播放控制意图」的纯函数映射（零 Android 依赖，可纯 JVM 单测）。
+ *
+ * 外框只根据自己**上一次渲染过的状态**推导意图，不读偏好、不碰播放器：
+ * - 超分：`OFF → STANDARD → STRONG → OFF`（档位循环规则仍在 [VideoEnhanceMode.next]）；
+ * - 广告静音：取反当前已知开关状态。
+ */
+object MobilePlayerChromeActionPolicy {
+
+    /** 超分胶囊点击 → 下一档超分意图。 */
+    fun cycleVideoEnhance(current: VideoEnhanceMode): PlayerAction =
+        PlayerAction.SetVideoEnhance(current.next())
+
+    /** 广告静音胶囊点击 → 切换意图。 */
+    fun toggleAdAutoMute(currentEnabled: Boolean): PlayerAction =
+        PlayerAction.SetAdAutoMute(!currentEnabled)
 }

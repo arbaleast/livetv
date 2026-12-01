@@ -8,7 +8,7 @@ import org.junit.Test
 
 /**
  * [CctvWebSwitchPolicy] 纯 JVM 单元测试：
- * 覆盖同频道 NoOp、受支持 CCTV 同页重载、不支持的 CCTV 提示、以及跨源销毁切回 PlayerActivity。
+ * 覆盖同频道 NoOp、受支持 CCTV 同页重载、不支持的 CCTV 提示、以及跨源销毁切回 MobileNativePlayerActivity。
  */
 class CctvWebSwitchActionTest {
 

@@ -9,7 +9,7 @@ import com.livetv.android.domain.model.ChannelCategory
  * - 同台 → `NoOp`；
  * - 受支持 CCTV 1–17 → `ReloadInPlace`（WebView 原地重载，不重建 Activity）；
  * - 4K/8K 或不在支持范围内的 CCTV → `UnsupportedToast`；
- * - MGTV / 普通 IPTV → `SwitchToNativePlayer`（由 Activity 销毁 WebView 后拉起 `PlayerActivity`）。
+ * - MGTV / 普通 IPTV → `SwitchToNativePlayer`（由 Activity 销毁 WebView 后拉起 `MobileNativePlayerActivity`）。
  */
 sealed interface CctvWebSwitchAction {
     data object NoOp : CctvWebSwitchAction

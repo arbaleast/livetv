@@ -1,11 +1,14 @@
 package com.livetv.android.media
 
 import android.net.Uri
-import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import com.livetv.android.domain.logging.LogSanitizer
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.LogTag
+import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.stream.HeaderHostPolicy
 import java.io.IOException
 import java.net.URI
@@ -30,10 +33,11 @@ class ScopedHeaderDataSourceFactory(
     private val delegate: HttpDataSource.Factory,
     private val headers: Map<String, String>,
     private val allowedHostSuffixes: Set<String>,
+    private val logSink: LogSink = NoOpLogSink,
 ) : DataSource.Factory {
 
     override fun createDataSource(): DataSource =
-        ScopedHeaderDataSource(delegate.createDataSource(), headers, allowedHostSuffixes)
+        ScopedHeaderDataSource(delegate.createDataSource(), headers, allowedHostSuffixes, logSink)
 }
 
 @UnstableApi
@@ -41,6 +45,7 @@ private class ScopedHeaderDataSource(
     private val delegate: HttpDataSource,
     private val headers: Map<String, String>,
     private val allowedHostSuffixes: Set<String>,
+    private val logSink: LogSink,
 ) : DataSource by delegate {
 
     override fun open(dataSpec: DataSpec): Long {
@@ -59,22 +64,22 @@ private class ScopedHeaderDataSource(
                 val location = locationOf(e)
                 val next = nextRedirectUrl(spec, e)
                 if (next == null) {
-                    Log.w(
-                        TAG,
-                        "HTTP ${e.responseCode} 不可跟随 hop=$hops url=${describeUri(spec.uri)} " +
-                            "location=${location ?: "<none>"}",
-                    )
+                    logSink.w(LogTag.HTTP) {
+                        "HTTP ${e.responseCode} 不可跟随 hop=$hops url=${LogSanitizer.sanitizeUrl(spec.uri.toString())} " +
+                            "location=${LogSanitizer.sanitizeUrl(location)}"
+                    }
                     throw e
                 }
                 if (hops >= MAX_REDIRECTS) {
-                    Log.w(TAG, "HTTP ${e.responseCode} 跳转超限($MAX_REDIRECTS) url=${describeUri(spec.uri)}")
+                    logSink.w(LogTag.HTTP) {
+                        "HTTP ${e.responseCode} 跳转超限($MAX_REDIRECTS) url=${LogSanitizer.sanitizeUrl(spec.uri.toString())}"
+                    }
                     throw e
                 }
-                Log.i(
-                    TAG,
+                logSink.i(LogTag.HTTP) {
                     "HTTP ${e.responseCode} 跟随跳转 hop=${hops + 1} " +
-                        "${describeUri(spec.uri)} -> ${describeUri(next)}",
-                )
+                        "${LogSanitizer.sanitizeUrl(spec.uri.toString())} -> ${LogSanitizer.sanitizeUrl(next.toString())}"
+                }
                 // 用"干净"的 DataSpec 重新开始：旧请求头不跟随跳转，逐跳重新过滤
                 spec = spec.buildUpon()
                     .setUri(next)
@@ -123,14 +128,7 @@ private class ScopedHeaderDataSource(
             ?.value?.firstOrNull()
             ?.trim()
 
-    /** 日志里只打 scheme+host+path，丢掉查询串（可能含签名）。 */
-    private fun describeUri(uri: Uri): String =
-        "${uri.scheme}://${uri.host}${uri.path.orEmpty()}"
-
     private companion object {
         const val MAX_REDIRECTS = 5
-
-        /** logcat tag：重定向相关诊断。 */
-        const val TAG = "LiveTvHttp"
     }
 }

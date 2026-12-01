@@ -116,8 +116,10 @@ app/src/main/java/com/livetv/android/
 ├── webplayer/                      # 手机端 CCTV 隔离 WebView 播放器、静态资源缓存与预热池
 └── ui/
     ├── MainBrowseFragment.kt       # Android TV Leanback 浏览页
-    ├── PlayerActivity.kt           # 原生 Media3 播放页（TV + 手机共用）
-    └── mobile/                     # 手机/平板首页、共享播放浮层、选台抽屉与加载过渡遮罩
+    ├── player/                     # 原生播放页共享宿主：ViewBinding / PlayerManager 生命周期 / 切台 / 跨引擎切换
+    ├── tv/                         # TV 端播放页：遥控器按键表、焦点恢复、控制条与频道抽屉
+    ├── mobile/                     # 手机/平板首页与原生播放页（触控浮层 / 手势 / PiP）与加载过渡遮罩
+    └── shared/                     # 两端与 webplayer 共用件：转场辅助、UI 偏好、转场与 PiP 策略、频道抽屉模型/适配器、分类策略
 ```
 
 ---
