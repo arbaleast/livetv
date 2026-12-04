@@ -160,4 +160,9 @@
     <string name="player_cd_ad_mute">切换广告自动静音</string>
     <string name="player_ad_muted_badge">检测到广告 · 已自动静音</string>
     <string name="player_ad_mute_override_hud">已恢复音量</string>
+    <!-- TV 切台 OSD：目标频道名 + 序号/总数 + 分类 -->
+    <string name="tv_zap_osd_meta">%1$d / %2$d · %3$s</string>
+    <string name="tv_zap_osd_meta_no_category">%1$d / %2$d</string>
+    <!-- TV 错误卡：副标题指引（按钮本身就是重试与选台，不再提示按键） -->
+    <string name="player_error_card_hint">选择「重试」重新连接，或「选台」切换到其他频道</string>
 </resources>

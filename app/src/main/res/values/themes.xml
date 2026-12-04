@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- TV 端：Leanback 主题（大屏 + 遥控器焦点） -->
+    <!-- TV 端：Leanback 主题（大屏 + 遥控器焦点），配色与手机端共用暗色基底 -->
     <style name="Theme.LiveTv" parent="Theme.Leanback">
-        <item name="defaultBrandColor">@color/brand_primary</item>
-        <item name="defaultSearchColor">@color/search_highlight</item>
+        <!-- 深色底：Leanback 默认浅色底，暗色基底让侧边栏与行标题（白色文字）对比度达到 AA -->
+        <item name="android:windowBackground">@color/tv_background</item>
+        <item name="android:colorBackground">@color/tv_background</item>
+        <item name="android:textColorPrimary">@color/tv_text_primary</item>
+        <item name="android:textColorSecondary">@color/tv_text_secondary</item>
+        <item name="colorPrimary">@color/tv_background</item>
+        <item name="colorAccent">@color/tv_accent</item>
+        <!-- 品牌球与搜索球：沿用强调色，搜索球压暗一档贴合深色 UI -->
+        <item name="defaultBrandColor">@color/tv_accent</item>
+        <item name="defaultSearchColor">@color/tv_card_surface</item>
     </style>
 
     <!-- 手机/平板端：普通 AppCompat 暗色主题（触控交互，不使用 Leanback 焦点体系） -->

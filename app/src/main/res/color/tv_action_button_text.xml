@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 按钮文字：焦点态为深色（压在强调色上），常态为高对比白 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="@color/tv_background" />
+    <item android:state_pressed="true" android:color="@color/tv_text_primary" />
+    <item android:color="@color/tv_text_primary" />
+</selector>

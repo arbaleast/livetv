@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.leanback.widget.ImageCardView
 import androidx.leanback.widget.Presenter
 import com.livetv.android.R
@@ -36,6 +37,11 @@ class ChannelCardPresenter(
             val width = (313 * density).roundToInt()
             val height = (176 * density).roundToInt()
             setMainImageDimensions(width, height)
+            // 深色表面 + 焦点描边由自绘 drawable 提供，替换 Leanback 默认浅色卡片底
+            background = ContextCompat.getDrawable(context, R.drawable.bg_tv_card_normal)
+            setOnFocusChangeListener { view, hasFocus ->
+                applyFocusState(view as ImageCardView, hasFocus)
+            }
         }
         return ViewHolder(card)
     }
@@ -43,6 +49,8 @@ class ChannelCardPresenter(
     override fun onBindViewHolder(viewHolder: ViewHolder, item: Any?) {
         val channel = item as Channel
         val card = viewHolder.view as ImageCardView
+        // ViewHolder 复用：先归位焦点态，避免上一屏的放大/描边残留到新频道
+        applyFocusState(card, card.isFocused)
         card.titleText = channel.name
         card.contentText = MobileChannelList.sanitizeSubtitle(channel).orEmpty()
 
@@ -58,8 +66,42 @@ class ChannelCardPresenter(
 
     override fun onUnbindViewHolder(viewHolder: ViewHolder) {
         val card = viewHolder.view as ImageCardView
+        card.animate().cancel()
+        card.scaleX = 1f
+        card.scaleY = 1f
         card.badgeImage = null
         card.mainImage = null
+    }
+
+    /**
+     * 焦点态：2dp 强调色描边 + 1.05 轻微放大，失焦平滑回位。
+     *
+     * 用动画而非 Leanback 默认的卡片"翻起"效果，是为了在深色底上给出明确的
+     * "当前焦点在哪"信号（3m 观看距离 + 老电视对比度衰减场景）。
+     */
+    private fun applyFocusState(card: ImageCardView, focused: Boolean) {
+        card.background = ContextCompat.getDrawable(
+            card.context,
+            if (focused) R.drawable.bg_tv_card_focused else R.drawable.bg_tv_card_normal,
+        )
+        val scale = if (focused) focusScale(card.resources) else 1f
+        card.animate()
+            .scaleX(scale)
+            .scaleY(scale)
+            .setDuration(FOCUS_ANIM_MS)
+            .start()
+    }
+
+    /**
+     * 从 float dimen 读取焦点缩放比例。
+     *
+     * `Resources.getFloat` 要 API 29，minSdk 28 下走 `getValue` + `TypedValue.float`，
+     * 这样缩放比仍然收敛在 dimen 里，不在代码里散落魔法数。
+     */
+    private fun focusScale(resources: android.content.res.Resources): Float {
+        val typed = android.util.TypedValue()
+        resources.getValue(R.dimen.tv_card_focus_scale, typed, true)
+        return typed.float
     }
 
     private fun resolveAccentColor(card: ImageCardView, category: String): Int {
@@ -148,6 +190,9 @@ class ChannelCardPresenter(
         private const val BG_COLOR = 0xFF151A23.toInt()
         private const val SUBTITLE_COLOR = 0xFFB0BACB.toInt()
         private const val DEFAULT_ACCENT = 0xFF3B82F6.toInt()
+
+        /** 焦点放大/回位动画时长：短到不拖沓，长到能被感知。 */
+        private const val FOCUS_ANIM_MS = 120L
 
         private fun withAlpha(color: Int, factor: Float): Int = Color.argb(
             (Color.alpha(color) * factor).toInt().coerceIn(0, 255),

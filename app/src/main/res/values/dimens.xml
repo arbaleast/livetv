@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      TV 端视觉与安全区 token。
+
+      Overscan：老电视与部分机顶盒会裁掉画面四周 2.5%~5%，48dp/27dp 是 1080p 下
+      约 3.7%/2.5% 的保守取值，用于频道名、状态条、错误卡与抽屉的边距基线。
+    -->
+    <dimen name="tv_overscan_horizontal">48dp</dimen>
+    <dimen name="tv_overscan_vertical">27dp</dimen>
+
+    <!-- 焦点态：2dp 描边在 3m 观看距离下仍可辨认 -->
+    <dimen name="tv_focus_stroke_width">2dp</dimen>
+    <dimen name="tv_card_corner_radius">12dp</dimen>
+    <item name="tv_card_focus_scale" type="dimen" format="float">1.05</item>
+
+    <!-- 卡片与面板间距 -->
+    <dimen name="tv_card_padding">14dp</dimen>
+    <dimen name="tv_panel_padding">24dp</dimen>
+    <dimen name="tv_osd_margin">44dp</dimen>
+    <dimen name="tv_action_button_min_width">132dp</dimen>
+    <dimen name="tv_action_button_height">48dp</dimen>
+</resources>

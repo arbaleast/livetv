@@ -243,4 +243,49 @@ class PlayerKeyPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `visible error panel hands every dpad key back to the focus system`() {
+        // 错误卡里的「重试」「选台」是真按钮：方向键必须能移动焦点，确认键必须能点击
+        listOf(
+            PlayerKeyPolicy.KEYCODE_DPAD_UP,
+            PlayerKeyPolicy.KEYCODE_DPAD_DOWN,
+            PlayerKeyPolicy.KEYCODE_DPAD_LEFT,
+            PlayerKeyPolicy.KEYCODE_DPAD_RIGHT,
+            PlayerKeyPolicy.KEYCODE_DPAD_CENTER,
+            PlayerKeyPolicy.KEYCODE_ENTER,
+            PlayerKeyPolicy.KEYCODE_MENU,
+        ).forEach { keyCode ->
+            assertEquals(
+                "keyCode=$keyCode 应透传给错误卡按钮",
+                KeyAction.PASS_THROUGH,
+                PlayerKeyPolicy.resolveDispatchKeyDown(
+                    keyCode = keyCode,
+                    isTouchChrome = false,
+                    isDrawerOpen = false,
+                    isControllerOpenedByUser = false,
+                    isErrorState = true,
+                    isScreenLocked = false,
+                    isErrorPanelVisible = true,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `error state without error panel still reloads on center key`() {
+        // 回归护栏：没有可聚焦错误卡（手机端/旧路径）时，确认键仍是重试
+        assertEquals(
+            KeyAction.MANUAL_RESET,
+            PlayerKeyPolicy.resolveDispatchKeyDown(
+                keyCode = PlayerKeyPolicy.KEYCODE_DPAD_CENTER,
+                isTouchChrome = false,
+                isDrawerOpen = false,
+                isControllerOpenedByUser = false,
+                isErrorState = true,
+                isScreenLocked = false,
+                isErrorPanelVisible = false,
+            ),
+        )
+    }
 }

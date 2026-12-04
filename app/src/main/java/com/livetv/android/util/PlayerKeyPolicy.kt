@@ -41,9 +41,18 @@ object PlayerKeyPolicy {
         isErrorState: Boolean,
         /** 触控端"锁屏"标记：锁屏后硬件方向键/确认键不得再切台或呼出控制器。 */
         isScreenLocked: Boolean = false,
+        /**
+         * TV 端错误卡是否可见。错误卡内「重试」「选台」是真实可聚焦按钮，
+         * 此时方向键与确认键必须透传给焦点系统，不能被仲裁成切台/重载。
+         */
+        isErrorPanelVisible: Boolean = false,
     ): KeyAction {
         // 锁屏语义只对触控端生效，但策略层保持纯粹：锁屏时一律透传，由视图层决定忽略。
         if (isScreenLocked) {
+            return KeyAction.PASS_THROUGH
+        }
+        // 错误卡接管输入：先于抽屉/控制器判断，避免确认键被映射为 MANUAL_RESET 而抢走按钮焦点。
+        if (isErrorPanelVisible) {
             return KeyAction.PASS_THROUGH
         }
         if (isDrawerOpen) {
