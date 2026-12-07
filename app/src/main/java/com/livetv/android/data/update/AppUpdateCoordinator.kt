@@ -1,0 +1,307 @@
+package com.livetv.android.data.update
+
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.LogTag
+import com.livetv.android.domain.logging.NoOpLogSink
+import java.io.File
+import java.io.FileInputStream
+import java.security.MessageDigest
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 应用内更新协调器（纯 Kotlin）：
+ * - 实时通过 [manifestUrlProvider] 读取地址（不静态缓存 Debug URL）；
+ * - 支持 24h 自动检查冷却、`inFlight` 单飞去重、已下载同版本零流量复用、多镜像回退与协作取消；
+ * - 后台自动清理 `<= currentVersionCode` 的旧 `.apk` 与孤立 `.tmp` 文件。
+ */
+class AppUpdateCoordinator(
+    private val currentVersionCode: Int,
+    private val deviceSdk: Int,
+    private val updatesDir: File,
+    private val httpClient: AppUpdateHttpClient,
+    private val preferenceStore: AppUpdatePreferenceStore,
+    private val manifestUrlProvider: () -> String,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val executor: Executor = DEFAULT_EXECUTOR,
+    private val callbackExecutor: Executor = Executor { it.run() },
+    private val logSink: LogSink = NoOpLogSink,
+) {
+
+    sealed interface State {
+        data object Idle : State
+        data object Checking : State
+        data class Available(val manifest: AppUpdateManifest) : State
+        data class Downloading(
+            val manifest: AppUpdateManifest,
+            val progressPercent: Int,
+            val downloadedBytes: Long,
+            val totalBytes: Long,
+            val mirrorIndex: Int,
+            val mirrorCount: Int,
+        ) : State
+        data class ReadyToInstall(val manifest: AppUpdateManifest, val apkFile: File) : State
+        data object UpToDate : State
+        data object NotConfigured : State
+        data class Failed(val reason: String, val manual: Boolean) : State
+    }
+
+    private val checkInFlight = AtomicBoolean(false)
+    private val downloadInFlight = AtomicBoolean(false)
+
+    @Volatile
+    private var activeCancelSignal: AtomicBoolean? = null
+
+    @Volatile
+    private var activeTmpFileName: String? = null
+
+    fun effectiveManifestUrl(): String = manifestUrlProvider().trim()
+
+    fun checkForUpdates(
+        manual: Boolean,
+        onState: (State) -> Unit,
+    ) {
+        val url = effectiveManifestUrl()
+        if (url.isEmpty()) {
+            if (manual) {
+                postState(onState, State.NotConfigured)
+            }
+            return
+        }
+
+        if (!manual) {
+            val lastCheck = preferenceStore.getLastUpdateCheckMs()
+            if (!AppUpdatePolicy.shouldAutoCheck(lastCheck, nowMs())) {
+                return
+            }
+        }
+
+        if (!checkInFlight.compareAndSet(false, true)) {
+            return
+        }
+
+        if (manual) {
+            postState(onState, State.Checking)
+        }
+
+        executor.execute {
+            try {
+                cleanupOldFiles()
+                when (val fetch = httpClient.fetchManifest(url)) {
+                    is ManifestFetchResult.Success -> {
+                        val manifest = AppUpdateManifestParser.parse(fetch.body)
+                        if (manifest == null) {
+                            logSink.w(LogTag.HTTP) { "invalid update manifest ignored" }
+                            postState(onState, State.Failed(reason = "更新清单格式无效", manual = manual))
+                            return@execute
+                        }
+                        preferenceStore.setLastUpdateCheckMs(nowMs())
+                        val decision = AppUpdatePolicy.evaluate(
+                            manifest = manifest,
+                            currentVersionCode = currentVersionCode,
+                            deviceSdk = deviceSdk,
+                            ignoredVersionCode = preferenceStore.getIgnoredUpdateVersionCode(),
+                            manual = manual,
+                        )
+                        when (decision) {
+                            is AppUpdatePolicy.Decision.Available -> {
+                                postState(onState, State.Available(decision.manifest))
+                            }
+                            AppUpdatePolicy.Decision.UpToDate,
+                            AppUpdatePolicy.Decision.SdkTooLow,
+                            -> {
+                                if (manual) postState(onState, State.UpToDate)
+                            }
+                            AppUpdatePolicy.Decision.Ignored -> Unit
+                        }
+                    }
+
+                    is ManifestFetchResult.Failed -> {
+                        logSink.d(LogTag.HTTP) { "update check failed: ${fetch.reason}" }
+                        postState(onState, State.Failed(reason = fetch.reason, manual = manual))
+                    }
+                }
+            } finally {
+                checkInFlight.set(false)
+            }
+        }
+    }
+
+    fun startDownload(
+        manifest: AppUpdateManifest,
+        onState: (State) -> Unit,
+    ) {
+        if (!downloadInFlight.compareAndSet(false, true)) {
+            return
+        }
+
+        val cancelSignal = AtomicBoolean(false)
+        activeCancelSignal = cancelSignal
+
+        executor.execute {
+            val targetApk = apkFileFor(manifest.versionCode)
+            val tmpApk = File(updatesDir, "update-${manifest.versionCode}.apk.tmp")
+            activeTmpFileName = tmpApk.name
+
+            try {
+                // 已下载同版本且大小+SHA256 完整匹配时直接复用，零流量重复下载
+                if (isApkValid(targetApk, manifest.sizeBytes, manifest.sha256)) {
+                    logSink.i(LogTag.HTTP) { "reusing verified cached apk v=${manifest.versionCode}" }
+                    postState(onState, State.ReadyToInstall(manifest, targetApk))
+                    return@execute
+                }
+                if (targetApk.exists()) {
+                    runCatching { targetApk.delete() }
+                }
+
+                val urls = manifest.candidateUrls
+                var lastFailure = "download failed"
+                for ((index, url) in urls.withIndex()) {
+                    if (cancelSignal.get()) {
+                        postState(onState, State.Idle)
+                        return@execute
+                    }
+                    postState(
+                        onState,
+                        State.Downloading(
+                            manifest = manifest,
+                            progressPercent = 0,
+                            downloadedBytes = 0L,
+                            totalBytes = manifest.sizeBytes,
+                            mirrorIndex = index,
+                            mirrorCount = urls.size,
+                        ),
+                    )
+                    val dlResult = httpClient.downloadApk(
+                        url = url,
+                        destTmpFile = tmpApk,
+                        expectedSizeBytes = manifest.sizeBytes,
+                        expectedSha256 = manifest.sha256,
+                        cancelSignal = cancelSignal,
+                    ) { downloaded, total ->
+                        val percent = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                        postState(
+                            onState,
+                            State.Downloading(
+                                manifest = manifest,
+                                progressPercent = percent,
+                                downloadedBytes = downloaded,
+                                totalBytes = total,
+                                mirrorIndex = index,
+                                mirrorCount = urls.size,
+                            ),
+                        )
+                    }
+
+                    when (dlResult) {
+                        ApkDownloadResult.Success -> {
+                            if (tmpApk.renameTo(targetApk)) {
+                                logSink.i(LogTag.HTTP) { "apk ready v=${manifest.versionCode} mirror=${index + 1}/${urls.size}" }
+                                postState(onState, State.ReadyToInstall(manifest, targetApk))
+                                return@execute
+                            } else {
+                                runCatching { tmpApk.delete() }
+                                lastFailure = "rename failed"
+                            }
+                        }
+
+                        ApkDownloadResult.Cancelled -> {
+                            runCatching { tmpApk.delete() }
+                            postState(onState, State.Idle)
+                            return@execute
+                        }
+
+                        is ApkDownloadResult.Failed -> {
+                            runCatching { tmpApk.delete() }
+                            lastFailure = dlResult.reason
+                            logSink.w(LogTag.HTTP) { "mirror ${index + 1}/${urls.size} failed: $lastFailure" }
+                        }
+                    }
+                }
+
+                postState(onState, State.Failed(reason = lastFailure, manual = true))
+            } finally {
+                activeTmpFileName = null
+                activeCancelSignal = null
+                downloadInFlight.set(false)
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        activeCancelSignal?.set(true)
+    }
+
+    fun ignoreVersion(versionCode: Int) {
+        preferenceStore.setIgnoredUpdateVersionCode(versionCode)
+    }
+
+    fun findPendingApk(versionCode: Int): File? {
+        val file = apkFileFor(versionCode)
+        return file.takeIf { it.isFile && it.length() > 0L }
+    }
+
+    fun cleanupOldFiles() {
+        if (!updatesDir.isDirectory) return
+        val children = updatesDir.listFiles() ?: return
+        val busyTmp = activeTmpFileName
+        for (file in children) {
+            val name = file.name
+            if (name.endsWith(".tmp")) {
+                if (name != busyTmp) {
+                    runCatching { file.delete() }
+                }
+                continue
+            }
+            val version = parseApkVersionCode(name)
+            if (version != null && version <= currentVersionCode) {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    fun clearCache() {
+        cancelDownload()
+        preferenceStore.setLastUpdateCheckMs(0L)
+        preferenceStore.setIgnoredUpdateVersionCode(0)
+        if (updatesDir.isDirectory) {
+            updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+        }
+    }
+
+    private fun apkFileFor(versionCode: Int): File =
+        File(updatesDir, "update-$versionCode.apk")
+
+    private fun parseApkVersionCode(fileName: String): Int? {
+        if (!fileName.startsWith("update-") || !fileName.endsWith(".apk")) return null
+        return fileName.removePrefix("update-").removeSuffix(".apk").toIntOrNull()
+    }
+
+    private fun isApkValid(file: File, expectedSize: Long, expectedSha256: String): Boolean {
+        if (!file.isFile || file.length() != expectedSize) return false
+        return runCatching {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(16 * 1024)
+            FileInputStream(file).use { fis ->
+                while (true) {
+                    val read = fis.read(buf)
+                    if (read <= 0) break
+                    digest.update(buf, 0, read)
+                }
+            }
+            val hex = digest.digest().joinToString("") { "%02x".format(it) }
+            hex.equals(expectedSha256, ignoreCase = true)
+        }.getOrDefault(false)
+    }
+
+    private fun postState(onState: (State) -> Unit, state: State) {
+        callbackExecutor.execute { onState(state) }
+    }
+
+    companion object {
+        private val DEFAULT_EXECUTOR: Executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "app-update-io").apply { isDaemon = true }
+        }
+    }
+}

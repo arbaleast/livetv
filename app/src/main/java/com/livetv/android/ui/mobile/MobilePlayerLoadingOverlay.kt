@@ -51,6 +51,7 @@ internal class MobilePlayerLoadingOverlay(
     chromeRoot: View,
     private val onOverlayTap: () -> Unit,
     private val logSink: LogSink = NoOpLogSink,
+    private val loadingCopyRepository: LoadingCopyRepository? = null,
 ) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -87,6 +88,15 @@ internal class MobilePlayerLoadingOverlay(
     private var lastShownUptimeMs: Long = 0L
     private var isHiding: Boolean = false
     private var isChannelSwitching: Boolean = false
+    private val recentShownTips = ArrayDeque<String>()
+    private var lastSwitchStartUptimeMs: Long = 0L
+    private var currentTipContext: LoadingTipContext? = null
+    private val fallbackSwitchTips: List<String> by lazy {
+        SWITCH_TIP_RES_IDS.map { context.getString(it) }
+    }
+    private val fallbackColdTips: List<String> by lazy {
+        COLD_TIP_RES_IDS.map { context.getString(it) }
+    }
 
     val isOverlayVisible: Boolean
         get() = scrimContainer.visibility == View.VISIBLE || lastFrameImageView.visibility == View.VISIBLE
@@ -307,12 +317,19 @@ internal class MobilePlayerLoadingOverlay(
         generation: Long,
         translucentForLastFrame: Boolean,
         animateEntry: Boolean = true,
+        categoryKey: LoadingCategoryKey = LoadingCategoryKey.OTHER,
     ) {
         activeGeneration = generation
         activeScene = scene
         isHiding = false
         isChannelSwitching = true
         lastShownUptimeMs = SystemClock.uptimeMillis()
+        recordSwitchContext(
+            scene = scene,
+            channelName = channelName,
+            categoryKey = categoryKey,
+            isCrossEngine = scene == MobileLoadingScene.SCENE_C_CROSS_ENGINE_TO_CCTV,
+        )
         cancelTimersOnly()
 
         if (!translucentForLastFrame) {
@@ -441,7 +458,11 @@ internal class MobilePlayerLoadingOverlay(
 
     // ---------------- MGTV 场景 A 入口（与 CCTV 共享统一视觉骨架） ----------------
 
-    fun applyCrossEngineLastFrame(bitmap: Bitmap, channelName: String) {
+    fun applyCrossEngineLastFrame(
+        bitmap: Bitmap,
+        channelName: String,
+        categoryKey: LoadingCategoryKey = LoadingCategoryKey.OTHER,
+    ) {
         if (bitmap.isRecycled) return
         val generation = nextInternalGeneration()
         cancelPendingPixelCopy()
@@ -452,6 +473,7 @@ internal class MobilePlayerLoadingOverlay(
             scrimColor = blurScrimColor(),
             fromCrossEngine = true,
             animateEntry = false,
+            categoryKey = categoryKey,
         )
     }
 
@@ -460,6 +482,7 @@ internal class MobilePlayerLoadingOverlay(
         wasPlaying: Boolean,
         inPictureInPicture: Boolean,
         channelName: String,
+        categoryKey: LoadingCategoryKey = LoadingCategoryKey.OTHER,
         onReadyToSwitch: () -> Unit,
     ) {
         val generation = nextInternalGeneration()
@@ -481,6 +504,7 @@ internal class MobilePlayerLoadingOverlay(
                 scrimColor = blurScrimColor(),
                 fromCrossEngine = false,
                 animateEntry = false,
+                categoryKey = categoryKey,
             )
             onReadyToSwitch()
             return
@@ -501,6 +525,7 @@ internal class MobilePlayerLoadingOverlay(
                 scrimColor = Color.BLACK,
                 fromCrossEngine = false,
                 animateEntry = true,
+                categoryKey = categoryKey,
             )
             onReadyToSwitch()
             return
@@ -523,6 +548,7 @@ internal class MobilePlayerLoadingOverlay(
                 scrimColor = Color.BLACK,
                 fromCrossEngine = false,
                 animateEntry = true,
+                categoryKey = categoryKey,
             )
             onReadyToSwitch()
             return
@@ -542,6 +568,7 @@ internal class MobilePlayerLoadingOverlay(
                 scrimColor = Color.BLACK,
                 fromCrossEngine = false,
                 animateEntry = true,
+                categoryKey = categoryKey,
             )
             onReadyToSwitch()
         }
@@ -578,6 +605,7 @@ internal class MobilePlayerLoadingOverlay(
                             scrimColor = blurScrimColor(),
                             fromCrossEngine = false,
                             animateEntry = true,
+                            categoryKey = categoryKey,
                         )
                     } else {
                         if (!bitmap.isRecycled) bitmap.recycle()
@@ -591,6 +619,7 @@ internal class MobilePlayerLoadingOverlay(
                             scrimColor = Color.BLACK,
                             fromCrossEngine = false,
                             animateEntry = true,
+                            categoryKey = categoryKey,
                         )
                     }
                     onReadyToSwitch()
@@ -613,6 +642,7 @@ internal class MobilePlayerLoadingOverlay(
                 scrimColor = Color.BLACK,
                 fromCrossEngine = false,
                 animateEntry = true,
+                categoryKey = categoryKey,
             )
             onReadyToSwitch()
         }
@@ -623,6 +653,7 @@ internal class MobilePlayerLoadingOverlay(
         wasPlaying: Boolean,
         inPictureInPicture: Boolean,
         channelName: String,
+        categoryKey: LoadingCategoryKey = LoadingCategoryKey.OTHER,
         onReady: (handoffBitmap: Bitmap?) -> Unit,
     ) {
         val generation = nextInternalGeneration()
@@ -643,6 +674,7 @@ internal class MobilePlayerLoadingOverlay(
                 generation = generation,
                 translucentForLastFrame = true,
                 animateEntry = false,
+                categoryKey = categoryKey,
             )
             onReady(copy)
             return
@@ -774,7 +806,10 @@ internal class MobilePlayerLoadingOverlay(
     }
 
     /** MGTV 首次加载 / 切台加载态：若已处于同代次场景 A 则保持不重置计时器，否则进入场景 A。 */
-    fun showMgtvLoading(channelName: String) {
+    fun showMgtvLoading(
+        channelName: String,
+        categoryKey: LoadingCategoryKey = LoadingCategoryKey.OTHER,
+    ) {
         if (isChannelSwitching && scrimContainer.visibility == View.VISIBLE &&
             activeScene == MobileLoadingScene.SCENE_A_MGTV_SWITCH
         ) {
@@ -789,6 +824,7 @@ internal class MobilePlayerLoadingOverlay(
             scrimColor = scrimColor,
             fromCrossEngine = false,
             animateEntry = true,
+            categoryKey = categoryKey,
         )
     }
 
@@ -797,10 +833,13 @@ internal class MobilePlayerLoadingOverlay(
      * - 切台进行中收到 ExoPlayer `STATE_BUFFERING` 时，将其作为真实 `STREAMING` 信号推进第 2 段进度；
      * - 收到重试或切备用源提示时，保持 3 段进度条骨架并以 200ms 柔顺淡入新状态提示。
      */
-    fun showMgtvBuffering(message: String) {
+    fun showMgtvBuffering(message: String, isRetrying: Boolean = false) {
         isHiding = false
         deferredHideRunnable?.let { mainHandler.removeCallbacks(it) }
         deferredHideRunnable = null
+        if (isRetrying) {
+            currentTipContext = currentTipContext?.copy(isRetrying = true)
+        }
         if (isChannelSwitching && scrimContainer.visibility == View.VISIBLE) {
             val defaultBufferingText = context.getString(R.string.player_buffering)
             if (message == defaultBufferingText) {
@@ -973,6 +1012,7 @@ internal class MobilePlayerLoadingOverlay(
         scrimColor: Int,
         fromCrossEngine: Boolean,
         animateEntry: Boolean,
+        categoryKey: LoadingCategoryKey = LoadingCategoryKey.OTHER,
     ) {
         activeGeneration = generation
         activeScene = MobileLoadingScene.SCENE_A_MGTV_SWITCH
@@ -981,6 +1021,12 @@ internal class MobilePlayerLoadingOverlay(
         isHiding = false
         isChannelSwitching = true
         lastShownUptimeMs = SystemClock.uptimeMillis()
+        recordSwitchContext(
+            scene = MobileLoadingScene.SCENE_A_MGTV_SWITCH,
+            channelName = channelName,
+            categoryKey = categoryKey,
+            isCrossEngine = fromCrossEngine,
+        )
         cancelTimersOnly()
 
         val title = channelName.ifBlank { context.getString(R.string.player_entering_live) }
@@ -1130,6 +1176,7 @@ internal class MobilePlayerLoadingOverlay(
                 reconnectHintRunnable = null
                 if (!MobileLoadingScenePolicy.isGenerationValid(activeGeneration, generation)) return@Runnable
                 if (isHiding || scrimContainer.visibility != View.VISIBLE) return@Runnable
+                currentTipContext = currentTipContext?.copy(isReconnecting = true)
                 crossfadeTextView(stageView, context.getString(R.string.player_reconnecting))
             }
             reconnectHintRunnable = task
@@ -1154,6 +1201,26 @@ internal class MobilePlayerLoadingOverlay(
         }
     }
 
+    private fun recordSwitchContext(
+        scene: MobileLoadingScene,
+        channelName: String,
+        categoryKey: LoadingCategoryKey,
+        isCrossEngine: Boolean,
+    ) {
+        val now = SystemClock.uptimeMillis()
+        val isRapid = lastSwitchStartUptimeMs > 0L && (now - lastSwitchStartUptimeMs) in 1L..RAPID_SWITCH_WINDOW_MS
+        lastSwitchStartUptimeMs = now
+        currentTipContext = LoadingTipContext(
+            scene = scene,
+            channelName = channelName,
+            categoryKey = categoryKey,
+            isCrossEngine = isCrossEngine,
+            isRapidSwitch = isRapid,
+            isReconnecting = false,
+            isRetrying = false,
+        )
+    }
+
     private fun showNextTip(
         spec: MobileLoadingSceneSpec,
         generation: Long,
@@ -1161,15 +1228,23 @@ internal class MobilePlayerLoadingOverlay(
     ) {
         if (!MobileLoadingScenePolicy.isGenerationValid(activeGeneration, generation)) return
         if (isHiding || scrimContainer.visibility != View.VISIBLE) return
-        val pool = if (spec.scene == MobileLoadingScene.SCENE_D_COLD_START) COLD_TIP_RES_IDS else SWITCH_TIP_RES_IDS
-        val nextIndex = MobileLoadingScenePolicy.pickNextTipIndex(
-            poolSize = pool.size,
-            lastIndex = lastTipIndex,
-        ) { bound -> Random.nextInt(bound) }
-        if (nextIndex < 0) return
-        lastTipIndex = nextIndex
-        val tipText = context.getString(pool[nextIndex])
-        logSink.i(LogTag.UI_MOBILE) { "tip shown gen=$generation scene=${spec.scene} idx=$nextIndex" }
+        val tipContext = currentTipContext ?: LoadingTipContext(scene = spec.scene)
+        val config = loadingCopyRepository?.currentSnapshot()?.config
+        val candidates = LoadingTipRenderer.buildCandidates(
+            config = config,
+            context = tipContext,
+            fallbackSwitchTips = fallbackSwitchTips,
+            fallbackColdTips = fallbackColdTips,
+        )
+        val tipText = LoadingTipRenderer.pickNextTip(
+            candidates = candidates,
+            recentTips = recentShownTips.toList(),
+        ) { bound -> Random.nextInt(bound) } ?: return
+        if (recentShownTips.size >= LoadingTipRenderer.RECENT_DEDUP_WINDOW) {
+            recentShownTips.removeFirst()
+        }
+        recentShownTips.addLast(tipText)
+        logSink.i(LogTag.UI_MOBILE) { "tip shown gen=$generation scene=${spec.scene} len=${tipText.length}" }
 
         if (!animateCrossfade) {
             tipsView.animate().cancel()
@@ -1426,6 +1501,7 @@ internal class MobilePlayerLoadingOverlay(
         private const val MAX_SEGMENT_COUNT = 4
         private const val SEGMENT_LIT_ALPHA = 1.0f
         private const val SEGMENT_UNLIT_ALPHA = 0.22f
+        private const val RAPID_SWITCH_WINDOW_MS = 3_000L
 
         private val SWITCH_TIP_RES_IDS = intArrayOf(
             R.string.tip_switch_1,

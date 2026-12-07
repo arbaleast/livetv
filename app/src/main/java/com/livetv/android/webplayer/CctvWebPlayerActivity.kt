@@ -39,6 +39,7 @@ import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.mobile.ChromeBackAction
 import com.livetv.android.ui.mobile.LoadStage
+import com.livetv.android.ui.mobile.LoadingCategoryResolver
 import com.livetv.android.ui.mobile.MobileLoadingScene
 import com.livetv.android.ui.mobile.MobileLoadingScenePolicy
 import com.livetv.android.ui.mobile.MobileNativePlayerActivity
@@ -165,6 +166,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
                 }
             },
             logSink = logSink,
+            loadingCopyRepository = (application as LiveTvApplication).loadingCopyRepository,
         )
         applySafeAreaInsets()
 
@@ -642,12 +644,18 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
     ) {
         restoreChromeVisibility()
         if (::loadingOverlay.isInitialized) {
+            val channelName = switchingDisplayName()
             loadingOverlay.showForCctvScene(
                 scene = scene,
-                channelName = switchingDisplayName(),
+                channelName = channelName,
                 generation = generation,
                 translucentForLastFrame = translucentForLastFrame,
                 animateEntry = animateEntry,
+                categoryKey = LoadingCategoryResolver.resolve(
+                    channelId = engine.currentChannelId,
+                    channelName = channelName,
+                    categories = categories,
+                ),
             )
         }
         chrome.rootView.bringToFront()
@@ -813,6 +821,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         } else {
             loadingOverlay.hide(animate = animate, generation = generation)
         }
+        (application as LiveTvApplication).loadingCopyRepository.refreshIfNeededAsync()
     }
 
     override fun applyLastFrameBitmap(bitmap: Bitmap) {

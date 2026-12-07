@@ -117,9 +117,15 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     override fun onCrossEngineFrameIncoming(channelName: String) {
         consumeCrossEngineLastFrame(intent)?.let { crossBitmap ->
+            val categoryKey = LoadingCategoryResolver.resolve(
+                channelId = currentChannel?.id.orEmpty(),
+                channelName = channelName,
+                categories = categories,
+            )
             mobileLoadingOverlay?.applyCrossEngineLastFrame(
                 bitmap = crossBitmap,
                 channelName = channelName,
+                categoryKey = categoryKey,
             )
         }
     }
@@ -238,6 +244,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 wasPlaying = wasPlaying,
                 inPictureInPicture = isInPictureInPictureMode,
                 channelName = channel.name,
+                categoryKey = LoadingCategoryResolver.resolve(channel.id, channel.name, categories),
             ) {
                 if (!isFinishing && !isDestroyed) {
                     playerManager.switchChannel(channel)
@@ -286,6 +293,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
             wasPlaying = wasPlaying,
             inPictureInPicture = inPictureInPicture,
             channelName = channel.name,
+            categoryKey = LoadingCategoryResolver.resolve(channel.id, channel.name, categories),
         ) { handoffBitmap -> onReady(handoffBitmap) }
     }
 
@@ -305,7 +313,15 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 mobileChrome?.hideError()
                 hideStatus()
                 if (!isInPictureInPictureMode) {
-                    mobileLoadingOverlay?.showMgtvLoading(currentChannel?.name.orEmpty())
+                    val ch = currentChannel
+                    mobileLoadingOverlay?.showMgtvLoading(
+                        channelName = ch?.name.orEmpty(),
+                        categoryKey = if (ch != null) {
+                            LoadingCategoryResolver.resolve(ch.id, ch.name, categories)
+                        } else {
+                            LoadingCategoryKey.OTHER
+                        },
+                    )
                 }
             }
 
@@ -323,6 +339,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 mobileLoadingOverlay?.hide(animate = true)
                 binding.errorText.visibility = View.GONE
                 mobileChrome?.hideError()
+                app.loadingCopyRepository.refreshIfNeededAsync()
             }
 
             PlaybackState.Paused -> {
@@ -351,7 +368,8 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         hideStatus()
         if (!isInPictureInPictureMode) {
             mobileLoadingOverlay?.showMgtvBuffering(
-                getString(R.string.player_retrying, retryCount, maxRetries),
+                message = getString(R.string.player_retrying, retryCount, maxRetries),
+                isRetrying = true,
             )
         }
     }
@@ -587,6 +605,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 }
             },
             logSink = app.logSink,
+            loadingCopyRepository = app.loadingCopyRepository,
         )
         setupTouchGestures()
         updateVideoEnhanceUi(showHud = false)

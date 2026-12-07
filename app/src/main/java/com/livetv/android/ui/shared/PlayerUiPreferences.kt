@@ -101,6 +101,34 @@ internal class PlayerUiPreferenceStore(
     fun getCctvChannelTransitions(): Map<String, Int> =
         parseCountMap(backend.getString(KEY_CCTV_CHANNEL_TRANSITIONS, null))
 
+    fun getLoadingCopyOverrideUrl(): String? =
+        backend.getString(KEY_LOADING_COPY_OVERRIDE_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun setLoadingCopyOverrideUrl(url: String?) {
+        backend.putString(KEY_LOADING_COPY_OVERRIDE_URL, url?.trim().orEmpty())
+    }
+
+    fun getLastUpdateCheckMs(): Long =
+        backend.getString(KEY_LAST_UPDATE_CHECK_MS, null)?.toLongOrNull() ?: 0L
+
+    fun setLastUpdateCheckMs(timestampMs: Long) {
+        backend.putString(KEY_LAST_UPDATE_CHECK_MS, timestampMs.toString())
+    }
+
+    fun getIgnoredUpdateVersionCode(): Int =
+        backend.getString(KEY_IGNORED_UPDATE_VERSION_CODE, null)?.toIntOrNull() ?: 0
+
+    fun setIgnoredUpdateVersionCode(versionCode: Int) {
+        backend.putString(KEY_IGNORED_UPDATE_VERSION_CODE, versionCode.toString())
+    }
+
+    fun getUpdateManifestOverrideUrl(): String? =
+        backend.getString(KEY_UPDATE_MANIFEST_OVERRIDE_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun setUpdateManifestOverrideUrl(url: String?) {
+        backend.putString(KEY_UPDATE_MANIFEST_OVERRIDE_URL, url?.trim().orEmpty())
+    }
+
     private fun normalizeCctvKey(channelId: String?): String? {
         val raw = channelId?.trim()?.lowercase()?.removePrefix("cctv:").orEmpty()
         return raw.takeIf { it.isNotEmpty() && !it.contains(',') && !it.contains('=') && !it.contains('>') }
@@ -142,6 +170,10 @@ internal class PlayerUiPreferenceStore(
         const val KEY_AD_AUTO_MUTE_ENABLED = "ad_auto_mute_enabled"
         const val KEY_CCTV_CHANNEL_FREQ = "cctv_channel_freq"
         const val KEY_CCTV_CHANNEL_TRANSITIONS = "cctv_channel_transitions"
+        const val KEY_LOADING_COPY_OVERRIDE_URL = "debug_loading_copy_override_url"
+        const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
+        const val KEY_IGNORED_UPDATE_VERSION_CODE = "ignored_update_version_code"
+        const val KEY_UPDATE_MANIFEST_OVERRIDE_URL = "debug_update_manifest_override_url"
         private const val MAX_FREQ_ENTRIES = 24
         private const val MAX_TRANSITION_ENTRIES = 32
         private const val DECAY_THRESHOLD = 500
@@ -221,6 +253,38 @@ object PlayerUiPreferences {
     /** 读取 CCTV 频道跳转频次表（key 为 `from>to`）。 */
     fun getCctvChannelTransitions(context: Context): Map<String, Int> =
         store(context).getCctvChannelTransitions()
+
+    /** Debug 专属：读取远程加载文案覆盖 URL（与业务缓存文件隔离）。 */
+    fun getLoadingCopyOverrideUrl(context: Context): String? =
+        store(context).getLoadingCopyOverrideUrl()
+
+    /** Debug 专属：设置或清除远程加载文案覆盖 URL。 */
+    fun setLoadingCopyOverrideUrl(context: Context, url: String?) {
+        store(context).setLoadingCopyOverrideUrl(url)
+    }
+
+    fun getLastUpdateCheckMs(context: Context): Long =
+        store(context).getLastUpdateCheckMs()
+
+    fun setLastUpdateCheckMs(context: Context, timestampMs: Long) {
+        store(context).setLastUpdateCheckMs(timestampMs)
+    }
+
+    fun getIgnoredUpdateVersionCode(context: Context): Int =
+        store(context).getIgnoredUpdateVersionCode()
+
+    fun setIgnoredUpdateVersionCode(context: Context, versionCode: Int) {
+        store(context).setIgnoredUpdateVersionCode(versionCode)
+    }
+
+    /** Debug 专属：读取 `update.json` 覆盖 URL。 */
+    fun getUpdateManifestOverrideUrl(context: Context): String? =
+        store(context).getUpdateManifestOverrideUrl()
+
+    /** Debug 专属：设置或清除 `update.json` 覆盖 URL。 */
+    fun setUpdateManifestOverrideUrl(context: Context, url: String?) {
+        store(context).setUpdateManifestOverrideUrl(url)
+    }
 
     private fun store(context: Context): PlayerUiPreferenceStore =
         PlayerUiPreferenceStore(SharedPrefsBackend(prefs(context)))

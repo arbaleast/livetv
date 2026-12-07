@@ -1,6 +1,9 @@
 package com.livetv.android
 
 import android.app.Application
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import com.livetv.android.data.cctv.CctvCatalogCoordinator
 import com.livetv.android.data.cctv.CctvChannelCatalog
 import com.livetv.android.data.mgtv.HttpMgtvSourceFetcher
@@ -9,6 +12,9 @@ import com.livetv.android.data.mgtv.MgtvCatalogFetcher
 import com.livetv.android.data.mgtv.MgtvProvider
 import com.livetv.android.data.mgtv.MgtvStreamResolver
 import com.livetv.android.data.mgtv.SharedPrefsMgtvDeviceId
+import com.livetv.android.data.update.AppUpdateCoordinator
+import com.livetv.android.data.update.AppUpdatePreferenceStore
+import com.livetv.android.data.update.HttpUrlConnectionAppUpdateClient
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.repository.ChannelCatalogStore
 import com.livetv.android.domain.repository.CompositeCatalogCoordinator
@@ -16,6 +22,11 @@ import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.stream.StaticStreamResolver
 import com.livetv.android.domain.stream.StreamResolver
 import com.livetv.android.logging.AppLogSinkFactory
+import com.livetv.android.ui.mobile.FileLoadingCopyStore
+import com.livetv.android.ui.mobile.HttpUrlConnectionLoadingCopyFetcher
+import com.livetv.android.ui.mobile.LoadingCopyRepository
+import com.livetv.android.ui.shared.PlayerUiPreferences
+import java.io.File
 
 /**
  * 应用入口：持有全局唯一的频道目录、CCTV/MGTV 目录协调器与播放源解析器。
@@ -104,6 +115,59 @@ class LiveTvApplication : Application() {
         )
     }
 
+    /**
+     * 手机端切台加载文案仓库：本地原子缓存 + 后台静态 JSON 异步刷新 + strings.xml 兜底。
+     */
+    val loadingCopyRepository: LoadingCopyRepository by lazy {
+        LoadingCopyRepository(
+            defaultUrl = "",
+            currentAppVersionCode = BuildConfig.VERSION_CODE,
+            store = FileLoadingCopyStore(File(filesDir, LOADING_COPY_CACHE_FILE)),
+            fetcher = HttpUrlConnectionLoadingCopyFetcher(),
+            urlOverrideProvider = {
+                if (BuildConfig.DEBUG) PlayerUiPreferences.getLoadingCopyOverrideUrl(this) else null
+            },
+            logSink = logSink,
+        )
+    }
+
+    /**
+     * 应用内更新协调器：默认 URL 为空，支持 Debug 实时覆盖 URL、24h 冷却、多镜像流式下载与 SHA-256 校验。
+     */
+    val appUpdateCoordinator: AppUpdateCoordinator by lazy {
+        val mainHandler = Handler(Looper.getMainLooper())
+        AppUpdateCoordinator(
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            deviceSdk = Build.VERSION.SDK_INT,
+            updatesDir = File(cacheDir, UPDATES_CACHE_DIR),
+            httpClient = HttpUrlConnectionAppUpdateClient(),
+            preferenceStore = object : AppUpdatePreferenceStore {
+                override fun getLastUpdateCheckMs(): Long =
+                    PlayerUiPreferences.getLastUpdateCheckMs(this@LiveTvApplication)
+
+                override fun setLastUpdateCheckMs(timestampMs: Long) {
+                    PlayerUiPreferences.setLastUpdateCheckMs(this@LiveTvApplication, timestampMs)
+                }
+
+                override fun getIgnoredUpdateVersionCode(): Int =
+                    PlayerUiPreferences.getIgnoredUpdateVersionCode(this@LiveTvApplication)
+
+                override fun setIgnoredUpdateVersionCode(versionCode: Int) {
+                    PlayerUiPreferences.setIgnoredUpdateVersionCode(this@LiveTvApplication, versionCode)
+                }
+            },
+            manifestUrlProvider = {
+                if (BuildConfig.DEBUG) {
+                    PlayerUiPreferences.getUpdateManifestOverrideUrl(this).orEmpty()
+                } else {
+                    DEFAULT_UPDATE_MANIFEST_URL
+                }
+            },
+            callbackExecutor = { task -> mainHandler.post(task) },
+            logSink = logSink,
+        )
+    }
+
     /** 读取 CCTV 静态目录；文件缺失或读取失败返回 null（该来源为空，不影响 MGTV）。 */
     private fun readCctvCatalogAsset(): String? = runCatching {
         assets.open(CCTV_CATALOG_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -111,5 +175,8 @@ class LiveTvApplication : Application() {
 
     private companion object {
         const val CCTV_CATALOG_ASSET = "cctv_channels.json"
+        const val LOADING_COPY_CACHE_FILE = "loading_copy_cache.json"
+        const val UPDATES_CACHE_DIR = "updates"
+        const val DEFAULT_UPDATE_MANIFEST_URL = ""
     }
 }

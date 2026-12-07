@@ -8,10 +8,17 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -23,6 +30,8 @@ import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
 import com.livetv.android.data.mgtv.MgtvStreamResolver
+import com.livetv.android.data.update.AppUpdateCoordinator
+import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.databinding.ActivityMobileMainBinding
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
@@ -31,6 +40,7 @@ import com.livetv.android.ui.shared.ChannelCategoryPolicy
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.shared.PlayerTransitionHelper
 import com.livetv.android.ui.shared.PlayerUiPreferences
+import com.livetv.android.util.ApkInstaller
 import com.livetv.android.webplayer.CctvWebChannel
 import com.livetv.android.webplayer.CctvWebPlayerActivity
 import com.livetv.android.webplayer.CctvWebWarmup
@@ -55,6 +65,7 @@ class MobileMainActivity : AppCompatActivity() {
         /** 列表首个可见位置与偏移：旋转 / 分屏重建后恢复滚动位置（重整布局管理器会清空滚动状态）。 */
         private const val STATE_SCROLL_POSITION = "scroll_position"
         private const val STATE_SCROLL_OFFSET = "scroll_offset"
+        private const val KEY_PENDING_INSTALL_APK_PATH = "pending_install_apk_path"
 
         /** 滚动多少像素后才收起顶栏（防抖）。 */
         private const val HEADER_HIDE_THRESHOLD_PX = 24
@@ -83,6 +94,29 @@ class MobileMainActivity : AppCompatActivity() {
 
     /** 本地收藏频道 id 集合；与播放页双向同步。 */
     private var favoriteIds: Set<String> = emptySet()
+
+    private var hasCheckedAutoUpdate = false
+    private var updateDialog: MobileUpdateDialog? = null
+    private var pendingInstallApk: File? = null
+
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        val apk = pendingInstallApk ?: return@registerForActivityResult
+        val validApk = ApkInstaller.resolvePendingApkInUpdatesDir(this, apk.absolutePath)
+        if (validApk == null) {
+            pendingInstallApk = null
+            return@registerForActivityResult
+        }
+        if (ApkInstaller.canRequestPackageInstalls(this)) {
+            if (!ApkInstaller.installApk(this, validApk)) {
+                toast(getString(R.string.update_install_failed_hint), longDuration = true)
+            }
+            pendingInstallApk = null
+        } else {
+            toast(getString(R.string.update_install_permission_hint), longDuration = true)
+        }
+    }
 
     /** 内联实时搜索状态。 */
     private var isSearchMode = false
@@ -136,6 +170,10 @@ class MobileMainActivity : AppCompatActivity() {
         pendingScrollPosition = savedInstanceState?.getInt(STATE_SCROLL_POSITION, RecyclerView.NO_POSITION)
             ?: RecyclerView.NO_POSITION
         pendingScrollOffset = savedInstanceState?.getInt(STATE_SCROLL_OFFSET, 0) ?: 0
+        pendingInstallApk = ApkInstaller.resolvePendingApkInUpdatesDir(
+            this,
+            savedInstanceState?.getString(KEY_PENDING_INSTALL_APK_PATH),
+        )
 
         setupList()
         setupHeaderActions()
@@ -230,6 +268,7 @@ class MobileMainActivity : AppCompatActivity() {
         outState.putString(STATE_LAST_PLAYED_ID, lastPlayedChannelId)
         outState.putBoolean(STATE_SEARCH_MODE, isSearchMode)
         outState.putString(STATE_SEARCH_QUERY, searchQuery)
+        outState.putString(KEY_PENDING_INSTALL_APK_PATH, pendingInstallApk?.absolutePath)
 
         val layoutManager = binding.rvChannels.layoutManager as? LinearLayoutManager
         val firstVisible = layoutManager?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
@@ -247,18 +286,210 @@ class MobileMainActivity : AppCompatActivity() {
     override fun onDestroy() {
         // 规范要求：延时动画必须在 onDestroy 清理，避免 ViewPropertyAnimator 在销毁后继续持有视图
         binding.layoutTopHeaderContainer.animate().cancel()
+        updateDialog?.dismiss()
+        updateDialog = null
         super.onDestroy()
     }
 
     private val app: LiveTvApplication
         get() = application as LiveTvApplication
 
-    /** 仅 Debug 构建可见：长按标题进入 CCTV WebView 原型（Release 不挂任何入口）。 */
+    /** 仅 Debug 构建可见：长按标题打开 Debug 菜单（Release 不挂任何入口）。 */
     private fun setupDebugEntries() {
         if (!BuildConfig.DEBUG) return
         binding.topTitle.setOnLongClickListener {
-            startActivity(Intent(this, CctvWebPlayerActivity::class.java))
+            showDebugMenuDialog()
             true
+        }
+    }
+
+    private fun showDebugMenuDialog() {
+        if (!BuildConfig.DEBUG || isFinishing || isDestroyed) return
+        val items = arrayOf(
+            "打开 CCTV WebView 原型",
+            "设置 / 清除加载文案 URL",
+            "立即强制刷新加载文案",
+            "清空加载文案本地缓存",
+            "查看加载文案缓存状态",
+            "设置 / 清除 update.json 测试 URL",
+            "立即强制检查应用更新",
+            "清空更新缓存与忽略记录",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Debug 工具")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> startActivity(Intent(this, CctvWebPlayerActivity::class.java))
+                    1 -> showDebugLoadingCopyUrlDialog()
+                    2 -> {
+                        val url = app.loadingCopyRepository.effectiveUrl()
+                        if (url.isEmpty()) {
+                            toast("未设置覆盖 URL，跳过刷新")
+                        } else {
+                            app.loadingCopyRepository.refreshIfNeededAsync(force = true) { updated ->
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        toast(if (updated) "加载文案已更新" else "加载文案刷新未变更或失败")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        app.loadingCopyRepository.clearCache()
+                        toast("已清空加载文案本地缓存")
+                    }
+                    4 -> showDebugLoadingCopyStatusDialog()
+                    5 -> showDebugUpdateUrlDialog()
+                    6 -> triggerUpdateCheck(manual = true)
+                    7 -> {
+                        app.appUpdateCoordinator.clearCache()
+                        toast("已清空更新缓存与忽略记录")
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showDebugLoadingCopyUrlDialog() {
+        val input = EditText(this).apply {
+            hint = "https://.../loading-tips.json（留空则清除）"
+            setText(PlayerUiPreferences.getLoadingCopyOverrideUrl(this@MobileMainActivity).orEmpty())
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("设置加载文案 URL")
+            .setView(input)
+            .setPositiveButton("保存") { _, _ ->
+                val next = input.text?.toString()?.trim().orEmpty()
+                PlayerUiPreferences.setLoadingCopyOverrideUrl(this, next)
+                toast(if (next.isEmpty()) "已清除覆盖 URL" else "已保存覆盖 URL")
+            }
+            .setNeutralButton("清除") { _, _ ->
+                PlayerUiPreferences.setLoadingCopyOverrideUrl(this, null)
+                toast("已清除覆盖 URL")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showDebugLoadingCopyStatusDialog() {
+        val snap = app.loadingCopyRepository.currentSnapshot()
+        val cfg = snap.config
+        val tipCount = if (cfg == null) {
+            0
+        } else {
+            cfg.tips.switch.size +
+                cfg.tips.cold.size +
+                cfg.tips.crossEngine.size +
+                cfg.tips.rapidSwitch.size +
+                cfg.tips.reconnect.size +
+                cfg.tips.byCategory.values.sumOf { it.size } +
+                cfg.tips.byTimeSlot.values.sumOf { it.size } +
+                cfg.seasonal.sumOf { it.tips.size }
+        }
+        val fetchedText = if (snap.fetchedAtMs > 0L) {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(snap.fetchedAtMs))
+        } else {
+            "-"
+        }
+        val url = app.loadingCopyRepository.effectiveUrl().ifEmpty { "(未配置)" }
+        val message = buildString {
+            appendLine("来源: ${snap.source}")
+            appendLine("有效条数: $tipCount")
+            appendLine("ETag: ${snap.etag ?: "-"}")
+            appendLine("更新时间: $fetchedText")
+            appendLine("TTL: ${snap.ttlSeconds}s")
+            append("URL: $url")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("加载文案缓存状态")
+            .setMessage(message)
+            .setPositiveButton("确定", null)
+            .show()
+    }
+
+    private fun showDebugUpdateUrlDialog() {
+        val input = EditText(this).apply {
+            hint = "https://.../update.json（留空则清除）"
+            setText(PlayerUiPreferences.getUpdateManifestOverrideUrl(this@MobileMainActivity).orEmpty())
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("设置 update.json URL")
+            .setView(input)
+            .setPositiveButton("保存") { _, _ ->
+                val next = input.text?.toString()?.trim().orEmpty()
+                PlayerUiPreferences.setUpdateManifestOverrideUrl(this, next)
+                toast(if (next.isEmpty()) "已清除更新测试 URL" else "已保存更新测试 URL")
+            }
+            .setNeutralButton("清除") { _, _ ->
+                PlayerUiPreferences.setUpdateManifestOverrideUrl(this, null)
+                toast("已清除更新测试 URL")
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun triggerUpdateCheck(manual: Boolean) {
+        if (!manual && hasCheckedAutoUpdate) return
+        if (!manual) hasCheckedAutoUpdate = true
+        app.appUpdateCoordinator.checkForUpdates(manual = manual) { state ->
+            if (isFinishing || isDestroyed) return@checkForUpdates
+            when (state) {
+                AppUpdateCoordinator.State.Checking -> toast(getString(R.string.update_checking))
+                is AppUpdateCoordinator.State.Available -> showMobileUpdateDialog(state.manifest)
+                AppUpdateCoordinator.State.UpToDate -> {
+                    if (manual) toast(getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME))
+                }
+                AppUpdateCoordinator.State.NotConfigured -> {
+                    if (manual) toast(getString(R.string.update_url_not_configured))
+                }
+                is AppUpdateCoordinator.State.Failed -> {
+                    if (state.manual) toast(getString(R.string.update_check_failed, state.reason), longDuration = true)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun showMobileUpdateDialog(manifest: AppUpdateManifest) {
+        updateDialog?.dismiss()
+        lateinit var dlg: MobileUpdateDialog
+        dlg = MobileUpdateDialog(
+            context = this,
+            manifest = manifest,
+            onStartDownload = {
+                app.appUpdateCoordinator.startDownload(manifest) { state ->
+                    if (!isFinishing && !isDestroyed) {
+                        dlg.renderState(state)
+                    }
+                }
+            },
+            onCancelDownload = { app.appUpdateCoordinator.cancelDownload() },
+            onIgnoreVersion = { ver -> app.appUpdateCoordinator.ignoreVersion(ver) },
+            onReadyToInstall = { apkFile -> handleReadyToInstall(apkFile) },
+            onExitApp = { finishAffinity() },
+        )
+        updateDialog = dlg
+        dlg.show()
+    }
+
+    private fun handleReadyToInstall(apkFile: File) {
+        pendingInstallApk = apkFile
+        val result = ApkInstaller.installOrRequestPermission(
+            context = this,
+            apkFile = apkFile,
+            launchPermissionSettings = { intent -> installPermissionLauncher.launch(intent) },
+        )
+        when (result) {
+            ApkInstaller.InstallActionResult.LAUNCHED_INSTALLER -> pendingInstallApk = null
+            ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
+                toast(getString(R.string.update_install_permission_hint), longDuration = true)
+            ApkInstaller.InstallActionResult.FAILED -> {
+                pendingInstallApk = null
+                toast(getString(R.string.update_install_failed_hint), longDuration = true)
+            }
         }
     }
 
@@ -368,6 +599,8 @@ class MobileMainActivity : AppCompatActivity() {
             setReloadingState(false)
             categories = ChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
             applyCategories()
+            app.loadingCopyRepository.refreshIfNeededAsync()
+            triggerUpdateCheck(manual = false)
             if (!silent) {
                 val total = categories.sumOf { it.channels.size }
                 if (total > 0) {

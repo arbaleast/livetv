@@ -1,0 +1,478 @@
+package com.livetv.android.data.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class AppUpdateCoordinatorTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val directExecutor = Executor { it.run() }
+
+    private class InMemoryUpdatePrefs : AppUpdatePreferenceStore {
+        var lastCheckMs: Long = 0L
+        var ignoredVersion: Int = 0
+        override fun getLastUpdateCheckMs(): Long = lastCheckMs
+        override fun setLastUpdateCheckMs(timestampMs: Long) { lastCheckMs = timestampMs }
+        override fun getIgnoredUpdateVersionCode(): Int = ignoredVersion
+        override fun setIgnoredUpdateVersionCode(versionCode: Int) { ignoredVersion = versionCode }
+    }
+
+    @Test
+    fun `empty url skips network, check fetches manifest, and single-flight deduplicates`() {
+        val prefs = InMemoryUpdatePrefs()
+        val updatesDir = File(tempFolder.root, "updates")
+
+        var url = ""
+        val coordinatorNoUrl = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = updatesDir,
+            httpClient = HttpUrlConnectionAppUpdateClient(),
+            preferenceStore = prefs,
+            manifestUrlProvider = { url },
+            executor = directExecutor,
+        )
+        val statesNoUrl = mutableListOf<AppUpdateCoordinator.State>()
+        coordinatorNoUrl.checkForUpdates(manual = false) { statesNoUrl.add(it) }
+        assertTrue(statesNoUrl.isEmpty())
+
+        val manualNoUrlStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinatorNoUrl.checkForUpdates(manual = true) { manualNoUrlStates.add(it) }
+        assertEquals(listOf(AppUpdateCoordinator.State.NotConfigured), manualNoUrlStates)
+
+        // 动态读取 URL + single-flight 验证
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger(0)
+        val blockingClient = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult {
+                calls.incrementAndGet()
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                return ManifestFetchResult.Failed("timeout")
+            }
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult = ApkDownloadResult.Failed("unused")
+        }
+
+        url = "https://example.com/update.json"
+        val asyncCoordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = updatesDir,
+            httpClient = blockingClient,
+            preferenceStore = prefs,
+            manifestUrlProvider = { url },
+        )
+        asyncCoordinator.checkForUpdates(manual = true) {}
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        asyncCoordinator.checkForUpdates(manual = true) {}
+        release.countDown()
+        Thread.sleep(80)
+        assertEquals(1, calls.get())
+    }
+
+    @Test
+    fun `primary failure or truncated stream falls back to mirror, reports progress, verifies sha256, and reuses cached apk`() {
+        val payload = ByteArray(64 * 1024) { (it % 127).toByte() }
+        val sha256 = sha256Hex(payload)
+        val updatesDir = File(tempFolder.root, "updates")
+        val prefs = InMemoryUpdatePrefs()
+
+        val mirrorHits = AtomicInteger(0)
+        val server = BinaryMockServer { path ->
+            when (path) {
+                "/primary.apk" -> BinaryResponse.Truncated(
+                    code = 200,
+                    declaredLength = payload.size.toLong(),
+                    partialBody = payload.copyOfRange(0, 4096),
+                )
+                "/mirror.apk" -> {
+                    mirrorHits.incrementAndGet()
+                    BinaryResponse.Full(code = 200, body = payload)
+                }
+                else -> BinaryResponse.Full(code = 404, body = ByteArray(0))
+            }
+        }
+
+        server.use { srv ->
+            val manifest = AppUpdateManifest(
+                schemaVersion = 1,
+                versionCode = 2,
+                versionName = "1.1.0",
+                minSdk = 28,
+                forceUpdate = false,
+                changelog = "修复",
+                apkUrl = "${srv.baseUrl}/primary.apk",
+                mirrors = listOf("${srv.baseUrl}/mirror.apk"),
+                sizeBytes = payload.size.toLong(),
+                sha256 = sha256,
+            )
+
+            val coordinator = AppUpdateCoordinator(
+                currentVersionCode = 1,
+                deviceSdk = 30,
+                updatesDir = updatesDir,
+                httpClient = HttpUrlConnectionAppUpdateClient(),
+                preferenceStore = prefs,
+                manifestUrlProvider = { "" },
+                executor = directExecutor,
+            )
+
+            val states = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.startDownload(manifest) { states.add(it) }
+
+            val ready = states.last() as AppUpdateCoordinator.State.ReadyToInstall
+            assertEquals(payload.size.toLong(), ready.apkFile.length())
+            assertFalse(File(updatesDir, "update-2.apk.tmp").exists())
+            assertTrue(states.any { it is AppUpdateCoordinator.State.Downloading && it.progressPercent == 100 })
+            assertEquals(1, mirrorHits.get())
+
+            // 再次下载同版本应零网络复用本地包
+            val reuseStates = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.startDownload(manifest) { reuseStates.add(it) }
+            assertEquals(1, reuseStates.size)
+            assertTrue(reuseStates[0] is AppUpdateCoordinator.State.ReadyToInstall)
+            assertEquals(1, mirrorHits.get())
+        }
+    }
+
+    @Test
+    fun `sha256 mismatch cleans tmp file and reports failure`() {
+        val payload = "corrupted-apk-bytes".toByteArray(StandardCharsets.UTF_8)
+        val wrongSha = "b".repeat(64)
+        val updatesDir = File(tempFolder.root, "updates")
+
+        BinaryMockServer { _ -> BinaryResponse.Full(200, payload) }.use { srv ->
+            val manifest = AppUpdateManifest(
+                schemaVersion = 1,
+                versionCode = 3,
+                versionName = "1.2.0",
+                minSdk = 28,
+                forceUpdate = false,
+                changelog = "",
+                apkUrl = "${srv.baseUrl}/bad.apk",
+                mirrors = emptyList(),
+                sizeBytes = payload.size.toLong(),
+                sha256 = wrongSha,
+            )
+            val coordinator = AppUpdateCoordinator(
+                currentVersionCode = 1,
+                deviceSdk = 30,
+                updatesDir = updatesDir,
+                httpClient = HttpUrlConnectionAppUpdateClient(),
+                preferenceStore = InMemoryUpdatePrefs(),
+                manifestUrlProvider = { "" },
+                executor = directExecutor,
+            )
+            val states = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.startDownload(manifest) { states.add(it) }
+        assertTrue(states.last() is AppUpdateCoordinator.State.Failed)
+            assertFalse(File(updatesDir, "update-3.apk.tmp").exists())
+            assertFalse(File(updatesDir, "update-3.apk").exists())
+        }
+    }
+
+    @Test
+    fun `primary 500 falls back to mirror and sizeBytes mismatch cleans tmp`() {
+        val payload = ByteArray(16 * 1024) { 7 }
+        val sha = sha256Hex(payload)
+        val updatesDir = File(tempFolder.root, "fallback_500")
+
+        BinaryMockServer { path ->
+            when (path) {
+                "/p500.apk" -> BinaryResponse.Full(500, "err".toByteArray())
+                "/m200.apk" -> BinaryResponse.Full(200, payload)
+                "/wrong_size.apk" -> BinaryResponse.Full(200, payload.copyOfRange(0, 1024))
+                else -> BinaryResponse.Full(404, ByteArray(0))
+            }
+        }.use { srv ->
+            val coordinator = AppUpdateCoordinator(
+                currentVersionCode = 1,
+                deviceSdk = 30,
+                updatesDir = updatesDir,
+                httpClient = HttpUrlConnectionAppUpdateClient(),
+                preferenceStore = InMemoryUpdatePrefs(),
+                manifestUrlProvider = { "" },
+                executor = directExecutor,
+            )
+
+            // 主链 500 -> 镜像成功
+            val okManifest = AppUpdateManifest(
+                schemaVersion = 1,
+                versionCode = 5,
+                versionName = "1.4.0",
+                minSdk = 28,
+                forceUpdate = false,
+                changelog = "",
+                apkUrl = "${srv.baseUrl}/p500.apk",
+                mirrors = listOf("${srv.baseUrl}/m200.apk"),
+                sizeBytes = payload.size.toLong(),
+                sha256 = sha,
+            )
+            val okStates = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.startDownload(okManifest) { okStates.add(it) }
+            assertTrue(okStates.last() is AppUpdateCoordinator.State.ReadyToInstall)
+
+            // 大小与 sizeBytes 不符 -> 删脏 .tmp 并失败
+            val badSizeManifest = okManifest.copy(
+                versionCode = 6,
+                apkUrl = "${srv.baseUrl}/wrong_size.apk",
+                mirrors = emptyList(),
+            )
+            val badStates = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.startDownload(badSizeManifest) { badStates.add(it) }
+            assertTrue(badStates.last() is AppUpdateCoordinator.State.Failed)
+            assertFalse(File(updatesDir, "update-6.apk.tmp").exists())
+        }
+    }
+
+    @Test
+    fun `blocks https to http protocol downgrade and respects 24h auto check cooldown`() {
+        val client = HttpUrlConnectionAppUpdateClient()
+        // https -> http 降级拦截（即使目标是 127.0.0.1 也必须拦截）
+        assertEquals(null, client.parseAllowedUrl("http://127.0.0.1:8080/a.apk", previousProtocol = "https"))
+        assertEquals(null, client.parseAllowedUrl("http://example.com/a.apk", previousProtocol = "https"))
+        assertTrue(client.parseAllowedUrl("https://cdn.example.com/a.apk", previousProtocol = "https") != null)
+
+        // 200 OK 清单检查 + 24h 冷却跳过第二次自动检查
+        val sha = "c".repeat(64)
+        val manifestJson = """
+            {"schemaVersion":1,"versionCode":2,"versionName":"1.1.0","minSdk":28,"apkUrl":"https://cdn.example.com/a.apk","sizeBytes":100,"sha256":"$sha"}
+        """.trimIndent()
+        val hits = AtomicInteger(0)
+        BinaryMockServer { _ ->
+            hits.incrementAndGet()
+            BinaryResponse.Full(200, manifestJson.toByteArray())
+        }.use { srv ->
+            var fakeNow = 50_000L
+            val prefs = InMemoryUpdatePrefs()
+            val coordinator = AppUpdateCoordinator(
+                currentVersionCode = 1,
+                deviceSdk = 30,
+                updatesDir = File(tempFolder.root, "cooldown"),
+                httpClient = client,
+                preferenceStore = prefs,
+                manifestUrlProvider = { "${srv.baseUrl}/update.json" },
+                nowMs = { fakeNow },
+                executor = directExecutor,
+            )
+            val states1 = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.checkForUpdates(manual = false) { states1.add(it) }
+            assertTrue(states1.last() is AppUpdateCoordinator.State.Available)
+            assertEquals(1, hits.get())
+
+            // 1 小时后再次自动检查应被 24h 冷却跳过
+            fakeNow += 3_600_000L
+            val states2 = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.checkForUpdates(manual = false) { states2.add(it) }
+            assertTrue(states2.isEmpty())
+            assertEquals(1, hits.get())
+        }
+    }
+
+    @Test
+    fun `cancelDownload aborts stream and deletes tmp file`() {
+        val payload = ByteArray(128 * 1024) { 1 }
+        val sha = sha256Hex(payload)
+        val updatesDir = File(tempFolder.root, "updates")
+
+        val started = CountDownLatch(1)
+        val server = BinaryMockServer { _ ->
+            started.countDown()
+            BinaryResponse.SlowTrickle(totalSize = payload.size.toLong(), chunk = ByteArray(1024) { 1 })
+        }
+        server.use { srv ->
+            val manifest = AppUpdateManifest(
+                schemaVersion = 1,
+                versionCode = 4,
+                versionName = "1.3.0",
+                minSdk = 28,
+                forceUpdate = false,
+                changelog = "",
+                apkUrl = "${srv.baseUrl}/slow.apk",
+                mirrors = emptyList(),
+                sizeBytes = payload.size.toLong(),
+                sha256 = sha,
+            )
+            val coordinator = AppUpdateCoordinator(
+                currentVersionCode = 1,
+                deviceSdk = 30,
+                updatesDir = updatesDir,
+                httpClient = HttpUrlConnectionAppUpdateClient(),
+                preferenceStore = InMemoryUpdatePrefs(),
+                manifestUrlProvider = { "" },
+            )
+            val done = CountDownLatch(1)
+            var lastState: AppUpdateCoordinator.State? = null
+            coordinator.startDownload(manifest) { state ->
+                lastState = state
+                if (state is AppUpdateCoordinator.State.Idle || state is AppUpdateCoordinator.State.Failed) {
+                    done.countDown()
+                }
+            }
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            Thread.sleep(60)
+            coordinator.cancelDownload()
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+            assertTrue(lastState is AppUpdateCoordinator.State.Idle)
+            assertFalse(File(updatesDir, "update-4.apk.tmp").exists())
+        }
+    }
+
+    @Test
+    fun `redirects within 3 hops succeed, over 3 hops fail, and cleanupOldFiles removes obsolete packages`() {
+        val client = HttpUrlConnectionAppUpdateClient(
+            manifestConnectTimeoutMs = 1000,
+            manifestReadTimeoutMs = 1000,
+            maxRedirects = 3,
+        )
+
+        val hops = AtomicInteger(0)
+        BinaryMockServer { _ ->
+            val n = hops.incrementAndGet()
+            if (n <= 2) {
+                BinaryResponse.Redirect(302, "/step$n")
+            } else {
+                BinaryResponse.Full(200, """{"ok":true}""".toByteArray())
+            }
+        }.use { srv ->
+            val ok = client.fetchManifest("${srv.baseUrl}/start")
+            assertTrue(ok is ManifestFetchResult.Success)
+        }
+
+        BinaryMockServer { _ -> BinaryResponse.Redirect(302, "/loop") }.use { srv ->
+            val tooMany = client.fetchManifest("${srv.baseUrl}/loop")
+            assertTrue(tooMany is ManifestFetchResult.Failed)
+        }
+
+        // 旧包清理测试
+        val updatesDir = File(tempFolder.root, "cleanup").apply { mkdirs() }
+        val oldApk = File(updatesDir, "update-1.apk").apply { writeText("old") }
+        val currentApk = File(updatesDir, "update-2.apk").apply { writeText("cur") }
+        val newerApk = File(updatesDir, "update-3.apk").apply { writeText("new") }
+        val orphanTmp = File(updatesDir, "update-3.apk.tmp").apply { writeText("tmp") }
+
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 2,
+            deviceSdk = 30,
+            updatesDir = updatesDir,
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "" },
+            executor = directExecutor,
+        )
+        coordinator.cleanupOldFiles()
+
+        assertFalse(oldApk.exists())
+        assertFalse(currentApk.exists())
+        assertFalse(orphanTmp.exists())
+        assertTrue(newerApk.exists())
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private sealed interface BinaryResponse {
+        data class Full(val code: Int, val body: ByteArray) : BinaryResponse
+        data class Truncated(val code: Int, val declaredLength: Long, val partialBody: ByteArray) : BinaryResponse
+        data class Redirect(val code: Int, val location: String) : BinaryResponse
+        data class SlowTrickle(val totalSize: Long, val chunk: ByteArray) : BinaryResponse
+    }
+
+    private class BinaryMockServer(
+        private val responder: (path: String) -> BinaryResponse,
+    ) : AutoCloseable {
+        private val serverSocket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val baseUrl: String get() = "http://127.0.0.1:${serverSocket.localPort}"
+
+        private val acceptor = Thread {
+            while (!serverSocket.isClosed) {
+                val socket = try {
+                    serverSocket.accept()
+                } catch (_: IOException) {
+                    break
+                }
+                Thread { serve(socket) }.apply { isDaemon = true }.start()
+            }
+        }.apply { isDaemon = true }
+
+        init {
+            acceptor.start()
+        }
+
+        private fun serve(socket: Socket) {
+            try {
+                socket.use { s ->
+                    val reader = s.getInputStream().bufferedReader(StandardCharsets.ISO_8859_1)
+                    val reqLine = reader.readLine() ?: return
+                    val path = reqLine.split(' ').getOrNull(1).orEmpty()
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    val out = s.getOutputStream()
+                    when (val resp = responder(path)) {
+                        is BinaryResponse.Full -> {
+                            val head = "HTTP/1.1 ${resp.code} OK\r\nContent-Length: ${resp.body.size}\r\nConnection: close\r\n\r\n"
+                            out.write(head.toByteArray(StandardCharsets.ISO_8859_1))
+                            out.write(resp.body)
+                            out.flush()
+                        }
+                        is BinaryResponse.Truncated -> {
+                            val head = "HTTP/1.1 ${resp.code} OK\r\nContent-Length: ${resp.declaredLength}\r\nConnection: close\r\n\r\n"
+                            out.write(head.toByteArray(StandardCharsets.ISO_8859_1))
+                            out.write(resp.partialBody)
+                            out.flush()
+                        }
+                        is BinaryResponse.Redirect -> {
+                            val head = "HTTP/1.1 ${resp.code} Found\r\nLocation: ${resp.location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            out.write(head.toByteArray(StandardCharsets.ISO_8859_1))
+                            out.flush()
+                        }
+                        is BinaryResponse.SlowTrickle -> {
+                            val head = "HTTP/1.1 200 OK\r\nContent-Length: ${resp.totalSize}\r\nConnection: close\r\n\r\n"
+                            out.write(head.toByteArray(StandardCharsets.ISO_8859_1))
+                            var sent = 0L
+                            while (sent < resp.totalSize) {
+                                out.write(resp.chunk)
+                                out.flush()
+                                sent += resp.chunk.size
+                                Thread.sleep(50)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        override fun close() {
+            runCatching { serverSocket.close() }
+        }
+    }
+}
