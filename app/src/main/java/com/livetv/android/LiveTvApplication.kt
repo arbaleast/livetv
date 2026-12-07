@@ -120,7 +120,7 @@ class LiveTvApplication : Application() {
      */
     val loadingCopyRepository: LoadingCopyRepository by lazy {
         LoadingCopyRepository(
-            defaultUrl = "",
+            defaultUrl = DEFAULT_LOADING_TIPS_URL,
             currentAppVersionCode = BuildConfig.VERSION_CODE,
             store = FileLoadingCopyStore(File(filesDir, LOADING_COPY_CACHE_FILE)),
             fetcher = HttpUrlConnectionLoadingCopyFetcher(),
@@ -157,11 +157,12 @@ class LiveTvApplication : Application() {
                 }
             },
             manifestUrlProvider = {
-                if (BuildConfig.DEBUG) {
-                    PlayerUiPreferences.getUpdateManifestOverrideUrl(this).orEmpty()
+                val override = if (BuildConfig.DEBUG) {
+                    PlayerUiPreferences.getUpdateManifestOverrideUrl(this)
                 } else {
-                    DEFAULT_UPDATE_MANIFEST_URL
+                    null
                 }
+                override?.takeIf { it.isNotBlank() } ?: DEFAULT_UPDATE_MANIFEST_URL
             },
             callbackExecutor = { task -> mainHandler.post(task) },
             logSink = logSink,
@@ -177,6 +178,9 @@ class LiveTvApplication : Application() {
         const val CCTV_CATALOG_ASSET = "cctv_channels.json"
         const val LOADING_COPY_CACHE_FILE = "loading_copy_cache.json"
         const val UPDATES_CACHE_DIR = "updates"
-        const val DEFAULT_UPDATE_MANIFEST_URL = ""
+        const val DEFAULT_LOADING_TIPS_URL =
+            "https://ff951e3c-livetv.3309839520.workers.dev/loading-tips.json"
+        const val DEFAULT_UPDATE_MANIFEST_URL =
+            "https://ff951e3c-livetv.3309839520.workers.dev/update.json"
     }
 }
