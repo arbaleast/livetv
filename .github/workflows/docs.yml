@@ -56,6 +56,10 @@ jobs:
       - name: Download OINK module
         run: go mod download github.com/pgsty/oink
 
+      - name: Run docs checks
+        working-directory: ${{ github.workspace }}
+        run: node docs/scripts/check_docs.js
+
       - name: Build production site
         run: |
           hugo --gc --minify --cleanDestinationDir --environment production \

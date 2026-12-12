@@ -15,14 +15,28 @@ aliases: ["/docs/dev", "/docs/dev/architecture"]
 **实际实现**：
 - 单 `app` 模块、不拆多模块、不引入 DI 框架；同一份 APK 同时支持 Android TV（遥控器）与手机/平板（触控），无服务端、无登录、无云同步。分层取舍的理由见 [设计决策与取舍]({{< relref "/docs/design" >}})。
 - 依赖见 `app/build.gradle.kts`：Media3 `exoplayer` / `ui` / `exoplayer-hls` / `media3-effect` 均为 **1.4.1**（`app/build.gradle.kts:95-98`，其中 `media3-effect:1.4.1` 是画质增强的运行时依赖）。
-- 分层红线由测试与包结构共同约束：
-  - `player/` 除 `PlayerManager.kt` 外为纯 Kotlin 策略层，禁止引用 `android.*` / `androidx.media3.*`，由 `player/PlayerLayerPurityTest` 源码扫描强制；
-  - `domain/` 为纯 Kotlin，不依赖 `data/` 或 Android；
-  - `data/` 依赖 `domain/`，不反向依赖 UI；
-  - `ui/` 依赖 `domain/` 与必要的 `data/` 实现类，不自行拼装数据源、不硬编码业务数据。
 - 应用级共享对象在 `LiveTvApplication`：`catalogStore`（`ChannelCatalogStore`，`LiveTvApplication.kt:53`）与各目录协调器（`LiveTvApplication.kt:68-74`）。
 
 **验证方式**：`player/PlayerLayerPurityTest`（架构约束）、`./gradlew lintDebug`。
+
+### 分层依赖红线（强制）
+
+下表是当前源码与测试共同约束的分层边界，新增文件前必读；越界改动会在 review 与测试中被拦截。设计动机见 [设计决策与取舍]({{< relref "/docs/design" >}})。
+
+| 目录 | 允许依赖 | 禁止 |
+|---|---|---|
+| `player/`（除 `PlayerManager.kt`） | 纯 Kotlin | `android.*`、`androidx.media3.*`（由 `player/PlayerLayerPurityTest` 源码扫描强制） |
+| `player/PlayerManager.kt` | Android + Media3 | 把重试 / 切台逻辑写进这里（应放 `player/RetryPolicy.kt` / `player/ChannelNavigator.kt`） |
+| `domain/` | 纯 Kotlin | 依赖 `data/` 或 `android.*` |
+| `data/` | `domain/` + 纯 Kotlin | 直接依赖 UI 层 |
+| `util/` | 纯 Kotlin（判定逻辑）+ 框架门面 | 在 `util/` 里塞业务逻辑 |
+| `ui/` | `domain/` + 必要的 `data/` 实现类 | 硬编码业务数据；自行拼装 `ChannelDataSource` |
+| `ui/player/`（`NativePlayerHostActivity.kt`） | `domain/` + Android View + `PlayerManager` | 设备形态判断（分端交互由 `ui/tv/`、`ui/mobile/` 子类承接）；业务数据硬编码 |
+| `ui/tv/`（`TvPlayerActivity.kt`） | `domain/` + Android View（Leanback 按键 / 焦点 / 控制条） | 触控专用控件与手势；绕过 `PlayerManager` 直接驱动 Media3 |
+| `ui/mobile/`（除 `MobileChannelList.kt`） | `domain/` + Android View | 改动 `ui/player/NativePlayerHostActivity`、`player/PlayerManager.kt` 与 `ui/shared/`；引入图片加载库等重型依赖 |
+| `ui/shared/`（`PlayerTransitionHelper` / `PlayerUiPreferences` / `PlayerTransitionAndPipPolicy` / `ChannelDrawerModel` / `ChannelDrawerAdapter` / `ChannelCategoryPolicy`） | `domain/` + 框架门面（Activity / SharedPreferences / 纯策略） | 直接依赖 `ui/mobile/` 或 `ui/tv/`——内含**跨端共用件**（`PlayerUiPreferences` / `PlayerTransitionAndPipPolicy` / `ChannelDrawerModel` / `ChannelDrawerAdapter`）与**手机 / `webplayer/` 专用件**（`PlayerTransitionHelper` / `ChannelCategoryPolicy`），勿假设所有条目两端通用 |
+
+**证据**：`player/PlayerLayerPurityTest.kt` 扫描 `player/` 下 14 个纯策略文件（含 `RetryPolicy.kt`、`ChannelNavigator.kt`），断言不得 `import android.` / `import androidx.media3.`，并断言 `player/` 目录恰好等于「纯策略文件 + `PlayerManager.kt`」；表中所有目录与类均可在 `app/src/main/java/com/livetv/android/` 下逐一核对（`webplayer/` 包存在，支撑 `ui/shared/` 专用件表述）。
 
 ## 2. 目录结构：CCTV + MGTV 双源
 
