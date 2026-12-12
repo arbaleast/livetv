@@ -11,7 +11,8 @@
 | 改架构、分层依赖、包结构或数据流 | `docs/content/docs/architecture.md` |
 | 改 CCTV / MGTV 目录或播放管线 | `docs/content/docs/media-pipeline.md` |
 | 改 TV / 手机端分流、UI 布局或按键拦截 | `docs/content/docs/ui-routing.md` |
-| 配环境、构建、ADB 调试与抓日志 | `docs/content/docs/development.md` |
+| 从零配环境、编译第一个 APK（新手向） | `docs/content/docs/setup.md` |
+| 日常构建、增量编译、ADB 调试与抓日志 | `docs/content/docs/development.md` |
 | 写单测、评估回归风险 | `docs/content/docs/testing.md` |
 | 评估新功能或排期 | `docs/content/docs/roadmap.md` |
 

@@ -1,14 +1,16 @@
 ---
-title: "DEVELOPMENT — 环境、构建与调试手册"
+title: "环境、构建与调试手册"
 linkTitle: "环境、构建与调试"
-description: "面向开发者：版本基线、Android SDK 准备、Gradle 构建、ADB 装机与日志抓取，以及动手前必须知道的项目地基"
+description: "面向已配好环境的开发者：日常增量构建命令、ADB 高级调试与 Activity extras、项目内部日志规范"
 weight: 100
 aliases: ["/docs/dev/setup"]
 ---
 
-> **读者与前提**：本文面向要在本仓库改代码、跑构建、用真机调试的开发者。所有版本与行为均取自当前 `main` 分支的 `app/build.gradle.kts`、根 `build.gradle.kts`、`gradle/wrapper/gradle-wrapper.properties` 与源码；本文只写现状，待实现能力见[路线图]({{< relref "/docs/roadmap" >}})。动手前请先读 [AGENTS 路由]({{< relref "/docs" >}})与[架构与数据流]({{< relref "/docs/architecture" >}})。
+> **读者与前提**：本文面向已经装好环境、要在本仓库改代码、跑构建、用真机调试的开发者。**第一次配环境请先看[从零搭建开发环境]({{< relref "/docs/setup" >}})**，那里从装 JDK/SDK 讲到编译出第一个 APK。本文只写现状，待实现能力见[路线图]({{< relref "/docs/roadmap" >}})。动手前请先读[架构与数据流]({{< relref "/docs/architecture" >}})。
+>
+> 所有版本与行为均取自当前 `main` 分支的 `app/build.gradle.kts`、根 `build.gradle.kts`、`gradle/wrapper/gradle-wrapper.properties` 与源码。
 
-## 1. 版本基线
+## 1. 版本基线（快速参考）
 
 | 组件 | 版本 | 现场证据 |
 |---|---|---|
@@ -19,54 +21,33 @@ aliases: ["/docs/dev/setup"]
 | compileSdk / minSdk / targetSdk | 34 / 28 / 34 | `app/build.gradle.kts`（`compileSdk = 34`、`minSdk = 28`、`targetSdk = 34`） |
 | Media3 | 全套 1.4.1 | `app/build.gradle.kts`：`media3-exoplayer` / `media3-ui` / `media3-exoplayer-hls` / `media3-effect` |
 
-JDK 版本不一致会在编译期直接失败；一律用仓库自带的 `./gradlew`，不要装全局 `gradle`。
+JDK 版本不一致会在编译期直接失败；一律用仓库自带的 `./gradlew`，不要装全局 `gradle`。SDK 安装与 JDK 切换步骤见[从零搭建开发环境]({{< relref "/docs/setup" >}})，此处不再重复。
 
-## 2. 准备 Android SDK
+## 2. 日常 Gradle 命令
 
-三种方式任选其一：
+**所有 Gradle 命令都加 `--console=plain --no-daemon`**（输出纯文本、不留常驻进程，见[根 AGENTS 约定]({{< relref "/docs" >}})）。优先跑受影响的那一个任务，全量只在交付前跑。
 
-1. **脚本（无 Android Studio 时）**：
+| 目的 | 命令 | 检查什么 / 是否产出 APK |
+|---|---|---|
+| 编译检查（不打包） | `./gradlew compileDebugKotlin --console=plain --no-daemon` | 只编译 Kotlin 源码，检查能否通过编译；**不产出 APK** |
+| 纯 JVM 单元测试 | `./gradlew testDebugUnitTest --console=plain --no-daemon` | 跑 `app/src/test` 的纯 JVM 用例；**不产出 APK**，产出测试报告；不需要模拟器 |
+| Lint | `./gradlew lintDebug --console=plain --no-daemon` | 静态检查代码与资源；**不产出 APK**，产出 Lint 报告 |
+| 构建 Debug APK | `./gradlew assembleDebug --console=plain --no-daemon` | 完整打包；**产出 APK**（路径见下表） |
+| 交付前全量 | `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon` | 静态检查 + 单测 + 打包；产出 APK 与两类报告 |
+| 清理 | `./gradlew clean --console=plain --no-daemon` | 删除 `build/` 产物；不产出 APK |
 
-   ```bash
-   chmod +x scripts/install-android-sdk.sh
-   ./scripts/install-android-sdk.sh "$(pwd)"    # 安装 SDK 并写 local.properties
-   ```
-
-   脚本用 `sdkmanager` 下载 `platform-tools` / `platforms;android-34` / `build-tools;34.0.0`，**需要能访问 dl.google.com**。
-
-2. **Android Studio**：SDK Manager 勾选 Platform 34 + Build-Tools 34.0.0。
-
-3. **已有 SDK**：直接写 `local.properties`：
-
-   ```properties
-   sdk.dir=/path/to/Android/Sdk
-   ```
-
-> `local.properties` 已被 `.gitignore` 排除，**永远不要提交**；模板见 `local.properties.example`。也可用环境变量 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 代替（此时可不写 `local.properties`）。
-
-## 3. 构建与检查命令
-
-**所有 Gradle 命令都加 `--console=plain --no-daemon`**（进度条会刷屏污染 Agent 上下文，见 [AGENTS 路由]({{< relref "/docs" >}})）。
-
-| 目的 | 命令 |
-|---|---|
-| 编译检查（不打包） | `./gradlew compileDebugKotlin --console=plain --no-daemon` |
-| 纯 JVM 单元测试 | `./gradlew testDebugUnitTest --console=plain --no-daemon` |
-| Lint | `./gradlew lintDebug --console=plain --no-daemon` |
-| 构建 Debug APK | `./gradlew assembleDebug --console=plain --no-daemon` |
-| 交付前全量 | `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon` |
-| 清理 | `./gradlew clean --console=plain --no-daemon` |
-
-优先跑受影响的那一个任务，全量只在交付前跑。纯 JVM 单测不需要模拟器；`connectedAndroidTest` 依赖设备（见[测试策略]({{< relref "/docs/testing" >}})）。
+`connectedAndroidTest` 依赖真机，未接设备时不要承诺它能跑（见[测试策略]({{< relref "/docs/testing" >}})）。
 
 产物与报告位置：
 
 | 产物 | 路径 |
 |---|---|
-| Debug APK | `app/build/outputs/apk/debug/app-debug.apk` |
+| Debug APK | `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` |
 | Lint 报告 | `app/build/reports/lint-results-debug.html` |
 | 单测报告 | `app/build/reports/tests/testDebugUnitTest/index.html` |
 | 单测 XML | `app/build/test-results/testDebugUnitTest/*.xml` |
+
+> APK 文件名带 `arm64-v8a`：本项目 ABI 分包只 `include("arm64-v8a")` 且 `isUniversalApk = false`，产物不是 `app-debug.apk`。
 
 调试技巧：
 
@@ -78,11 +59,11 @@ JDK 版本不一致会在编译期直接失败；一律用仓库自带的 `./gra
 grep -r "<failure" app/build/test-results/testDebugUnitTest/
 ```
 
-## 4. ADB 装机与启动
+## 3. ADB 装机与启动
 
 ```bash
 adb devices                                   # 确认设备已连接
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
 adb shell am start -n com.livetv.android/.MainActivity
 
 # 播放页必须带 extras：未传可定位频道的 extras 时不起播，页面显示「没有可播放的频道」空态。
@@ -98,9 +79,9 @@ extras 键名来自 `ui/player/NativePlayerHostActivity.kt` 的 `EXTRA_CHANNEL_I
 
 应用包名：`com.livetv.android`；入口 Activity：`.MainActivity`（`LEANBACK_LAUNCHER`）。
 
-## 5. ADB 日志抓取
+## 4. ADB 日志抓取
 
-### 5.1 分模块结构化日志（`LTV.*`）
+### 4.1 分模块结构化日志（`LTV.*`）
 
 业务日志统一经 `domain/logging/` 的 `LogSink` + `LogTag` 输出，由 `src/debug/` 与 `src/release/` 源集隔离实现（`LiveTvApplication.logSink`）：
 
@@ -118,7 +99,7 @@ extras 键名来自 `ui/player/NativePlayerHostActivity.kt` 的 `EXTRA_CHANNEL_I
 | `AD_KWS` | `LTV.AdKws` | 广告静音检测与状态机 |
 | `UI_TV` / `UI_MOBILE` | `LTV.UiTv` / `LTV.UiMobile` | TV / 触控端界面交互 |
 
-### 5.2 常用 `adb logcat` 命令
+### 4.2 常用 `adb logcat` 命令
 
 ```bash
 # 1) 全量 LTV.* 分模块日志（先清空，再复现）
@@ -141,33 +122,33 @@ adb logcat -d -b crash -v time
 
 抓日志约定：**先 `adb logcat -c` 再复现**；全量 logcat 必须落文件再用 `grep` 过滤，导出文件放 `.tmp/`（已被 `.gitignore` 排除），**不要**提交日志文件。
 
-## 6. 项目地基（动手前必知）
+## 5. 项目地基（动手前必知）
 
 - **单 `app` 模块、无 DI 框架、不拆多模块**；依赖用手动构造（见[架构与数据流]({{< relref "/docs/architecture" >}})）。
 - **双端独立入口**：`MainActivity.kt` 在 `onCreate` 中按 `DeviceUtils.isTvDevice(this)` 分流——TV 设备走 Leanback 浏览页（`MainBrowseFragment`，`setContentView(R.layout.activity_main)`），触控设备 `startActivity(Intent(this, MobileMainActivity::class.java))` 进入 RecyclerView 网格首页（`ui/mobile/MobileMainActivity.kt`）。播放页共享宿主 `ui/player/NativePlayerHostActivity.kt`，TV 端 `ui/tv/TvPlayerActivity.kt`、手机端 `ui/mobile/MobileNativePlayerActivity.kt` 各自承接专属交互。
 - **播放页按键拦截**在 `ui/tv/TvPlayerActivity.dispatchKeyEvent` 与 `ui/mobile/MobileNativePlayerActivity.dispatchKeyEvent`，均在 `onKeyDown` 之前——Media3 会抢先吞掉方向键；改动后必须真机回归（见[测试策略]({{< relref "/docs/testing" >}})）。
 - `android.hardware.touchscreen` 声明为 `required=false`，同一份 APK 同时支持 Android TV 与手机/平板。目录与数据流见[媒体管线]({{< relref "/docs/media-pipeline" >}})。
 
-## 7. 常见问题
+## 6. 常见问题（日常构建 / 调试）
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `SDK location not found` | 缺 `local.properties` / `ANDROID_HOME` | 按第 2 节配置 |
 | `sdkmanager` 报 `NoSuchFileException: ~/.android/cache/...` | `$HOME` 不可写 | `export ANDROID_USER_HOME=<可写目录>` 后重试 |
-| 依赖下载超时 | 镜像不可达 | 检查网络/代理后重跑 |
-| `Unsupported class file major version` | JDK 版本不是 17 | 切换到 JDK 17 |
 | Lint 报 `MissingTranslation` / `HardcodedText` | 新增硬编码文案 | 改用 `strings.xml` |
 | Lint 报 `UnsafeOptInUsageError` | 用了 `@UnstableApi` 实验 API | 加 `@androidx.annotation.OptIn(UnstableApi::class)` |
 | Gradle 卡住 / 内存不足 | 守护进程残留 | `--no-daemon`；必要时调 `gradle.properties` 的 `org.gradle.jvmargs` |
+| 播放页空态「没有可播放的频道」 | 未传可定位频道的 extras | 按第 3 节带 `--es` extras 拉起 |
+
+> JDK 版本、SDK 路径、依赖超时、ADB 找不到设备等**环境类**问题，见[从零搭建开发环境]({{< relref "/docs/setup" >}})第 8 步。
 
 ## 前置阅读
 
+- [从零搭建开发环境]({{< relref "/docs/setup" >}})
 - [概览]({{< relref "/docs/overview" >}})
-- [安装]({{< relref "/docs/install" >}})
 - [架构与数据流]({{< relref "/docs/architecture" >}})
 
 ## 下一步
 
 - [测试策略与边界]({{< relref "/docs/testing" >}})
-- [路线图]({{< relref "/docs/roadmap" >}})
+- [能力现状与路线图]({{< relref "/docs/roadmap" >}})
 - [常见问题]({{< relref "/docs/faq" >}})
