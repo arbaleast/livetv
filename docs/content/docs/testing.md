@@ -107,7 +107,9 @@ grep -rn "@Test" app/src/test | wc -l        # @Test 用例数
 
 ## 6. 什么写成 L1，以及写法规则
 
-适合 L1：数据解析、目录合并、状态流转、重试/Failover、频道导航、错误分类、模型语义、请求头隔离与快照语义。前提是**被测逻辑不碰 Android framework**：一旦用到 `Context`/`View`/`Uri`/`Handler`，要么改写为纯函数/注入接口，要么升级到 L2。
+> **判定标准**：被测逻辑不碰 Android framework 才写 L1。一旦用到 `Context`/`View`/`Uri`/`Handler`，要么改写为纯函数 / 注入接口，要么升级到 L2。
+>
+> **适合 L1 的主题**：数据解析、目录合并、状态流转、重试 / Failover、频道导航、错误分类、模型语义、请求头隔离与快照语义。
 
 强制规则：
 
@@ -117,7 +119,7 @@ grep -rn "@Test" app/src/test | wc -l        # @Test 用例数
 4. **先红后绿**：新测试必须先在旧实现/空实现上跑出失败，再让实现通过。
 5. **不改旧断言凑绿**：旧用例失败先怀疑实现或口径。
 
-`org.json` 的注意事项：Android 的 `android.jar` 只是编译期桩，纯 JVM 单测直接调用 `org.json` 会抛 `Method ... not mocked`；凡用 `org.json` 实现解析器，须在 `app/build.gradle.kts` 加测试期依赖 `testImplementation("org.json:json:20231013")`（不进 APK）。
+> **异常处理 · `org.json`**：Android 的 `android.jar` 只是编译期桩，纯 JVM 单测直接调用 `org.json` 会抛 `Method ... not mocked`。凡用 `org.json` 实现解析器，须在 `app/build.gradle.kts` 加测试期依赖 `testImplementation("org.json:json:20231013")`（不进 APK）。
 
 ## 7. 真机回归清单（手动，强制）
 

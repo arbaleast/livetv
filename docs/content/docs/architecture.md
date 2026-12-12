@@ -14,7 +14,12 @@ aliases: ["/docs/dev", "/docs/dev/architecture"]
 
 ## 30 秒运行地图
 
-先用一分钟看懂 LiveTV 怎么跑起来，再进细节。它只有**一个 APK**，没有服务端、没有登录；启动后先看设备形态：遥控器设备（Android TV）留在入口页加载 Leanback 浏览界面，触屏设备（手机/平板）转到触控首页。两个首页看到的是**同一份频道目录**——CCTV 静态元数据与 MGTV 在线目录两路各自异步拉取，在内存里合并成一份快照，任何一个源失败都不会拖垮另一个。用户点开某个频道时，按频道 id 的前缀分流到两个互不污染的播放引擎：MGTV 走 Media3 原生播放（可叠加 Anime4K 超分），CCTV 因播放依赖站点脚本而走隔离 WebView。
+先用一分钟看懂 LiveTV 怎么跑起来，再进细节。四个要点：
+
+- **一个 APK**：没有服务端、没有登录。
+- **按设备形态分流**：遥控器设备（Android TV）留在入口页加载 Leanback 浏览界面；触屏设备（手机/平板）转到触控首页。
+- **一份频道目录**：CCTV 静态元数据与 MGTV 在线目录两路各自异步拉取，在内存合并成一份快照；任一源失败都不拖垮另一个。
+- **按频道 id 前缀分流播放**：`mgtv:` 走 Media3 原生播放（可叠加 Anime4K 超分）；`cctv:` 因播放依赖站点脚本而走隔离 WebView。两个引擎互不污染。
 
 ```mermaid
 flowchart TD
@@ -76,7 +81,26 @@ flowchart TD
 
 ## 3. 双源数据流鸟瞰
 
-数据流形状只有一句话：**两源各自异步拉取 → 按来源分槽保存 → 两槽齐备时合并一次写入单 store**。坐标如下：聚合协调器是纯 Kotlin 的 `domain/repository/CompositeCatalogCoordinator.kt:21`（不是 `data/catalog/`），按 `isCctv` 用 `applySource` 分槽（`:58`），齐备时调 `ChannelCatalogMerger.merge`（`:63`）再 `store.update`（`:64`）；某源本次无数据时保留上次槽位，两槽都空才判定为空目录。CCTV 源读随包静态元数据 `assets/cctv_channels.json`（`cctv:` 频道 `streamUrl` 恒为空），MGTV 源经 `data/mgtv/MgtvCatalogCoordinator.kt` 在线拉取并解析。
+数据流形状一句话：**两源各自异步拉取 → 按来源分槽保存 → 两槽齐备时合并一次写入单 store**。
+
+```mermaid
+flowchart LR
+    A["CCTV 源<br/>assets/cctv_channels.json"] -->|按来源分槽| C["CompositeCatalogCoordinator<br/>两槽持有快照"]
+    B["MGTV 源<br/>在线目录接口"] -->|按来源分槽| C
+    C -->|两槽齐备时合并一次| D["ChannelCatalogMerger.merge"]
+    D --> E["store.update<br/>单 store 快照"]
+```
+
+**源码坐标**（聚合协调器是纯 Kotlin 的 `domain/repository/CompositeCatalogCoordinator.kt:21`，**不是** `data/catalog/`）：
+
+| 环节 | 位置 | 行为 |
+|---|---|---|
+| 分槽 | `CompositeCatalogCoordinator.applySource`（`:58`） | 按 `isCctv` 落到对应槽位 |
+| 合并 | `ChannelCatalogMerger.merge`（`:63`） | 两槽齐备时触发 |
+| 写入 | `store.update`（`:64`） | 合并结果一次写入单 store |
+| 空目录判定 | 同文件 | 某源本次无数据保留上次槽位，两槽都空才判为空 |
+
+**两源入口**：CCTV 读随包静态元数据 `assets/cctv_channels.json`（`cctv:` 频道 `streamUrl` 恒为空）；MGTV 经 `data/mgtv/MgtvCatalogCoordinator.kt` 在线拉取并解析。
 
 随包 assets 只有 `assets/cctv_channels.json`、`assets/cctv_4k_vod_pool.json`（另有着色器目录 `assets/shaders/`、`assets/ad_kws/`）；历史上的 `channels.json` / `sample.m3u` 及订阅管线已全部移除。
 

@@ -66,11 +66,22 @@ aliases: ["/docs/dev/media-pipeline"]
 
 **设计方案**：先抓取旧 WebView 的最后一帧，再启动原生播放器并交接位图，最后彻底销毁 WebView；全程只保留一个活跃播放引擎。
 
-**实际实现**：
-- 协调器 `webplayer/CrossEngineSwitchCoordinator.kt:32`（`internal class`）：`start` `:93`、抓尾帧 `captureCrossEngineLastFrameAndFinish` `:158`（`PixelCopy.request` `:207`，非黑校验 `:225`/`:268`）、完成切换 `completeCrossEngineSwitchToNativePlayer` `:256`、取消 `cancelPendingCapture` `:149`；尾帧经 2 个 Vsync（`:126-145`）提交。
-- 交接位图由 `ui/shared/PlayerTransitionHelper.kt:20`（`internal object`）承载：`stashCrossEngineLastFrame` `:31` → `consumeCrossEngineLastFrame` `:43` → `startSeamlessCrossEngineSwitch` `:78`。
-- WebView 销毁：`CrossEngineSwitchCoordinator.kt:82,265` → `CctvWebPlayerActivity.kt:852-864`（`engine.destroyWebView()` `:854`）→ `CctvWebEngine.kt:1702` `destroyWebView` → `:1685` `destroySingleWebView` → `:1697` `view.destroy()`。
-- 防双音轨：`PlayerTransitionHelper.kt:120-133` `dismissOtherEngineBeforeLaunch` 与 `:139-149` `registerActiveMobilePlayer` 保证单活跃实例；调用点 `CctvWebPlayerActivity.kt:122/260`（`dismissForOtherEngine` `:455`）、`MobileNativePlayerActivity.kt:89/109`（`:493`）、`MobileMainActivity.kt:1003/1016`。
+```mermaid
+flowchart TD
+    A["用户从 CCTV WebView 切到 MGTV"] --> B["抓取旧 WebView 最后一帧<br/>captureCrossEngineLastFrameAndFinish"]
+    B -->|PixelCopy + 非黑校验 + 2 Vsync| C["位图交接<br/>stash → consume → startSeamless"]
+    C --> D["启动原生播放器并销毁 WebView<br/>destroyWebView → view.destroy"]
+    D --> E["仅一个活跃播放引擎<br/>防双音轨"]
+```
+
+**实际实现坐标**：
+
+| 环节 | 文件与位置 | 关键方法 / 行为 |
+|---|---|---|
+| 协调器 | `webplayer/CrossEngineSwitchCoordinator.kt:32`（`internal class`） | `start` `:93`、抓尾帧 `captureCrossEngineLastFrameAndFinish` `:158`（`PixelCopy.request` `:207`，非黑校验 `:225`/`:268`）、完成切换 `completeCrossEngineSwitchToNativePlayer` `:256`、取消 `cancelPendingCapture` `:149`；尾帧经 2 个 Vsync（`:126-145`）提交 |
+| 位图交接 | `ui/shared/PlayerTransitionHelper.kt:20`（`internal object`） | `stashCrossEngineLastFrame` `:31` → `consumeCrossEngineLastFrame` `:43` → `startSeamlessCrossEngineSwitch` `:78` |
+| WebView 销毁 | `CrossEngineSwitchCoordinator.kt:82,265` → `CctvWebPlayerActivity.kt:852-864` → `CctvWebEngine.kt:1702` | `engine.destroyWebView()` `:854` → `destroyWebView` `:1702` → `destroySingleWebView` `:1685` → `view.destroy()` `:1697` |
+| 防双音轨 | `PlayerTransitionHelper.kt:120-133`、`:139-149` | `dismissOtherEngineBeforeLaunch` 与 `registerActiveMobilePlayer` 保证单活跃实例；调用点 `CctvWebPlayerActivity.kt:122/260`（`dismissForOtherEngine` `:455`）、`MobileNativePlayerActivity.kt:89/109`（`:493`）、`MobileMainActivity.kt:1003/1016` |
 
 **验证方式**：切换时序与像素交接依赖真机（见 [测试策略]({{< relref "/docs/testing" >}}) 的真机回归清单），纯 JVM 单测只覆盖其中的纯策略部分。
 

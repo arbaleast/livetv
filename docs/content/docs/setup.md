@@ -51,48 +51,40 @@ flowchart LR
 
 先摸清电脑上已经有什么，再决定装什么，避免重复安装。
 
-- **目的**：确认 Git、JDK、Android SDK / ADB 是否已就绪，以及版本对不对。
-- **操作**：打开终端（Windows 用 PowerShell 或"终端"，macOS/Linux 用 Terminal），逐条执行：
+**目的**：确认 Git、JDK、Android SDK / ADB 是否已就绪、版本对不对。打开终端（Windows 用 PowerShell 或"终端"，macOS/Linux 用 Terminal）逐条执行，注释即预期输出：
 
-  ```bash
-  git --version          # 看 Git 是否安装
-  java -version          # 看 JDK 版本，重点确认显示 17.x
-  adb version            # 看 ADB 是否可用
-  echo $ANDROID_HOME     # macOS/Linux 看 SDK 路径环境变量
-  ```
+```bash
+git --version          # 预期：输出版本号
+java -version          # 预期：openjdk version "17.x.x" 或 java version "17.x.x"
+adb version            # 预期：Android Debug Bridge 版本
+echo $ANDROID_HOME     # 预期：指向真实存在的 SDK 目录（Windows 用 echo %ANDROID_HOME%）
+```
 
-  Windows 下最后一条用 `echo %ANDROID_HOME%`。
-
-- **预期结果**：`git --version` 输出版本号；`java -version` 显示 `openjdk version "17.x.x"` 或 `java version "17.x.x"`；`adb version` 输出 Android Debug Bridge 版本；`ANDROID_HOME` 指向一个真实存在的 SDK 目录。
-
-- **异常处理**：
-  - 命令报"不是内部或外部命令 / command not found"：说明相应工具没装或没加进 PATH，进入第 4 步安装。
-  - `java -version` 显示 `21.x` 或 `11.x`：版本不对，按第 4 步的"JDK 21 并存切换"处理。
-  - `adb` 找不到但 `ANDROID_HOME` 有值：可能 SDK 的 `platform-tools` 没装，或没把它加进 PATH，见第 4 步。
+> **异常处理**：
+> - 报"不是内部或外部命令 / command not found"：相应工具没装或没加进 PATH，进入第 4 步安装。
+> - `java -version` 显示 `21.x` / `11.x`：版本不对，按第 4 步的"JDK 21 并存切换"处理。
+> - `adb` 找不到但 `ANDROID_HOME` 有值：`platform-tools` 没装或没加进 PATH，见第 4 步。
 
 ## 第 4 步：安装与配置缺失的工具
 
 按第 3 步的结果，缺什么装什么。JDK 是重点，单独讲清"已有 21 时如何并存切到 17"。
 
-- **目的**：装齐 JDK 17、Android SDK（含 ADB），并让终端能找到它们。
+**目的**：装齐 JDK 17、Android SDK（含 ADB），并让终端能找到它们。按第 3 步结果，缺什么装什么；JDK 是重点，单独讲清"已有 21 时如何并存切到 17"。
 
-- **操作**：
+**Windows / Linux 配置对照**：
 
-  **Windows**
-  1. 装 JDK 17：到 Eclipse Adoptium 等发行版下载 Windows 版 JDK 17（`.msi`），安装时勾选"设置 JAVA_HOME 环境变量"。
-  2. 装 Android SDK：最省事的方式是装 Android Studio，安装向导会带上 SDK；再用它的 SDK Manager 勾选 `Platform 34`（Android 14）与 `Build-Tools 34.0.0`。
-  3. 配置环境变量：把 JDK 的 `bin` 目录加入 `Path`，新增 `JAVA_HOME` 指向 JDK 17 安装目录；新增 `ANDROID_HOME` 指向 SDK 目录，并把 `%ANDROID_HOME%\platform-tools` 加入 `Path`。
+| 步骤 | Windows | Linux（Debian/Ubuntu 为例） |
+|---|---|---|
+| 装 JDK 17 | 到 Eclipse Adoptium 等发行版下载 Windows 版 JDK 17（`.msi`），安装时勾选"设置 JAVA_HOME 环境变量" | `sudo apt update && sudo apt install openjdk-17-jdk` |
+| 装 Android SDK | 装 Android Studio，安装向导会带上 SDK；再用 SDK Manager 勾选 `Platform 34`（Android 14）与 `Build-Tools 34.0.0` | 用仓库自带脚本下载 `platform-tools`、`platforms;android-34`、`build-tools;34.0.0` 并写好 `local.properties`（下方命令）；也可手动安装 |
+| 配置环境变量 | JDK 的 `bin` 加入 `Path`；新增 `JAVA_HOME` 指向 JDK 17；新增 `ANDROID_HOME` 指向 SDK，并把 `%ANDROID_HOME%\platform-tools` 加入 `Path` | 手动安装时设置 `ANDROID_HOME` / `ANDROID_SDK_ROOT` |
 
-  **Linux**（以 Debian/Ubuntu 为例）
-  1. 装 JDK 17：`sudo apt update && sudo apt install openjdk-17-jdk`。
-  2. 装 Android SDK：可直接用仓库自带的脚本，它会下载 `platform-tools`、`platforms;android-34`、`build-tools;34.0.0` 并写好 `local.properties`：
+Linux 脚本装 SDK（需能访问 `dl.google.com`）：
 
-     ```bash
-     chmod +x scripts/install-android-sdk.sh
-     ./scripts/install-android-sdk.sh "$(pwd)"    # 需能访问 dl.google.com
-     ```
-
-     也可手动安装后设置 `ANDROID_HOME` / `ANDROID_SDK_ROOT`。
+```bash
+chmod +x scripts/install-android-sdk.sh
+./scripts/install-android-sdk.sh "$(pwd)"    # 需能访问 dl.google.com
+```
 
   **已装 JDK 21 时如何并存并切换到 JDK 17**（关键）：
 
@@ -111,12 +103,12 @@ flowchart LR
 
   > 仓库根目录的 `local.properties.example` 是 SDK 路径配置模板。实际用的 `local.properties` 已被 `.gitignore` 排除，**永远不要提交**。也可用 `ANDROID_HOME` / `ANDROID_SDK_ROOT` 环境变量代替，此时可不写 `local.properties`。
 
-- **预期结果**：重开终端后，`java -version` 显示 17.x；`adb version` 有输出；`ANDROID_HOME` 指向真实 SDK 目录且其中能找到 `platform-tools/adb`。
-
-- **异常处理**：
-  - 装完 `java -version` 还是旧版本：环境变量没生效，重开终端，或检查 `Path`（Windows）/ `PATH`（Linux）里 JDK 17 是否排在前面。
-  - Linux 下 `sdkmanager` 报 `NoSuchFileException: ~/.android/cache/...`：是 `$HOME` 不可写，执行 `export ANDROID_USER_HOME=<可写目录>` 后重试。
-  - `dl.google.com` 连不上：SDK 脚本需要访问谷歌下载源，检查网络/代理后重跑。
+> **预期结果**：重开终端后 `java -version` 显示 17.x；`adb version` 有输出；`ANDROID_HOME` 指向真实 SDK 目录且其中能找到 `platform-tools/adb`。
+>
+> **异常处理**：
+> - 装完 `java -version` 还是旧版本：环境变量没生效，重开终端，或检查 `Path`（Windows）/ `PATH`（Linux）里 JDK 17 是否排在前面。
+> - Linux 下 `sdkmanager` 报 `NoSuchFileException: ~/.android/cache/...`：`$HOME` 不可写，执行 `export ANDROID_USER_HOME=<可写目录>` 后重试。
+> - `dl.google.com` 连不上：SDK 脚本需要访问谷歌下载源，检查网络/代理后重跑。
 
 ## 第 5 步：获取并打开项目
 

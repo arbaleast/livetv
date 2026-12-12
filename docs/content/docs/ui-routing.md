@@ -21,7 +21,16 @@ aliases: ["/docs/dev/ui-routing"]
 
 ## 2. Leanback 浏览页：焦点与绑定规范
 
-**焦点记忆**：`MainBrowseFragment.loadRows(preserveFocus: Boolean)`（`:122`，调用点 `:95`/`:111`/`:319`）+ `restoreFocus`（`:215`，经 `FocusRestorePolicy.resolveRowIndex` `:223`）。刷新前记录行的**标识**（行头名/"设置"行名）与行内频道 id（字段 `selectedRowKey`/`selectedItemKey` `:53-57`，行头名 `rowHeaderName()` `:231`），刷新后优先按标识找回，标识丢失才退回有界的原行号。不要在 `onItemViewClickedListener` 里重建 adapter（会丢焦点位置）；焦点标识由 `onItemViewSelectedListener` 维护。
+**焦点记忆**（`MainBrowseFragment`）：
+
+| 环节 | 源码坐标 |
+|---|---|
+| 加载入口 `loadRows(preserveFocus: Boolean)` | `:122`，调用点 `:95`/`:111`/`:319` |
+| 恢复焦点 `restoreFocus`（经 `FocusRestorePolicy.resolveRowIndex`） | `:215`、`:223` |
+| 焦点标识字段 `selectedRowKey`/`selectedItemKey` | `:53-57` |
+| 行头名 `rowHeaderName()` | `:231` |
+
+规则：刷新前记录行的**标识**（行头名/"设置"行名）与行内频道 id；刷新后优先按标识找回，标识丢失才退回有界的原行号。不要在 `onItemViewClickedListener` 里重建 adapter（会丢焦点位置）；焦点标识由 `onItemViewSelectedListener` 维护。
 
 > "设置"行真实存在（`MainBrowseFragment.kt:175`，`tv_row_settings`，含"重新加载频道"/"检查更新"卡），是焦点标识的一部分。源码里个别注释仍写"设置与订阅"，属过时措辞，行名以 `strings.xml` 为准。
 
@@ -34,7 +43,16 @@ aliases: ["/docs/dev/ui-routing"]
 
 ## 3. 播放页按键拦截（TV 与触控）
 
-**关键约束**：按键拦截在 `ui/tv/TvPlayerActivity.dispatchKeyEvent`（`:227`），**不是** `onKeyDown`（`:280`）；触控端对应 `ui/mobile/MobileNativePlayerActivity.dispatchKeyEvent`（`:509`，`onKeyDown` `:558`）。原因是 Media3 `PlayerView.dispatchKeyEvent` 会早于 `Activity.onKeyDown` 拿到事件，并在"收到方向键且控制器未完全可见"时调 `maybeShowController()` 后吞掉事件——只在 `onKeyDown` 处理会导致真机上切台与 OK 重试失效，因此拦截前移到视图树分发之前。两端统一走 `util/PlayerKeyPolicy.kt` 的 `resolveDispatchKeyDown`（`:35`）与 `resolveBackKeyDown`（`:79`），TV 传 `isTouchChrome=false`（`:235`）、手机传 `true`（`:512`）。
+**关键约束**：按键拦截在 `dispatchKeyEvent`，**不是** `onKeyDown`：
+
+| 端 | 拦截点 | 对比（不用于拦截） |
+|---|---|---|
+| TV | `ui/tv/TvPlayerActivity.dispatchKeyEvent`（`:227`） | `onKeyDown`（`:280`） |
+| 触控 | `ui/mobile/MobileNativePlayerActivity.dispatchKeyEvent`（`:509`） | `onKeyDown`（`:558`） |
+
+> **为什么前移**：Media3 `PlayerView.dispatchKeyEvent` 会早于 `Activity.onKeyDown` 拿到事件，并在"收到方向键且控制器未完全可见"时调 `maybeShowController()` 后吞掉事件——只在 `onKeyDown` 处理会导致真机上切台与 OK 重试失效，因此拦截前移到视图树分发之前。
+
+两端统一走 `util/PlayerKeyPolicy.kt` 的 `resolveDispatchKeyDown`（`:35`）与 `resolveBackKeyDown`（`:79`），TV 传 `isTouchChrome=false`（`:235`）、手机传 `true`（`:512`）。
 
 **TV 播放页按键映射**（`dispatchKeyEvent`）：
 
@@ -50,7 +68,14 @@ aliases: ["/docs/dev/ui-routing"]
 
 **切台防抖**：`util/TvZapDebouncePolicy.kt:18` `DEBOUNCE_MS = 300L`，`resolveTargetIndex`（`:43-48`）在连按时解析目标频道；策略层不硬编码 CCTV，靠 `isPlayable` 回调跳过不可播频道——`TvPlayerActivity.kt:423-428` 传 `isPlayable = { canRotateTo(channels[it]) }`，`commitPendingZap`（`:449`/`:453`）二次兜底。
 
-**切台连带行为**：切台丢弃旧频道重试状态（`RetryPolicy.onChannelSwitched`，新频道从主源、计数 0 开始）；不重建 ExoPlayer（同一实例跨 `onStart`/`onStop` 复用，只重建 `MediaSource`）；频道来自 `ChannelNavigator` 扁平列表，定位失败保留当前频道；清空待执行重试任务，旧任务延迟回调校验"频道没变"（见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}})）。
+**切台连带行为**：
+
+| 项 | 行为 |
+|---|---|
+| 重试状态 | 切台丢弃旧频道重试状态（`RetryPolicy.onChannelSwitched`，新频道从主源、计数 0 开始） |
+| ExoPlayer 实例 | 不重建，同一实例跨 `onStart`/`onStop` 复用，只重建 `MediaSource` |
+| 频道来源 | `ChannelNavigator` 扁平列表，定位失败保留当前频道 |
+| 待执行重试 | 清空；旧任务延迟回调校验"频道没变"（见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}})） |
 
 ## 4. TV 端 CCTV 播放拦截
 
@@ -64,7 +89,15 @@ TV 浏览列表里**仍会显示** CCTV 频道（目录是 CCTV+MGTV 合并快�
 
 ## 5. 触控端隔离与交互
 
-**入口隔离**：`isTouchDevice = !DeviceUtils.isTvDevice(this)`。触控 UI 由 `ui/mobile/MobilePlayerChromeController.kt:30` 与布局 `view_mobile_player_chrome.xml` 承载：**手机端 `MobileNativePlayerActivity` 与 WebView 端 `CctvWebPlayerActivity` 是两个独立 Activity，共享同一 controller 与布局**，不是"单个共用 Activity 的 GONE 切换"。布局子控件（`chrome_video_info` / `ad_mute_badge` / `top_bar` / `bottom_bar` / `lock` / `hud` / `error_card` / `drawer_scrim` / `drawer_panel`）默认 `android:visibility="gone"`，由 controller 按状态切换显隐；`MobileNativePlayerActivity:575` 设 chromeRoot VISIBLE、`:577` 建 controller，`CctvWebPlayerActivity:341/:342` 对应 addView + 建 controller。
+**入口隔离**：`isTouchDevice = !DeviceUtils.isTvDevice(this)`。触控 UI 由 `ui/mobile/MobilePlayerChromeController.kt:30` 与布局 `view_mobile_player_chrome.xml` 承载。手机端 `MobileNativePlayerActivity` 与 WebView 端 `CctvWebPlayerActivity` 是**两个独立 Activity，共享同一 controller 与布局**，不是"单个共用 Activity 的 GONE 切换"。
+
+| 载体 | 坐标 |
+|---|---|
+| controller + 布局 | `ui/mobile/MobilePlayerChromeController.kt:30`、`view_mobile_player_chrome.xml` |
+| `MobileNativePlayerActivity` | `:575` 设 chromeRoot VISIBLE、`:577` 建 controller |
+| `CctvWebPlayerActivity` | `:341/:342` 对应 addView + 建 controller |
+
+布局子控件（`chrome_video_info` / `ad_mute_badge` / `top_bar` / `bottom_bar` / `lock` / `hud` / `error_card` / `drawer_scrim` / `drawer_panel`）默认 `android:visibility="gone"`，由 controller 按状态切换显隐。
 
 | 操作 | 行为 |
 |---|---|
