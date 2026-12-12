@@ -74,7 +74,15 @@ TV 浏览列表里**仍会显示** CCTV 频道（目录是 CCTV+MGTV 合并快�
 | 底部「上一台/下一台」 | 与遥控器共用状态流切换频道 |
 | 底部「重试」 | 仅错误态可见，`playerManager.manualReset()` |
 
-**自动收起常量**（`ui/mobile/MobilePlayerChromePolicy.kt`）：`CHROME_AUTO_HIDE_MS = 3_500L`（`:50`）、`LOCK_BUTTON_AUTO_HIDE_MS = 2_000L`（`:56`）、`HUD_AUTO_HIDE_DELAY_MS = 800L`（`:59`）。**错误态不自动隐藏**：`shouldAutoHideControls()`（`:253-260`）含 `!state.isErrorVisible`，`showError()`（`:587`）会 `removeCallbacks`。文案分端：触控 `player_error_hint_touch`，TV `player_error_hint`。
+**自动收起常量**（`ui/mobile/MobilePlayerChromePolicy.kt`）：
+
+| 常量 | 值 | 坐标 |
+|---|---|---|
+| `CHROME_AUTO_HIDE_MS` | `3_500L` | `:50` |
+| `LOCK_BUTTON_AUTO_HIDE_MS` | `2_000L` | `:56` |
+| `HUD_AUTO_HIDE_DELAY_MS` | `800L` | `:59` |
+
+> **错误态不自动隐藏**：`shouldAutoHideControls()`（`:253-260`）含 `!state.isErrorVisible`，`showError()`（`:587`）会 `removeCallbacks`。文案分端：触控 `player_error_hint_touch`，TV `player_error_hint`。
 
 ## 6. 按端旋转策略与画中画
 
@@ -86,7 +94,18 @@ TV 浏览列表里**仍会显示** CCTV 频道（目录是 CCTV+MGTV 合并快�
 
 三者在 manifest 声明 `configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"`，旋转由 `onConfigurationChanged` 刷新沉浸式与 `displayCutout`/`systemBars` 安全区，不释放 `ExoPlayer`、不中断播放；`onSaveInstanceState` 保存当前频道 id 防止后台重建回退。
 
-**画中画（PiP）**：`PlayerTransitionAndPipPolicy.canEnterPip`（`:93-105`）有 6 项门禁——非 TV、设备支持 PiP、非切引擎中、非错误态、播放已就绪、Activity 未结束；`resolvePipAspectRatio`（`:108-128`）默认 16:9，钳制在 `[101/240, 238/100]`（`:45-52`）。
+**画中画（PiP）**：`PlayerTransitionAndPipPolicy.canEnterPip`（`:93-105`）需同时满足 6 项门禁：
+
+| # | 门禁 |
+|---|---|
+| 1 | 非 TV |
+| 2 | 设备支持 PiP |
+| 3 | 非切引擎中 |
+| 4 | 非错误态 |
+| 5 | 播放已就绪 |
+| 6 | Activity 未结束 |
+
+`resolvePipAspectRatio`（`:108-128`）默认 16:9，钳制在 `[101/240, 238/100]`（`:45-52`）。
 
 **验证方式**：`PlayerTransitionAndPipPolicyTest`、`PlayerOrientationPolicyTest`、`TvChannelRoutePolicyTest`、`TvZapDebouncePolicyTest`、`PlayerKeyPolicyTest`、真机旋转回归。
 
