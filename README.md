@@ -46,7 +46,7 @@
 | 构建工具 | Android Gradle Plugin / Gradle Wrapper | `8.5.2` / `8.7` |
 | SDK | `compileSdk` / `targetSdk` / `minSdk` | `34` / `34` / `28` |
 
-异步与网络仅使用 JDK `HttpURLConnection`、`ExecutorService` 与主线程 `Handler`，详见[架构与数据流](docs/content/docs/dev/architecture.md)。
+异步与网络仅使用 JDK `HttpURLConnection`、`ExecutorService` 与主线程 `Handler`，详见[架构与数据流](docs/content/docs/architecture.md)。
 
 ---
 
@@ -126,31 +126,32 @@ app/src/main/java/com/livetv/android/
 
 ## 文档索引
 
-完整文档按「使用指南 / 开发与架构 / 历史档案」分层组织，入口见 [文档站](https://arbaleast.github.io/livetv/)。
+完整文档入口见 [文档站](https://arbaleast.github.io/livetv/)。源码仓库内的 Markdown 已拍平到 `docs/content/docs/`，按「用户指南 → 设计 → 开发 → 路线图 → 历史档案」顺序阅读。
 
-**使用指南（guide）**
-
-| 文档 | 内容 |
-|---|---|
-| [概览](docs/content/docs/guide/overview.md) | LiveTV 定位、支持平台、双源现状、能力边界与已知限制 |
-| [安装](docs/content/docs/guide/install.md) | 系统要求、APK 下载安装与首次启动 |
-| [电视端操作](docs/content/docs/guide/tv.md) | 遥控器按键、焦点导航、控制条与切台体验 |
-| [手机/平板操作](docs/content/docs/guide/mobile.md) | 触控首页、播放手势、PiP 与超分开关 |
-| [常见问题](docs/content/docs/guide/faq.md) | 双端差异、网络安全与切台表现 |
-
-**开发与架构（dev）**
+**用户指南**
 
 | 文档 | 内容 |
 |---|---|
+| [概览](docs/content/docs/overview.md) | LiveTV 定位、支持平台、双源现状、能力边界与已知限制 |
+| [安装](docs/content/docs/install.md) | 系统要求、APK 下载安装与首次启动 |
+| [电视端操作](docs/content/docs/tv.md) | 遥控器按键、焦点导航、控制条与切台体验 |
+| [手机/平板操作](docs/content/docs/mobile.md) | 触控首页、播放手势、PiP 与超分开关 |
+| [常见问题](docs/content/docs/faq.md) | 双端差异、网络安全与切台表现 |
+
+**设计与开发**
+
+| 文档 | 内容 |
+|---|---|
+| [设计决策与取舍](docs/content/docs/design.md) | 六项核心架构决策的问题、候选、理由与代价 |
+| [架构与数据流](docs/content/docs/architecture.md) | 架构分层、数据流向、缓存边界与现行边界 |
+| [双源媒体管线](docs/content/docs/media-pipeline.md) | 目录合并、Media3/Anime4K 与 CCTV WebView 双播放引擎 |
+| [UI 与双端路由](docs/content/docs/ui-routing.md) | 设备分流、Leanback/触控隔离与按键拦截 |
+| [环境搭建](docs/content/docs/development.md) | 环境配置、Gradle 构建与 ADB 调试手册 |
+| [测试策略](docs/content/docs/testing.md) | 纯 JVM 单测分层与真机回归清单 |
+| [能力现状与路线图](docs/content/docs/roadmap.md) | 已完成里程碑与当前待实现项 |
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读索引 |
-| [环境搭建](docs/content/docs/dev/setup.md) | 环境配置、Gradle 构建与 ADB 调试手册 |
-| [架构与数据流](docs/content/docs/dev/architecture.md) | 架构分层、数据流向、技术债与现行边界 |
-| [双源媒体管线](docs/content/docs/dev/media-pipeline.md) | 目录合并、Media3/Anime4K 与 CCTV WebView 双播放引擎 |
-| [UI 与双端路由](docs/content/docs/dev/ui-routing.md) | 设备分流、Leanback/触控隔离与按键拦截 |
-| [测试策略](docs/content/docs/dev/testing.md) | 纯 JVM 单测分层与真机回归清单 |
-| [能力现状与规划](docs/content/docs/dev/roadmap.md) | 已完成里程碑与当前待实现项 |
 
-**历史档案（archive，不作为现行说明）**
+**历史档案（不作为现行说明）**
 
 | 文档 | 内容 |
 |---|---|

@@ -2,8 +2,11 @@
 title: "双源媒体管线：目录合并与双播放引擎"
 linkTitle: "媒体管线"
 description: "当前 main 的双源目录合并（CompositeCatalogCoordinator）、MGTV/Media3 播放链路与 CCTV/WebView 播放链路的实际实现"
-weight: 30
+weight: 80
+aliases: ["/docs/dev/media-pipeline"]
 ---
+
+> **读者与前提**：本文面向需要理解或改动播放链路的开发者，假设你已读过 [架构与数据流]({{< relref "/docs/architecture" >}}) 的鸟瞰。本文只讲两条具体链路的实现细节；"为什么选 Media3 / WebView"的取舍见 [设计决策与取舍]({{< relref "/docs/design" >}})。源码路径以 `app/src/main/java/com/livetv/android/` 为前缀（下文简写为包内路径）。
 
 本文只讲**当前 `main` 已实现**的媒体管线：两路目录如何合并、两路频道如何播放。原生 VDN+Media3 的 CCTV 早期方案、签名还原与 No-Go 论证属于历史研究，见归档 [CCTV 媒体管线]({{< relref "/docs/archive/cctv-media-pipeline" >}})与 [MGTV 接入报告]({{< relref "/docs/archive/mgtv-gap-report" >}})。源码路径以 `app/src/main/java/com/livetv/android/` 为前缀（下文简写为包内路径）。
 
@@ -72,3 +75,8 @@ weight: 30
 | 切台机制 | `ChannelNavigator` + `RetryPolicy` | 1-Slot 预热 + 2s TTL 保活 + generation 防抖 |
 
 > 上表是**现行实现**对照。历史 No-Go 判断、四项阻断与"TV 未接入 MGTV"等旧结论均已解除，见归档 [MGTV 接入报告]({{< relref "/docs/archive/mgtv-gap-report" >}})。
+
+## 前置阅读 / 下一步
+
+- **前置阅读**：[架构与数据流]({{< relref "/docs/architecture" >}})（鸟瞰）、[设计决策与取舍]({{< relref "/docs/design" >}})（双引擎取舍）
+- **下一步**：[UI 与双端路由]({{< relref "/docs/ui-routing" >}})（双端入口与按键拦截）、[测试策略]({{< relref "/docs/testing" >}})（真机回归清单）
