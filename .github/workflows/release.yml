@@ -81,7 +81,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          # ABI 分包仅产出 arm64-v8a（见 app/build.gradle.kts splits.abi，isUniversalApk=false），
+          # 文件名为 app-arm64-v8a-release.apk，而非 app-release.apk。动态定位并断言唯一。
+          APK_DIR="app/build/outputs/apk/release"
+          METADATA_FILE="$APK_DIR/output-metadata.json"
+          APK_FILE=""
+
+          # 优先从 Gradle 生成的 output-metadata.json 读取权威 outputFile
+          if [ -f "$METADATA_FILE" ]; then
+            if APK_FILE="$(node -e '
+          const fs = require("fs");
+          const meta = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+          const files = (meta.elements || [])
+            .map((e) => e.outputFile)
+            .filter((f) => typeof f === "string" && /-release\.apk$/.test(f));
+          if (files.length !== 1) {
+            console.error("expected exactly one release APK in metadata, got " + JSON.stringify(files));
+            process.exit(1);
+          }
+          process.stdout.write(files[0]);
+          ' "$METADATA_FILE" 2>/dev/null)"; then
+              echo "Resolved outputFile from $METADATA_FILE: $APK_FILE"
+            else
+              echo "::warning::Failed to parse $METADATA_FILE; falling back to glob match"
+              APK_FILE=""
+            fi
+          fi
+
+          # 回退：glob 匹配 *-release*.apk 并断言唯一
+          if [ -z "$APK_FILE" ]; then
+            shopt -s nullglob
+            candidates=("$APK_DIR"/*-release*.apk)
+            shopt -u nullglob
+            if [ "${#candidates[@]}" -ne 1 ]; then
+              echo "::error::expected exactly one release APK under $APK_DIR, found ${#candidates[@]}"
+              exit 1
+            fi
+            APK_FILE="$(basename "${candidates[0]}")"
+          fi
+
+          APK_PATH="$APK_DIR/$APK_FILE"
+          echo "Release APK resolved: $APK_PATH"
           if [ ! -f "$APK_PATH" ]; then
             echo "::error::Expected signed APK not found at $APK_PATH"
             exit 1
