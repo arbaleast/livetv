@@ -90,10 +90,10 @@ flowchart TD
 |---|---|---|---|
 | 进程内存 | 频道目录快照 `ChannelCatalogStore`（`LiveTvApplication.kt:53`）、双源最新槽（`CompositeCatalogCoordinator.kt:33-34`）、流地址缓存 `StreamRefreshCoordinator`（`:30-32`，带时间戳） | 进程存活期 | 否，进程结束即失效 |
 | SharedPreferences | 画质档位与 UI 开关（`PlayerUiPreferences`）、设备 UUID、收藏频道 id | 跟着应用安装长期存在 | 是 |
-| 磁盘缓存（CCTV WebView 静态资源） | JS / CSS / WASM 等，`webplayer/CctvWebStaticResourceCache.kt:84`，LRU 上限 16MB / 单条 4MB / TTL 15 分钟（`:71-73`） | 受 LRU 与 TTL 约束 | 是（有效期与容量内） |
+| 进程内内存 LRU 缓存（CCTV WebView 静态资源） | JS / CSS / WASM 等，`webplayer/CctvWebStaticResourceCache.kt:84`（`LinkedHashMap` 内存 LRU），上限 16MB / 单条 4MB / TTL 15 分钟（`:71-73`） | 进程存活期，受 LRU 与 TTL 约束 | 否，重启即清空 |
 | 磁盘（加载文案资源） | 加载提示文案，由 `LiveTvApplication.kt:125` 装载 | 随资源更新 | 是 |
 
-要点：**频道目录与播放地址只存内存**，重启后重新拉取；两类磁盘缓存都不是"频道目录缓存"。CCTV WebView 静态资源缓存的实现细节见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}}) §3。
+要点：**频道目录、播放地址与 CCTV 静态资源缓存都只在内存**，重启后重新拉取或预热；唯一的磁盘项是加载文案资源，它不是"频道目录缓存"。CCTV WebView 静态资源缓存的实现细节见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}}) §3。
 
 ## 5. 播放引擎与双端入口鸟瞰
 
