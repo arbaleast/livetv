@@ -4,7 +4,13 @@ linkTitle: "CCTV 媒体数据处理（归档）"
 weight: 10
 ---
 
-# CCTV-MEDIA-PIPELINE — CCTV 媒体数据处理可行性（P0 研究归档）
+> [!WARNING]+ 历史档案
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide" >}})与[开发与架构]({{< relref "/docs/dev" >}})为准。
+
+> [!NOTE]+ 适用范围说明
+> 本文「当前 APK 没有任何 JS/WASM 运行时 / 无 WebView 依赖」的结论仅针对早期原生 VDN + Media3 管线评估；现行手机端 CCTV 播放改用内置 WebView 容器，由 Chromium 提供 JS/WASM 运行时并缓存核心脚本资源，不以本文结论为准。
+
+
 
 > **最终结论（2026-11-22 归档）**：
 > - **原生 VDN + Media3 ExoPlayer 媒体管线：NO-GO**。实测官方移动端与桌面端直播页均通过 `live.worker.js` WASM DRM 及约 20 个官方外围脚本自举完成播放，无法合规直接喂给 Media3，本项目不实施任何自定义解密、WASM 移植或自定义 `Extractor`。

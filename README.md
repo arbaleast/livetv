@@ -10,11 +10,11 @@
 
 | 手机竖屏首页 | 手机横屏双栏（继续观看 + 频道墙） |
 | :---: | :---: |
-| <img src="docs/images/home-portrait.png" alt="手机竖屏首页" width="220" /> | <img src="docs/images/home-landscape.png" alt="手机横屏双栏首页" width="480" /> |
+| <img src="docs/static/images/home-portrait.png" alt="手机竖屏首页" width="220" /> | <img src="docs/static/images/home-landscape.png" alt="手机横屏双栏首页" width="480" /> |
 
 | 播放页控制浮层（超分 / 画面比例 / 信息 / 画中画） |
 | :---: |
-| <img src="docs/images/player-overlay.jpg" alt="播放页控制浮层" width="640" /> |
+| <img src="docs/static/images/player-overlay.jpg" alt="播放页控制浮层" width="640" /> |
 
 ---
 
@@ -30,7 +30,7 @@
 - **手机端 CCTV 隔离播放器（`webplayer/`）**：
   - 在独立 `WebView` 容器内加载官方直播页（CCTV 1–17 及 4K 点播池），提供两阶段纯净视口聚焦与原控切换；
   - 精确外围资源黑名单拦截（P2P/埋点/非播放资源）+ 核心播放器脚本/WASM 进程内 LRU 缓存；
-  - 支持 **1-Slot 频次/跳转习惯概率预热** 与 **上一台保活回切（12s TTL）**，实现常见切台与回切的瞬切体验。
+  - 支持 **1-Slot 频次/跳转习惯概率预热** 与 **上一台保活回切（2s TTL）**，实现常见切台与回切的瞬切体验。
 - **手机端高频体验细节**：支持实时内联搜索（滑动自动收起软键盘）、本地收藏、空态/断网重试按钮与防连点保护。
 
 ---
@@ -46,7 +46,7 @@
 | 构建工具 | Android Gradle Plugin / Gradle Wrapper | `8.5.2` / `8.7` |
 | SDK | `compileSdk` / `targetSdk` / `minSdk` | `34` / `34` / `28` |
 
-异步与网络仅使用 JDK `HttpURLConnection`、`ExecutorService` 与主线程 `Handler`，详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+异步与网络仅使用 JDK `HttpURLConnection`、`ExecutorService` 与主线程 `Handler`，详见[架构与数据流](docs/content/docs/dev/architecture.md)。
 
 ---
 
@@ -69,7 +69,7 @@
 所有 Gradle 命令建议附加 `--console=plain --no-daemon`（详见 [AGENTS.md](AGENTS.md)）：
 
 ```bash
-# 纯 JVM 单元测试（56 个测试套件 / 440 个用例，无需模拟器）
+# 纯 JVM 单元测试（66 个测试类 / 508 个用例，无需模拟器）
 ./gradlew testDebugUnitTest --console=plain --no-daemon
 
 # Android Lint 静态检查
@@ -119,23 +119,43 @@ app/src/main/java/com/livetv/android/
     ├── player/                     # 原生播放页共享宿主：ViewBinding / PlayerManager 生命周期 / 切台 / 跨引擎切换
     ├── tv/                         # TV 端播放页：遥控器按键表、焦点恢复、控制条与频道抽屉
     ├── mobile/                     # 手机/平板首页与原生播放页（触控浮层 / 手势 / PiP）与加载过渡遮罩
-    └── shared/                     # 两端与 webplayer 共用件：转场辅助、UI 偏好、转场与 PiP 策略、频道抽屉模型/适配器、分类策略
+    └── shared/                     # 跨端共用件（UI 偏好、转场与 PiP 策略、频道抽屉模型/适配器）+ 手机/webplayer 专用件（转场辅助、分类策略）
 ```
 
 ---
 
 ## 文档索引
 
+完整文档按「使用指南 / 开发与架构 / 历史档案」分层组织，入口见 [文档站](https://arbaleast.github.io/livetv/)。
+
+**使用指南（guide）**
+
+| 文档 | 内容 |
+|---|---|
+| [概览](docs/content/docs/guide/overview.md) | LiveTV 定位、支持平台、双源现状、能力边界与已知限制 |
+| [安装](docs/content/docs/guide/install.md) | 系统要求、APK 下载安装与首次启动 |
+| [电视端操作](docs/content/docs/guide/tv.md) | 遥控器按键、焦点导航、控制条与切台体验 |
+| [手机/平板操作](docs/content/docs/guide/mobile.md) | 触控首页、播放手势、PiP 与超分开关 |
+| [常见问题](docs/content/docs/guide/faq.md) | 双端差异、网络安全与切台表现 |
+
+**开发与架构（dev）**
+
 | 文档 | 内容 |
 |---|---|
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读索引 |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构分层、数据流向、技术债与演进说明 |
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | 环境搭建、Gradle 构建与 ADB 调试手册 |
-| [docs/TESTING.md](docs/TESTING.md) | 纯 JVM 单测策略与分层守卫测试 |
-| [docs/TV-INTERACTION.md](docs/TV-INTERACTION.md) | 遥控器交互、焦点记忆与 Presenter 生命周期 |
-| [docs/CCTV-INTEGRATION.md](docs/CCTV-INTEGRATION.md) | 手机端 CCTV WebView 集成方案与性能基线 |
-| [docs/CCTV-MEDIA-PIPELINE.md](docs/CCTV-MEDIA-PIPELINE.md) | CCTV 媒体管线合规边界与研究归档 |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | 已实现能力与后续规划 |
+| [环境搭建](docs/content/docs/dev/setup.md) | 环境配置、Gradle 构建与 ADB 调试手册 |
+| [架构与数据流](docs/content/docs/dev/architecture.md) | 架构分层、数据流向、技术债与现行边界 |
+| [双源媒体管线](docs/content/docs/dev/media-pipeline.md) | 目录合并、Media3/Anime4K 与 CCTV WebView 双播放引擎 |
+| [UI 与双端路由](docs/content/docs/dev/ui-routing.md) | 设备分流、Leanback/触控隔离与按键拦截 |
+| [测试策略](docs/content/docs/dev/testing.md) | 纯 JVM 单测分层与真机回归清单 |
+| [能力现状与规划](docs/content/docs/dev/roadmap.md) | 已完成里程碑与当前待实现项 |
+
+**历史档案（archive，不作为现行说明）**
+
+| 文档 | 内容 |
+|---|---|
+| [CCTV 媒体管线研究归档](docs/content/docs/archive/cctv-media-pipeline.md) | 早期 VDN / JS-WASM 研究结论 |
+| [MGTV 接入报告](docs/content/docs/archive/mgtv-gap-report.md) | 历史 No-Go 判断与已解除的阻断项 |
 
 ---
 
@@ -144,4 +164,4 @@ app/src/main/java/com/livetv/android/
 - **双端差异**：Android TV 端保持原生 Leanback + ExoPlayer，暂不支持 CCTV WebView 播放；CCTV 1–17 仅在手机/平板端播放。
 - **尚未实现**：EPG 节目单、云端同步历史与独立设置页。
 - **网络安全**：默认禁止明文 HTTP，Release 仅对 MGTV CDN 302 回源域名 `*.qing.mgtv.com` 放行明文；`debug` 构建额外对 `127.0.0.1` / `localhost` 放行。
-- **测试覆盖**：全部 56 个测试套件（440 个用例）为纯 JVM 单元测试，UI 与真机播放链路通过真机 ADB 回归验证。
+- **测试覆盖**：全部 66 个测试类（508 个用例）为纯 JVM 单元测试，UI 与真机播放链路通过真机 ADB 回归验证。

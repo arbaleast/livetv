@@ -4,7 +4,10 @@ linkTitle: "技术路线图提案"
 weight: 30
 ---
 
-# LiveTV 下一阶段技术路线图（ROADMAP_PROPOSAL，3 个月）
+> [!WARNING]+ 历史档案
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide" >}})与[开发与架构]({{< relref "/docs/dev" >}})为准。
+
+
 
 > 关联审计报告：[PROJECT_AUDIT.md](PROJECT_AUDIT.md) · [TECH_DEBT.md](TECH_DEBT.md) · [TEST_GAP.md](TEST_GAP.md)
 > 遵循原则：不拆多模块、不引入 DI/重型第三方框架、不通过删功能简化架构。

@@ -4,8 +4,6 @@ linkTitle: "测试策略与边界"
 weight: 50
 ---
 
-# TESTING — 测试策略与边界
-
 ## 1. 总体策略
 
 **默认用纯 JVM 单元测试**：不依赖模拟器、不依赖设备、秒级完成、可在 CI 无条件执行。
@@ -13,7 +11,7 @@ weight: 50
 
 | 层级 | 运行环境 | 覆盖对象 | 现状 |
 |---|---|---|---|
-| L1 纯 JVM 单元测试 | 本地 JVM，`testDebugUnitTest` | 数据模型、解析器、Repository、状态流转、重试策略、频道导航、设备判定、网格列数、手机端徽章/筛选/抽屉、远程订阅拉取与三级兜底、401/403/429 快速失败、**HLS 识别、播放会话刷新状态机、Host 请求头隔离、MGTV 白盒筛选与 fail-closed** | **已建立**：34 个测试类 /**319 个用例**（`app/src/test/`） |
+| L1 纯 JVM 单元测试 | 本地 JVM，`testDebugUnitTest` | 数据模型、解析器、目录合并与快照、状态流转、重试策略、频道导航、设备判定、网格列数、手机端徽章/筛选/抽屉、401/403/429 快速失败、**HLS 识别、播放会话刷新状态机、Host 请求头隔离、MGTV 白盒筛选与签名黄金向量、双端 UI 策略** | **已建立**：66 个测试类 /**508 个用例**（`app/src/test/`） |
 | L2 仪器测试 | 模拟器/真机，`connectedDebugAndroidTest` | View 渲染、Leanback 焦点、Activity 生命周期 | **未建立**：无 `androidTest` 源集、无 `androidx.test` 依赖 |
 | L3 真机验收 | 真实 Android TV 设备 | 遥控器手感、直播流实际解码、长期稳定性 | **手动**：无自动化 |
 
@@ -26,23 +24,14 @@ weight: 50
 | `player/ChannelNavigatorTest` | 11 | id/streamUrl 定位（含同 URL 取第一个）、上下切台、首尾循环、单频道、空列表、分类扁平化 |
 | `player/PlaybackErrorMapperTest` | 9 | HTTP 状态码（含 code=0 边界）、超时、网络、源解析、未知原因 |
 | `player/PlayerLayerPurityTest` | 3 | **架构约束**：纯策略层不得引用 `android.*` / `androidx.media3.*`（源码扫描） |
-| `data/parser/ChannelJsonParserTest` | 11 | 标准解析、缺省字段容错、禁用/空分类过滤、URL 协议拦截、异常数据恢复 |
-| `data/parser/M3uPlaylistParserTest` | 30 | `#EXTINF` 属性提取与映射、单/双/无引号、属性乱序、无分组兜底、非法 URL、引号不闭合、坏条目跳过、**引号内逗号切分**、**`#EXTVLCOPT`/`#KODIPROP`/行内属性 -> 请求头**、请求头不串台 |
-| `data/repository/DefaultChannelRepositoryTest` | 8 | 单源透传、空结果、异常吞噬、**多源同名分类合并**、不同名分类分离、频道去重、单源失败不影响其它源 |
-| `data/repository/DefaultChannelRepositoryCacheTest` | 7 | 默认开启缓存只读一次、`refresh()` 强制重算、`invalidateCache()` 作废、`enableCache=false` 每次重算 |
-| `data/LocalM3uAssetTest` | 3 | 直接读 `src/main/assets/sample.m3u`，校验 2 分类 / 4 频道及 `tvg-*` 映射 |
 | `domain/model/ChannelTest` | 5 | 字段默认值、值语义相等、`copy` 语义 |
-| `data/repository/ChannelRepositoryResilienceTest` | 4 | assets 缺失 / IO 异常时仓库返回空列表且不抛异常 |
-| `data/LocalAssetsChannelsTest` | 3 | 直接读 `src/main/assets/channels.json`，校验随包默认配置合法且 6 个频道无损 |
-| `data/remote/RemoteM3uFetcherTest` | 10 | **完全离线**（本地 `ServerSocket` 起 `127.0.0.1` 随机端口）：200 原文与 UTF-8 解码、403/404/500 → `HttpError`、`file://`/`ftp://`/空串 → `InvalidUrl` 且不发请求、响应超 2MB → `SizeExceeded`、连接被拒 → `NetworkError` |
-| `data/repository/ChannelRepositorySubscriptionTest` | 11 | 远端成功写缓存并 `RemoteLoaded`、失败有缓存 → `FallbackToCache` 且保留旧列表、失败无缓存 → `FallbackToBuiltin`、**HTTP 200 空内容不清空已有列表与缓存**、清 URL → `BuiltinOnly`、初始化优先有效缓存、换 URL 使旧缓存失效、`findChannelById`、URL trim |
 | `domain/stream/StreamTypeDetectorTest` | 7 | `.m3u8`/`.m3u`、**无后缀 HLS（`format/type/protocol/fmt=m3u8\|hls`、`/hls/`、`hls.php`、`/m3u8/`）**、`.mp4/.mkv/.flv/.ts/.mp3/.aac/.webm` 明确不误判、显式 MIME 推断 |
 | `domain/stream/HeaderHostPolicyTest` | 10 | 精确主机 / 子域匹配、**`evilmgtv.com` 与 `mgtv.com.evil.net` 后缀伪造拦截**、空白名单不限制（普通 IPTV 不变）、非法 URL |
 | `domain/stream/StreamRefreshCoordinatorTest` | 10 | 缓存复用、**注入 `Clock` 模拟临期（<60s）主动刷新**、403 单次重解析、**第二次 403 快速失败不再解析**、重解析失败即失败、**429 立即快速失败**、500 委派既有策略、起播成功重置预算、重置会话 |
 | `domain/stream/StaticStreamResolverTest` | 5 | **普通 IPTV 无回归**：url/headers/MIME 保留、`expiresAtMs=null`、无 Host 限制、渐进式 MIME 为空、空/非 http URL 拒绝 |
 | `domain/stream/RoutingStreamResolverTest` | 3 | `mgtv:` 前缀路由到 MGTV 解析器、普通频道走静态解析器 |
 | `data/mgtv/MgtvJsonParserTest` | 9 | 脱敏 JSONP/纯 JSON 目录解析、播放源字段与单源 `isp2p`/`hdcp` 覆写、业务错误码、坏 JSON 返回空/null |
-| `data/mgtv/MgtvSourceSelectorTest` | 9 | **白盒过滤**：放行 `.m3u8`+`isp2p=0`+`hdcp=0`+https，拦截 P2P/HDCP/HTTP/非 m3u8；清晰度优先匹配；未命中按分辨率确定性回退；无合规源返回 null |
+| `data/mgtv/MgtvSourceSelectorTest` | 9 | **白盒过滤**：放行 `.m3u8`+`hdcp=0`+https（**不再按 `isp2p==0` 过滤**，`cameraId=221 isp2p=1` 仍放行），拦截 HDCP/HTTP/非 m3u8；清晰度优先匹配；未命中按分辨率确定性回退；无合规源返回 null |
 | `data/mgtv/MgtvSignerTest` | 8 | **签名算法黄金向量**（期望值由独立 Node 实现预先算出）：排序拼接、空串参与、参数顺序无关、`_t` 变化即变、输出 32 位大写十六进制 |
 | `data/mgtv/MgtvEndpointsTest` | 7 | 目录/播放源参数构造、`sourceParams`→`sourceUrl` 拼接顺序（`_support`/`sign` 在末尾）、`init_definition` 优先、**数据层源码守卫：无 32 位十六进制 sign、无 IP、无 `ftc=`/`sftc=`/Cookie** |
 | `data/mgtv/MgtvHttpClientTest` | 8 | 本地回环服务：200 原文、请求头发送、403/404、非法 scheme/空串、超限、连接拒绝 |
@@ -79,15 +68,15 @@ weight: 50
 
 | 目标 | 示例 |
 |---|---|
-| 数据解析 | `m3u` / `m3u8` / JSON 文本 → `List<ChannelCategory>`（纯函数，输入输出可断言） |
-| Repository | 给定假数据源，断言返回的频道列表顺序、字段映射、空结果处理、**多源合并** |
+| 数据解析 | 脱敏目录 JSON / JSONP → 领域模型（纯函数，输入输出可断言） |
+| 目录合并 | 给定两源假数据，断言分类顺序、字段映射、去重与单源失败隔离 |
 | 状态流转 | `PlaybackReducer.reduce(state, event)` 的合法路径与非法转换 |
 | 重试 / Failover | `RetryPolicy.onFailure(state, error)` 返回 `Retry(delay)` / `SwitchSource(index)` / `Fatal` |
 | 频道导航 | `ChannelNavigator` 的定位、循环切台、空列表行为 |
 | 错误分类 | `PlaybackErrorMapper.map(responseCode, causeKind)` |
 | 模型 | `Channel` 的默认值、相等性、拷贝语义 |
-| 请求头映射 | `M3uPlaylistParser` 把 `#EXTVLCOPT` / 行内属性映射为 `Channel.headers` |
-| 缓存语义 | `DefaultChannelRepository` 的缓存命中 / `refresh()` / `invalidateCache()` |
+| 请求头隔离 | `HeaderHostPolicy` 的域名白名单匹配与后缀伪造拦截 |
+| 快照语义 | `ChannelCatalogStore` 的快照替换与 `CompositeCatalogCoordinator` 的双槽合并 |
 
 L1 测试的前提是**被测逻辑不碰 Android framework**：一旦用到 `Context`、`View`、`Uri`、
 `Handler`，要么改写为纯函数/注入接口，要么升级到 L2。
@@ -140,6 +129,10 @@ testImplementation("org.json:json:20231013")
 不适合 L2 的场景（应当下沉到 L1）：解析、映射、状态机、排序、过滤。
 
 ## 6. L3 真机验收清单（手动）
+
+> 本节 6.0–6.3 与 §7.2 的实测记录均带当时日期（2026-11-19 / 2026-11-21），记录的是**历史版本**的
+> 真机结论：其中"订阅源 / 订阅弹窗 / 备用源切换"等表述对应的是当时的旧目录与订阅管线，
+> 该管线现已移除。这些记录保留作回归方法参考，现行功能边界以[概览]({{< relref "/docs/guide/overview" >}})与[架构]({{< relref "/docs/dev/architecture" >}})为准。
 
 ### 6.0 本机实测记录
 
@@ -198,13 +191,17 @@ testImplementation("org.json:json:20231013")
 > `DefaultChannelRepository*`、`M3uPlaylistParserTest`、`ChannelJsonParserTest`）随代码一并删除；
 > 下方历史段落只记录当时情况。
 
+> 以下阶段一至八的演进记录属于**历史**：其中阶段四/五/八的 M3U 解析、请求头与远程订阅相关用例
+> 已随对应代码一并删除（见本节开头 2026-11-21 变更），所述用例数亦为当时口径，非当前基线。
+
 - 阶段一建立 L1 链路；阶段二补齐**数据层**的 L1 覆盖；阶段三补齐**播放器层**的 L1 覆盖
   （重试策略 / 状态归约 / 错误映射 / 频道导航 + 纯度约束）；阶段 3.5 追加 2 个错误映射边界用例；
-  阶段四补齐 **M3U 解析与多源合并**的 L1 覆盖；阶段五补齐 **M3U 请求头与仓库缓存**的 L1 覆盖；
+  阶段四补齐 M3U 解析与多源合并的 L1 覆盖（历史，已删除）；阶段五补齐 M3U 请求头与仓库缓存的 L1 覆盖（历史，已删除）；
   阶段 5.5 完成**真机实测**（见 §6），阶段六新增设备判定与网格列数用例，阶段七新增手机卡片徽章、分类筛选、副标题兜底、抽屉模型用例，
-  阶段八新增**远程订阅拉取、三级兜底与 401/403/429 快速失败**用例；
-  阶段九新增**HLS 识别、播放会话刷新状态机、Host 请求头隔离、MGTV 白盒筛选与签名黄金向量**用例，
-  合计 **306 个用例 / 35 个测试类**。
+  阶段八新增远程订阅拉取、三级兜底与 401/403/429 快速失败用例（历史，订阅相关已删除，快速失败用例保留）；
+  阶段九新增**HLS 识别、播放会话刷新状态机、Host 请求头隔离、MGTV 白盒筛选与签名黄金向量**用例。
+  后续阶段持续补齐 CCTV 双源目录、WebView 播放管线、双端 UI 策略与 MGTV 接入用例，
+  **当前基线为 66 个测试类 / 508 个用例**（以 `app/src/test/` 实测为准）。
 
   阶段六新增：`DeviceUtilsTest`（6 例，TV 判定两种信号）、`MobileChannelListTest`（11 例，行序列组装、2/3/4 列阈值、**px→dp 换算**）。
   阶段七新增：`MobileChannelListTest` 扩到 24 例（徽章简标、分类筛选、副标题三级兜底、序号补零、分类配色稳定性），
@@ -234,7 +231,7 @@ testImplementation("org.json:json:20231013")
   以及"离开错误态后重试按钮残留"问题，全部是真机截图才发现的——**改 `ui/mobile/` 或触控浮层后必须真机验收**。
 - 仍未建立 L2（`androidTest` 源集与 `androidx.test` 依赖均不存在）。
 - 后续随浏览页状态流转（P1-4）、M3U 解析器（P1-2）、多码率（P1-8）落地，
-  继续按"L1 优先"补齐对应纯 JVM 用例（详见 `docs/ROADMAP.md`）。
+  继续按"L1 优先"补齐对应纯 JVM 用例（详见[后续规划]({{< relref "/docs/dev/roadmap" >}})）。
 
 ### 7.1 双端 UI 布局修复轮次（Stage 1–4）
 
@@ -245,7 +242,7 @@ testImplementation("org.json:json:20231013")
 | `HeaderAutoHidePolicyTest`（7 例） | 顶栏收起的有效方向累加、**方向反转立即清零**、"下滑 2000px 后上滑 30px 即刻唤回"、阈值抖动不误触发 | 手机端顶栏滚动隐藏累加器死锁 |
 | `FocusRestorePolicyTest`（6 例） | 刷新后按分类名恢复行、分类被删时退回有界行号、越界安全返回 `null` | TV 端刷新后焦点错位 |
 | `MobileChannelListTest`（新增窄屏/边界 3 例） | `< 360dp` 降 1 列、359/360 硬边界、600/900/1280 列数封顶 | 360dp 竖屏卡片挤压崩坏 |
-| `ChannelNavigatorTest`（新增 1 例） | 聚合目录"订阅分段在前 + MGTV 分段在后"的定位与跨分组循环切台 | 播放页看不到 MGTV 频道 / 无法在 MGTV 间切台 |
+| `ChannelNavigatorTest`（新增 1 例） | 聚合目录"CCTV 分段在前 + MGTV 分段在后"的定位与跨分组循环切台 | 播放页看不到 MGTV 频道 / 无法在 MGTV 间切台 |
 | `ChannelCatalogStoreTest`（5 例） | 单快照替换、空分类过滤、顺序保持 | 目录快照语义 |
 | `PlayerKeyPolicyTest`（新增 2 例） | 锁屏态下方向键/确认键一律透传（不再切台、不呼出控制器），Error 态行为保持不变 | 锁屏后硬件键仍可切台 |
 
@@ -284,5 +281,5 @@ TV 遥控器在设置的订阅弹窗里 D-Pad 可达、刷新卡片"刷新中…
 | `CompositeCatalogCoordinatorTest`（7 例） | 两源乱序到达不互相覆盖、单源失败（空列表）保留另一槽位、单源二次刷新保留另一源、回调仅在两侧完成后触发一次且此时 store 已更新 |
 | `CctvCatalogSourceGuardTest`（2 例） | `data/cctv/*.kt` 无播放地址/签名/凭据/IP/硬编码频道表；`assets/cctv_channels.json` 只含静态元数据（无 `http(s)://`、无 `streamUrl`） |
 
-> P1 只做目录：`cctv:` 频道的 `streamUrl` 为空，点击会走既有「无可用播放地址」提示。
-> 播放能力（VDN 解析）属于 P2–P4，尚未实施。
+> 该节为 P1 阶段的历史记录：当时 `cctv:` 频道 `streamUrl` 为空、只做目录。
+> CCTV 播放能力后续已通过隔离的 WebView 播放管线落地（现行实现见[媒体管线]({{< relref "/docs/dev/media-pipeline" >}})）。

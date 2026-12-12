@@ -4,7 +4,10 @@ linkTitle: "技术债清单"
 weight: 40
 ---
 
-# LiveTV 技术债与重构决策清单（TECH_DEBT）
+> [!WARNING]+ 历史档案
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide" >}})与[开发与架构]({{< relref "/docs/dev" >}})为准。
+
+
 
 > 编号规范与详细代码证据见 [PROJECT_AUDIT.md](PROJECT_AUDIT.md)。本清单严格区分 **P0 / P1（完整 7 项评估）** 与 **P2（紧凑决策表）**。
 

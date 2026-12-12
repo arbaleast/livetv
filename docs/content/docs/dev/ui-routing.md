@@ -4,8 +4,6 @@ linkTitle: "遥控器交互与焦点规范"
 weight: 40
 ---
 
-# TV-INTERACTION — 遥控器交互与焦点规范
-
 > 本文件既是**规范**（后续开发必须遵守），也标注了**当前实现现状**。
 > 标注「未实现」的内容属于待办，**不得**在文档其他位置写成已有能力。
 
@@ -121,7 +119,7 @@ weight: 40
 | 频道定位 | 用 `EXTRA_CHANNEL_ID` 在仓库中定位完整频道（含 `backupUrls` / `headers`）；未命中则按地址匹配；再未命中用 Extra 构造临时单频道 | 已实现，保证旧调用 100% 兼容 |
 | 返回 | Back 退出播放页回到浏览页，焦点按第 2 节规则恢复 | 依赖 Leanback/系统默认，**需真机验证** |
 | 全屏 | 隐藏状态栏与导航栏（沉浸式） | 已实现：改用 `WindowInsetsControllerCompat` + `WindowCompat.setDecorFitsSystemWindows(window, false)`，并处理 `displayCutout` / `systemBars` 安全区 |
-| 屏幕方向 | TV 端锁定横屏；触控设备播放页默认正/反横屏进入（支持手动横竖屏切换，不中断播放、不丢当前频道） | 已实现：`PlayerOrientationPolicy` 分端设 `requestedOrientation`（TV 锁 `LANDSCAPE`，触控默认 `SENSOR_LANDSCAPE`），配合 `configChanges` + `onConfigurationChanged` 无缝旋转与 `onSaveInstanceState` 频道恢复 |
+| 屏幕方向 | TV 端锁定横屏；触控设备播放页默认正/反横屏进入（支持手动横竖屏切换，不中断播放、不丢当前频道） | 已实现：TV 端 `TvPlayerActivity` 调 `PlayerTransitionAndPipPolicy.resolveInitialOrientation` 锁定横屏（`LANDSCAPE`）；手机端 `MobileNativePlayerActivity`（含 WebView 的 `CctvWebPlayerActivity`）调 `PlayerTransitionHelper.resolveInitialOrientation` 默认正/反横屏（`SENSOR_LANDSCAPE`）并支持手动切竖屏；两者底层都调用 `PlayerOrientationPolicy.resolveRequestedOrientation`。配合 `configChanges` + `onConfigurationChanged` 无缝旋转与 `onSaveInstanceState` 频道恢复 |
 | 屏幕常亮 | 播放期间禁止自动熄屏 | 已实现：`NativePlayerHostActivity.onCreate` 里 `window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)` |
 | 加载/缓冲提示 | Loading / Buffering / 自动重试 / 切备用线时显示提示，Playing 时隐藏 | 已实现（阶段三新增 `statusText`，文案见 `strings.xml` 的 `player_*`） |
 | 错误提示 | 按错误分类给出说明 + "按确认键重试 · 按上下键切换频道"指引 | 已实现（阶段三改为按 `PlaybackError` 分类，文案全部走 `strings.xml`） |
@@ -160,8 +158,7 @@ TV 端仍是 `按确认键重试 · 按上下键切换频道`（`player_error_hi
 
 **横屏播放与旋转（仅播放页）**：`TvPlayerActivity` / `MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 在 `AndroidManifest.xml` 中声明
 `configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"`；
-进入时通过 `PlayerOrientationPolicy.resolveRequestedOrientation(isTvDevice)` 动态设置方向——
-TV 端继续锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`），触控端默认以正/反横屏进入（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`），
+进入时按端设置方向：TV 端 `TvPlayerActivity` 经 `PlayerTransitionAndPipPolicy.resolveInitialOrientation` 锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`）；手机端 `MobileNativePlayerActivity` 与 WebView 的 `CctvWebPlayerActivity` 经 `PlayerTransitionHelper.resolveInitialOrientation` 默认正/反横屏（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`）。两条路径底层都会落到 `PlayerOrientationPolicy.resolveRequestedOrientation` 计算最终的 requestedOrientation，
 并可通过底栏「横竖屏」按钮手动切换竖屏。旋转时由 `onConfigurationChanged` 刷新沉浸式隐藏栏与
 `displayCutout`/`systemBars` 安全区，不释放 `ExoPlayer`、不中断播放；同时通过 `onSaveInstanceState`
 保存当前频道 ID，防止后台重建回退到初始频道。

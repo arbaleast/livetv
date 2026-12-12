@@ -4,7 +4,10 @@ linkTitle: "测试缺口分析"
 weight: 50
 ---
 
-# LiveTV 测试体系盘点、缺口分析与 L1–L4 分层方案（TEST_GAP）
+> [!WARNING]+ 历史档案
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide" >}})与[开发与架构]({{< relref "/docs/dev" >}})为准。
+
+
 
 > 关联主索引与源码证据：[PROJECT_AUDIT.md](PROJECT_AUDIT.md)（`AUD-04`、`AUD-15`、`AUD-16`）
 

@@ -4,8 +4,6 @@ linkTitle: "环境、构建与调试"
 weight: 10
 ---
 
-# DEVELOPMENT — 环境、构建与调试
-
 ## 1. 环境要求
 
 | 组件 | 版本 | 校验命令 |
@@ -162,8 +160,10 @@ adb shell input keyevent KEYCODE_DPAD_CENTER  # 模拟 OK 键
 adb shell input keyevent KEYCODE_BACK
 ```
 
-> `android.hardware.touchscreen` 声明为 `required=false`，因此**手机上也能装**（但界面为遥控器布局，
-> 触屏体验不是设计目标）。
+> `android.hardware.touchscreen` 声明为 `required=false`，同一份 APK 同时支持 Android TV 与手机/平板。
+> 入口由 `MainActivity` 按设备形态分流：TV 设备进入 Leanback 浏览页（`MainBrowseFragment`），
+> 手机/平板进入独立的触控首页 `MobileMainActivity`（RecyclerView 网格），播放页则是
+> TV 端 `TvPlayerActivity` 与触控端 `MobileNativePlayerActivity` 各自承接——手机端是完整的触控体验，并非遥控器布局。
 
 ## 7. 常见问题
 
