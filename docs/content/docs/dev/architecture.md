@@ -1,3 +1,9 @@
+---
+title: "ARCHITECTURE — LiveTV 现状架构与演进方向"
+linkTitle: "架构与演进方向"
+weight: 20
+---
+
 # ARCHITECTURE — LiveTV 现状架构与演进方向
 
 > 本文分两部分：**第一部分 100% 描述当前源码事实**（每条都能在指定文件里指到），

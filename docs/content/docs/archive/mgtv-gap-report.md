@@ -1,3 +1,9 @@
+---
+title: "MGTV 播放源：签名还原与接入报告（原 No-Go 已解除）"
+linkTitle: "MGTV 接入报告（归档）"
+weight: 20
+---
+
 # MGTV 播放源：签名还原与接入报告（原 No-Go 已解除）
 
 > 状态：**播放源接口已跑通**。`/v1/live/source` 的签名算法已从芒果 TV 网页播放器公开 JS 中还原，

@@ -1,3 +1,9 @@
+---
+title: "LiveTV 架构剖析与目标架构设计（ARCHITECTURE_REVIEW）"
+linkTitle: "架构剖析"
+weight: 10
+---
+
 # LiveTV 架构剖析与目标架构设计（ARCHITECTURE_REVIEW）
 
 > 关联主索引与源码证据：[PROJECT_AUDIT.md](PROJECT_AUDIT.md)

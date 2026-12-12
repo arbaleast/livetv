@@ -1,3 +1,9 @@
+---
+title: "CCTV-MEDIA-PIPELINE — CCTV 媒体数据处理可行性（P0 研究归档）"
+linkTitle: "CCTV 媒体数据处理（归档）"
+weight: 10
+---
+
 # CCTV-MEDIA-PIPELINE — CCTV 媒体数据处理可行性（P0 研究归档）
 
 > **最终结论（2026-11-22 归档）**：

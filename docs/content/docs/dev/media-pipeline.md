@@ -1,3 +1,9 @@
+---
+title: "CCTV-INTEGRATION — CCTV 官方直播接入（P0 架构归档）"
+linkTitle: "CCTV 官方直播接入"
+weight: 30
+---
+
 # CCTV-INTEGRATION — CCTV 官方直播接入（P0 架构归档）
 
 > **最终结论（2026-11-22 归档）**：

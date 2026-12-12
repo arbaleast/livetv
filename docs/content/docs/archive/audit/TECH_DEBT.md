@@ -1,3 +1,9 @@
+---
+title: "LiveTV 技术债与重构决策清单（TECH_DEBT）"
+linkTitle: "技术债清单"
+weight: 40
+---
+
 # LiveTV 技术债与重构决策清单（TECH_DEBT）
 
 > 编号规范与详细代码证据见 [PROJECT_AUDIT.md](PROJECT_AUDIT.md)。本清单严格区分 **P0 / P1（完整 7 项评估）** 与 **P2（紧凑决策表）**。

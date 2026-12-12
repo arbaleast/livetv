@@ -1,3 +1,9 @@
+---
+title: "LiveTV 下一阶段技术路线图（ROADMAP_PROPOSAL，3 个月）"
+linkTitle: "技术路线图提案"
+weight: 30
+---
+
 # LiveTV 下一阶段技术路线图（ROADMAP_PROPOSAL，3 个月）
 
 > 关联审计报告：[PROJECT_AUDIT.md](PROJECT_AUDIT.md) · [TECH_DEBT.md](TECH_DEBT.md) · [TEST_GAP.md](TEST_GAP.md)

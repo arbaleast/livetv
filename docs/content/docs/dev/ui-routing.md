@@ -1,3 +1,9 @@
+---
+title: "TV-INTERACTION — 遥控器交互与焦点规范"
+linkTitle: "遥控器交互与焦点规范"
+weight: 40
+---
+
 # TV-INTERACTION — 遥控器交互与焦点规范
 
 > 本文件既是**规范**（后续开发必须遵守），也标注了**当前实现现状**。
