@@ -5,7 +5,8 @@ import com.livetv.android.domain.model.Channel
 /**
  * Android TV 端点击/选择频道的路由判定策略（纯 Kotlin，不引入 WebView）。
  *
- * - `cctv:` 前缀频道（含 `cctv1`–`cctv17`、`cctv4k`、`cctv8k` 等）→ [TvChannelRouteAction.UnsupportedCctv]；
+ * - `cctv:` 且为 cctv1–cctv17 直播 → [TvChannelRouteAction.PlayNative]（本地 VDN 鉴权后原生播放）；
+ * - `cctv4k` / `cctv8k` 点播轮播 → [TvChannelRouteAction.UnsupportedCctv]（VDN 不支持，TV 端无 WebView 兜底，友好提示）；
  * - `mgtv:` 动态源或具备非空 `streamUrl` 的普通 IPTV → [TvChannelRouteAction.PlayNative]；
  * - 其余空地址频道 → [TvChannelRouteAction.NoStreamUrl]。
  */
@@ -23,7 +24,15 @@ object TvChannelRoutePolicy {
     fun isCctvChannel(channelId: String?): Boolean =
         channelId?.trim()?.lowercase()?.startsWith(CCTV_PREFIX) == true
 
+    /** cctv1–cctv17 直播频道识别（与 VDN 原生播放范围一致）。 */
+    private fun isNativeCctvLive(channelId: String?): Boolean {
+        val key = channelId?.trim()?.lowercase()?.removePrefix(CCTV_PREFIX) ?: return false
+        val number = key.removePrefix("cctv").toIntOrNull() ?: return false
+        return number in 1..17 && key == "cctv$number"
+    }
+
     fun decide(channel: Channel): TvChannelRouteAction = when {
+        isNativeCctvLive(channel.id) -> TvChannelRouteAction.PlayNative
         isCctvChannel(channel.id) -> TvChannelRouteAction.UnsupportedCctv
         channel.streamUrl.isNotBlank() ||
             channel.id.trim().lowercase().startsWith(MGTV_PREFIX) -> TvChannelRouteAction.PlayNative

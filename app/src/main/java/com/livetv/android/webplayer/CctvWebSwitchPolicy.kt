@@ -6,9 +6,12 @@ import com.livetv.android.domain.model.ChannelCategory
 /**
  * CCTV WebView 选台抽屉路由决策器（纯 Kotlin，可纯 JVM 单测）。
  *
- * - 同台 → `NoOp`；
- * - 受支持 CCTV 1–17 → `ReloadInPlace`（WebView 原地重载，不重建 Activity）；
- * - 4K/8K 或不在支持范围内的 CCTV → `UnsupportedToast`；
+ * 遵循原生优先：兜底网页里选台，凡原生可播的都回流原生，只有 4K 点播轮播常驻本容器。
+ *
+ * - 同台 → `NoOp`（不算切台，保留当前播放）；
+ * - CCTV 1–17 直播 → `SwitchToNativePlayer`（从兜底回流原生，兑现原生优先）；
+ * - CCTV-4K 点播轮播 → `ReloadInPlace`（VDN/解密都不支持，容器内节目池轮播，不重建 Activity）；
+ * - 8K 或不在支持范围内的 CCTV → `UnsupportedToast`；
  * - MGTV / 普通 IPTV → `SwitchToNativePlayer`（由 Activity 销毁 WebView 后拉起 `MobileNativePlayerActivity`）。
  */
 sealed interface CctvWebSwitchAction {
@@ -40,16 +43,20 @@ object CctvWebSwitchPolicy {
             }
         }
 
-        val url = CctvWebChannel.liveUrl(targetKey).orEmpty()
-        return if (CctvWebChannel.keyOf(currentChannelId) == targetKey) {
-            CctvWebSwitchAction.NoOp
-        } else {
-            CctvWebSwitchAction.ReloadInPlace(
+        // 同台不算切台，保留当前播放（4K 常驻容器内轮播也走这里）。
+        if (CctvWebChannel.keyOf(currentChannelId) == targetKey) {
+            return CctvWebSwitchAction.NoOp
+        }
+        // 4K 点播轮播是唯一天生不支持原生的频道，留在容器内按节目池重载。
+        if (CctvWebChannel.isVodPoolChannel(targetKey)) {
+            return CctvWebSwitchAction.ReloadInPlace(
                 channelId = "${CctvWebChannel.CHANNEL_PREFIX}$targetKey",
                 channelName = targetChannel.name,
-                url = url,
+                url = "",
             )
         }
+        // cctv1–17 直播：原生优先，从兜底回流原生（包括从 4K 切到直播，或直播间互切）。
+        return CctvWebSwitchAction.SwitchToNativePlayer(targetChannel)
     }
 
     /** 目录为空（冷启动/加载失败）时回退到受支持的 CCTV 1–17，保证抽屉可用。 */

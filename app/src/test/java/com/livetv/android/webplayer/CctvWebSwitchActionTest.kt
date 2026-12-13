@@ -8,7 +8,8 @@ import org.junit.Test
 
 /**
  * [CctvWebSwitchPolicy] 纯 JVM 单元测试：
- * 覆盖同频道 NoOp、受支持 CCTV 同页重载、不支持的 CCTV 提示、以及跨源销毁切回 MobileNativePlayerActivity。
+ * 遵循原生优先——覆盖同频道 NoOp、cctv1–17 从兜底回流原生、4K 点播轮播同页重载、
+ * 不支持的 CCTV 提示、以及 MGTV/IPTV 跨源切回 MobileNativePlayerActivity。
  */
 class CctvWebSwitchActionTest {
 
@@ -34,24 +35,27 @@ class CctvWebSwitchActionTest {
     }
 
     @Test
-    fun `switching to another supported cctv channel returns ReloadInPlace`() {
+    fun `switching to another cctv live channel returns SwitchToNativePlayer`() {
         val target = cctvChannel("cctv:cctv13", "CCTV-13 新闻")
 
+        // 原生优先：直播间互切从兜底回流原生，不再 WebView 原地重载。
         val action = CctvWebSwitchPolicy.decide(
             currentChannelId = "cctv:cctv1",
             targetChannel = target,
         )
+        assertEquals(CctvWebSwitchAction.SwitchToNativePlayer(target), action)
 
-        assertEquals(
-            CctvWebSwitchAction.ReloadInPlace(
-                channelId = "cctv:cctv13",
-                channelName = "CCTV-13 新闻",
-                url = "https://tv.cctv.com/live/cctv13/m/",
-            ),
-            action,
+        // 从 4K 节目池切到 cctv1–17 直播同样回流原生。
+        val from4k = CctvWebSwitchPolicy.decide(
+            currentChannelId = "cctv:cctv4k",
+            targetChannel = target,
         )
+        assertEquals(CctvWebSwitchAction.SwitchToNativePlayer(target), from4k)
+    }
 
-        // cctv4k 归为同页 4K 节目池轮播重载（url 为空，由 Activity 从 Cctv4kVodPool 抽取）
+    @Test
+    fun `switching to 4k vod pool channel stays ReloadInPlace`() {
+        // 4K 是点播轮播、VDN/解密不支持，留在容器内按节目池重载（url 为空，由 Activity 抽取）。
         val action4k = CctvWebSwitchPolicy.decide(
             currentChannelId = "cctv:cctv1",
             targetChannel = cctvChannel("cctv:cctv4k", "CCTV-4K 超高清"),

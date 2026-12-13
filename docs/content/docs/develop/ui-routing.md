@@ -17,12 +17,18 @@ MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定�
   │
   ├─ [Android TV / Leanback 设备] 锁定横屏，留在当前 Activity 加载 MainBrowseFragment
   │     ├─ 点选 mgtv: 频道 ──→ TvPlayerActivity（继承 NativePlayerHostActivity）
-  │     └─ 点选 cctv: 频道 ──→ TvChannelRoutePolicy 拦截并弹出「电视端暂不支持」提示
+  │     └─ 点选 cctv: 频道 ──→ TvPlayerActivity（同样走原生播放，不再拦截）
   │
   └─ [手机 / 平板触控设备] 启动 MobileMainActivity 后立即 finish() 自身
         ├─ 点选 mgtv: 频道 ──→ MobileNativePlayerActivity（继承 NativePlayerHostActivity）
-        └─ 点选 cctv: 频道 ──→ CctvWebPlayerActivity（隔离 WebView 播放页）
+        └─ 点选 cctv: 频道 ──→ MobileNativePlayerActivity（原生优先，含本地解密）
+                              ├─ cctv4k 点播轮播 ──→ CctvWebPlayerActivity（常驻兜底）
+                              └─ cctv1–17 原生失败 ──→ CctvWebPlayerActivity（隔离兜底）
+                                                      └─ 兜底内再切 cctv1–17 → 回流原生
 ```
+
+> [!IMPORTANT]+ CCTV 原生优先
+> 除 4K 点播轮播天生走 WebView 外，所有央视频道一律优先原生播放；只有原生解析/起播失败才降级兜底，且在兜底选台抽屉里再选 cctv1–17 会回流原生，不会长期停留在 WebView。分流与交接机制见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
 
 ### 1. 设备形态怎么判？（`util/DeviceUtils`）
 
@@ -62,7 +68,7 @@ MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定�
 
 `TvZapDebouncePolicy` 把「画面提示」和「真正拉流」拆成了两步：
 
-1. 每次按下方向键，本地立刻在频道环上向前推演一格（通过 `isPlayable` 回调自动跨过 `TvChannelRoutePolicy` 判为不支持的 `cctv:` 频道），并马上刷新左上角的台名预告；
+1. 每次按下方向键，本地立刻在频道环上向前推演一格（`isPlayable` 回调过滤掉当前不可播的频道），并马上刷新左上角的台名预告；
 2. 同时重置 **300 毫秒**（`DEBOUNCE_MS`）计时器；只有当用户停手满 300 毫秒后，才真正调用 `switchToChannel` 发起一次拉流，同时清空旧频道残留的重试队列。
 
 ## 手机与平板端的触控、旋转与画中画

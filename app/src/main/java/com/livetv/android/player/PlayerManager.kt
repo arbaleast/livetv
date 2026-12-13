@@ -33,6 +33,8 @@ import com.livetv.android.domain.stream.StreamResolver
 import com.livetv.android.domain.stream.StreamTypeDetector
 import com.livetv.android.media.AdAudioTapProcessor
 import com.livetv.android.media.Anime4kCnnGlEffect
+import com.livetv.android.media.CctvDecryptDataSourceFactory
+import com.livetv.android.media.CctvNativeDecryptor
 import com.livetv.android.media.NoRetryOnClientErrorPolicy
 import com.livetv.android.media.ScopedHeaderDataSourceFactory
 import com.livetv.android.util.VideoEnhanceMode
@@ -223,6 +225,7 @@ class PlayerManager(
         val allowedHeaderHosts: Set<String>,
         val expiresAtMs: Long?,
         val dynamic: Boolean,
+        val requiresDecrypt: Boolean = false,
     )
 
     /**
@@ -336,6 +339,7 @@ class PlayerManager(
         currentChannel = null
         retryState = RetryPolicy.RetryState()
         activeSession = null
+        CctvNativeDecryptor.releaseNativeThreadContext()
         if (!resolutionExecutor.isShutdown) {
             resolutionExecutor.execute { streamCoordinator.resetSession() }
         }
@@ -607,6 +611,7 @@ class PlayerManager(
                     allowedHeaderHosts = stream.allowedHeaderHosts,
                     expiresAtMs = stream.expiresAtMs,
                     dynamic = stream.expiresAtMs != null || channel.streamUrl.isBlank(),
+                    requiresDecrypt = stream.requiresDecrypt,
                 ),
             )
         }
@@ -701,7 +706,7 @@ class PlayerManager(
         val baseFactory = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(READ_TIMEOUT_MS)
-        val dataSourceFactory: DataSource.Factory = if (allowedHosts.isEmpty()) {
+        val httpFactory: DataSource.Factory = if (allowedHosts.isEmpty()) {
             baseFactory
                 .setAllowCrossProtocolRedirects(true)
                 .setDefaultRequestProperties(headers)
@@ -712,6 +717,18 @@ class PlayerManager(
                 allowedHostSuffixes = allowedHosts,
                 logSink = logSink,
             )
+        }
+        // 央视 cdrm 直播：在分片字节进入 Media3 前套一层本地解密。
+        // native 不可用时 DataSource 自动透传原始分片，不影响其它来源。
+        val dataSourceFactory: DataSource.Factory = if (session?.requiresDecrypt == true) {
+            if (CctvNativeDecryptor.isAvailable()) {
+                CctvDecryptDataSourceFactory(httpFactory, logSink)
+            } else {
+                logSink.w(LogTag.CCTV) { "解密库不可用，本场播放透传原始分片" }
+                httpFactory
+            }
+        } else {
+            httpFactory
         }
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.parse(url))
@@ -775,6 +792,7 @@ class PlayerManager(
             allowedHeaderHosts = stream.allowedHeaderHosts,
             expiresAtMs = stream.expiresAtMs,
             dynamic = true,
+            requiresDecrypt = stream.requiresDecrypt,
         )
         retryState = retryState.copy(sourceIndex = 0, retryCount = 0)
         prepare(stream.url, channel, PlaybackEvent.Retry)

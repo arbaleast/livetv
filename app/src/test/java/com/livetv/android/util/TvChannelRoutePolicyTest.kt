@@ -9,23 +9,37 @@ import java.io.File
 
 /**
  * [TvChannelRoutePolicy] 纯 JVM 单元测试：
- * 覆盖 TV 端拦截所有 `cctv:` 频道、保留 MGTV 与普通 IPTV 原生播放路由，以及 TV 端零 WebView 守卫。
+ * 覆盖 TV 端 cctv1–cctv17 直播走原生播放、cctv4k/8k 点播轮播拦截，
+ * 保留 MGTV 与普通 IPTV 原生播放路由，以及 TV 端零 WebView 守卫。
  */
 class TvChannelRoutePolicyTest {
 
     @Test
-    fun `tv mode intercepts all cctv channels as unsupported`() {
+    fun `tv mode routes cctv live channels to native player`() {
         listOf(
             Channel(id = "cctv:cctv1", name = "CCTV-1 综合", description = "", streamUrl = ""),
             Channel(id = "cctv:cctv13", name = "CCTV-13 新闻", description = "", streamUrl = ""),
             Channel(id = "cctv:cctv17", name = "CCTV-17 农业农村", description = "", streamUrl = ""),
-            Channel(id = "cctv:cctv4k", name = "CCTV-4K 超高清", description = "", streamUrl = ""),
-            Channel(id = "cctv:cctv8k", name = "CCTV-8K 超高清", description = "", streamUrl = ""),
             Channel(id = "  CCTV:CCTV5  ", name = "CCTV-5 体育", description = "", streamUrl = ""),
         ).forEach { channel ->
             assertTrue("应识别为 CCTV 频道: ${channel.id}", TvChannelRoutePolicy.isCctvChannel(channel.id))
             assertEquals(
-                "TV 端应拦截 ${channel.id}",
+                "TV 端 cctv 直播应走原生: ${channel.id}",
+                TvChannelRouteAction.PlayNative,
+                TvChannelRoutePolicy.decide(channel),
+            )
+        }
+    }
+
+    @Test
+    fun `tv mode intercepts cctv vod channels as unsupported`() {
+        listOf(
+            Channel(id = "cctv:cctv4k", name = "CCTV-4K 超高清", description = "", streamUrl = ""),
+            Channel(id = "cctv:cctv8k", name = "CCTV-8K 超高清", description = "", streamUrl = ""),
+        ).forEach { channel ->
+            assertTrue("应识别为 CCTV 频道: ${channel.id}", TvChannelRoutePolicy.isCctvChannel(channel.id))
+            assertEquals(
+                "TV 端 cctv 点播轮播应拦截: ${channel.id}",
                 TvChannelRouteAction.UnsupportedCctv,
                 TvChannelRoutePolicy.decide(channel),
             )

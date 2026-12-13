@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import com.livetv.android.data.cctv.CctvCatalogCoordinator
 import com.livetv.android.data.cctv.CctvChannelCatalog
+import com.livetv.android.data.cctv.CctvDnStreamResolver
 import com.livetv.android.data.mgtv.HttpMgtvSourceFetcher
 import com.livetv.android.data.mgtv.MgtvCatalogCoordinator
 import com.livetv.android.data.mgtv.MgtvCatalogFetcher
@@ -99,11 +100,13 @@ class LiveTvApplication : Application() {
      * 全局播放会话解析器。
      *
      * - `mgtv:` 前缀频道：走 [MgtvStreamResolver]；
-     * - 其余静态地址：走 [StaticStreamResolver]（保留给未来其它来源，当前目录不会产生此类频道）。
+     * - `cctv:` 且为 cctv1–cctv17 直播：走 [CctvDnStreamResolver]（本地 VDN 鉴权换明文 HLS）；
+     * - 其余（`cctv4k` 点播轮播、未来静态地址）：走 [StaticStreamResolver]。
      *
      * MGTV 播放源接口要求 `sign` 与设备标识：签名由 `MgtvSigner` 在本地按网页播放器
      * 相同规则计算，设备 UUID 由 `SharedPrefsMgtvDeviceId` 首次生成后持久化复用；
-     * 请求不携带 Cookie，也不冒用任何他人会话。
+     * CCTV 鉴权头由 `CctvDnSigner` 本地按官方网页规则计算。两路请求都不携带 Cookie，
+     * 也不冒用任何他人会话。
      */
     val streamResolver: StreamResolver by lazy {
         RoutingStreamResolver(
@@ -112,6 +115,8 @@ class LiveTvApplication : Application() {
                 logSink = logSink,
             ),
             fallbackResolver = StaticStreamResolver,
+            cctvResolver = CctvDnStreamResolver(logSink = logSink),
+            isCctvNativePlayable = { id -> CctvDnStreamResolver.isNativePlayable(id) },
         )
     }
 

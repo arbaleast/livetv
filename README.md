@@ -137,10 +137,10 @@ app/src/main/java/com/livetv/android/
 | [代码地图与分层架构](docs/content/docs/develop/architecture.md) | 包结构目录树、单向依赖红线与内存/存储边界 |
 | [双源频道目录与合并](docs/content/docs/develop/catalog.md) | CCTV 静态名录与 MGTV 在线目录的分槽异步容错合并 |
 | [MGTV 原生播放、超分与广告静音](docs/content/docs/develop/mgtv-player.md) | 本地 MD5 签名、白盒选源、302 逐跳清头、Anime4K 超分与端侧 KWS 静音 |
-| [CCTV 网页播放与跨引擎切换](docs/content/docs/develop/cctv-webplayer.md) | 隔离 WebView、16 MB 脚本缓存、1-Slot 预热、2 秒保活与尾帧交接 |
+| [CCTV 专题](docs/content/docs/develop/cctv/_index.md) | 鉴权签名、直播载荷解密方案、网页兜底与跨引擎切换 |
 | [双端界面、按键拦截与画中画](docs/content/docs/develop/ui-routing.md) | 设备分流、Leanback 焦点记忆、`dispatchKeyEvent` 拦截与画中画门禁 |
 | [测试体系与真机回归](docs/content/docs/develop/testing.md) | 纯 JVM 单测全景、5 道源码守卫测试与强制真机回归清单 |
-| [核心架构取舍与已放弃方案](docs/content/docs/design/decisions.md) | 六项核心架构决策与已放弃历史方案定论 |
+| [架构决策](docs/content/docs/design/decisions.md) | 五项核心架构决策与已放弃历史方案定论 |
 | [双端能力矩阵与路线图](docs/content/docs/design/roadmap.md) | 双端能力支持对照矩阵、当前收敛重心与后续演进方向 |
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读路由 |
 

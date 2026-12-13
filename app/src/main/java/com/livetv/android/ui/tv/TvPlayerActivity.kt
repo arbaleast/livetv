@@ -191,14 +191,10 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun canRotateTo(channel: Channel): Boolean =
-        !TvChannelRoutePolicy.isCctvChannel(channel.id)
+        TvChannelRoutePolicy.decide(channel) == TvChannelRouteAction.PlayNative
 
     override fun onNoRotatableChannel() {
-        if (navigator.channels.any { TvChannelRoutePolicy.isCctvChannel(it.id) }) {
-            Toast.makeText(this, R.string.tv_cctv_unsupported, Toast.LENGTH_SHORT).show()
-        } else {
-            showStatus(getString(R.string.player_no_channel), showProgress = false)
-        }
+        showStatus(getString(R.string.player_no_channel), showProgress = false)
     }
 
     override fun onChannelChosen(channel: Channel) {

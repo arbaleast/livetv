@@ -25,7 +25,8 @@ LiveTV 刻意保持**极简工程形态**：整个仓库只有一个 `app` 模�
 3. 按频道前缀选播放引擎
    ├─ mgtv: 前缀 ──→ 原生播放页（TvPlayerActivity / MobileNativePlayerActivity）
    │                 经 MgtvStreamResolver 签名选源 → Media3 ExoPlayer 硬解（手机端可叠加 Anime4K 超分）
-   └─ cctv: 前缀 ──→ 手机端进 CctvWebPlayerActivity（隔离 WebView + 预热秒切）；电视端直接拦截并提示暂不支持
+   └─ cctv: 前缀 ──→ 同样进原生播放页，经 CctvDnStreamResolver 本地鉴权选源 → Media3 ExoPlayer
+                     手机端原生失效时切 CctvWebPlayerActivity（隔离 WebView 兜底），电视端始终原生播放
 ```
 
 除此之外，首页启动后还有一条独立的后台支线：`AppUpdateCoordinator` 拉取更新清单做版本号比对，有新版本时在电视端弹出 `TvUpdateDialog`、在手机端弹出 `MobileUpdateDialog`。
@@ -40,7 +41,7 @@ app/src/main/java/com/livetv/android/
 ├── MainActivity.kt               # 唯一启动入口：调用 DeviceUtils 判定设备形态并分流到双端首页
 ├── domain/                       # 纯 Kotlin 领域层（零 Android 依赖）：频道模型、分槽目录合并、流刷新协调、脱敏日志接口
 ├── data/                         # 数据获取与解析层
-│   ├── cctv/                     # 读取随包 assets/cctv_channels.json 静态元数据
+│   ├── cctv/                     # 读取随包 assets/cctv_channels.json 静态名录 + 本地 MD5 鉴权选源
 │   ├── mgtv/                     # MGTV 在线目录抓取、本地 MD5 签名、白盒选源与流地址解析
 │   └── update/                   # 应用内更新清单解析、镜像回退下载与策略判定
 ├── player/                       # 播放状态机与策略层：除 PlayerManager.kt 外全部为纯 Kotlin（重试、切台、错误归约、广告静音状态机）

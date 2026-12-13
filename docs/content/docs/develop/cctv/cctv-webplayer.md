@@ -1,0 +1,126 @@
+---
+title: 央视网页兜底与跨引擎切换
+linkTitle: CCTV 网页与跨引擎
+description: 央视频道原生优先、失败才降级的手机端 WebView 兜底通道——隔离容器如何通过资源拦截、内存 LRU 缓存、1-Slot 相邻台预热、2 秒回切保活与尾帧交接实现秒切体验，以及兜底内切台如何回流原生
+weight: 50
+---
+
+本篇按「问题 → 解法」展开，全貌如下：
+
+```text
+路由总原则：原生优先，WebView 兜底
+  ├─ cctv1–17 / mgtv / IPTV → 原生 Media3（首选）
+  ├─ 原生失败 → 降级到本容器
+  ├─ 兜底内切到 cctv1–17 → 回流原生
+  └─ cctv4k 点播轮播 ──────→ 常驻本容器（VDN 不支持）
+
+裸网页的三个问题 → 对应解法
+  ├─ 外围内容干扰 ──────→ 域名白名单 + 外围拦截 + 视口聚焦
+  ├─ 切台加载慢 ────────→ 进程内 16 MB 脚本 LRU 缓存
+  └─ 切台等待 / 连点错乱 → previousSlot 回切 + warmSlot 预热 + 代次防抖
+
+跨引擎交接不干净 → 尾帧交接（截图垫场 → 彻底清场 → 首帧撤幕）
+```
+
+## 一、为什么需要这个容器
+
+央视频道的 CCTV 1–17 直播（`cctv:` 前缀）双端默认走原生 Media3 播放，`data/cctv/` 在本地复现鉴权、拿到流地址，并经本地解密把画面还原为清晰画面（机制见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})与[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})）。原生是**首选通道**，隔离 WebView 容器只在两类情况接管：
+
+- **原生失败时兜底**：官方鉴权规则变动、原生解析或起播持续失败时，手机切到该容器，用官方网页自己的脚本把这一路播出来；待下次切台或重试仍会再次优先尝试原生。
+- **CCTV-4K 常驻通道**：4K 是点播轮播、VDN 鉴权与本地解密都不支持，手机端因此直接由该容器按官方点播列表轮播，这是唯一"天生不走原生"的频道。
+
+> [!IMPORTANT]+ 原生优先原则
+> 凡是 cctv1–17 直播，无论从首页点选、原生播放器切台，还是在兜底网页的选台抽屉里切换，都优先进入原生 Media3；只有原生解析/起播失败后才降级到本容器。兜底不是终点，下一次切台仍会重新给原生机会。
+
+电视端不带此容器，1–17 直播始终原生播放，4K 选中时提示暂不支持。也就是说，这是**手机与平板端专用**的一条补充通道。
+
+## 二、裸 WebView 的三个问题
+
+容器虽然只是兜底，但如果拿一个裸 `WebView` 直接打开官网页面，会立刻暴露三个体验问题，后面所有机制都是围着它们展开的：
+
+| 问题 | 用户看到的现象 |
+|---|---|
+| 页面外围内容干扰 | 满屏导航栏、推荐位、页脚，视频画面反而被挤在中间 |
+| 每次切台重新加载 | 核心脚本体积大，切台要等数秒白屏 |
+| 引擎间交接不干净 | 切回原生频道时黑屏闪烁，极端情况旧网页与 ExoPlayer 同时出声（双音轨） |
+
+`webplayer/` 包的目标就是把这套网页容器打磨到接近原生播放器的手感。
+
+## 三、针对页面干扰：先隔离，再聚焦
+
+问题一是"网页自带一堆与播放无关的内容和跳转"。解法分三步，逐步把页面收敛成纯净视频视口：
+
+- **限制跳出去**（`CctvWebNavigationPolicy`）：只允许加载央视官方直播与点播白名单域名，拦截一切跳往外部推广页或非播放子站的导航请求。
+- **裁掉外围负担**（`CctvWebResourceBlocker`）：精确拦截页面外围统计埋点、P2P 探测与无关装饰资源，只放行播放器核心脚本与流媒体分片。
+- **把画面铺满**（`CctvWebViewportFocusScript`）：页面加载后分两阶段注入轻量脚本，隐藏顶栏、推荐列表与页脚，把视频容器全屏居中放大；再由 `CctvWebGestureController` 接管手机端的亮度、音量与浮层显隐手势。
+
+对 4K 轮播还有一条专属分支：`Cctv4kVodPool` 从随包 `assets/cctv_4k_vod_pool.json` 读取官方超高清点播列表（校验仅放行官方域名），播完或切入时自动轮换并避开刚播过的同一期节目。
+
+## 四、针对加载慢：进程内缓存核心脚本
+
+问题二是"每次打开或切换都要重新下载体积较大的播放器核心 `.js` 与 `.wasm`"。解法是把这些资源留在内存里复用。
+
+`CctvWebStaticResourceCache` 在**进程内存**用 `LinkedHashMap` 按最近访问排序开辟高速缓存，总上限 **16 MB**、单文件上限 **4 MB**、有效期 **15 分钟**。它靠两条路径减少等待：
+
+- **提前备货**：空闲预热（`CctvWebWarmup` + `prefetchAsync`）在后台线程池提前建立官方域名连接，把核心脚本拉进内存。
+- **命中即返、未命中不堵**：拦截回调命中缓存时直接从内存字节数组返回；未命中时不阻塞拦截线程，交回 Chromium 原生 HTTP/2 网络栈并行下载。
+
+## 五、针对切台等待与连点错乱：一前一后两个槽
+
+问题三是"切台等待"，以及一个衍生问题——用户快速连点多个频道时，旧频道迟到的异步回调可能盖到新频道上。`CctvWebEngine` 用一个统一策略化解:**最多同时只保留「当前台 + 1 个后台槽位」**，既消除等待又不撑爆内存。
+
+这一前一后两个槽各管一种场景：
+
+- **回切靠上一台**（`previousSlot`）：从 CCTV-1 切到 CCTV-5 时，旧的 CCTV-1 `WebView` 不立刻销毁，而是静音、移出可见层，在 `previousSlot` 里保留 **2 秒**（`PREVIOUS_SLOT_TTL_MS`）。若发现切错、2 秒内切回，引擎直接把现成的槽位提回前台解除静音，瞬时回切；满 2 秒未回切则销毁回收内存。
+- **预热靠下一台**（`warmSlot`）：待 `previousSlot` 释放、当前台稳定播放 **1.8 秒**后，引擎按 `CctvWebWarmPoolPolicy` 选出最可能切去的下一个频道，在 `warmSlot` 中提前加载网页并屏蔽媒体出声。真点到时 `promoteWarmSlot` 直接把它切为前台主视图，并由 **1.5 秒**看门狗兜底起播。
+
+[代次防抖]({{< relref "/docs/glossary#term-generation" >}})（`CctvWebSwitchGeneration`）则管住连点错乱：每次切台递增全局 `generation`，旧频道迟到的异步回调发现自己的代次已过期就自动丢弃，绝不会把旧台的加载遮罩或错误状态盖到新台上。
+
+> [!NOTE]+ 两种预热的术语
+> 相邻台预热与 2 秒回切保活的术语定义见[预热]({{< relref "/docs/glossary#term-warmup" >}})与[回切保活]({{< relref "/docs/glossary#term-keep-alive" >}})。
+
+## 六、针对跨引擎黑屏与双音轨：尾帧交接
+
+问题三的另一半是**跨引擎切换**：在央视兜底网页的选台抽屉里点选了一个原生可播频道（cctv1–17、MGTV、IPTV），应用要从 `CctvWebPlayerActivity` 切回 `MobileNativePlayerActivity`（反向则由原生降级进兜底）。无论哪个方向，只要直接 `finish()` 旧页再开新页，就会黑屏闪一下；极端情况旧 WebView 还没销毁完就和刚起播的 ExoPlayer 同时出声。
+
+交接由 `CctvWebSwitchPolicy`、`CrossEngineSwitchCoordinator` 与 `ui/shared/PlayerTransitionHelper` 三方接力，核心思路是**先用一张旧画面的截图垫场，再彻底清场，最后新画面就绪才撤幕**：
+
+```text
+在 CCTV 抽屉点选一个原生可播频道
+  └→ CctvWebSwitchPolicy.decide() ──→ 返回 SwitchToNativePlayer(targetChannel)
+       ├─ cctv1–17 直播：从兜底回流原生（原生优先）
+       └─ MGTV / IPTV：跨源切回原生
+  └→ CrossEngineSwitchCoordinator.start()
+       ├─ 1. 递增代次、收起浮层与预热槽，等待 2 个 Vsync 渲染节拍确保画面干净
+       ├─ 2. PixelCopy.request 抓取当前窗口最后一帧，并做非纯黑像素校验
+       ├─ 3. PlayerTransitionHelper.stashCrossEngineLastFrame() 暂存尾帧 Bitmap 到进程内存
+       ├─ 4. 彻底销毁当前与后台全部 WebView
+       └─ 5. 屏蔽系统转场动画、透传横竖屏方向，拉起原生播放页并 finish 自身
+  └→ 原生播放页启动
+       └→ consumeCrossEngineLastFrame() 取出尾帧铺在加载遮罩底层，首帧出画后撤幕并回收 Bitmap
+```
+
+`CctvWebSwitchPolicy.decide()` 的回流判定按目标频道分三类：
+
+| 抽屉里点选的目标 | 动作 | 说明 |
+|---|---|---|
+| cctv1–17 直播 | `SwitchToNativePlayer` | 从兜底回流原生，兑现原生优先 |
+| MGTV / 普通 IPTV | `SwitchToNativePlayer` | 跨源切回原生 |
+| cctv4k 或不支持的 CCTV | 留在兜底内轮播 / 提示 | 4K 是 WebView 常驻频道 |
+
+反向从原生切往兜底网页时，`PlayerTransitionAndPipPolicy.evaluateMgtvToCctvSwitch` 确认目标确需兜底（原生失败或 4K），才停 ExoPlayer 并跳转；点原生可播条目则留在原生，不会白停当前播放。同时 `PlayerTransitionHelper` 维护全局唯一活跃播放页弱引用，新引擎启动前强制关闭小窗中的另一引擎实例，从根源杜绝双音轨。
+
+注意 cctv1–17 默认走原生，只有原生失败降级才进兜底网页；一旦进了兜底，在抽屉里选任意 cctv1–17 都会通过上表第一条回流原生，不会把这一路 CCTV 长期钉在 WebView。
+
+## 七、验证
+
+改动 `webplayer/` 下的路由、缓存、预热策略或资源拦截规则后，运行对应的 13 个纯 JVM 单测类：
+
+```bash
+./gradlew testDebugUnitTest --tests "com.livetv.android.webplayer.*" --console=plain --no-daemon
+```
+
+> [!WARNING] 网页销毁与尾帧交接必须真机实测
+> 任何触及 `CctvWebEngine` 槽位生命周期或 `CrossEngineSwitchCoordinator` 抓帧时序的修改，都必须在手机真机上连续执行「CCTV 内连切 → 2 秒内回切 → 切到 MGTV → 切回 CCTV → 按小窗后再从首页点另一引擎频道」，确认无黑屏闪烁、无双音轨叠音、退出后无残留 WebView 音频。
+
+理清这条兜底链路后，可继续看[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui-routing" >}})，了解电视遥控器与手机触控如何在界面层分流与共享宿主。

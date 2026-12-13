@@ -11,6 +11,7 @@ package com.livetv.android.domain.stream
  * @property mimeType 可选显式 MIME 类型（如无 `.m3u8` 后缀的 HLS 流显式传 `application/x-mpegURL`）。
  * @property allowedHeaderHosts 允许携带 [headers] 的 Host 白名单后缀集合；空集合表示不限制（兼容普通 IPTV）。
  * @property definitionLabel 可选清晰度标签（如 `480P`、`720P`）。
+ * @property requiresDecrypt 视频分片载荷是否需在进入播放器前本地解密（央视 cdrm 直播为 true）。
  */
 data class ResolvedStream(
     val url: String,
@@ -19,6 +20,7 @@ data class ResolvedStream(
     val mimeType: String? = null,
     val allowedHeaderHosts: Set<String> = emptySet(),
     val definitionLabel: String = "",
+    val requiresDecrypt: Boolean = false,
 ) {
     /**
      * 判断动态地址是否已过期或将在 [refreshLeadMs] 毫秒内过期（默认提前 60 秒主动刷新）。

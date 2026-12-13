@@ -29,6 +29,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
+import com.livetv.android.data.cctv.CctvDnStreamResolver
 import com.livetv.android.data.mgtv.MgtvStreamResolver
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
@@ -999,7 +1000,10 @@ class MobileMainActivity : AppCompatActivity() {
         val nowMs = android.os.SystemClock.elapsedRealtime()
         if (nowMs - lastOpenChannelElapsedMs < 500L) return
         lastOpenChannelElapsedMs = nowMs
-        if (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX)) {
+        if (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
+            !CctvDnStreamResolver.isNativePlayable(channel.id)
+        ) {
+            // cctv4k / cctv8k 是点播轮播，VDN 不支持，手机端走 WebView 兜底。
             PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(CctvWebPlayerActivity::class.java)
             startActivity(
                 Intent(this, CctvWebPlayerActivity::class.java)
@@ -1007,7 +1011,8 @@ class MobileMainActivity : AppCompatActivity() {
             )
             return
         }
-        val isDynamicSource = channel.id.startsWith(MgtvStreamResolver.CHANNEL_ID_PREFIX)
+        val isDynamicSource = channel.id.startsWith(MgtvStreamResolver.CHANNEL_ID_PREFIX) ||
+            CctvDnStreamResolver.isNativePlayable(channel.id)
         if (channel.streamUrl.isEmpty() && !isDynamicSource) {
             toast(getString(R.string.channel_no_stream_url, channel.name))
             return

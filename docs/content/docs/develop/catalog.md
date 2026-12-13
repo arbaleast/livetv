@@ -72,4 +72,4 @@ UI 触发刷新（MainBrowseFragment / MobileMainActivity / NativePlayerHostActi
   --console=plain --no-daemon
 ```
 
-拿到统一目录后，用户在界面上点选某个频道时就会按 `mgtv:` 与 `cctv:` 前缀分流进两套完全隔离的播放管线——接下来可分别阅读[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/mgtv-player" >}})与[CCTV 网页播放与跨引擎切换]({{< relref "/docs/develop/cctv-webplayer" >}})。
+拿到统一目录后，用户在界面上点选某个频道时就会按 `mgtv:` 与 `cctv:` 前缀分流进两套完全隔离的播放管线——接下来可分别阅读[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/mgtv-player" >}})与[CCTV 网页播放与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。

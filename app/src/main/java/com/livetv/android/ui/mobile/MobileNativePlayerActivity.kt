@@ -22,11 +22,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.livetv.android.R
+import com.livetv.android.data.cctv.CctvDnStreamResolver
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.player.PlaybackState
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.player.NativePlayerHostActivity
+import com.livetv.android.ui.shared.CrossEngineCctvPrecheck
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.shared.PlayerTransitionHelper
 import com.livetv.android.ui.shared.PlayerUiPreferences
@@ -65,6 +67,9 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     /** 当前画面比例模式。 */
     private var aspectMode = PlayerTouchGestureMath.AspectMode.FIT
+
+    /** 本机当前频道是否已因致命错误触发过 WebView 兜底，避免同一错误重复切换。 */
+    private var cctvFallbackChannelId: String? = null
 
     private var lastVideoInfoFrames = -1
     private var lastVideoInfoSampleMs = 0L
@@ -219,8 +224,13 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         showStatus(getString(R.string.player_no_channel), showProgress = false)
     }
 
+    /** cctv1–cctv17 直播走原生；cctv4k / cctv8k 点播轮播仍走 WebView 兜底。 */
+    private fun shouldUseCctvWebView(channel: Channel): Boolean =
+        channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
+            !CctvDnStreamResolver.isNativePlayable(channel.id)
+
     override fun onChannelChosen(channel: Channel) {
-        if (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX)) {
+        if (shouldUseCctvWebView(channel)) {
             switchToCctvWebPlayer(channel)
             return
         }
@@ -230,6 +240,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     override fun onSwitchToChannel(channel: Channel) {
         val wasPlaying = playerManager.playbackState == PlaybackState.Playing
         currentChannel = channel
+        if (cctvFallbackChannelId != channel.id) cctvFallbackChannelId = null
         PlayerUiPreferences.setLastPlayedChannelId(this, channel.id)
         switchHintJob?.cancel()
         hideStatus()
@@ -256,7 +267,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun onChannelPickedFromDrawer(channel: Channel) {
-        if (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX)) {
+        if (shouldUseCctvWebView(channel)) {
             switchToCctvWebPlayer(channel)
             return
         }
@@ -355,6 +366,22 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 hideStatus()
                 mobileLoadingOverlay?.hide(animate = false)
                 binding.errorText.visibility = View.GONE
+                val channel = currentChannel
+                if (state.fatal && channel != null &&
+                    CctvDnStreamResolver.isNativePlayable(channel.id) &&
+                    cctvFallbackChannelId != channel.id
+                ) {
+                    // 原生 VDN 解析/起播持续失败：手机端切回 WebView 兜底。
+                    cctvFallbackChannelId = channel.id
+                    val precheck = PlayerTransitionAndPipPolicy.evaluateMgtvToCctvSwitch(
+                        channelId = channel.id,
+                        isSupportedCctv = CctvWebChannel.isSupported(channel.id),
+                    )
+                    if (precheck != CrossEngineCctvPrecheck.UNSUPPORTED_CCTV) {
+                        switchToCctvWebPlayer(channel)
+                        return
+                    }
+                }
                 mobileChrome?.showError(buildErrorDescription(state.error), showRetry = true)
             }
         }

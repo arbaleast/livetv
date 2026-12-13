@@ -1,37 +1,34 @@
 ---
 title: 测试体系与真机回归
 linkTitle: 测试与回归
-description: 如何秒级运行纯 JVM 单测、5 类架构与合规守卫测试各自保护什么红线，以及哪些改动必须上真机验证
+description: 测试为什么分成纯 JVM 单测、源码守卫与真机验证三层，各层锁住什么、如何跑，以及哪些改动必须上真机
 weight: 70
 aliases: ["/docs/testing", "/docs/dev/testing"]
 ---
 
-LiveTV 的测试策略非常务实：**把 90% 的分支逻辑抽进不依赖 Android 的纯 Kotlin 类，用本地秒级跑完的纯 JVM 单元测试（L1）锁死；把纯 JVM 测不到的焦点、渲染与系统交互浓缩成一份精简的手动真机回归清单（L3）。** 当前仓库不引入重型的模拟器仪器测试（L2，无 `app/src/androidTest` 源集）。
+## 快速跑通测试
 
-## 快速跑通测试：日常反馈 vs 交付前全量
+所有命令统一附带 `--console=plain --no-daemon`：
 
-日常改某一个模块时，只跑受影响的测试类，两三秒即可拿到结果；准备提交代码前，再跑一次全量门禁（所有命令统一附带 `--console=plain --no-daemon`）：
+| 场景 | 命令 | 反馈 |
+|---|---|---|
+| 日常改单个模块 | `./gradlew testDebugUnitTest --tests "*RetryPolicyTest" --console=plain --no-daemon` | 秒级，`*` 可换任意类名或通配符 |
+| 全量纯 JVM 单测 | `./gradlew testDebugUnitTest --console=plain --no-daemon` | 分钟级，跑 `app/src/test/` 全部 |
+| 交付前门禁 | `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon` | 静态检查 + 全量单测 + arm64 Debug APK |
 
-```bash
-# 1. 日常最快反馈：只跑单个测试类或通配符匹配的测试集
-./gradlew testDebugUnitTest --tests "*RetryPolicyTest" --console=plain --no-daemon
+失败定位：可视化报告 `app/build/reports/tests/testDebugUnitTest/index.html`，或命令行 `grep -rn "<failure" app/build/test-results/testDebugUnitTest/`。
 
-# 2. 跑完全部纯 JVM 单元测试（位于 app/src/test/）
-./gradlew testDebugUnitTest --console=plain --no-daemon
+## 测试分层
 
-# 3. 交付前强制全量门禁：静态检查 + 全量单测 + 构建 arm64 Debug APK
-./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon
-```
+LiveTV 是单 app 模块、无 `app/src/androidTest` 源集，直播画质与切台时序在模拟器上失真，故不设模拟器仪器测试中间层。三层按"底层便宜确定就多写、顶层慢而脆就少而精"划分，遵循[测试金字塔](https://developer.android.com/training/testing/fundamentals/strategies)：底座 L1 锁分支逻辑，中层守卫锁结构红线，塔尖 L3 锁 L1 碰不到的硬件行为。下面三节依次对应这三层。
 
-如果单测失败，可在 `app/build/reports/tests/testDebugUnitTest/index.html` 查看可视化报告，或直接用 `grep -rn "<failure" app/build/test-results/testDebugUnitTest/` 定位失败断言。
+### L1 单元测试
 
-## 现有 L1 单元测试全景
-
-当前 `app/src/test/` 下共有 **66 个测试类、508 个 `@Test` 用例**（可通过 `find app/src/test -name "*Test.kt" | wc -l` 与 `grep -rn "@Test" app/src/test | wc -l` 现场复核），按七个顶层包覆盖全部核心策略：
+`app/src/test/` 现有 71 个测试类、537 个 `@Test`（复核：`find app/src/test -name "*Test.kt" | wc -l`、`grep -rn "@Test" app/src/test --include="*.kt" | wc -l`），按七个顶层包覆盖全部核心策略：
 
 | 测试包路径 | 测试类数 | 核心覆盖内容与代表测试类 |
 |---|---|---|
-| `data/`（`cctv` / `mgtv` / `update`） | 13 | MGTV MD5 签名黄金向量（`MgtvSignerTest`）、白盒选源过滤（`MgtvSourceSelectorTest`）、本地回环 HTTP 客户端、CCTV JSON 解析、应用更新清单与镜像策略 |
+| `data/`（`cctv` / `mgtv` / `update`） | 16 | MGTV MD5 签名黄金向量（`MgtvSignerTest`）、白盒选源过滤（`MgtvSourceSelectorTest`）、本地回环 HTTP 客户端、CCTV VDN 签名黄金向量与鉴权解析（`CctvDnSignerTest` / `CctvDnAuthResponseTest` / `CctvDnStreamResolverTest`）、频道名录与应用更新清单 |
 | `domain/`（`repository` / `stream` / `logging` / `model`） | 12 | 双槽异步乱序合并（`CompositeCatalogCoordinatorTest`）、分类去重（`ChannelCatalogMergerTest`）、临期主动刷新与 403/429 快速失败（`StreamRefreshCoordinatorTest`）、Host 后缀伪造拦截（`HeaderHostPolicyTest`）、日志 URL 脱敏 |
 | `webplayer/` | 13 | 预建连单次触发（`CctvWebWarmupTest`）、16 MB 内存 LRU 缓存命中与超限淘汰（`CctvWebStaticResourceCacheTest`）、切台代次单调防抖（`CctvWebSwitchGenerationTest`）、选台路由动作与 4K 轮播池 |
 | `ui/`（`mobile` / `shared`） | 10 | 手机网格列数与 dp 阈值（`MobileChannelListTest`）、浮层自动隐藏策略、画中画准入与极端宽高比钳制（`PlayerTransitionAndPipPolicyTest`）、选台抽屉分组模型 |
@@ -39,40 +36,100 @@ LiveTV 的测试策略非常务实：**把 90% 的分支逻辑抽进不依赖 An
 | `player/` | 8 | 纯策略层零 Android 依赖扫描（`PlayerLayerPurityTest`）、播放状态机归约（`PlaybackReducerTest`）、退避重试与切备用源（`RetryPolicyTest`）、首尾循环切台、广告静音状态机 |
 | `media/` | 1 | 端侧广告关键词检测模型资产完整性校验（`AdKwsAssetsTest`） |
 
-## 五道自动化「架构与合规守卫」
+#### 编写铁律
 
-除了常规的输入输出测试，仓库里还有五组专门**扫描源码文本或资源文件**的[守卫测试]({{< relref "/docs/glossary#term-guard-test" >}})和一组算法[黄金向量]({{< relref "/docs/glossary#term-golden-vector" >}})。新同学改代码不小心越界时，它们会直接报错指明违规文件：
+新增单测遵守以下写法，让断言真实、可回归、不自我欺骗：
 
-| 守卫测试类 | 它在保护什么红线？ | 什么时候会报错失败？ |
+1. **期望值写死字面量**：断言直接写具体结果（如 `assertEquals(2, categories.size)`），严禁把被测函数再调一遍算期望值。
+2. **用强断言替代弱断言**：直接断言状态枚举、字段值与列表顺序，不要只写 `assertNotNull` 或 `assertTrue(list.size >= 0)` 敷衍过关。
+3. **只 Mock 外部边界**：网络套接字（本地测试统一用 `ServerSocket` 绑定 `127.0.0.1` 随机端口离线回环，不访问外网）、时钟（注入 `Clock` 接口模拟过期）可替换；被测类纯业务逻辑严禁 Mock。
+4. **先红后绿**：先确认测试在未修复/空实现上确实失败，再写实现让它变绿，防止写出永远通过的假测试。
+5. **留意 `org.json` 测试依赖**：Android SDK 的 `android.jar` 里 `JSONObject` 是抛 `not mocked` 异常的空壳，本工程已在 `app/build.gradle.kts` 引入 `testImplementation("org.json:json:20231013")`（仅测试期生效，不进 APK），故纯 JVM 单测可直接运行真实 JSON 解析器。
+
+### 守卫测试
+
+输入输出测试锁不住不改变功能输出的结构性违规（代码越界、夹带真实凭据）——这类违规功能照常跑通，输入输出测试看不出异常，却会破坏分层边界或泄露秘密。这 6 组扫描源码文本与资源文件补这个盲区，越界即报错并指明违规文件（[守卫测试]({{< relref "/docs/glossary#term-guard-test" >}})）：
+
+| 守卫测试类 | 保护什么红线 | 什么时候失败 |
 |---|---|---|
-| `player/PlayerLayerPurityTest` | `player/` 包（除 `PlayerManager.kt` 外）必须保持 100% 纯 Kotlin | 在 `player/` 下的策略文件里写了 `import android.*` 或 `import androidx.media3.*`，或者新增了未登记到白名单的文件 |
-| `data/cctv/CctvCatalogSourceGuardTest` | CCTV 随包目录只存静态元数据，严禁夹带流地址或凭据 | 在 `data/cctv/*.kt` 或 `assets/cctv_channels.json` 里出现了 `http(s)://`、`streamUrl`、IP 地址或硬编码频道表 |
-| `data/mgtv/MgtvEndpointsTest` | MGTV 数据层只走动态签名，严禁残留抓包隐私或写死签名 | 在 `data/mgtv/*.kt` 源码里检出了 32 位十六进制疑似 `sign` 字面量、IP 地址、`Cookie`、`ftc=` 等抓包痕迹 |
-| `webplayer/CctvWebPrototypeGuardTest` | 隔离 WebView 播放器的安全配置与资源边界 | 破坏了 WebView 容器的域名限制或安全开关约定 |
-| `ui/mobile/MobileHomeLayoutGuardTest` | 手机触控首页布局契约与双栏/单栏组件完整性 | 误删或改坏了手机首页 XML 布局中的关键触控容器与无障碍属性 |
-| `data/mgtv/MgtvSignerTest` | 本地签名结果与独立参考实现的[黄金向量]({{< relref "/docs/glossary#term-golden-vector" >}})完全一致 | 无意中改动了参数排序、空字符串拼接、盐值位置或大小写格式 |
+| `player/PlayerLayerPurityTest` | `player/` 包（除 `PlayerManager.kt` 外）必须保持 100% 纯 Kotlin | 策略文件里写了 `import android.*` / `import androidx.media3.*`，或新增未登记白名单的文件 |
+| `data/cctv/CctvCatalogSourceGuardTest` | CCTV 名录类只存静态元数据；鉴权协议类只能带公开端点与固定盐，均不得夹带真实凭据 | 名录源码或 `assets/cctv_channels.json` 出现 `http(s)://` / `streamUrl` / 签名 / 凭据 / 频道名表；或 `CctvDn` 鉴权源码出现 `Cookie` 头、IP 地址、硬编码频道名表，或除官方公开固定盐外的 32 位十六进制疑似签名值 |
+| `data/mgtv/MgtvEndpointsTest` | MGTV 数据层只走动态签名，严禁残留抓包隐私或写死签名 | `data/mgtv/*.kt` 检出 32 位十六进制疑似 `sign` 字面量、IP 地址、`Cookie`、`ftc=` 等抓包痕迹 |
+| `webplayer/CctvWebPrototypeGuardTest` | 隔离 WebView 播放器的安全配置与资源边界 | 破坏 WebView 容器的域名限制或安全开关约定 |
+| `ui/mobile/MobileHomeLayoutGuardTest` | 手机触控首页布局契约与双栏/单栏组件完整性 | 改坏手机首页 XML 布局的关键触控容器与无障碍属性 |
+| `data/mgtv/MgtvSignerTest` | 本地签名与独立参考实现的[黄金向量]({{< relref "/docs/glossary#term-golden-vector" >}})完全一致 | 无意改动参数排序、空字符串拼接、盐值位置或大小写格式 |
 
-## 编写新 L1 单测的五条铁律
+### L3 真机验证
 
-往 `app/src/test/` 新增单元测试时，必须遵守以下写法规范：
+Activity 转场、视图树竞争、硬件解码、OpenGL 渲染只在真机发生，L1 与守卫原理上碰不到——这是 L3 存在的唯一理由。
 
-1. **期望值写死字面量**：断言中直接写具体期望结果（如 `assertEquals(2, categories.size)`），严禁把被测函数再调一遍算期望值。
-2. **用强断言替代弱断言**：直接断言返回对象的状态枚举、字段值与列表顺序，不要只写 `assertNotNull` 或 `assertTrue(list.size >= 0)` 敷衍过关。
-3. **只 Mock 外部边界**：网络套接字（本地测试统一用 `ServerSocket` 绑定 `127.0.0.1` 随机端口离线回环，不访问外网）、时钟（注入 `Clock` 接口模拟过期）可以替换；被测类的纯业务逻辑严禁 Mock。
-4. **先红后绿**：先确认测试在未修复/空实现上确实会失败，再写实现代码让它变绿，防止写出永远通过的假测试。
-5. **留意 `org.json` 测试依赖**：Android SDK 自带的 `android.jar` 里 `JSONObject` 只是一层抛 `not mocked` 异常的空壳，本工程已在 `app/build.gradle.kts` 引入 `testImplementation("org.json:json:20231013")`（仅测试期生效，不进 APK），因此纯 JVM 单测可以直接运行真实的 JSON 解析器。
+真机验证不可靠的根因与对策，按因果链排列便于对照排查：
 
-## 强制真机回归清单（L3）
+| 因为（根因） | 导致（后果） | 所以（切断手段） | 从而（效果） |
+|---|---|---|---|
+| 异步与后台工作未结束就断言 | 数据未到、控件未出现，同代码时过时挂 | 等真实条件：Espresso `IdlingResource`、Compose `waitUntil` | 断言永远发生在事情做完之后，结果不看时序运气 |
+| 动画与转场还在移动容器 | 控件在屏幕上却点不到 | 关动画：`animationsDisabled = true`，操作前确认稳定态 | 控件位置固定，点击落在预期目标 |
+| 上一轮状态没清 | 单跑通过、连跑偶发失败 | 隔离：Test Orchestrator + `clearPackageData` 每例清数据 | 每轮从同一初始态开始，前后轮互不影响 |
+| 用了真实网络与真实时钟 | 外部波动导致同码不同结果 | 用 fake 数据源、注入测试 `Clock` | 结果只由被测行为决定，不受外部波动影响 |
 
-以下六类改动涉及 Android 视图树事件竞争、硬件解码、OpenGL 渲染或 Activity 转场时序，**纯 JVM 单测在原理上无法覆盖**。只要触碰了对应模块，就必须装到真机上逐项勾选验证，并在提交说明中注明：
+前三条在本项目落地为轮询信号 / 确认稳定态 / 每轮清状态，第四条已在 L1 用回环与注入时钟解决。参照[大测试稳定性](https://developer.android.com/training/testing/instrumented-tests/stability)与[Espresso IdlingResource](https://developer.android.com/training/testing/espresso/idling-resource)。
+
+> [!WARNING]
+> 不要用固定延时（`Thread.sleep` 或 sleep 几秒碰运气）切断第一条因果。它没有消除竞态，只是把竞态变慢：快设备白等、慢设备仍不够，同一套延时在不同机器上表现相反。正确做法是等待真实条件：信号出现、Activity 切换、日志行计数变化。
+
+#### 回归清单：何时必须上真机
+
+真机成本高，只验 L1 原理覆盖不到的四类改动：视图树竞争、硬件解码、OpenGL 渲染、Activity 转场时序。触碰下列模块时按"结构化信号优先"逐项验证，提交说明注明：
 
 | 你改动了哪里 | 真机必验动作与合格标准 |
 |---|---|
 | **双端入口分流（`MainActivity` / `DeviceUtils`）** | 手机打开直接进触控频道墙且按返回直接回桌面（无残留空白页）；电视打开进 Leanback 横向行且自动锁横屏 |
-| **遥控器按键与防抖（`TvPlayerActivity` / `PlayerKeyPolicy`）** | 正常播放按上下键能连续切台（连按 5 下只在停手 0.3 秒后拉流 1 次，且控制条不自动乱弹）；按确认呼出控制条后，上下键在按钮间移动焦点而不再切台；按返回先关选台栏/控制条，再按才退出播放页 |
-| **状态提示与错误重试** | 切台瞬间左上角「已切换到：xxx」提示清晰可见并在数秒后自动消失；断网触发错误卡后按确认键（或手机点重试）能立即重连，恢复出画后屏幕上无残留的「重试」按钮 |
-| **手机旋转与画中画（`MobileNativePlayerActivity`）** | 横竖屏切换不中断直播、不回退到刚进页时的旧频道，挖孔屏与底部手势条无遮挡；播放出画后点小窗能正常悬浮，未出画或报错时点小窗有友好提示且不崩溃 |
-| **CCTV 网页容器与跨引擎切台（`webplayer/`）** | 手机上 CCTV 1–17 画面铺满无外围网页杂项；切台后 2 秒内回切瞬开；从 CCTV 抽屉点 MGTV 频道（及反向切换）过渡无黑屏闪烁、绝不出现两个频道同时出声 |
-| **Anime4K 超分与广告静音（`media/`）** | 切换「超分关 / AI 超分 / AI 强力」画面实时变化、视频信息面板帧率正常；广告静音触发后按机身音量加键能立刻恢复声音 |
+| **遥控器按键与防抖（`TvPlayerActivity` / `PlayerKeyPolicy`）** | 正常播放按上下键能连续切台（连按 5 下只在停手 0.3 秒后拉流 1 次，控制条不自动乱弹）；按确认呼出控制条后上下键在按钮间移焦点而不再切台；按返回先关选台栏/控制条再退出播放页 |
+| **状态提示与错误重试** | 切台瞬间左上角「已切换到：xxx」提示清晰可见并数秒后自动消失；断网触发错误卡后按确认键（或手机点重试）立即重连，恢复出画后无残留「重试」按钮 |
+| **手机旋转与画中画（`MobileNativePlayerActivity`）** | 横竖屏切换不中断直播、不回退到旧频道，挖孔屏与底部手势条无遮挡；出画后点小窗能悬浮，未出画或报错时点小窗有友好提示且不崩溃 |
+| **CCTV 网页容器与跨引擎切台（`webplayer/`）** | 手机 CCTV 4K 进 `CctvWebPlayerActivity` 且画面铺满无网页杂项；抽屉切 CCTV 1–17 后 `topResumedActivity` 变 `MobileNativePlayerActivity` 且「分片解密完成」计数增长；切台 2 秒内瞬开；跨 CCTV/MGTV 无黑屏闪烁、无两个频道同时出声 |
+| **Anime4K 超分与广告静音（`media/`）** | 切换「超分关 / AI 超分 / AI 强力」画面实时变化、视频信息面板帧率正常；广告静音触发后按机身音量加键立刻恢复声音 |
 
-真机排查时如何清空历史日志并按 `LTV.*` 模块过滤抓日志，请直接查阅[构建、调试与日志命令速查]({{< relref "/docs/reference/commands" >}})。
+无结构化信号的项（无花屏、无两个频道同时出声）才用截图与听感辅助确认，每条合格标准都对应明确观测手段，不会因"看着差不多"放过回归。
+
+#### 操作：实时坐标 + 单条命令
+
+控制栏在 `hideHudDelayed` 后自动隐藏，拆成多次调用会因等待而点空；固定坐标又随分辨率、滚动、布局漂移。所以把流程收进一条命令，坐标从实时控件树按标识解析：
+
+| 步骤 | 动作 | 消除什么 |
+|---|---|---|
+| 1 | 轻触画面唤出控制栏 | 自动隐藏的等待窗口 |
+| 2 | `uiautomator dump` 导出当前控件树 | 凭空猜坐标 |
+| 3 | 按 resource-id 或文本解析目标 bounds 算中心点 | 坐标漂移 |
+| 4 | `input tap` 中心点 | 误点相邻控件 |
+| 5 | 再 dump / 抓信号验证结果 | 盲点无反馈 |
+
+Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定位，本质都是用稳定标识替代易变坐标。
+
+> [!TIP]
+> 条件允许可引入 [Maestro](https://docs.maestro.dev/get-started/what-is-maestro)：用可读 YAML 描述流程，内置对异步与动画的容忍（zero-wait intelligence），基于可访问性树定位，比手写坐标脚本稳定得多。属可选进阶方案，不改变本仓库测试分层。
+
+#### 判定：结构化信号优先，截图辅助
+
+引擎路由、解密、切台的正确性本质是"状态变了没有"，所以判定建立在可脚本复现的 Activity 栈与 `LTV.*` 日志上；截图只兜花屏这类无信号的视觉问题。
+
+| 顺序 | 观测信号（可脚本） | 回答什么 |
+|---|---|---|
+| 1 | `dumpsys activity activities` 取 `topResumedActivity`：`MobileNativePlayerActivity` / `CctvWebPlayerActivity` | 进了原生 / WebView |
+| 2 | logcat 过滤 `LTV.Cctv`「分片解密完成」计数是否增长 | 解密是否持续生效 |
+| 3 | 截图：清晰、无花屏、无外围网页杂项（唯一主观项） | 解码是否正确 |
+
+前两条可写进脚本反复执行，主观比对压到最小。adb 参数与日志过滤写法见[构建、调试与日志命令速查]({{< relref "/docs/reference/commands" >}})。
+
+#### 进阶：引入仪器测试的成熟组合
+
+若以后引入 `app/src/androidTest`，直接采用下列组合而非自研点击脚本（概念见[大测试稳定性](https://developer.android.com/training/testing/instrumented-tests/stability)）：
+
+- **IdlingResource / `waitUntil`**：等真实异步条件，替代固定延时。
+- **Test Orchestrator + `clearPackageData`**：每例独立进程并清数据，消除跨用例状态污染。
+- **`animationsDisabled = true`**：命令行统一关动画，避免 CI 与开发机表现不一致。
+- **Gradle Managed Devices**：在构建文件定义设备配置，本机与 CI 用同一套设备画像，消除设备差异导致的偶发失败。
+- **fake 优先**：数据源用带内存状态的 fake 替换真实网络，逻辑用本地单测覆盖，仪器测试只留关键用户旅程。
+
+> [!NOTE]
+> 引入仪器测试属于新增测试基础设施，按文档先行门禁需先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。

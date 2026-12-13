@@ -7,6 +7,7 @@ enum class LogTag(val tag: String) {
     PLAYER("LTV.Player"),
     HTTP("LTV.Http"),
     MGTV("LTV.Mgtv"),
+    CCTV("LTV.Cctv"),
     CCTV_WEB("LTV.CctvWeb"),
     WEB_CACHE("LTV.WebCache"),
     AD_KWS("LTV.AdKws"),

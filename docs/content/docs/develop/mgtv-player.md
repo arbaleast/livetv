@@ -89,4 +89,4 @@ aliases: ["/docs/media-pipeline", "/docs/dev/media-pipeline"]
 > [!IMPORTANT] 哪些改动必须上真机验证？
 > 修改 `ScopedHeaderDataSourceFactory` 的 302 跟随、`Anime4kCnnGlEffect` 着色器或 `SherpaOnnxAdAudioDetector` 音频旁路时，纯 JVM 单测无法模拟真实 CDN 重定向与 OpenGL / 音频硬件时序，交付前必须在 64 位真机上实测出画、超分切换与音频恢复。
 
-了解原生播放管线后，下一篇来看另一半拼图——[CCTV 网页播放与跨引擎切换]({{< relref "/docs/develop/cctv-webplayer" >}})。
+了解原生播放管线后，下一篇来看另一半拼图——[CCTV 网页播放与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
