@@ -4,6 +4,7 @@ linkTitle: 文档
 description: LiveTV 文档总览——用户指南、设计决策、开发实现、路线图与历史档案
 weight: 1000
 aliases: ["/docs/guide", "/docs/dev"]
+no_list: true
 ---
 
 LiveTV 文档按「谁来读、解决什么问题」组织为一页一职责的 13 篇正文，另设历史档案区。建议按顺序阅读：先了解产品，再看设计与实现，最后查路线图与历史证据。
