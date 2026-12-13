@@ -50,7 +50,7 @@ jobs:
       - name: Install Hugo
         uses: peaceiris/actions-hugo@v3
         with:
-          hugo-version: '0.170.0'
+          hugo-version: '0.172.0'
           extended: true
 
       - name: Download OINK module
@@ -76,8 +76,9 @@ jobs:
       - name: Verify built site artifact
         working-directory: ${{ github.workspace }}
         run: |
-          BASE_PATH=$(node -p "new URL('${{ steps.pages.outputs.base_url }}/').pathname")
-          node docs/scripts/check_docs.js --check-public docs/public --base-path "$BASE_PATH"
+          BASE_URL="${{ steps.pages.outputs.base_url }}/"
+          BASE_PATH=$(node -p "new URL(process.argv[1]).pathname" "$BASE_URL")
+          node docs/scripts/check_docs.js --check-public docs/public --base-url "$BASE_URL" --base-path "$BASE_PATH"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

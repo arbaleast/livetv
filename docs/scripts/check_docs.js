@@ -9,8 +9,10 @@
  *        archive 历史横幅）。本机无 hugo 且未传 --check-public 时打印 HUGO_VERIFICATION: SKIPPED。
  *   2. node docs/scripts/check_docs.js --self-test
  *      → 运行全部内置正向 / 负向单元测试（node:assert/strict）。
- *   3. node docs/scripts/check_docs.js --check-public <publicDir> [--base-path /livetv/]
+ *   3. node docs/scripts/check_docs.js --check-public <publicDir> [--base-url <url>] [--base-path <path>]
  *      → Hugo 构建产物 HTML / 资源 / 重定向校验（供 CI 调用）。
+ *        --base-url 用于推导站点自身 origin（同源绝对重定向走完整内部校验）；
+ *        未传时从 docs/hugo.yml 的 baseURL 推导。--base-path 未传时由 base-url 的 pathname 推导。
  *
  * 任何错误打印「文件:行号: 规则名: 说明」并以非零退出码结束；全部通过输出汇总并退出 0。
  * 内部校验函数经 module.exports 导出，便于 --self-test 复用同一实现（避免测试与实现漂移）。
@@ -251,6 +253,9 @@ function checkDirWhitelist(errors, errorsPush) {
 // A4 / A5 / A6 / A7 的规则判定（纯函数，供 self-test 复用）
 // ============================================================
 function isArchive(relPath) { return relPath.startsWith('docs/content/docs/archive/'); }
+// 构建产物路径（相对 publicDir 的 POSIX 路径）判定 archive：精确匹配 docs/archive 或其子路径。
+// 注意：不与 isArchive() 混用，也不把 _print/ 归入此类。
+function isPublicArchivePath(rel) { return rel === 'docs/archive' || rel.startsWith('docs/archive/'); }
 function symbolTarget(relPath) {
   if (isArchive(relPath)) return false;
   return relPath === 'README.md' || relPath === 'docs/content/_index.md' ||
@@ -591,6 +596,9 @@ function redirectTargetRaw(tokens) {
 // ============================================================
 // B3. Mermaid 真实渲染节点判定（基于 token，不看源码围栏）
 // ============================================================
+// 打印合集 _print/ 聚合了 archive 历史页，其 Mermaid 节点只在 B3 这一条规则内豁免；
+// B5 资源子路径、B6 重定向校验对 _print/ 照常执行。
+function isPrintMermaidExempt(rel) { return rel === '_print' || rel.startsWith('_print/'); }
 function detectMermaidNodes(tokens, relPath) {
   if (isArchive(relPath) || isRedirectPage(tokens)) return [];
   const hits = [];
@@ -678,7 +686,7 @@ function checkAssetUrl(url, kind, line, basePath, publicDir, skipDataImg) {
 // ============================================================
 // B 构建产物校验入口
 // ============================================================
-function checkPublicDir(publicDir, basePath = '/livetv/') {
+function checkPublicDir(publicDir, basePath = '/livetv/', selfOrigin = null) {
   const out = [];
   if (!fs.existsSync(publicDir) || !fs.statSync(publicDir).isDirectory()) {
     out.push(`PUBLIC_DIR_MISSING: ${publicDir}`);
@@ -701,8 +709,9 @@ function checkPublicDir(publicDir, basePath = '/livetv/') {
     }
   }
   for (const p of walkAll(publicDir).filter(x => /(^|\/)(offline-search-index[^/]*|search-index[^/]*)\.json$/i.test(rel(x, publicDir)))) {
+    // 严格 JSON.parse：不因 OINK/Hugo 输出损坏而弱化；报错附带原始 e.message 便于 CI 定位位置。
     try { const j = JSON.parse(readText(p)); if (!j || (Array.isArray(j) && j.length === 0)) out.push(`JSON_EMPTY: ${rel(p, publicDir)}`); }
-    catch { out.push(`JSON_PARSE_ERROR: ${rel(p, publicDir)}`); }
+    catch (e) { out.push(`JSON_PARSE_ERROR: ${rel(p, publicDir)}: ${e && e.message ? e.message : String(e)}`); }
   }
 
   const pageInfos = [];
@@ -710,9 +719,12 @@ function checkPublicDir(publicDir, basePath = '/livetv/') {
     const r = rel(p, publicDir).split(path.sep).join('/');
     const tokens = tokenizeHtml(readText(p));
     pageInfos.push({ p, r, tokens, isRedirect: isRedirectPage(tokens) });
-    // B3 Mermaid 真实节点
-    for (const h of detectMermaidNodes(tokens, 'docs/content/docs/' + r)) {
-      out.push(`${r}:L${h.line}: MERMAID_RENDER_NODE[${h.kind}]`);
+    // B3 Mermaid 真实节点：传入相对 publicDir 的 POSIX 路径（不再错拼 docs/content/docs/ 前缀）。
+    // archive 产物路径与打印合集 _print/ 仅在 B3 豁免；B5/B6 仍需照常校验。
+    if (!isPublicArchivePath(r) && !isPrintMermaidExempt(r)) {
+      for (const h of detectMermaidNodes(tokens, r)) {
+        out.push(`${r}:L${h.line}: MERMAID_RENDER_NODE[${h.kind}]`);
+      }
     }
     // B4 正文非空（跳过重定向页与 404）
     if (!isRedirectPage(tokens) && r !== '404.html') {
@@ -744,27 +756,49 @@ function checkPublicDir(publicDir, basePath = '/livetv/') {
 
   // B6 重定向归一化 + 三色 DFS 环检测
   const graph = new Map(); // r -> 归一化目标 r
-  for (const { r, tokens } of pageInfos) {
-    const rawTarget = redirectTargetRaw(tokens);
-    if (rawTarget === null) continue;
-    if (encodedTraversal(rawTarget)) { out.push(`${r}: REDIRECT_TRAVERSAL: ${rawTarget}`); continue; }
-    const external = /^(https?:)?\/\//i.test(rawTarget);
-    if (external) {
-      // 校验同源：允许站点自身 origin，外域拒绝
-      const m = /^https?:\/\/([^/]+)/i.exec(rawTarget);
-      const selfHost = null; // 无站点 URL 上下文时，仅允许协议相对或站内路径；绝对外链记待核
-      if (m) { out.push(`${r}: REDIRECT_EXTERNAL_UNVERIFIED: ${rawTarget}`); continue; }
+  const bp = normalizeBasePath(basePath);
+  // 站内绝对路径 → 磁盘候选；同源绝对 URL 剥离 origin 后复用同一管线，绝不盲目放行。
+  const resolveInternalTarget = (r, target, rawForMsg) => {
+    if (!(target.startsWith(bp + '/') || target === bp)) {
+      out.push(`${r}: REDIRECT_BASEPATH_MISMATCH: ${rawForMsg}`); return null;
     }
-    const bp = normalizeBasePath(basePath);
-    if (!rawTarget.startsWith(bp + '/')) { out.push(`${r}: REDIRECT_BASEPATH_MISMATCH: ${rawTarget}`); continue; }
-    let targetPath = rawTarget.split(/[?#]/)[0].replace(/\/+$/, '');
+    let targetPath = target.split(/[?#]/)[0].replace(/\/+$/, '');
     if (!targetPath) targetPath = bp + '/';
     // Pretty URL：无扩展名 → <path>/index.html；末尾 / → index.html
     let candidate;
     if (/\.[a-zA-Z0-9]+$/.test(targetPath)) candidate = targetPath.slice(bp.length).replace(/^\/+/, '');
     else candidate = targetPath.slice(bp.length).replace(/^\/+/, '') + '/index.html';
     const abs = path.resolve(publicDir, candidate);
-    if (!fs.existsSync(abs) || fs.statSync(abs).size === 0) { out.push(`${r}: REDIRECT_TARGET_MISSING: ${rawTarget} -> ${candidate}`); continue; }
+    if (!fs.existsSync(abs) || fs.statSync(abs).size === 0) { out.push(`${r}: REDIRECT_TARGET_MISSING: ${rawForMsg} -> ${candidate}`); return null; }
+    let realAbs;
+    try { realAbs = fs.realpathSync(abs); }
+    catch { out.push(`${r}: REDIRECT_TARGET_MISSING: ${rawForMsg} -> ${candidate}`); return null; }
+    if (!isUnder(fs.realpathSync(publicDir), realAbs)) { out.push(`${r}: REDIRECT_OUTSIDE_PUBLIC: ${rawForMsg}`); return null; }
+    return candidate;
+  };
+  for (const { r, tokens } of pageInfos) {
+    const rawTarget = redirectTargetRaw(tokens);
+    if (rawTarget === null) continue;
+    // 编码穿越校验先于 new URL() 对原始串执行（拒绝 \ / NUL / %00 / 2 轮解码后的 %2e %2f %5c / 目录上跳）
+    if (encodedTraversal(rawTarget)) { out.push(`${r}: REDIRECT_TRAVERSAL: ${rawTarget}`); continue; }
+    let internalTarget = rawTarget;
+    const absUrl = /^(https?:)\/\//i.test(rawTarget);
+    const protoRel = /^\/\//.test(rawTarget);
+    if (absUrl || protoRel) {
+      let parsed;
+      try { parsed = new URL(absUrl ? rawTarget : (selfOrigin ? selfOrigin + rawTarget.slice(1) : rawTarget)); }
+      catch { out.push(`${r}: REDIRECT_EXTERNAL_UNVERIFIED: ${rawTarget}`); continue; }
+      // 仅当确知 selfOrigin 且目标同源时剥离 origin；否则记「待核」，绝不直接放行。
+      if (!selfOrigin || parsed.origin !== selfOrigin) { out.push(`${r}: REDIRECT_EXTERNAL_UNVERIFIED: ${rawTarget}`); continue; }
+      const bpNorm = normalizeBasePath(basePath);
+      if (!(parsed.pathname.startsWith(bpNorm + '/') || parsed.pathname === bpNorm)) {
+        out.push(`${r}: REDIRECT_MISSING_SUBPATH_PREFIX: ${rawTarget}`); continue;
+      }
+      internalTarget = parsed.pathname + parsed.search + parsed.hash;
+      if (encodedTraversal(internalTarget)) { out.push(`${r}: REDIRECT_TRAVERSAL: ${rawTarget}`); continue; }
+    }
+    const candidate = resolveInternalTarget(r, internalTarget, rawTarget);
+    if (candidate === null) continue;
     graph.set(r, candidate);
   }
   const color = new Map();
@@ -868,7 +902,7 @@ function runSelfTest() {
       assert.ok(!archiveBannerPresent('---\ntitle: X\nweight: 1\n---\n\n正文'));
     });
 
-    group('C5 check-public 合成产物（Mermaid/PrettyURL/3 节点环/嵌套 div）', () => {
+    group('C5 check-public 合成产物（Mermaid/PrettyURL/环/嵌套 div/严格JSON/archive豁免/_print窄豁免/同源绝对重定向）', () => {
       const pub = path.join(tmpRoot, 'public');
       const bp = '/livetv/';
       fs.mkdirSync(path.join(pub, 'docs', 'sub'), { recursive: true });
@@ -900,6 +934,66 @@ function runSelfTest() {
       write('docs/noprefix/index.html', '<div class=td-content><p>正文内容足够长用于非空判定通过。</p><img src="/a.png"></div>');
       const errs3 = checkPublicDir(pub, bp);
       assert.ok(errs3.some(e => /docs\/noprefix.*MISSING_SUBPATH_PREFIX/.test(e)), '未检出缺前缀资源');
+
+      // 测试 A：严格 JSON 防回归——损坏的 offline-search-index 必须报 JSON_PARSE_ERROR 且附带原始错误。
+      const pubA = path.join(tmpRoot, 'public-badjson');
+      const writeA = (rr, ss) => { const p = path.join(pubA, rr); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ss); };
+      writeA('index.html', '<div class=td-landing-landing data-td-landing></div>');
+      writeA('404.html', '<div class=td-content>404 页面不存在。</div>');
+      writeA('offline-search-index.zh-cn.bad.json', '{"broken": '); // 截断 + 非法引号的 JSON
+      const errsA = checkPublicDir(pubA, bp);
+      assert.ok(errsA.some(e => /JSON_PARSE_ERROR: offline-search-index\.zh-cn\.bad\.json:/.test(e)), 'A: 损坏索引未报 JSON_PARSE_ERROR');
+      assert.ok(errsA.some(e => /JSON_PARSE_ERROR: offline-search-index\.zh-cn\.bad\.json: .+/.test(e)), 'A: 报错未附带原始 e.message');
+
+      // 测试 B：真实 docs/archive/ 路径格式防回归——archive 精确豁免，非 archive 精确报错。
+      const pubB = path.join(tmpRoot, 'public-archive');
+      const writeB = (rr, ss) => { const p = path.join(pubB, rr); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ss); };
+      const mermaidHtml = '<div class=td-content><p>这是足够长度的正文内容用于非空判定通过测试。</p><figure class=td-diagram--mermaid data-td-diagram></figure></div>';
+      writeB('index.html', '<div class=td-landing-landing data-td-landing></div>');
+      writeB('404.html', '<div class=td-content>404 页面不存在。</div>');
+      writeB('docs/archive/mgtv-gap-report/index.html', mermaidHtml);
+      writeB('docs/architecture/index.html', mermaidHtml);
+      const errsB = checkPublicDir(pubB, bp);
+      assert.ok(!errsB.some(e => /docs\/archive\/mgtv-gap-report.*MERMAID_RENDER_NODE/.test(e)), 'B: archive 产物路径未被豁免');
+      assert.ok(errsB.some(e => /docs\/architecture.*MERMAID_RENDER_NODE/.test(e)), 'B: 非 archive 的 Mermaid 未报错');
+
+      // 测试 C：_print/ 窄豁免边界——B3 Mermaid 豁免，但 B5 资源子路径校验照常执行。
+      const pubC = path.join(tmpRoot, 'public-print');
+      const writeC = (rr, ss) => { const p = path.join(pubC, rr); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ss); };
+      writeC('index.html', '<div class=td-landing-landing data-td-landing></div>');
+      writeC('404.html', '<div class=td-content>404 页面不存在。</div>');
+      writeC('_print/docs/index.html', '<div class=td-content><p>这是足够长度的正文内容用于非空判定通过测试。</p><figure class=td-diagram--mermaid data-td-diagram></figure><img src="/bad.png"></div>');
+      const errsC = checkPublicDir(pubC, bp);
+      assert.ok(!errsC.some(e => /_print\/docs\/index.*MERMAID_RENDER_NODE/.test(e)), 'C: _print 打印页 Mermaid 未被豁免');
+      assert.ok(errsC.some(e => /_print\/docs\/index.*MISSING_SUBPATH_PREFIX/.test(e)), 'C: _print 页 B5 资源校验被错误豁免');
+
+      // 测试 D：同源绝对重定向完整内部验证（--base-url + --base-path）。
+      const baseUrl = 'https://arbaleast.github.io/livetv/';
+      const selfOriginD = new URL(baseUrl).origin;
+      const pubD = path.join(tmpRoot, 'public-redirect');
+      const writeD = (rr, ss) => { const p = path.join(pubD, rr); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ss); };
+      const bodyHtml = '<div class=td-content><p>这是足够长度的正文内容用于非空判定通过测试。</p></div>';
+      writeD('index.html', '<div class=td-landing-landing data-td-landing></div>');
+      writeD('404.html', '<div class=td-content>404 页面不存在。</div>');
+      writeD('docs/roadmap/index.html', bodyHtml);
+      // D1 同源绝对 alias 指向存在的目标 → 该页不产生任何错误（近似 0 错误）。
+      writeD('docs/okalias/index.html', '<meta http-equiv="refresh" content="0; url=https://arbaleast.github.io/livetv/docs/roadmap/">');
+      const errsD1 = checkPublicDir(pubD, bp, selfOriginD);
+      assert.ok(!errsD1.some(e => /docs\/okalias\/index\.html/.test(e)), 'D1: 同源绝对 alias 合法目标被误报');
+      // D2 同源绝对指向不存在目标 → 报目标缺失（证明未盲目放行）。
+      writeD('docs/ghostalias/index.html', '<meta http-equiv="refresh" content="0; url=https://arbaleast.github.io/livetv/docs/ghost/">');
+      const errsD2 = checkPublicDir(pubD, bp, selfOriginD);
+      assert.ok(errsD2.some(e => /docs\/ghostalias\/index\.html.*REDIRECT_TARGET_MISSING/.test(e)), 'D2: 同源绝对不存在目标未报缺失');
+      // D3 三节点同源绝对 URL 环 → 检出 REDIRECT_CYCLE。
+      writeD('docs/ca/index.html', '<meta http-equiv="refresh" content="0; url=https://arbaleast.github.io/livetv/docs/cb/">');
+      writeD('docs/cb/index.html', '<meta http-equiv="refresh" content="0; url=https://arbaleast.github.io/livetv/docs/cc/">');
+      writeD('docs/cc/index.html', '<meta http-equiv="refresh" content="0; url=https://arbaleast.github.io/livetv/docs/ca/">');
+      const errsD3 = checkPublicDir(pubD, bp, selfOriginD);
+      assert.ok(errsD3.some(e => /REDIRECT_CYCLE/.test(e)), 'D3: 同源绝对 3 节点重定向环未检出');
+      // D4 真正外域 → REDIRECT_EXTERNAL_UNVERIFIED。
+      writeD('docs/ext/index.html', '<meta http-equiv="refresh" content="0; url=https://example.com/other">');
+      const errsD4 = checkPublicDir(pubD, bp, selfOriginD);
+      assert.ok(errsD4.some(e => /docs\/ext\/index\.html.*REDIRECT_EXTERNAL_UNVERIFIED/.test(e)), 'D4: 外域重定向未记待核');
     });
   } finally {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -912,22 +1006,43 @@ function runSelfTest() {
   return results;
 }
 
+/** 从 docs/hugo.yml 的 baseURL: 行推导站点 origin；读取/解析失败返回 null。 */
+function selfOriginFromHugo() {
+  try {
+    const t = readText(path.join(ROOT, 'docs', 'hugo.yml'));
+    const m = /^\s*baseURL\s*:\s*(\S+)/m.exec(t);
+    if (!m) return null;
+    return new URL(m[1].replace(/^['"]|['"]$/g, '')).origin;
+  } catch { return null; }
+}
+
 function runCheckPublic(args) {
   const dirIdx = args.indexOf('--check-public');
   const bpIdx = args.indexOf('--base-path');
+  const buIdx = args.indexOf('--base-url');
   const publicDir = dirIdx >= 0 ? args[dirIdx + 1] : null;
-  if (!publicDir) { console.error('用法：node check_docs.js --check-public <publicDir> [--base-path /livetv/]'); process.exitCode = 1; return []; }
-  const basePath = bpIdx >= 0 ? args[bpIdx + 1] : '/livetv/';
-  const errors = checkPublicDir(path.resolve(publicDir), basePath);
+  if (!publicDir) { console.error('用法：node check_docs.js --check-public <publicDir> [--base-url <url>] [--base-path <path>]'); process.exitCode = 1; return []; }
+
+  // --base-url 推导 origin；未显式传 --base-path 时用其 pathname，否则沿用默认 /livetv/。
+  let selfOrigin = null;
+  let pathFromUrl = null;
+  if (buIdx >= 0 && args[buIdx + 1]) {
+    try { const u = new URL(args[buIdx + 1]); selfOrigin = u.origin; pathFromUrl = u.pathname; }
+    catch { /* 无效 base-url：忽略，回退到 hugo.yml */ }
+  }
+  if (selfOrigin === null) selfOrigin = selfOriginFromHugo();
+  const basePath = bpIdx >= 0 ? args[bpIdx + 1] : (pathFromUrl || '/livetv/');
+
+  const errors = checkPublicDir(path.resolve(publicDir), basePath, selfOrigin);
   if (errors.length) {
     console.log(`构建产物校验失败，共 ${errors.length} 处问题：`);
     for (const e of errors) console.log(`  - ${e}`);
     process.exitCode = 1;
   } else {
-    console.log(`构建产物校验通过：${publicDir}（base-path=${basePath}）`);
-    console.log('  - 首页 / 404 完整，sitemap / 搜索索引可解析');
-    console.log('  - Mermaid 真实渲染节点：0（archive 豁免）');
-    console.log('  - 正文非空、资源子路径、重定向环检测：全部通过');
+    console.log(`构建产物校验通过：${publicDir}（base-path=${basePath}，self-origin=${selfOrigin || 'unknown'}）`);
+    console.log('  - 首页 / 404 完整，sitemap / 搜索索引可解析（严格 JSON.parse）');
+    console.log('  - Mermaid 真实渲染节点：0（archive / _print 打印合集豁免）');
+    console.log('  - 正文非空、资源子路径、同源绝对重定向内部验证与环检测：全部通过');
   }
   return errors;
 }
@@ -936,7 +1051,8 @@ module.exports = {
   ...module.exports,
   tokenizeHtml, parseAttrs, visibleText, checkTagBalance, locateContentRegion, hasClass,
   isRedirectPage, redirectTargetRaw, detectMermaidNodes, assetSrcs, encodedTraversal,
-  normalizeBasePath, checkAssetUrl, checkPublicDir, runSelfTest, runCheckPublic
+  normalizeBasePath, checkAssetUrl, checkPublicDir, runSelfTest, runCheckPublic,
+  isPublicArchivePath, isPrintMermaidExempt, readText
 };
 
 if (require.main === module) main();
