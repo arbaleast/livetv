@@ -2,7 +2,7 @@
 title: "环境搭建与日常开发"
 linkTitle: "环境与开发"
 description: "从零搭建 Android/Kotlin 环境编译首个 APK，以及日常构建、调试命令与依赖版本基线"
-weight: 95
+weight: 60
 aliases: ["/docs/setup", "/docs/dev/setup"]
 ---
 

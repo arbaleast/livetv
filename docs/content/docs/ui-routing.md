@@ -1,148 +1,103 @@
 ---
 title: "UI 与双端路由"
 linkTitle: "UI 与双端路由"
-description: "当前 main 的 MainActivity 双端分流、Leanback/触控隔离、播放页按键拦截、CCTV 播放拦截与按端旋转策略"
+description: "设备分流、页面拓扑、Intent Extra 契约、按键与手势拦截、按端旋转与画中画的权威落点"
 weight: 90
 aliases: ["/docs/dev/ui-routing"]
 ---
 
-本文面向需要改动 UI、焦点或遥控器交互的开发者，讲清当前 `main` 的几件事：双端如何分流、按键如何拦截、CCTV 如何在 TV 端拦截、旋转如何处理。双端鸟瞰见[架构与数据流]({{< relref "/docs/architecture" >}})，双引擎选型取舍见[设计决策与取舍]({{< relref "/docs/design" >}})，切台背后的播放状态流见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})，普通用户操作见[电视端操作]({{< relref "/docs/tv" >}})与[手机/平板操作]({{< relref "/docs/mobile" >}})。源码路径前缀为 `app/src/main/java/com/livetv/android/`。
+LiveTV 用一份 APK 覆盖遥控器与触控两类设备，页面分流、按键拦截、Intent Extra 契约和按端旋转集中在这几处。双端鸟瞰见[架构与数据流]({{< relref "/docs/architecture" >}})，切台背后的播放状态流见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})，用户操作见[电视端操作]({{< relref "/docs/tv" >}})与[手机/平板操作]({{< relref "/docs/mobile" >}})。源码路径前缀为 `app/src/main/java/com/livetv/android/`。
 
-## 1. 双端入口分流
+## 从入口到播放页：页面拓扑
 
-`MainActivity.kt` 用 `DeviceUtils.isTvDevice(this)` 判定设备形态：
+先看两端各自怎么走，再拆每一段。
 
-- **非 TV（手机/平板）**：`startActivity(Intent(this, MobileMainActivity::class.java))` 后 `finish()`，转交触控首页（`RecyclerView` 网格）。
-- **TV 设备**：留在 `MainActivity`，用 `replace(R.id.main_browse_fragment, MainBrowseFragment())` 加载 Leanback 浏览页。
+```
+MainActivity 按设备形态分流
+  ├─ TV / 遥控器 → MainBrowseFragment（Leanback 浏览页）
+  │     └→ TvPlayerActivity（共享宿主 + 遥控器交互）
+  └─ 手机 / 平板 → MobileMainActivity（触控网格首页）
+        ├→ MobileNativePlayerActivity（原生播放）
+        └→ CctvWebPlayerActivity（隔离 WebView 播放）
 
-播放页共享宿主 `ui/player/NativePlayerHostActivity.kt`（`abstract class NativePlayerHostActivity : AppCompatActivity()`）：它只依赖 `domain/` + Android View + `PlayerManager`，**不做设备形态判断、不硬编码业务数据**；TV 端 `ui/tv/TvPlayerActivity.kt`、触控端 `ui/mobile/MobileNativePlayerActivity.kt` 各自继承宿主、承接专属交互。
+播放页共享宿主 NativePlayerHostActivity
+  ├─ TvPlayerActivity      遥控器按键 / 焦点 / 控制条
+  └─ MobileNativePlayerActivity  触控手势 / 浮层 / 画中画
+```
 
-**验证方式**：`DeviceUtilsTest`、`MobileHomeLayoutGuardTest`、双端真机回归（见[测试策略]({{< relref "/docs/testing" >}})）。
+入口只判一次形态，之后 TV 留在 Leanback 浏览页、手机走触控网格首页；两个播放页都继承同一宿主，宿主只放共用逻辑，遥控器与触控的专属交互各自落在子类。下面按段拆开。
 
-## 2. Leanback 浏览页：焦点与绑定规范
+## 设备判定与首页分流
 
-**焦点记忆**（`MainBrowseFragment`）：
+`MainActivity` 用 `DeviceUtils.isTvDevice` 判形态。非 TV 时 `startActivity` 到 `MobileMainActivity` 后 `finish()`，不留空白页；TV 时留在入口页加载 `MainBrowseFragment` 并锁定横屏。Leanback 的卡片按固定尺寸排版，在手机竖屏上会错位，所以入口处就分到两套首页实现。判定逻辑拆成 Android 门面与纯判定两个重载，纯判定只用 UI 模式与 Leanback 特性两个原始值，能在 JVM 单测里直接断言。
 
-| 环节 | 位置 |
-|---|---|
-| 加载入口 `loadRows(preserveFocus: Boolean)` | `MainBrowseFragment.kt` 的 `loadRows`，多处调用 |
-| 恢复焦点 `restoreFocus`（经 `FocusRestorePolicy.resolveRowIndex`） | `MainBrowseFragment.kt` |
-| 焦点标识字段 `selectedRowKey`/`selectedItemKey` | `MainBrowseFragment.kt` |
-| 行头名 `rowHeaderName()` | `MainBrowseFragment.kt` |
+- **判定规则**（`DeviceUtils`）：电视 UI 模式，或系统声明 `FEATURE_LEANBACK`，满足其一即视为 TV；`isTvDevice(context)` 取信号，`isTvDevice(uiModeType, hasLeanbackFeature)` 为纯判定。
+- **共享宿主**：播放页共享宿主 `ui/player/NativePlayerHostActivity` 只依赖 domain + Android View + `PlayerManager`，不做形态判断、不硬编码数据；`ui/tv/TvPlayerActivity`、`ui/mobile/MobileNativePlayerActivity` 各自继承宿主。
 
-规则：刷新前记录行的**标识**（行头名/"设置"行名）与行内频道 id；刷新后优先按标识找回，标识丢失才退回有界的原行号。不要在 `onItemViewClickedListener` 里重建 adapter（会丢焦点位置）；焦点标识由 `onItemViewSelectedListener` 维护。
+## 频道路由策略
 
-**Presenter 生命周期**（`ui/ChannelCardPresenter.kt`，继承 `androidx.leanback.widget.Presenter`）：
-- `onCreateViewHolder`：只从 `parent.context` 取 Context，不缓存 Activity/Fragment、不做 IO；
-- `onBindViewHolder`：完整覆盖所有可变属性（`titleText` / `contentText`），不做网络/磁盘；
-- `onUnbindViewHolder`：清理 `mainImage` / `badgeImage` 引用，避免图片加载器持有已销毁的 View。
+手机按频道 id 前缀把 `cctv:` 交给隔离 WebView、`mgtv:` 交给原生；TV 只放行 `mgtv:`，拦截 `cctv:`。CCTV 频道页依赖站点自身脚本，只能在隔离 WebView 里播放；TV 端不承载这条链路，但仍会显示 CCTV 频道，因此交互层需要统一拦截并给出明确提示。
 
-每个 `ListRow` 各持一个 `ChannelCardPresenter` 实例，互不共享状态。
+- **手机端**：`MobileMainActivity` 按频道 id 前缀分流——`cctv:` → `CctvWebPlayerActivity`，`mgtv:` → 原生播放器。
+- **TV 端**：`util/TvChannelRoutePolicy.decide` 返回三种动作——`cctv:` 前缀 → `UnsupportedCctv`；非空 `streamUrl` 或 `mgtv:` 前缀 → `PlayNative`；其余 → `NoStreamUrl`。点击、抽屉选台与切台提交处分别拦截 CCTV，Toast 提示暂不支持。
+- **规则一致**：两端路由规则与[双源媒体管线]({{< relref "/docs/media-pipeline" >}})一致；跨引擎尾帧交接细节见该文，本文不复述。
 
-## 3. 播放页按键拦截（TV 与触控）
+## 按键与手势拦截
 
-**关键约束**：按键拦截在 `dispatchKeyEvent`，早于 `onKeyDown`：
+TV 与触控的按键拦截都放在 `dispatchKeyEvent`，早于 `onKeyDown`。Media3 的 `PlayerView.dispatchKeyEvent` 会先于 `Activity.onKeyDown` 拿到事件，并在方向键到达且控制器未完全可见时弹出控制器后吞掉事件；只在 `onKeyDown` 处理会导致真机上切台与确认失效。
 
-| 端 | 拦截点 | 对比（不用于拦截） |
+- **拦截点**：TV 在 `ui/tv/TvPlayerActivity.dispatchKeyEvent`，触控在 `ui/mobile/MobileNativePlayerActivity.dispatchKeyEvent`，两者都先于各自的 `onKeyDown`。两端统一走 `util/PlayerKeyPolicy` 的 `resolveDispatchKeyDown` 与 `resolveBackKeyDown`，TV 传 `isTouchChrome=false`、手机传 `true`。
+- **控制器可见性**：设 `controllerAutoShow = false`，切台只认"用户是否主动呼出过控制器"这个标记；不依赖 `isControllerFullyVisible`（隐藏动画期间它仍返回真）。
+- **遥控器映射**：上/下切台并显示提示；左呼出侧边选台栏；确认在错误态重置、正常态呼出控制器；返回逐级收起选台栏与控制器后关闭页面。细节见[电视端操作]({{< relref "/docs/tv" >}})。
+- **切台防抖**：`util/TvZapDebouncePolicy.resolveTargetIndex` 在连按时解析目标频道，靠 `isPlayable` 回调跳过不可播频道，策略层不硬编码 CCTV。
+- **触控交互**：`ui/mobile/MobilePlayerChromeController` 与布局承载浮层，轻触切换显隐、顶部返回、频道列表抽屉、底部上下台与错误态重试；自动收起时长由 `MobilePlayerChromePolicy` 定义，错误态不自动隐藏。细节见[手机/平板操作]({{< relref "/docs/mobile" >}})。
+
+## Intent Extra 契约
+
+本文是频道定位 Extra 键值与恢复优先级的唯一权威落点；外部拉起或跨页跳转按此契约传参。把键名与优先级收在一处，避免各入口各写一套导致串台或恢复错频道。
+
+| 键常量 | 实际键名 | 用途 |
 |---|---|---|
-| TV | `ui/tv/TvPlayerActivity.dispatchKeyEvent` | `onKeyDown` |
-| 触控 | `ui/mobile/MobileNativePlayerActivity.dispatchKeyEvent` | `onKeyDown` |
+| `NativePlayerHostActivity.EXTRA_CHANNEL_ID` | `channel_id` | 原生播放页目标频道 id |
+| `NativePlayerHostActivity.EXTRA_STREAM_URL` | `stream_url` | 播放地址 |
+| `NativePlayerHostActivity.EXTRA_CHANNEL_NAME` | `channel_name` | 频道名，兜底构造时用 |
+| `STATE_CURRENT_CHANNEL_ID` | `current_channel_id` | 进程重建时保存的当前频道 id |
+| `CctvWebPlayerActivity.EXTRA_CHANNEL_ID` | `com.livetv.android.extra.CCTV_CHANNEL_ID` | CCTV 网页播放页频道 id |
+| `CctvWebPlayerActivity.EXTRA_CHANNEL_NAME` | `com.livetv.android.extra.CCTV_CHANNEL_NAME` | CCTV 网页播放页频道名 |
 
-> **为什么前移**：Media3 `PlayerView.dispatchKeyEvent` 会早于 `Activity.onKeyDown` 拿到事件，并在"收到方向键且控制器未完全可见"时调 `maybeShowController()` 后吞掉事件——只在 `onKeyDown` 处理会导致真机上切台与 OK 重试失效，因此拦截前移到视图树分发之前。
+- **恢复优先级**：`PlayerOrientationPolicy.resolveChannelIdToRestore` 先取保存的 `current_channel_id`，空白时回退 Intent 的 `channel_id`。
+- **定位顺序**（`NativePlayerHostActivity.resolveInitialChannel`）：先按 id 在扁平目录里找；未命中且 `stream_url` 非空时按地址找；都没有才用 Extra 构造一个兜底频道。URL 回退只在地址非空时启用，否则空串会匹配到第一个空地址频道造成串台。
+- **调试拉起**：完整的 `adb shell am start` 命令见[环境搭建与日常开发]({{< relref "/docs/development" >}})。
 
-两端统一走 `util/PlayerKeyPolicy.kt` 的 `resolveDispatchKeyDown` 与 `resolveBackKeyDown`，TV 传 `isTouchChrome=false`、手机传 `true`。
+## 按端旋转与画中画
 
-**TV 播放页按键映射**（`dispatchKeyEvent`）：
+TV 锁横屏，手机/平板默认正/反横屏并可手动切竖屏；画中画只在手机端满足门禁时开放。遥控器界面固定横屏；触控端保留旋转自由。两条入口共用底层策略，避免各端各算一套方向。
 
-| 按键 | 控制器未由用户呼出 | 控制器已由用户呼出 |
+- **两条入口、同一底层**：TV 的 `TvPlayerActivity` 调 `ui/shared/PlayerTransitionAndPipPolicy.resolveInitialOrientation`；手机的 `MobileNativePlayerActivity` 与 CCTV 网页播放页调 `ui/shared/PlayerTransitionHelper.resolveInitialOrientation`；两者都落到 `util/PlayerOrientationPolicy.resolveRequestedOrientation`——TV 为锁定横屏，非 TV 为正/反横屏。
+- **旋转刷新**：`onConfigurationChanged` 刷新沉浸式与安全区，不释放播放器、不中断播放；`onSaveInstanceState` 保存当前频道 id，防止后台重建回退。
+- **画中画**：`PlayerTransitionAndPipPolicy.canEnterPip` 需同时满足六项——非 TV、设备支持、非切引擎中、非错误态、播放已就绪、Activity 未结束；宽高比默认 16:9 并钳制在合法区间。
+
+## 改代码前须知与必跑测试
+
+**容易踩的坑**：
+
+- 按键拦截必须在 `dispatchKeyEvent` 且早于 `onKeyDown`，否则会被 Media3 抢先吞掉。
+- 不要查 `isControllerFullyVisible` 判断可见性，隐藏动画期间它会误报真。
+- 新增触控视图默认设为 `GONE`；延时与动画要在 `onDestroy` 移除回调。
+- 不要改 `ui/shared/` 去反向依赖某一端，它被两端与网页播放页共用。
+- CCTV 在 TV 端所有入口都要拦截，漏一处就可能起播失败。
+
+**必跑验证矩阵**：
+
+| 改动范围 | 必跑单元测试 | 真机验证 |
 |---|---|---|
-| 上 / 下 | 切上一台/下一台（循环），显示"已切换到：xxx" | 交还 `PlayerView` 或侧边选台栏 |
-| 左 / 菜单 | 呼出侧边频道选台栏并聚焦当前频道 | 交还控制器或选台栏 |
-| 右 | 交回系统默认 | 选台栏打开时收起；控制器打开时交还控制器 |
-| 确认 | Error 态手动重置；正常态呼出控制器并标记"用户呼出" | 选台栏打开时切到焦点频道并收起；控制器打开时执行按钮 |
-| 返回 | 关闭 Activity | 先收起侧边选台栏，其次隐藏控制器并清除"用户呼出"标记 |
+| 设备分流 | `util/DeviceUtilsTest`、`ui/mobile/MobileHomeLayoutGuardTest` | 是，TV 与手机各进对应首页 |
+| 频道路由 | `util/TvChannelRoutePolicyTest` | 是，TV 点 CCTV 有提示且不启播 |
+| 按键/防抖 | `util/PlayerKeyPolicyTest`、`util/TvZapDebouncePolicyTest` | 是，遥控器方向键/确认/返回 |
+| 焦点恢复 | `util/FocusRestorePolicyTest` | 是，刷新后焦点回到原位置 |
+| 旋转与画中画 | `util/PlayerOrientationPolicyTest`、`ui/shared/PlayerTransitionAndPipPolicyTest` | 是，旋转不中断播放、PiP 门禁 |
+| 触控手势 | `util/PlayerTouchGestureMathTest`、`ui/mobile/MobilePlayerChromePolicyTest`、`ui/shared/ChannelDrawerModelTest`、`ui/shared/ChannelCategoryPolicyTest` | 是，浮层显隐、抽屉、上下台 |
 
-**控制器可见性判定**：不查 `PlayerView.isControllerFullyVisible`（隐藏动画期间仍返回 true）；设 `controllerAutoShow = false`，切台只看"用户是否主动呼出过控制器"这个标记——Media3 切源后异步弹出的控制器不影响连续切台。
+遥控器手感、控制器可见性与横竖屏旋转无法用纯 JVM 单测发现，必须真机回归；完整测试分层见[测试策略]({{< relref "/docs/testing" >}})。
 
-**切台防抖**：`util/TvZapDebouncePolicy.kt` 的 `DEBOUNCE_MS = 300L`，`resolveTargetIndex` 在连按时解析目标频道；策略层不硬编码 CCTV，靠 `isPlayable` 回调跳过不可播频道——`TvPlayerActivity.kt` 传 `isPlayable = { canRotateTo(channels[it]) }`，`commitPendingZap` 二次兜底。
-
-**切台连带行为**：
-
-| 项 | 行为 |
-|---|---|
-| 重试状态 | 切台丢弃旧频道重试状态（`RetryPolicy.onChannelSwitched`，新频道从主源、计数 0 开始） |
-| ExoPlayer 实例 | 不重建，同一实例跨 `onStart`/`onStop` 复用，只重建 `MediaSource` |
-| 频道来源 | `ChannelNavigator` 扁平列表，定位失败保留当前频道 |
-| 待执行重试 | 清空；旧任务延迟回调校验"频道没变"（见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})） |
-
-## 4. TV 端 CCTV 播放拦截
-
-TV 浏览列表里**仍会显示** CCTV 频道（目录是 CCTV+MGTV 合并快照），但交互层全部拦截为"电视端暂不支持央视频道播放"，不启动播放：
-
-- 路由判定 `util/TvChannelRoutePolicy.kt` 的 `decide(channel)`：`cctv:` 前缀（`CCTV_PREFIX`）→ `TvChannelRouteAction.UnsupportedCctv`；`streamUrl` 非空或 `mgtv:` 前缀 → `PlayNative`，其余 `NoStreamUrl`。
-- 点击拦截：`ui/MainBrowseFragment.kt`（Toast `tv_cctv_unsupported`，不起播）。
-- 抽屉选台与切台提交拦截：`ui/tv/TvPlayerActivity.kt`。
-- 旋转可达性：`canRotateTo = !TvChannelRoutePolicy.isCctvChannel(...)`。
-- CCTV 在 TV 端的实际可播放路径是手机端 WebView 引擎，见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})。
-
-## 5. 触控端隔离与交互
-
-**入口隔离**：`isTouchDevice = !DeviceUtils.isTvDevice(this)`。触控 UI 由 `ui/mobile/MobilePlayerChromeController.kt` 与布局 `view_mobile_player_chrome.xml` 承载。手机端 `MobileNativePlayerActivity` 与 WebView 端 `CctvWebPlayerActivity` 是两个独立 Activity，共享同一 controller 与布局。
-
-| 载体 | 位置 |
-|---|---|
-| controller + 布局 | `ui/mobile/MobilePlayerChromeController.kt`、`view_mobile_player_chrome.xml` |
-| `MobileNativePlayerActivity` | 设 chromeRoot VISIBLE、建 controller |
-| `CctvWebPlayerActivity` | 对应 addView + 建 controller |
-
-布局子控件（`chrome_video_info` / `ad_mute_badge` / `top_bar` / `bottom_bar` / `lock` / `hud` / `error_card` / `drawer_scrim` / `drawer_panel`）默认 `android:visibility="gone"`，由 controller 按状态切换显隐。
-
-| 操作 | 行为 |
-|---|---|
-| 轻触画面 | 切换浮层显隐 |
-| 顶栏「返回」 | `finish()` |
-| 顶栏「频道列表」 | 打开右侧抽屉（`ChannelDrawerModel` 在 `ui/shared/ChannelDrawerModel.kt`，280dp，当前频道标"播放中"并自动定位） |
-| 底部「上一台/下一台」 | 与遥控器共用状态流切换频道 |
-| 底部「重试」 | 仅错误态可见，`playerManager.manualReset()` |
-
-**自动收起常量**（`ui/mobile/MobilePlayerChromePolicy.kt`）：
-
-| 常量 | 值 |
-|---|---|
-| `CHROME_AUTO_HIDE_MS` | `3_500L` |
-| `LOCK_BUTTON_AUTO_HIDE_MS` | `2_000L` |
-| `HUD_AUTO_HIDE_DELAY_MS` | `800L` |
-
-> **错误态不自动隐藏**：`shouldAutoHideControls()` 含 `!state.isErrorVisible`，`showError()` 会 `removeCallbacks`。文案分端：触控 `player_error_hint_touch`，TV `player_error_hint`。
-
-## 6. 按端旋转策略与画中画
-
-**两条入口、同一个底层策略**，不可混用：
-
-- **TV 端**：`ui/tv/TvPlayerActivity` 调 `ui/shared/PlayerTransitionAndPipPolicy.resolveInitialOrientation`，锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`）。
-- **手机 / WebView 端**：`ui/mobile/MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 调 `ui/shared/PlayerTransitionHelper.resolveInitialOrientation`，默认正/反横屏（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`），支持手动切竖屏。
-- 两者底层都落到 `util/PlayerOrientationPolicy.kt` 的 `resolveRequestedOrientation`：TV → `ORIENTATION_LANDSCAPE`，非 TV → `ORIENTATION_SENSOR_LANDSCAPE`。
-
-三者在 manifest 声明 `configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"`，旋转由 `onConfigurationChanged` 刷新沉浸式与 `displayCutout`/`systemBars` 安全区，不释放 `ExoPlayer`、不中断播放；`onSaveInstanceState` 保存当前频道 id 防止后台重建回退。
-
-**画中画（PiP）**：`PlayerTransitionAndPipPolicy.canEnterPip` 需同时满足 6 项门禁：
-
-| # | 门禁 |
-|---|---|
-| 1 | 非 TV |
-| 2 | 设备支持 PiP |
-| 3 | 非切引擎中 |
-| 4 | 非错误态 |
-| 5 | 播放已就绪 |
-| 6 | Activity 未结束 |
-
-`resolvePipAspectRatio` 默认 16:9，钳制在 `[101/240, 238/100]`。
-
-**验证方式**：`PlayerTransitionAndPipPolicyTest`、`PlayerOrientationPolicyTest`、`TvChannelRoutePolicyTest`、`TvZapDebouncePolicyTest`、`PlayerKeyPolicyTest`、真机旋转回归。
-
-## 7. 无障碍与自检清单
-
-- 所有可见文案走 `strings.xml`（`player_*`）；焦点项有可读内容描述；错误提示给可执行指引而非错误码。
-- 新增界面自检：能否只用 D-Pad + OK + Back 完成全部操作？焦点是否被重建列表冲掉？`onUnbindViewHolder` 是否清理引用？是否误用触摸控件？新增触控视图是否默认 `GONE`？延时/动画是否在 `onDestroy` 移除回调？
-
-继续深入可看[测试策略]({{< relref "/docs/testing" >}})与[设计决策与取舍]({{< relref "/docs/design" >}})。
+继续深入可看[架构与数据流]({{< relref "/docs/architecture" >}})与[设计决策与取舍]({{< relref "/docs/design" >}})。

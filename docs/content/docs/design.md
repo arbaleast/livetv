@@ -2,7 +2,7 @@
 title: 设计决策与取舍
 linkTitle: 设计决策
 description: 六项核心架构决策的问题、候选、理由与代价
-weight: 60
+weight: 110
 ---
 
 本文面向想理解**为什么这样设计**的开发者，是[架构与数据流]({{< relref "/docs/architecture" >}})之后的延伸阅读：它只记录取舍，不重复现行实现。每项按「问题 → 候选方案 → 选择理由 → 代价与限制 → 当前状态」展开；现行机制细节请看[架构与数据流]({{< relref "/docs/architecture" >}})、[双源媒体管线]({{< relref "/docs/media-pipeline" >}})与[UI 与双端路由]({{< relref "/docs/ui-routing" >}})，历史结论只收在[历史档案]({{< relref "/docs/archive" >}})中、不作现行说明。
