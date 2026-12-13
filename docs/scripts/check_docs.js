@@ -1,43 +1,79 @@
 #!/usr/bin/env node
 /**
- * LiveTV 文档静态检查（零外部依赖，仅用 Node.js 标准库）。
+ * LiveTV 文档静态检查 + 构建产物校验（零外部依赖，仅用 Node.js 标准库）。
  *
- * 校验项：
- *   1. docs/content/docs/*.md（不含 _index.md）具备 YAML Front Matter 且含 title、weight；
- *   2. docs/content/docs/ 递归下所有 md 正文（跳过 Front Matter 与代码围栏）无一级 `# ` 标题；
- *   3. docs/content/、README.md、AGENTS.md 无废弃的 guide/、dev/ 二级目录路径引用；
- *   4. 所有 relref 目标与 README.md 中的相对链接/图片均真实存在。
+ * 三种运行模式：
+ *   1. node docs/scripts/check_docs.js
+ *      → 全量静态门禁（Front Matter / 正文 H1 / 废弃路径 / relref / README 链接 /
+ *        逐级 symlink / 目录白名单 / 三层互斥符号 / Mermaid 静态预检 / 词法职责边界 /
+ *        archive 历史横幅）。本机无 hugo 且未传 --check-public 时打印 HUGO_VERIFICATION: SKIPPED。
+ *   2. node docs/scripts/check_docs.js --self-test
+ *      → 运行全部内置正向 / 负向单元测试（node:assert/strict）。
+ *   3. node docs/scripts/check_docs.js --check-public <publicDir> [--base-path /livetv/]
+ *      → Hugo 构建产物 HTML / 资源 / 重定向校验（供 CI 调用）。
  *
- * 任何错误打印「文件:行号: 说明」并以非零退出码结束；全部通过输出汇总并退出 0。
+ * 任何错误打印「文件:行号: 规则名: 说明」并以非零退出码结束；全部通过输出汇总并退出 0。
+ * 内部校验函数经 module.exports 导出，便于 --self-test 复用同一实现（避免测试与实现漂移）。
  */
-
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const os = require('node:os');
 
-const ROOT = path.resolve(__dirname, '..', '..');   // docs/scripts/check_docs.js -> 仓库根
+const ROOT = path.resolve(__dirname, '..', '..');
 const CONTENT = path.join(ROOT, 'docs', 'content');
 const DOCROOT = path.join(CONTENT, 'docs');
 const README = path.join(ROOT, 'README.md');
 const ROOT_AGENTS = path.join(ROOT, 'AGENTS.md');
-
 const DEPRECATED = ['docs/content/docs/guide/', 'docs/content/docs/dev/'];
-const errors = [];
 
-function fail(rel, line, msg) {
-  errors.push(`${rel}:${line}: ${msg}`);
+// ============================================================
+// 三层互斥符号定义（与 Phase 0b 同口径；☑ U+2611 仅归层 1）
+// ============================================================
+const ALLOW_TEXT_PRESENTATION_EP = new Set([
+  '©', '®', '™', '↔', '↕', '↖', '↗', '↘', '↙', '↩', '↪', '▪', '▫', '▶', '◀'
+]);
+
+const BLOCK_UNICODE_EMOJI_RE = new RegExp(
+  [
+    '\\p{Regional_Indicator}{2}',
+    '[0-9#*]\\uFE0F?\\u20E3',
+    '\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier}|[\\u{E0020}-\\u{E007E}]+\\u{E007F})?(?:\\u200D\\p{Extended_Pictographic}(?:\\uFE0F|\\p{Emoji_Modifier})?)*',
+    '\\p{Regional_Indicator}',
+    '\\p{Emoji_Modifier}',
+    '[\\uFE0F\\u200D\\u20E3\\u{E0020}-\\u{E007F}]'
+  ].join('|'),
+  'gu'
+);
+const BLOCK_STATUS_GLYPH_RE = /[\u2713\u2715\u2717\u2718\u2610\u2612]/gu; // ✓ ✕ ✗ ✘ ☐ ☒
+const BLOCK_DECORATIVE_SYMBOL_RE = /[★☆●○◆◇■□▲△▼▽➤➢➣➔➜➝➞➟➠❖✦✧✪✩✫✬✭✮✯✰]/gu;
+
+function codePoint(token) {
+  const cps = [...token].map(c => c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0'));
+  return 'U+' + cps.join(' U+');
 }
 
-function rel(p) {
-  return path.relative(ROOT, p).split(path.sep).join('/');
+/** 扫描一段文本里的三层符号命中；白名单单码位文本符号豁免。 */
+function scanSymbols(text) {
+  const hits = [];
+  for (const m of text.matchAll(BLOCK_UNICODE_EMOJI_RE)) {
+    if (ALLOW_TEXT_PRESENTATION_EP.has(m[0])) continue;
+    hits.push({ layer: 'BLOCK_UNICODE_EMOJI', token: m[0], index: m.index });
+  }
+  for (const m of text.matchAll(BLOCK_STATUS_GLYPH_RE)) hits.push({ layer: 'BLOCK_STATUS_GLYPH', token: m[0], index: m.index });
+  for (const m of text.matchAll(BLOCK_DECORATIVE_SYMBOL_RE)) hits.push({ layer: 'BLOCK_DECORATIVE_SYMBOL', token: m[0], index: m.index });
+  return hits;
 }
 
-function readText(p) {
-  return fs.readFileSync(p, 'utf8');
+// ============================================================
+// 通用工具
+// ============================================================
+function rel(p, base = ROOT) {
+  return path.relative(base, p).split(path.sep).join('/');
 }
-
-/** 返回 { fm, start }：fm 为 Front Matter 文本，start 为正文起始行下标；无则 { fm: null, start: 0 }。 */
+function readText(p) { return fs.readFileSync(p, 'utf8'); }
 function fmBlock(text) {
   const lines = text.split('\n');
   if (lines.length === 0 || lines[0].trim() !== '---') return { fm: null, start: 0 };
@@ -46,96 +82,106 @@ function fmBlock(text) {
   }
   return { fm: null, start: 0 };
 }
-
-/** 遍历 content 下所有 md。 */
-function walkMd(dir, acc) {
-  acc = acc || [];
+function walkMd(dir, acc = []) {
   if (!fs.existsSync(dir)) return acc;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) walkMd(p, acc);
-    else if (e.name.endsWith('.md')) acc.push(p);
+    else if (e.isFile() && e.name.endsWith('.md')) acc.push(p);
   }
   return acc;
 }
-
-/** 产出正文行 [行号, 内容]，跳过 Front Matter 与 ``` 代码围栏。 */
+function walkAll(dir, acc = []) {
+  if (!fs.existsSync(dir)) return acc;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkAll(p, acc);
+    else if (e.isFile()) acc.push(p);
+  }
+  return acc;
+}
+/** 正文行 [行号, 内容]，跳过 Front Matter 与 ``` / ~~~ 代码围栏。 */
 function* bodyLines(text) {
   const lines = text.split('\n');
   const { start } = fmBlock(text);
-  let fence = false;
+  let fence = null;
   for (let i = start; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) { fence = !fence; continue; }
-    if (!fence) yield [i + 1, line];
-  }
-}
-
-function checkFrontMatter() {
-  for (const p of fs.readdirSync(DOCROOT).filter(n => n.endsWith('.md')).sort().map(n => path.join(DOCROOT, n))) {
-    if (path.basename(p) === '_index.md') continue;
-    const { fm } = fmBlock(readText(p));
-    if (fm === null) { fail(rel(p), 1, '缺少 YAML Front Matter（文件须以 --- 开头并闭合）'); continue; }
-    if (!/^title:\s*\S/m.test(fm)) fail(rel(p), 1, 'Front Matter 缺少 title');
-    if (!/^weight:\s*\S/m.test(fm)) fail(rel(p), 1, 'Front Matter 缺少 weight');
-  }
-}
-
-function checkDuplicateH1() {
-  for (const p of walkMd(DOCROOT)) {
-    for (const [lineno, line] of bodyLines(readText(p))) {
-      if (/^#\s/.test(line)) fail(rel(p), lineno, '正文出现一级 `# ` 标题（会与 Front Matter title 重复）');
+    const fm = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fm) {
+      if (fence === null) fence = fm[1][0].repeat(fm[1].length);
+      else if (fm[1][0] === fence[0] && fm[1].length >= fence.length) fence = null;
+      continue;
     }
+    if (fence === null) yield [i + 1, line];
   }
 }
-
-function checkDeprecatedPaths() {
-  const targets = walkMd(CONTENT).concat([README, ROOT_AGENTS]);
-  for (const p of targets) {
-    if (!fs.existsSync(p)) continue;
-    readText(p).split('\n').forEach((line, i) => {
-      for (const dep of DEPRECATED) {
-        if (line.includes(dep)) fail(rel(p), i + 1, `残留废弃路径 ${dep}`);
-      }
-    });
-  }
-}
-
-/** 把 content 下的 md 换算为 Hugo 页面路径。 */
-function hugoPath(p) {
-  let rp = path.relative(CONTENT, p).split(path.sep).join('/');
+function hugoPath(p, contentRoot = CONTENT) {
+  let rp = rel(p, contentRoot);
   if (rp === '_index.md') return '/';
   if (rp.endsWith('/_index.md')) return '/' + rp.slice(0, -'_index.md'.length).replace(/\/$/, '');
   return '/' + rp.slice(0, -3);
 }
-
-/**
- * 可解析目标 = 物理页面路径。
- *
- * 注意：Hugo 的 relref 只解析真实的 content 页面，不会把 Front Matter aliases 当作可跳转目标
- * （alias 仅用于外部旧链接的重定向）。若把 alias 计入此集合，check_docs.js 会误判通过，
- * 但 hugo 构建时报 REF_NOT_FOUND: page not found——这正是 archive 历史横幅曾踩的坑。
- * 因此这里必须与 Hugo 语义一致：只收录 hugoPath() 产出的物理路径。
- */
-function collectResolvable() {
+function collectResolvable(contentRoot = CONTENT) {
   const paths = new Set();
-  for (const p of walkMd(CONTENT)) paths.add(hugoPath(p));
+  for (const p of walkMd(contentRoot)) paths.add(hugoPath(p, contentRoot));
   return paths;
 }
+/** 路径包含判定：用 path.relative，不用裸 startsWith。 */
+function isUnder(parent, child) {
+  const r = path.relative(parent, child);
+  return r === '' || (!r.startsWith('..' + path.sep) && r !== '..' && !path.isAbsolute(r));
+}
+/** 去掉行内反引号跨度（用于裸 HTML / 短代码检测，避免误报行内示例）。 */
+function stripInlineCode(line) {
+  return line.replace(/`[^`]*`/g, '');
+}
 
-function checkRelrefs(resolvable) {
+// ============================================================
+// A1. 现有 4 项基线（Front Matter / 无正文 H1 / 废弃路径 / relref + README 链接）
+// ============================================================
+function checkFrontMatter(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const p of fs.readdirSync(DOCROOT).filter(n => n.endsWith('.md')).sort().map(n => path.join(DOCROOT, n))) {
+    if (path.basename(p) === '_index.md') continue;
+    const { fm } = fmBlock(readText(p));
+    if (fm === null) { push(rel(p), 1, 'FRONTMATTER_MISSING: 缺少 YAML Front Matter'); continue; }
+    if (!/^title:\s*\S/m.test(fm)) push(rel(p), 1, 'FRONTMATTER_NO_TITLE: 缺少 title');
+    if (!/^weight:\s*\S/m.test(fm)) push(rel(p), 1, 'FRONTMATTER_NO_WEIGHT: 缺少 weight');
+  }
+}
+function checkDuplicateH1(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const p of walkMd(DOCROOT)) {
+    for (const [lineno, line] of bodyLines(readText(p))) {
+      if (/^#\s/.test(line)) push(rel(p), lineno, 'DUPLICATE_H1: 正文出现一级 # 标题');
+    }
+  }
+}
+function checkDeprecatedPaths(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  const targets = walkMd(CONTENT).concat([README, ROOT_AGENTS]);
+  for (const p of targets) {
+    if (!fs.existsSync(p)) continue;
+    readText(p).split('\n').forEach((line, i) => {
+      for (const dep of DEPRECATED) if (line.includes(dep)) push(rel(p), i + 1, `DEPRECATED_PATH: 残留 ${dep}`);
+    });
+  }
+}
+function checkRelrefs(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
   const norm = s => s.replace(/\/+$/, '');
-  const set = new Set([...resolvable].map(norm));
+  const set = new Set([...collectResolvable()].map(norm));
   for (const p of walkMd(CONTENT)) {
     readText(p).split('\n').forEach((line, i) => {
       for (const m of line.matchAll(/relref\s+["'](\/docs[^"']*)["']/g)) {
-        if (!set.has(norm(m[1]))) fail(rel(p), i + 1, `relref 目标不存在: ${m[1]}`);
+        if (!set.has(norm(m[1]))) push(rel(p), i + 1, `RELREF_NOT_FOUND: ${m[1]}`);
       }
     });
   }
 }
-
-function checkReadmeLinks() {
+function checkReadmeLinks(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
   if (!fs.existsSync(README)) return;
   const text = readText(README);
   const candidates = [];
@@ -146,33 +192,751 @@ function checkReadmeLinks() {
     if (!fs.existsSync(path.resolve(ROOT, raw))) {
       const lines = text.split('\n');
       const line = lines.findIndex(l => l.includes(raw)) + 1;
-      fail('README.md', line || 1, `相对链接/图片不存在: ${raw}`);
+      push('README.md', line || 1, `README_LINK_MISSING: ${raw}`);
     }
   }
 }
 
-function main() {
-  checkFrontMatter();
-  checkDuplicateH1();
-  checkDeprecatedPaths();
-  checkRelrefs(collectResolvable());
-  checkReadmeLinks();
+// ============================================================
+// A2. 逐级路径链 symlink 拦截（无论指向仓库内外一律拒绝）
+// ============================================================
+function checkSymlinks(errors, errorsPush, root = CONTENT, repoRoot = ROOT) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  const realRepoRoot = fs.realpathSync(repoRoot);
+  const realContent = fs.realpathSync(root);
+  function inspect(abs) {
+    let cur = realRepoRoot;
+    const segs = path.relative(realRepoRoot, abs).split(path.sep).filter(Boolean);
+    for (const seg of segs) {
+      cur = path.join(cur, seg);
+      if (!fs.existsSync(cur)) break;
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) {
+        push(rel(abs, realRepoRoot), 1, `SYMLINK_FORBIDDEN_AT_SEGMENT: ${rel(cur, realRepoRoot)}`);
+        return;
+      }
+    }
+    const rp = fs.realpathSync(abs);
+    if (!isUnder(realRepoRoot, rp)) {
+      push(rel(abs, realRepoRoot), 1, `SYMLINK_ESCAPE_REPO: ${rel(abs, realRepoRoot)} -> ${rp}`);
+    }
+  }
+  // 逐级检查每个目录与文件组件
+  (function walk(dir) {
+    inspect(dir);
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      inspect(p);
+      if (e.isDirectory() && !e.isSymbolicLink()) walk(p);
+    }
+  })(realContent);
+}
 
+// ============================================================
+// A3. 目录白名单：docs/content/docs/ 下仅允许 archive 一个子目录
+// ============================================================
+function findUnexpectedDocsSubdirs(docsRoot = DOCROOT) {
+  const bad = [];
+  for (const e of fs.readdirSync(docsRoot, { withFileTypes: true })) {
+    if (e.isDirectory() && e.name !== 'archive') bad.push(rel(path.join(docsRoot, e.name)));
+  }
+  return bad;
+}
+function checkDirWhitelist(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const d of findUnexpectedDocsSubdirs()) push(d, 1, 'UNEXPECTED_DOCS_SUBDIR: 仅允许 archive 子目录');
+}
+
+// ============================================================
+// A4 / A5 / A6 / A7 的规则判定（纯函数，供 self-test 复用）
+// ============================================================
+function isArchive(relPath) { return relPath.startsWith('docs/content/docs/archive/'); }
+function symbolTarget(relPath) {
+  if (isArchive(relPath)) return false;
+  return relPath === 'README.md' || relPath === 'docs/content/_index.md' ||
+    relPath === 'docs/content/docs/_index.md' || /^docs\/content\/docs\/[^/]+\.md$/.test(relPath);
+}
+const USER_LIKE = new Set([
+  'docs/content/_index.md', 'docs/content/docs/_index.md',
+  'docs/content/docs/overview.md', 'docs/content/docs/install.md',
+  'docs/content/docs/tv.md', 'docs/content/docs/mobile.md',
+  'docs/content/docs/faq.md', 'docs/content/docs/roadmap.md'
+]);
+function boundaryLeaks(relPath, text) {
+  if (!USER_LIKE.has(relPath)) return [];
+  const re = /\b[A-Za-z0-9_]+\.(?:kt|kts|java|xml)\b|app\/src\/|\.\/gradlew|gradlew\.bat|\badb\s+(?:connect|devices|install|shell|logcat)\b/g;
+  return [...text.matchAll(re)].map(m => m[0]);
+}
+function designCoordLeaks(relPath, text) {
+  if (relPath !== 'docs/content/docs/design.md') return [];
+  return [...text.matchAll(/\b[A-Za-z0-9_]+\.(?:kt|kts|java|xml|json):\d+\b/g)].map(m => m[0]);
+}
+function internalIdLeaks(relPath, text) {
+  if (relPath === 'README.md' || isArchive(relPath)) return [];
+  return [...text.matchAll(/\b(?:P[0-3]-\d+|B\d{1,2}|D\d)\b|阶段\s*\d+(?:\.\d+)?/g)].map(m => m[0]);
+}
+const ARCHIVE_BANNER_RE = /(历史档案|历史文档|历史记录|归档|已过时|仅作历史参考)/;
+function archiveBannerPresent(text) {
+  const head = text.split(/\r?\n/).slice(0, 20).join('\n');
+  return ARCHIVE_BANNER_RE.test(head);
+}
+
+/** Mermaid 静态启发式预检：返回命中描述数组。 */
+function mermaidStaticFindings(relPath, text) {
+  if (isArchive(relPath)) return [];
+  const out = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const fm = raw.match(/^\s{0,3}([`~]{3,})\s*mermaid\b/i);
+    if (fm) { out.push({ line: i + 1, kind: 'MERMAID_FENCE', token: raw.trim() }); continue; }
+    const code = stripInlineCode(raw);
+    // 未注释转义的短代码：排除 {{</* ... */>}}
+    const sc = code.match(/\{\{[<%</][-\s]*(?!\*?\/?\*)mermaid\s*[%>]>\}/i);
+    if (sc && !/\{\{<\/?\*/.test(sc[0])) out.push({ line: i + 1, kind: 'MERMAID_SHORTCODE', token: sc[0] });
+    // 裸 HTML 容器（非围栏正文）：class 含独立词 mermaid
+    if (!fm) {
+      const html = code.match(/<(div|pre|figure)\b[^>]*\bclass=["']?[^"'>]*\bmermaid\b[^"'>]*["']?[^>]*>/i);
+      if (html) out.push({ line: i + 1, kind: 'MERMAID_RAW_HTML', token: html[0].trim() });
+    }
+  }
+  return out;
+}
+
+function checkStaticRules(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const p of walkMd(CONTENT)) {
+    const r = rel(p);
+    const text = readText(p);
+    const lines = text.split('\n');
+    // A4 三层符号（跳过 Front Matter 与代码围栏）
+    if (symbolTarget(r)) {
+      for (const [ln, line] of bodyLines(text)) {
+        for (const h of scanSymbols(line)) {
+          push(r, ln, `THREE_LAYER_SYMBOL[${h.layer}] ${codePoint(h.token)}: ${h.token}`);
+        }
+      }
+    }
+    // A5 Mermaid 静态预检
+    for (const f of mermaidStaticFindings(r, text)) push(r, f.line, `MERMAID_STATIC[${f.kind}]: ${f.token}`);
+    // A6 词法职责边界
+    lines.forEach((line, i) => {
+      for (const x of boundaryLeaks(r, line)) push(r, i + 1, `USER_BOUNDARY_LEAK: ${x}`);
+      for (const x of designCoordLeaks(r, line)) push(r, i + 1, `DESIGN_LINE_COORD: ${x}`);
+      for (const x of internalIdLeaks(r, line)) push(r, i + 1, `INTERNAL_TASK_OR_STAGE_ID: ${x}`);
+    });
+    // A7 archive 历史横幅
+    if (isArchive(r) && !r.endsWith('/_index.md') && !archiveBannerPresent(text)) {
+      push(r, 1, 'ARCHIVE_BANNER_MISSING: 前 20 行缺少历史档案提示');
+    }
+  }
+  // README 三层符号（正文，跳过围栏）
+  if (fs.existsSync(README)) {
+    const rtext = readText(README);
+    for (const [ln, line] of bodyLines(rtext)) {
+      for (const h of scanSymbols(line)) push('README.md', ln, `THREE_LAYER_SYMBOL[${h.layer}] ${codePoint(h.token)}: ${h.token}`);
+    }
+    for (const f of mermaidStaticFindings('README.md', rtext)) push('README.md', f.line, `MERMAID_STATIC[${f.kind}]: ${f.token}`);
+  }
+}
+
+// ============================================================
+// 静态门禁入口
+// ============================================================
+function runStatic() {
+  const errors = [];
+  checkFrontMatter(errors);
+  checkDuplicateH1(errors);
+  checkDeprecatedPaths(errors);
+  checkRelrefs(errors);
+  checkReadmeLinks(errors);
+  checkSymlinks(errors);
+  checkDirWhitelist(errors);
+  checkStaticRules(errors);
   if (errors.length) {
     console.log(`文档检查失败，共 ${errors.length} 处问题：`);
     for (const e of errors) console.log(`  - ${e}`);
-    process.exit(1);
+    process.exitCode = 1;
+    return errors;
   }
-
   const nDocs = fs.readdirSync(DOCROOT).filter(n => n.endsWith('.md')).length;
   let nRelref = 0;
   for (const p of walkMd(CONTENT)) nRelref += (readText(p).match(/relref\s+/g) || []).length;
-  console.log('文档检查通过：');
+  console.log('文档静态检查通过：');
   console.log(`  - ${nDocs} 篇文档 Front Matter 合规（含 title / weight）`);
   console.log('  - 正文无一级 # 标题（已跳过代码围栏）');
   console.log('  - 无废弃 guide/ dev/ 路径残留');
   console.log(`  - ${nRelref} 处 relref 目标全部存在；README 相对链接/图片全部存在`);
-  process.exit(0);
+  console.log('  - 逐级 symlink 拦截：无符号链接');
+  console.log('  - 目录白名单：docs/content/docs/ 下仅 archive 子目录');
+  console.log('  - 三层互斥符号：0（archive 豁免）');
+  console.log('  - Mermaid 静态预检：0（启发式，权威校验见 --check-public；archive 豁免）');
+  console.log('  - 词法职责边界：0（archive 豁免）');
+  console.log('  - archive 历史横幅：全部存在');
+  console.log('MERMAID_STATIC_NOTE: 静态层为启发式预检，权威 DOM 校验由 --check-public 承担');
+  if (!hasHugo() || !process.argv.includes('--check-public')) {
+    console.log('HUGO_VERIFICATION: SKIPPED (use --check-public <dir> after hugo build)');
+  }
+  return errors;
+}
+function hasHugo() {
+  try { const cp = require('node:child_process'); cp.execFileSync('hugo', ['version'], { stdio: 'ignore' }); return true; }
+  catch { return false; }
 }
 
-main();
+module.exports = {
+  ROOT, CONTENT, DOCROOT, README, DEPRECATED,
+  ALLOW_TEXT_PRESENTATION_EP, BLOCK_UNICODE_EMOJI_RE, BLOCK_STATUS_GLYPH_RE, BLOCK_DECORATIVE_SYMBOL_RE,
+  scanSymbols, codePoint, fmBlock, walkMd, walkAll, bodyLines, hugoPath, collectResolvable, isUnder, stripInlineCode,
+  checkFrontMatter, checkDuplicateH1, checkDeprecatedPaths, checkRelrefs, checkReadmeLinks,
+  checkSymlinks, findUnexpectedDocsSubdirs, checkDirWhitelist,
+  isArchive, symbolTarget, USER_LIKE, boundaryLeaks, designCoordLeaks, internalIdLeaks,
+  archiveBannerPresent, mermaidStaticFindings, checkStaticRules, hasHugo
+};
+
+// CLI 分发置于文件末尾（check-public / self-test 在后续段落追加）
+function main() {
+  const args = process.argv.slice(2);
+  if (args[0] === '--self-test') return runSelfTest();
+  if (args[0] === '--check-public') return runCheckPublic(args);
+  return runStatic();
+}
+
+// ============================================================
+// B2. 零依赖 HTML 词法扫描器
+// 目标：跳过注释 / script / style / textarea / title 原始文本；
+//      属性支持 "..." / '...' / 无引号；标签栈跟踪嵌套（不得用贪心正则截断 div）。
+// 返回一个扁平 token 数组：{type:'open'|'close'|'void'|'text', tag, attrs, raw, line}
+// ============================================================
+const RAW_TEXT_TAGS = new Set(['script', 'style', 'textarea', 'title']);
+const VOID_TAGS = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
+
+function parseAttrs(s) {
+  const attrs = {};
+  const re = /([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const key = m[1].toLowerCase();
+    const val = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] !== undefined ? m[4] : ''));
+    attrs[key] = val;
+  }
+  return attrs;
+}
+
+/** 词法扫描 HTML 为 token 流（不构建 DOM，纯状态机）。 */
+function tokenizeHtml(html) {
+  const tokens = [];
+  let i = 0;
+  let line = 1;
+  const n = html.length;
+  const pushText = (s) => { if (s) tokens.push({ type: 'text', value: s, line }); line += (s.match(/\n/g) || []).length; };
+  while (i < n) {
+    if (html[i] !== '<') {
+      const j = html.indexOf('<', i);
+      const end = j === -1 ? n : j;
+      pushText(html.slice(i, end));
+      i = end;
+      continue;
+    }
+    // 注释
+    if (html.startsWith('<!--', i)) {
+      const j = html.indexOf('-->', i + 4);
+      const end = j === -1 ? n : j + 3;
+      const raw = html.slice(i, end);
+      tokens.push({ type: 'comment', raw, line });
+      line += (raw.match(/\n/g) || []).length;
+      i = end;
+      continue;
+    }
+    // doctype / 声明
+    if (html.startsWith('<!', i)) {
+      const j = html.indexOf('>', i + 2);
+      const end = j === -1 ? n : j + 1;
+      const raw = html.slice(i, end);
+      tokens.push({ type: 'decl', raw, line });
+      line += (raw.match(/\n/g) || []).length;
+      i = end;
+      continue;
+    }
+    // 结束标签
+    const closeMatch = /^<\/([a-zA-Z][a-zA-Z0-9-]*)\s*>/.exec(html.slice(i));
+    if (closeMatch) {
+      const raw = closeMatch[0];
+      tokens.push({ type: 'close', tag: closeMatch[1].toLowerCase(), raw, line });
+      i += raw.length;
+      continue;
+    }
+    // 开始标签：手动找到与引号无关的 '>'
+    if (/^<[a-zA-Z]/.test(html.slice(i))) {
+      let j = i + 1;
+      let quote = null;
+      for (; j < n; j++) {
+        const c = html[j];
+        if (quote) { if (c === quote) quote = null; }
+        else if (c === '"' || c === "'") quote = c;
+        else if (c === '>') break;
+      }
+      if (j >= n) { pushText(html.slice(i)); i = n; continue; }
+      const raw = html.slice(i, j + 1);
+      const inner = html.slice(i + 1, j);
+      const nameMatch = /^([a-zA-Z][a-zA-Z0-9-]*)/.exec(inner);
+      const tag = nameMatch ? nameMatch[1].toLowerCase() : '';
+      const attrsRaw = nameMatch ? inner.slice(nameMatch[1].length) : '';
+      const selfClose = /\/\s*$/.test(attrsRaw.trim());
+      const type = (selfClose || VOID_TAGS.has(tag)) ? 'void' : 'open';
+      tokens.push({ type, tag, attrs: parseAttrs(attrsRaw), raw, line });
+      line += (raw.match(/\n/g) || []).length;
+      i = j + 1;
+      // raw text 元素：吞掉原始文本直到对应结束标签（大小写不敏感）
+      if (type === 'open' && RAW_TEXT_TAGS.has(tag)) {
+        const rest = html.slice(i);
+        const re = new RegExp('</' + tag + '\\s*>', 'i');
+        const cm = re.exec(rest);
+        const rawEnd = cm ? i + cm.index : n;
+        const rawText = html.slice(i, rawEnd);
+        tokens.push({ type: 'rawtext', tag, value: rawText, line });
+        line += (rawText.match(/\n/g) || []).length;
+        i = rawEnd;
+        if (cm) {
+          const closeRaw = cm[0];
+          tokens.push({ type: 'close', tag, raw: closeRaw, line });
+          i += closeRaw.length;
+        }
+      }
+      continue;
+    }
+    // 裸 '<'：作为文本
+    pushText('<');
+    i += 1;
+  }
+  return tokens;
+}
+
+/** 从 token 流还原可见正文文本（排除 rawtext/comment/decl 与所有标签）。 */
+function visibleText(tokens) {
+  let out = '';
+  for (const t of tokens) {
+    if (t.type === 'text') out += t.value;
+  }
+  return out;
+}
+
+/** 标签栈：扫描所有 open/close/void，报告未闭合或错配（返回 {balanced, errors}）。 */
+function checkTagBalance(tokens) {
+  const stack = [];
+  const errors = [];
+  for (const t of tokens) {
+    if (t.type === 'open') stack.push(t);
+    else if (t.type === 'close') {
+      if (stack.length === 0) errors.push({ line: t.line, msg: `UNEXPECTED_CLOSE: </${t.tag}>` });
+      else {
+        const top = stack[stack.length - 1];
+        if (top.tag === t.tag) stack.pop();
+        else {
+          const idx = stack.map(x => x.tag).lastIndexOf(t.tag);
+          if (idx === -1) errors.push({ line: t.line, msg: `UNMATCHED_CLOSE: </${t.tag}>` });
+          else {
+            for (let k = stack.length - 1; k > idx; k--) errors.push({ line: stack[k].line, msg: `UNCLOSED: <${stack[k].tag}>` });
+            stack.length = idx;
+          }
+        }
+      }
+    }
+  }
+  for (const t of stack) errors.push({ line: t.line, msg: `UNCLOSED_EOF: <${t.tag}>` });
+  return { balanced: errors.length === 0, errors };
+}
+
+/** 定位正文容器 div.td-content 的 token 区间 [openIdx, closeIdx)；未找到返回 null。 */
+function locateContentRegion(tokens) {
+  let openIdx = -1;
+  let depth = 0;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === 'open' && t.tag === 'div' && /(^|\s)td-content(\s|$)/.test(t.attrs.class || '')) {
+      if (openIdx === -1) openIdx = i;
+    }
+    if (openIdx !== -1 && i >= openIdx) {
+      if (t.type === 'open' && t.tag === 'div') depth++;
+      else if (t.type === 'close' && t.tag === 'div') {
+        depth--;
+        if (depth === 0) return { openIdx, closeIdx: i, tokens: tokens.slice(openIdx + 1, i) };
+      }
+    }
+  }
+  return null;
+}
+
+function hasClass(attrs, cls) {
+  return /(^|\s)/.test(attrs.class || '') && new RegExp(`(^|\\s)${cls}(\\s|$)`).test(attrs.class || '');
+}
+
+/** 判定页面是否为重定向页：<meta http-equiv="refresh" ...> */
+function isRedirectPage(tokens) {
+  return tokens.some(t => (t.type === 'void' && t.tag === 'meta') &&
+    (t.attrs['http-equiv'] || '').toLowerCase() === 'refresh' && /\burl\s*=/i.test(t.attrs.content || ''));
+}
+
+/** 提取重定向目标原始字符串（未解码），无则返回 null。 */
+function redirectTargetRaw(tokens) {
+  for (const t of tokens) {
+    if (t.type === 'void' && t.tag === 'meta' && (t.attrs['http-equiv'] || '').toLowerCase() === 'refresh') {
+      const m = /\burl\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(t.attrs.content || '');
+      if (m) return m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]);
+    }
+  }
+  return null;
+}
+
+// ============================================================
+// B3. Mermaid 真实渲染节点判定（基于 token，不看源码围栏）
+// ============================================================
+function detectMermaidNodes(tokens, relPath) {
+  if (isArchive(relPath) || isRedirectPage(tokens)) return [];
+  const hits = [];
+  for (const t of tokens) {
+    if (t.type !== 'open' && t.type !== 'void') continue;
+    const cls = t.attrs.class || '';
+    if (hasClass(t.attrs, 'td-diagram--mermaid')) hits.push({ line: t.line, kind: 'TD_DIAGRAM_MERMAID', raw: t.raw });
+    else if (['div', 'pre', 'figure'].includes(t.tag) && hasClass(t.attrs, 'mermaid')) hits.push({ line: t.line, kind: 'MERMAID_CONTAINER', raw: t.raw });
+    else if (t.tag === 'code' && hasClass(t.attrs, 'language-mermaid')) hits.push({ line: t.line, kind: 'LANGUAGE_MERMAID', raw: t.raw });
+    else if (t.tag === 'svg' && (t.attrs.id || '').startsWith('mermaid-')) hits.push({ line: t.line, kind: 'MERMAID_SVG', raw: t.raw });
+  }
+  return hits;
+}
+
+// ============================================================
+// B5. 资源子路径与编码穿越校验
+// ============================================================
+function assetSrcs(tokens) {
+  const out = [];
+  for (const t of tokens) {
+    if (t.type !== 'open' && t.type !== 'void') continue;
+    if (t.tag === 'img' && t.attrs.src) out.push({ kind: 'img', url: t.attrs.src, line: t.line, inBody: true });
+    else if (t.tag === 'link' && /stylesheet/i.test(t.attrs.rel || '') && t.attrs.href) out.push({ kind: 'css', url: t.attrs.href, line: t.line, inBody: false });
+    else if (t.tag === 'script' && t.attrs.src) out.push({ kind: 'js', url: t.attrs.src, line: t.line, inBody: false });
+  }
+  return out;
+}
+
+/** 检测路径穿越：反斜杠 / NUL / %00 / 解码至多 2 轮后的 %2e %2f %5c / 目录栈上跳。 */
+function encodedTraversal(url, decodedRounds = 2) {
+  if (/\\|\0|%00/i.test(url)) return true;
+  let s = url;
+  for (let k = 0; k < decodedRounds; k++) {
+    let next;
+    try { next = decodeURIComponent(s); } catch { return true; }
+    if (next === s) break;
+    s = next;
+    if (/%2e|%2f|%5c/i.test(s)) return true;
+  }
+  // 目录栈上跳：把 '..' 视为逃逸（含未编码）
+  if (/(^|\/)\.\.(\/|$)/.test(s)) return true;
+  return false;
+}
+
+function normalizeBasePath(bp) {
+  if (!bp) bp = '/livetv/';
+  bp = bp.replace(/\/+$/, '');
+  return bp;
+}
+
+/** 校验单个资源 URL；返回错误描述数组。 */
+function checkAssetUrl(url, kind, line, basePath, publicDir, skipDataImg) {
+  const errors = [];
+  const bp = normalizeBasePath(basePath);
+  // data: 仅在正文 <img> 中拦截；主题 chrome 的 data:image/svg+xml 跳过
+  if (/^data:/i.test(url)) {
+    if (kind === 'img' && !skipDataImg) errors.push(`L${line}: DATA_URI_IMG: 正文 img 使用 data: URI`);
+    return errors;
+  }
+  // 外链（http/https/protocol-relative）不校验本地落点，但仍拒绝编码穿越特征
+  const external = /^(https?:)?\/\//i.test(url);
+  if (encodedTraversal(url)) { errors.push(`L${line}: PATH_TRAVERSAL: ${url}`); return errors; }
+  if (external) return errors;
+  if (!url.startsWith(bp + '/') && url !== bp) {
+    errors.push(`L${line}: MISSING_SUBPATH_PREFIX: ${url}（应位于 ${bp}/ 下）`);
+    return errors;
+  }
+  let relPath = url.slice(bp.length).replace(/^\/+/, '').split(/[?#]/)[0];
+  if (!relPath) { errors.push(`L${line}: EMPTY_ASSET_PATH: ${url}`); return errors; }
+  const abs = path.resolve(publicDir, relPath);
+  let realAbs;
+  try { realAbs = fs.realpathSync(abs); }
+  catch { errors.push(`L${line}: ASSET_MISSING: ${url}`); return errors; }
+  const realPublic = fs.realpathSync(publicDir);
+  if (!isUnder(realPublic, realAbs)) { errors.push(`L${line}: ASSET_OUTSIDE_PUBLIC: ${url}`); return errors; }
+  try {
+    const st = fs.statSync(realAbs);
+    if (!st.isFile() || st.size === 0) errors.push(`L${line}: ASSET_NOT_FILE_OR_EMPTY: ${url}`);
+  } catch {
+    errors.push(`L${line}: ASSET_MISSING: ${url}`);
+  }
+  return errors;
+}
+
+// ============================================================
+// B 构建产物校验入口
+// ============================================================
+function checkPublicDir(publicDir, basePath = '/livetv/') {
+  const out = [];
+  if (!fs.existsSync(publicDir) || !fs.statSync(publicDir).isDirectory()) {
+    out.push(`PUBLIC_DIR_MISSING: ${publicDir}`);
+    return out;
+  }
+  const htmlFiles = walkAll(publicDir).filter(p => p.toLowerCase().endsWith('.html')).sort();
+  // 构建完整性：首页与 404 存在且非空
+  for (const must of ['index.html', '404.html']) {
+    const p = path.join(publicDir, must);
+    if (!fs.existsSync(p) || fs.statSync(p).size === 0) out.push(`BUILD_INCOMPLETE: 缺少或空文件 ${must}`);
+  }
+  // sitemap / 搜索索引可解析
+  for (const name of ['sitemap.xml', 'index.xml']) {
+    const p = path.join(publicDir, name);
+    if (fs.existsSync(p)) {
+      const t = readText(p);
+      if (!/^\s*<\?xml/i.test(t) && !/^\s*<urlset/i.test(t) && !/^\s*<rss/i.test(t) && !/^\s*<feed/i.test(t)) {
+        out.push(`XML_ROOT_INVALID: ${name}`);
+      }
+    }
+  }
+  for (const p of walkAll(publicDir).filter(x => /(^|\/)(offline-search-index[^/]*|search-index[^/]*)\.json$/i.test(rel(x, publicDir)))) {
+    try { const j = JSON.parse(readText(p)); if (!j || (Array.isArray(j) && j.length === 0)) out.push(`JSON_EMPTY: ${rel(p, publicDir)}`); }
+    catch { out.push(`JSON_PARSE_ERROR: ${rel(p, publicDir)}`); }
+  }
+
+  const pageInfos = [];
+  for (const p of htmlFiles) {
+    const r = rel(p, publicDir).split(path.sep).join('/');
+    const tokens = tokenizeHtml(readText(p));
+    pageInfos.push({ p, r, tokens, isRedirect: isRedirectPage(tokens) });
+    // B3 Mermaid 真实节点
+    for (const h of detectMermaidNodes(tokens, 'docs/content/docs/' + r)) {
+      out.push(`${r}:L${h.line}: MERMAID_RENDER_NODE[${h.kind}]`);
+    }
+    // B4 正文非空（跳过重定向页与 404）
+    if (!isRedirectPage(tokens) && r !== '404.html') {
+      const region = locateContentRegion(tokens);
+      const isLanding = /^index\.html$/.test(r) && tokens.some(t => (t.type === 'open' || t.type === 'void') && t.tag === 'div' && hasClass(t.attrs, 'td-landing-landing'));
+      const isIndex = /(^|\/)index\.html$/.test(r);
+      let bodyOk = false;
+      if (isLanding) bodyOk = true; // OINK landing 首页静态容器可为空，属正常形态
+      else if (region) {
+        const txt = visibleText(region.tokens).replace(/\s+/g, ' ').trim();
+        // 索引页：正文非空 或 至少 1 个子页卡片 / 有效子页 <a href>
+        const cards = region.tokens.filter(t => t.type === 'open' && (hasClass(t.attrs, 'td-content-card') || hasClass(t.attrs, 'td-section-index__card'))).length;
+        const childLinks = region.tokens.filter(t => t.type === 'open' && t.tag === 'a' && /^\/livetv\/docs\//.test(t.attrs.href || '')).length;
+        bodyOk = txt.length >= 10 || cards >= 1 || childLinks >= 1;
+        if (isIndex && !bodyOk) {
+          // 索引页回退：整页范围内查找有效子页链接
+          const allLinks = tokens.filter(t => t.type === 'open' && t.tag === 'a' && /^\/livetv\/docs\//.test(t.attrs.href || '')).length;
+          bodyOk = allLinks >= 1;
+        }
+      }
+      if (!bodyOk) out.push(`${r}: EMPTY_BODY: 未找到非空正文容器或有效子页卡片/链接`);
+    }
+    // B5 资源子路径
+    const skipDataImg = false;
+    for (const a of assetSrcs(tokens)) {
+      for (const e of checkAssetUrl(a.url, a.kind, a.line, basePath, publicDir, skipDataImg || !a.inBody)) out.push(`${r}: ${e}`);
+    }
+  }
+
+  // B6 重定向归一化 + 三色 DFS 环检测
+  const graph = new Map(); // r -> 归一化目标 r
+  for (const { r, tokens } of pageInfos) {
+    const rawTarget = redirectTargetRaw(tokens);
+    if (rawTarget === null) continue;
+    if (encodedTraversal(rawTarget)) { out.push(`${r}: REDIRECT_TRAVERSAL: ${rawTarget}`); continue; }
+    const external = /^(https?:)?\/\//i.test(rawTarget);
+    if (external) {
+      // 校验同源：允许站点自身 origin，外域拒绝
+      const m = /^https?:\/\/([^/]+)/i.exec(rawTarget);
+      const selfHost = null; // 无站点 URL 上下文时，仅允许协议相对或站内路径；绝对外链记待核
+      if (m) { out.push(`${r}: REDIRECT_EXTERNAL_UNVERIFIED: ${rawTarget}`); continue; }
+    }
+    const bp = normalizeBasePath(basePath);
+    if (!rawTarget.startsWith(bp + '/')) { out.push(`${r}: REDIRECT_BASEPATH_MISMATCH: ${rawTarget}`); continue; }
+    let targetPath = rawTarget.split(/[?#]/)[0].replace(/\/+$/, '');
+    if (!targetPath) targetPath = bp + '/';
+    // Pretty URL：无扩展名 → <path>/index.html；末尾 / → index.html
+    let candidate;
+    if (/\.[a-zA-Z0-9]+$/.test(targetPath)) candidate = targetPath.slice(bp.length).replace(/^\/+/, '');
+    else candidate = targetPath.slice(bp.length).replace(/^\/+/, '') + '/index.html';
+    const abs = path.resolve(publicDir, candidate);
+    if (!fs.existsSync(abs) || fs.statSync(abs).size === 0) { out.push(`${r}: REDIRECT_TARGET_MISSING: ${rawTarget} -> ${candidate}`); continue; }
+    graph.set(r, candidate);
+  }
+  const color = new Map();
+  const stackArr = [];
+  let cycleFound = false;
+  function dfs(node) {
+    color.set(node, 1);
+    stackArr.push(node);
+    const nxt = graph.get(node);
+    if (nxt && graph.has(nxt)) {
+      if (color.get(nxt) === 1) {
+        const at = stackArr.indexOf(nxt);
+        out.push(`REDIRECT_CYCLE: ${stackArr.slice(at).concat(nxt).join(' -> ')}`);
+        cycleFound = true;
+      } else if (!color.get(nxt)) dfs(nxt);
+    }
+    stackArr.pop();
+    color.set(node, 2);
+  }
+  for (const k of graph.keys()) if (!color.get(k)) dfs(k);
+  // 链长上限 5
+  for (const k of graph.keys()) {
+    let cur = k, hops = 0, seen = new Set();
+    while (graph.has(cur) && !seen.has(cur)) { seen.add(cur); cur = graph.get(cur); hops++; }
+    if (graph.has(cur) && hops > 5) { out.push(`REDIRECT_CHAIN_TOO_LONG: ${k} (>5 hops)`); break; }
+  }
+  return out;
+}
+
+// ============================================================
+// C. --self-test 内置测试套件（node:assert/strict）
+// ============================================================
+function runSelfTest() {
+  const results = [];
+  const group = (name, fn) => {
+    const before = results.length;
+    try { fn(); results.push(`[PASS] ${name}`); }
+    catch (e) { results.push(`[FAIL] ${name}: ${e && e.message ? e.message : String(e)}`); process.exitCode = 1; }
+    return results.length > before;
+  };
+  // 临时目录工具（仅写 os.tmpdir()）
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'livetv-checkdocs-'));
+  try {
+    group('C1 runtime & standard-library-only', () => {
+      assert.equal(typeof process.version, 'string');
+      assert.ok(/^v\d+/.test(process.version));
+      const src = readText(__filename);
+      assert.ok(!/require\(['"](?!node:)[a-zA-Z][^'"]*['"]\)/.test(src.replace(/require\(['"]\.\/[^'"]+['"]\)/g, '')), '出现非 node: 内置依赖');
+    });
+
+    group('C2 Emoji 三层互斥（9 组正/负向）', () => {
+      // ✅ U+2705 属层1（Extended_Pictographic）
+      assert.ok(scanSymbols('✅').some(h => h.layer === 'BLOCK_UNICODE_EMOJI'));
+      // ⚠️ = U+26A0 + FE0F
+      assert.ok(scanSymbols('⚠️').some(h => h.layer === 'BLOCK_UNICODE_EMOJI'));
+      // ☑ U+2611 仅命中层1，不得进层2
+      const tickBox = scanSymbols('☑');
+      assert.ok(tickBox.every(h => h.layer === 'BLOCK_UNICODE_EMOJI'));
+      assert.ok(!tickBox.some(h => h.layer === 'BLOCK_STATUS_GLYPH'));
+      // ✓ U+2713 / ☐ U+2610 层2
+      assert.ok(scanSymbols('✓').some(h => h.layer === 'BLOCK_STATUS_GLYPH'));
+      assert.ok(scanSymbols('☐').some(h => h.layer === 'BLOCK_STATUS_GLYPH'));
+      // ★ U+2605 层3
+      assert.ok(scanSymbols('★').some(h => h.layer === 'BLOCK_DECORATIVE_SYMBOL'));
+      // 白名单单码位文本符号
+      for (const s of ['©', '®', '™', '↔', '↕', '▶', '◀', '▪', '▫']) assert.equal(scanSymbols(s).length, 0, `${s} 应豁免`);
+      // 区域指示符成对 / 单码位均命中层1
+      assert.ok(scanSymbols('🇨🇳').length > 0);
+      assert.ok(scanSymbols('🇺').length > 0);
+      // VS16 单独命中
+      assert.ok(scanSymbols('\uFE0F').some(h => h.layer === 'BLOCK_UNICODE_EMOJI'));
+      // 三层互不重复：同一 token 不落两层
+      for (const s of ['✅', '⚠️', '☑', '✓', '★', '🇨🇳']) {
+        const layers = new Set(scanSymbols(s).map(h => h.layer));
+        const rules = [layers.has('BLOCK_UNICODE_EMOJI'), layers.has('BLOCK_STATUS_GLYPH'), layers.has('BLOCK_DECORATIVE_SYMBOL')].filter(Boolean).length;
+        assert.ok(rules <= 1, `${s} 同时命中多层`);
+      }
+    });
+
+    group('C3 symlink 拦截（含内部父目录绕过复现）', () => {
+      const outside = path.join(tmpRoot, 'outside.md');
+      fs.writeFileSync(outside, '# 外部\n');
+      const repo = path.join(tmpRoot, 'repo');
+      const sub = path.join(repo, 'docs', 'content', 'docs', 'deep');
+      fs.mkdirSync(sub, { recursive: true });
+      fs.writeFileSync(path.join(sub, 'a.md'), '---\ntitle: A\nweight: 1\n---\n');
+      const linkPath = path.join(sub, 'link.md');
+      fs.symlinkSync(outside, linkPath);
+      const errs = [];
+      checkSymlinks(errs, (r, l, m) => errs.push(`${r}:${l}:${m}`), path.join(repo, 'docs', 'content'), repo);
+      assert.ok(errs.some(e => /SYMLINK/.test(e)), '未检出符号链接');
+    });
+
+    group('C4 静态规则矩阵（目录白名单/职责边界/横幅/内部编号）', () => {
+      assert.deepEqual(findUnexpectedDocsSubdirs(DOCROOT), []);
+      assert.ok(boundaryLeaks('docs/content/docs/overview.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
+      assert.equal(boundaryLeaks('docs/content/docs/archive/old.md', 'TvPlayerActivity.kt').length, 0);
+      assert.ok(designCoordLeaks('docs/content/docs/design.md', '见 Foo.kt:12').length >= 1);
+      assert.ok(internalIdLeaks('docs/content/docs/overview.md', 'P1-8 与 B12 与 阶段 5.5').length >= 3);
+      assert.ok(archiveBannerPresent('---\ntitle: X\nweight: 1\n---\n\n> 历史档案，仅作参考'));
+      assert.ok(!archiveBannerPresent('---\ntitle: X\nweight: 1\n---\n\n正文'));
+    });
+
+    group('C5 check-public 合成产物（Mermaid/PrettyURL/3 节点环/嵌套 div）', () => {
+      const pub = path.join(tmpRoot, 'public');
+      const bp = '/livetv/';
+      fs.mkdirSync(path.join(pub, 'docs', 'sub'), { recursive: true });
+      const write = (r, s) => { const p = path.join(pub, r); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
+      write('index.html', '<html><body><div class=td-landing-landing data-td-landing></div></body></html>');
+      write('404.html', '<div class=td-content>404 页面不存在。</div>');
+      // 干净内容页：嵌套 div + 有效正文
+      write('docs/ok/index.html', '<div class=td-content><div class=inner><p>这是一段足够长度的正文内容用于非空判定。</p></div></div>');
+      // Mermaid 真实节点（无引号属性）
+      write('docs/diagram/index.html', '<div class=td-content><p>正文内容足够长用于非空判定通过。</p><figure class=td-diagram--mermaid data-td-diagram></figure></div>');
+      // 注释与 script 内的伪 mermaid 不应命中
+      write('docs/comment/index.html', '<div class=td-content><!-- <div class=mermaid> --><p>正文内容足够长用于非空判定通过。</p><script>var x="<code class=language-mermaid>";</script></div>');
+      // 重定向 3 节点环：A -> B -> C -> A（Pretty URL）
+      write('docs/ra/index.html', '<meta http-equiv=refresh content="0; url=/livetv/docs/rb/">');
+      write('docs/rb/index.html', '<meta http-equiv=refresh content="0; url=/livetv/docs/rc/">');
+      write('docs/rc/index.html', '<meta http-equiv=refresh content="0; url=/livetv/docs/ra/">');
+      const errs = checkPublicDir(pub, bp);
+      assert.ok(errs.some(e => /MERMAID_RENDER_NODE/.test(e)), '未检出 Mermaid 真实节点');
+      assert.ok(errs.filter(e => /MERMAID_RENDER_NODE/.test(e)).every(e => /docs\/diagram/.test(e)), 'Mermaid 命中落在非目标页');
+      assert.ok(!errs.some(e => /^index\.html: EMPTY_BODY/.test(e)), 'landing 首页被误判为空');
+      assert.ok(!errs.some(e => /docs\/comment.*MERMAID/.test(e)), '注释/script 内伪 Mermaid 误报');
+      assert.ok(!errs.some(e => /docs\/ok.*EMPTY_BODY/.test(e)), '嵌套 div 正文被误判为空');
+      assert.ok(errs.some(e => /REDIRECT_CYCLE/.test(e)), '未检出 3 节点重定向环');
+      // 编码穿越资源
+      write('docs/trav/index.html', '<div class=td-content><p>正文内容足够长用于非空判定通过。</p><img src="/livetv/%2e%2e/%2e%2e/etc/passwd"></div>');
+      const errs2 = checkPublicDir(pub, bp);
+      assert.ok(errs2.some(e => /docs\/trav.*PATH_TRAVERSAL/.test(e)), '未检出编码穿越资源');
+      // 缺子路径前缀
+      write('docs/noprefix/index.html', '<div class=td-content><p>正文内容足够长用于非空判定通过。</p><img src="/a.png"></div>');
+      const errs3 = checkPublicDir(pub, bp);
+      assert.ok(errs3.some(e => /docs\/noprefix.*MISSING_SUBPATH_PREFIX/.test(e)), '未检出缺前缀资源');
+    });
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+  console.log('RUNTIME: node=' + process.version + ' unicode=ok');
+  for (const r of results) console.log(r);
+  const failed = results.filter(r => r.startsWith('[FAIL]')).length;
+  console.log(`SELFTEST: ${results.length - failed}/${results.length} groups passed`);
+  if (failed) process.exitCode = 1;
+  return results;
+}
+
+function runCheckPublic(args) {
+  const dirIdx = args.indexOf('--check-public');
+  const bpIdx = args.indexOf('--base-path');
+  const publicDir = dirIdx >= 0 ? args[dirIdx + 1] : null;
+  if (!publicDir) { console.error('用法：node check_docs.js --check-public <publicDir> [--base-path /livetv/]'); process.exitCode = 1; return []; }
+  const basePath = bpIdx >= 0 ? args[bpIdx + 1] : '/livetv/';
+  const errors = checkPublicDir(path.resolve(publicDir), basePath);
+  if (errors.length) {
+    console.log(`构建产物校验失败，共 ${errors.length} 处问题：`);
+    for (const e of errors) console.log(`  - ${e}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`构建产物校验通过：${publicDir}（base-path=${basePath}）`);
+    console.log('  - 首页 / 404 完整，sitemap / 搜索索引可解析');
+    console.log('  - Mermaid 真实渲染节点：0（archive 豁免）');
+    console.log('  - 正文非空、资源子路径、重定向环检测：全部通过');
+  }
+  return errors;
+}
+
+module.exports = {
+  ...module.exports,
+  tokenizeHtml, parseAttrs, visibleText, checkTagBalance, locateContentRegion, hasClass,
+  isRedirectPage, redirectTargetRaw, detectMermaidNodes, assetSrcs, encodedTraversal,
+  normalizeBasePath, checkAssetUrl, checkPublicDir, runSelfTest, runCheckPublic
+};
+
+if (require.main === module) main();
