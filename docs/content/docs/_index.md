@@ -2,7 +2,7 @@
 title: 文档
 linkTitle: 文档
 description: LiveTV 文档总览——用户指南、设计决策、开发实现、路线图与历史档案
-weight: 1000
+weight: 1
 aliases: ["/docs/guide", "/docs/dev"]
 no_list: true
 ---

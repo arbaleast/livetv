@@ -79,7 +79,7 @@ adb shell am start -n com.livetv.android/.ui.mobile.MobileNativePlayerActivity \
 
 频道定位优先级：**已保存的实例状态 `current_channel_id`（旋转或进程重建时恢复）优先于传入的 `channel_id`**；两者都没命中目录时，按非空的 `stream_url` 回退匹配（**空串会被忽略**，防止串台到空地址频道），仍未命中才用 extras 构造临时频道；连 `stream_url` 都没传才进入「没有可播放的频道」空态。
 
-完整 Intent Extra 键值（含 CCTV 网页播放页使用的独立键）见 `{{< relref "/docs/ui-routing" >}}`，本文不展开。
+完整 Intent Extra 键值（含 CCTV 网页播放页使用的独立键）见[UI 与双端路由]({{< relref "/docs/ui-routing" >}})，本文不展开。
 
 应用包名：`com.livetv.android`；入口 Activity：`.MainActivity`（`LEANBACK_LAUNCHER`）。
 
@@ -145,14 +145,4 @@ adb logcat -d -b crash -v time
 
 > JDK 版本、SDK 路径、依赖超时、ADB 找不到设备等**环境类**问题，见[从零搭建开发环境]({{< relref "/docs/setup" >}})第 8 步。
 
-## 前置阅读
-
-- [从零搭建开发环境]({{< relref "/docs/setup" >}})
-- [概览]({{< relref "/docs/overview" >}})
-- [架构与数据流]({{< relref "/docs/architecture" >}})
-
-## 下一步
-
-- [测试策略与边界]({{< relref "/docs/testing" >}})
-- [能力现状与路线图]({{< relref "/docs/roadmap" >}})
-- [常见问题]({{< relref "/docs/faq" >}})
+相关阅读：[环境搭建]({{< relref "/docs/setup" >}}) · [架构与数据流]({{< relref "/docs/architecture" >}}) · [测试策略]({{< relref "/docs/testing" >}}) · [路线图]({{< relref "/docs/roadmap" >}})。

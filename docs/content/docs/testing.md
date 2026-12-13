@@ -141,7 +141,4 @@ grep -rn "@Test" app/src/test | wc -l        # @Test 用例数
 - **L3 无自动化**：真实遥控器手感、直播流解码、长期稳定性靠手动验收，纯 JVM 用例不可替代。
 - 当前基线 **66 个测试类 / 508 个用例**，以 `app/src/test/` 现场计数为准。
 
-## 前置阅读 / 下一步
-
-- **前置阅读**：[环境、构建与调试]({{< relref "/docs/development" >}})、[架构与数据流]({{< relref "/docs/architecture" >}})
-- **下一步**：[路线图]({{< relref "/docs/roadmap" >}})、[UI 路由]({{< relref "/docs/ui-routing" >}})
+相关阅读：[环境、构建与调试]({{< relref "/docs/development" >}}) · [架构与数据流]({{< relref "/docs/architecture" >}}) · [UI 路由]({{< relref "/docs/ui-routing" >}}) · [路线图]({{< relref "/docs/roadmap" >}})。

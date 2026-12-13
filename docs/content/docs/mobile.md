@@ -6,9 +6,7 @@ weight: 40
 aliases: ["/docs/guide/mobile"]
 ---
 
-## 阅读前提
-
-这篇写给在手机和平板上用手指触控观看直播的观众。开始前请先装好 LiveTV（见{{< relref "/docs/install" >}}）。手机和平板上既能看 MGTV 频道，也能看央视频道（CCTV）。
+这篇写给在手机和平板上用手指触控观看直播的观众。开始前请先装好 LiveTV（见[安装]({{< relref "/docs/install" >}})）。手机和平板上既能看 MGTV 频道，也能看央视频道（CCTV）。
 
 ## 浏览与找台
 
@@ -54,4 +52,4 @@ aliases: ["/docs/guide/mobile"]
 | 三档画面增强（超分） | 已支持（仅 MGTV） |
 | 画中画小窗 | 已支持 |
 
-电视端的用法请看{{< relref "/docs/tv" >}}；其他常见疑问请看{{< relref "/docs/faq" >}}。
+电视端的用法请看[电视端]({{< relref "/docs/tv" >}})；其他常见疑问请看[常见问题]({{< relref "/docs/faq" >}})。

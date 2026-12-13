@@ -6,11 +6,7 @@ weight: 70
 aliases: ["/docs/dev", "/docs/dev/architecture"]
 ---
 
-> **前置阅读**：先读 [设计决策与取舍]({{< relref "/docs/design" >}})（为什么这样设计）与 [环境搭建]({{< relref "/docs/development" >}})（把构建环境配好），再来读本文。
-
-> **读者与前提**：本文面向刚接触 LiveTV 代码的 Android / Kotlin 开发者，只给**鸟瞰**——工程形态、包结构、目录数据流与缓存边界。播放管线的两条链路见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}})，双端入口与按键路由见 [UI 与双端路由]({{< relref "/docs/ui-routing" >}})。所有"为什么这样设计"的取舍见 [设计决策与取舍]({{< relref "/docs/design" >}})。
-
-本文只描述**当前 `main` 分支已实现**的架构。历史研究（原生 VDN 路线、M3U/订阅管线、早期审计与目标架构）已归入 archive，不作为现行说明。源码路径均以 `app/src/main/java/com/livetv/android/` 为前缀（下文简写为包内路径）。
+本文面向刚接触 LiveTV 代码的 Android / Kotlin 开发者，只给**当前 `main` 分支已实现**架构的鸟瞰：工程形态、包结构、目录数据流与缓存边界。两条播放链路见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})，双端入口与按键路由见[UI 与双端路由]({{< relref "/docs/ui-routing" >}})，设计取舍见[设计决策与取舍]({{< relref "/docs/design" >}})。历史研究（原生 VDN 路线、M3U / 订阅管线、早期审计）已归入 archive，不作现行说明。源码路径均以 `app/src/main/java/com/livetv/android/` 为前缀（下文简写为包内路径）。
 
 ## 30 秒运行地图
 
@@ -44,8 +40,8 @@ Leanback 浏览首页 / 触控首页 + 两路目录源 → 统一频道目录
 **实际实现**：
 
 - 单 `app` 模块，不拆多模块、不引入 DI 框架；一份 APK 同时支持 Android TV（遥控器）与手机/平板（触控），无服务端、无登录、无云同步。
-- 核心依赖见 `app/build.gradle.kts`：Media3 `exoplayer` / `ui` / `exoplayer-hls` / `media3-effect` 均为 **1.4.1**（`app/build.gradle.kts:95-98`，其中 `media3-effect:1.4.1` 是画质增强的运行时依赖）。
-- 应用级共享对象在 `LiveTvApplication`：目录快照 `catalogStore`（`LiveTvApplication.kt:53`）与各目录协调器（`LiveTvApplication.kt:68-74`）。
+- 核心依赖见 `app/build.gradle.kts`：Media3 `exoplayer` / `ui` / `exoplayer-hls` / `media3-effect` 均为 **1.4.1**，其中 `media3-effect:1.4.1` 是画质增强的运行时依赖。
+- 应用级共享对象在 `LiveTvApplication`：目录快照 `catalogStore` 与各目录协调器。
 
 **关键术语（大白话）**：
 
@@ -54,9 +50,9 @@ Leanback 浏览首页 / 触控首页 + 两路目录源 → 统一频道目录
 | Leanback | Android 官方给电视做的界面组件库，一切围绕遥控器方向键焦点和确认键，不是触摸。 |
 | Media3 / ExoPlayer | Android 官方播放引擎，负责把网络视频流解码出画面；MGTV 频道由它播放。 |
 | 隔离 WebView | 嵌在应用里的浏览器视图，但限定了能加载哪些资源、能跳转到哪里，用来安全承载依赖站点脚本的 CCTV 频道页。 |
-| 内存快照 | 一份只存在进程内存里的目录数据，进程结束即消失；它不是数据库、也不写磁盘。 |
+| 内存快照 | 一份只存在进程内存里的目录数据，进程结束即释放，不落磁盘。 |
 
-为什么选"双引擎"而不是全用 Media3？这是设计取舍，见 [设计决策与取舍]({{< relref "/docs/design" >}})。
+为什么选"双引擎"而不是全用 Media3？这是设计取舍，见[设计决策与取舍]({{< relref "/docs/design" >}})。
 
 ## 2. 分层与依赖边界
 
@@ -77,7 +73,7 @@ Leanback 浏览首页 / 触控首页 + 两路目录源 → 统一频道目录
 | `ui/mobile/`（除 `MobileChannelList.kt`） | `domain/` + Android View | 改动 `ui/player/NativePlayerHostActivity`、`player/PlayerManager.kt` 与 `ui/shared/`；引入图片加载库等重型依赖 | 手机端是独立分支，不能反向修改共用宿主与策略 |
 | `ui/shared/`（`PlayerTransitionHelper` / `PlayerUiPreferences` / `PlayerTransitionAndPipPolicy` / `ChannelDrawerModel` / `ChannelDrawerAdapter` / `ChannelCategoryPolicy`） | `domain/` + 框架门面（Activity / SharedPreferences / 纯策略） | 直接依赖 `ui/mobile/` 或 `ui/tv/` | 内含**跨端共用件**（`PlayerUiPreferences` / `PlayerTransitionAndPipPolicy` / `ChannelDrawerModel` / `ChannelDrawerAdapter`）与**手机 / `webplayer/` 专用件**（`PlayerTransitionHelper` / `ChannelCategoryPolicy`），不能假设每条两端通用 |
 
-**自动化守卫**：`player/PlayerLayerPurityTest.kt` 用源码扫描强制执行上表第一行——它的 `pureFiles` 列出 **13 个**纯策略文件（含 `RetryPolicy.kt`、`ChannelNavigator.kt`，见 `PlayerLayerPurityTest.kt:20-35`），断言这些文件不得 `import android.` / `import androidx.media3.`；并断言 `player/` 目录恰好等于「这 13 个纯策略文件 + `PlayerManager.kt`」（共 14 个文件，`PlayerLayerPurityTest.kt:71-80`）。表中所有目录与类均可在 `app/src/main/java/com/livetv/android/` 下逐一核对。
+**自动化守卫**：`player/PlayerLayerPurityTest.kt` 用源码扫描强制执行上表第一行——它的 `pureFiles` 列出 **13 个**纯策略文件（含 `RetryPolicy.kt`、`ChannelNavigator.kt`），断言这些文件不得 `import android.` / `import androidx.media3.`；并断言 `player/` 目录恰好等于「这 13 个纯策略文件 + `PlayerManager.kt`」（共 14 个文件）。表中所有目录与类均可在 `app/src/main/java/com/livetv/android/` 下逐一核对。
 
 ## 3. 双源数据流鸟瞰
 
@@ -91,54 +87,51 @@ MGTV 源（在线目录接口） ─────────────┘
       └→ store.update（单 store 快照）
 ```
 
-**源码坐标**（聚合协调器是纯 Kotlin 的 `domain/repository/CompositeCatalogCoordinator.kt:21`，**不是** `data/catalog/`）：
+聚合协调器是纯 Kotlin 的 `domain/repository/CompositeCatalogCoordinator.kt`：
 
 | 环节 | 位置 | 行为 |
 |---|---|---|
-| 分槽 | `CompositeCatalogCoordinator.applySource`（`:58`） | 按 `isCctv` 落到对应槽位 |
-| 合并 | `ChannelCatalogMerger.merge`（`:63`） | 两槽齐备时触发 |
-| 写入 | `store.update`（`:64`） | 合并结果一次写入单 store |
+| 分槽 | `CompositeCatalogCoordinator.applySource` | 按 `isCctv` 落到对应槽位 |
+| 合并 | `ChannelCatalogMerger.merge` | 两槽齐备时触发 |
+| 写入 | `store.update` | 合并结果一次写入单 store |
 | 空目录判定 | 同文件 | 某源本次无数据保留上次槽位，两槽都空才判为空 |
 
 **两源入口**：CCTV 读随包静态元数据 `assets/cctv_channels.json`（`cctv:` 频道 `streamUrl` 恒为空）；MGTV 经 `data/mgtv/MgtvCatalogCoordinator.kt` 在线拉取并解析。
 
-随包 assets 只有 `assets/cctv_channels.json`、`assets/cctv_4k_vod_pool.json`（另有着色器目录 `assets/shaders/`、`assets/ad_kws/`）；历史上的 `channels.json` / `sample.m3u` 及订阅管线已全部移除。
+随包 assets 只有 `assets/cctv_channels.json`、`assets/cctv_4k_vod_pool.json`（另有着色器目录 `assets/shaders/`、`assets/ad_kws/`）；早期的 `channels.json` / `sample.m3u` 及订阅管线已全部移除。
 
-**更新检测**是一条独立于目录/播放的支线，也已接入：应用升级检查由 `data/update/AppUpdateCoordinator.kt:61` 的 `checkForUpdates` 驱动，策略在 `AppUpdatePolicy.kt`、清单解析在 `AppUpdateManifest.kt`、下载在 `AppUpdateHttpClient.kt`；TV 与触控首页分别在 `ui/MainBrowseFragment.kt:335` 与 `ui/mobile/MobileMainActivity.kt:437` 触发，命中后弹 `TvUpdateDialog` / `MobileUpdateDialog`。它与用户手动下载安装（见 [安装与首次启动]({{< relref "/docs/install" >}})）互补。
+**更新检测**是一条独立于目录/播放的支线，也已接入：应用升级检查由 `data/update/AppUpdateCoordinator.kt` 的 `checkForUpdates` 驱动，策略在 `AppUpdatePolicy.kt`、清单解析在 `AppUpdateManifest.kt`、下载在 `AppUpdateHttpClient.kt`；TV 与触控首页分别在 `ui/MainBrowseFragment.kt` 与 `ui/mobile/MobileMainActivity.kt` 触发，命中后弹 `TvUpdateDialog` / `MobileUpdateDialog`。它与用户手动下载安装（见[安装与首次启动]({{< relref "/docs/install" >}})）互补。
 
-合并规则、快照语义、各加载器真实方法名与相关测试属于管线细节，见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}}) §1。
+合并规则、快照语义、各加载器真实方法名与相关测试属于管线细节，见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})。
 
 ## 4. 缓存与持久化对照表
 
 | 存储介质 | 存放内容 | 生命周期 | 重启后是否保留 |
 |---|---|---|---|
-| 进程内存 | 频道目录快照 `ChannelCatalogStore`（`LiveTvApplication.kt:53`）、双源最新槽（`CompositeCatalogCoordinator.kt:33-34`）、流地址缓存 `StreamRefreshCoordinator`（`:30-32`，带时间戳） | 进程存活期 | 否，进程结束即失效 |
+| 进程内存 | 频道目录快照 `ChannelCatalogStore`（`LiveTvApplication`）、双源最新槽（`CompositeCatalogCoordinator`）、流地址缓存 `StreamRefreshCoordinator`（带时间戳） | 进程存活期 | 否，进程结束即释放 |
 | SharedPreferences | 画质档位与 UI 开关（`PlayerUiPreferences`）、设备 UUID、收藏频道 id | 跟着应用安装长期存在 | 是 |
-| 进程内内存 LRU 缓存（CCTV WebView 静态资源） | JS / CSS / WASM 等，`webplayer/CctvWebStaticResourceCache.kt:84`（`LinkedHashMap` 内存 LRU），上限 16MB / 单条 4MB / TTL 15 分钟（`:71-73`） | 进程存活期，受 LRU 与 TTL 约束 | 否，重启即清空 |
-| 磁盘（加载文案资源） | 加载提示文案，由 `LiveTvApplication.kt:125` 装载 | 随资源更新 | 是 |
+| 进程内内存 LRU 缓存（CCTV WebView 静态资源） | JS / CSS / WASM 等，`webplayer/CctvWebStaticResourceCache.kt`（`LinkedHashMap` 内存 LRU），上限 16MB / 单条 4MB / TTL 15 分钟 | 进程存活期，受 LRU 与 TTL 约束 | 否，重启即清空 |
+| 磁盘（加载文案资源） | 加载提示文案，由 `LiveTvApplication` 装载 | 随资源更新 | 是 |
 
-要点：**频道目录、播放地址与 CCTV 静态资源缓存都只在内存**，重启后重新拉取或预热；唯一的磁盘项是加载文案资源，它不是"频道目录缓存"。CCTV WebView 静态资源缓存的实现细节见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}}) §3。
+要点：**频道目录、播放地址与 CCTV 静态资源缓存都只在内存中缓存，进程退出后释放，重启后重新拉取或预热；唯一的磁盘项是加载文案资源。** CCTV WebView 静态资源缓存的实现细节见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})。
 
 ## 5. 播放引擎与双端入口鸟瞰
 
-**唯一分流点**：`MainActivity.kt:27-28` 用 `DeviceUtils.isTvDevice` 判定设备形态——TV 留在入口页加载 Leanback `MainBrowseFragment`，手机/平板转交 `ui/mobile/MobileMainActivity`。播放页共享宿主 `ui/player/NativePlayerHostActivity.kt`（只依赖 domain + Android View + `PlayerManager`，不做设备形态判断、不硬编码业务数据），TV 端 `TvPlayerActivity`、触控端 `MobileNativePlayerActivity` 各自承接专属交互。
+**唯一分流点**：`MainActivity.kt` 用 `DeviceUtils.isTvDevice` 判定设备形态——TV 留在入口页加载 Leanback `MainBrowseFragment`，手机/平板转交 `ui/mobile/MobileMainActivity`。播放页共享宿主 `ui/player/NativePlayerHostActivity.kt`（只依赖 domain + Android View + `PlayerManager`，不做设备形态判断、不硬编码业务数据），TV 端 `TvPlayerActivity`、触控端 `MobileNativePlayerActivity` 各自承接专属交互。
 
-**路由规则**：纯策略 `util/TvChannelRoutePolicy.kt:26-31` 按前缀分发——`cctv:` 路由到隔离 WebView，`mgtv:` 或有 `streamUrl` 的路由到原生播放；TV 浏览页不展示 CCTV 分段。
+**路由规则**：纯策略 `util/TvChannelRoutePolicy.kt` 按前缀分发——`cctv:` 路由到隔离 WebView，`mgtv:` 或有 `streamUrl` 的路由到原生播放；TV 浏览页不展示 CCTV 分段。
 
-两条播放链路的内部实现（签名、选源、302 处理、Anime4K 超分、1-Slot 预热、2s TTL 保活等）见 [双源媒体管线]({{< relref "/docs/media-pipeline" >}})；按键拦截、焦点记忆与按端旋转策略见 [UI 与双端路由]({{< relref "/docs/ui-routing" >}})。
+两条播放链路的内部实现（签名、选源、302 处理、Anime4K 超分、1-Slot 预热、2s TTL 保活等）见[双源媒体管线]({{< relref "/docs/media-pipeline" >}})；按键拦截、焦点记忆与按端旋转策略见[UI 与双端路由]({{< relref "/docs/ui-routing" >}})。
 
 ## 6. 已知技术债（当前状态）
 
 | # | 条目 | 当前状态 | 证据 |
 |---|---|---|---|
-| #29 | 302 跟随沿用原请求头 | **已修复**：逐跳清空重过滤、Host 白名单强制 | `media/ScopedHeaderDataSourceFactory.kt:83-88` |
+| #29 | 302 跟随沿用原请求头 | **已修复**：逐跳清空重过滤、Host 白名单强制 | `media/ScopedHeaderDataSourceFactory.kt` |
 | #31 | 手机端独立分组 / 双端接入 | **手机与 TV 均已接入**：TV 浏览页展示 MGTV 分段并可进播放页 | `util/TvChannelRoutePolicy.kt`、`MainBrowseFragment` |
 | L2 | 仪器测试（`androidTest`） | 未建立：无 `androidTest` 源集、无 `androidx.test` 依赖 | [测试策略]({{< relref "/docs/testing" >}}) |
-| — | CCTV / 订阅历史管线 | 已移除，相关内容归档于 archive | 随包 assets 仅见 §3 |
+| — | CCTV / 订阅历史管线 | 已移除，相关内容归档于 archive | 随包 assets 仅见本文「双源数据流鸟瞰」一节 |
 
-更完整的历史技术债编号与目标架构设计见归档 [ARCHITECTURE_REVIEW]({{< relref "/docs/archive/audit/ARCHITECTURE_REVIEW" >}})、[TECH_DEBT]({{< relref "/docs/archive/audit/TECH_DEBT" >}})。
+更完整的历史技术债编号与目标架构设计见归档[架构评审历史档案]({{< relref "/docs/archive/audit/ARCHITECTURE_REVIEW" >}})、[技术债历史档案]({{< relref "/docs/archive/audit/TECH_DEBT" >}})。
 
-## 前置阅读 / 下一步
-
-- **前置阅读**：[设计决策与取舍]({{< relref "/docs/design" >}})、[环境搭建]({{< relref "/docs/development" >}})
-- **下一步**：[双源媒体管线]({{< relref "/docs/media-pipeline" >}})（两条播放链路的细节）、[UI 与双端路由]({{< relref "/docs/ui-routing" >}})（双端入口与按键）、[测试策略]({{< relref "/docs/testing" >}})
+继续深入可看[双源媒体管线]({{< relref "/docs/media-pipeline" >}})与[UI 与双端路由]({{< relref "/docs/ui-routing" >}})。

@@ -6,8 +6,6 @@ weight: 10
 aliases: ["/docs/guide/overview"]
 ---
 
-## 读者与前提
-
 这篇写给第一次接触 LiveTV、想知道它是什么以及自己能不能用的读者。你不需要任何技术背景，也不用提前准备播放地址或账号——这些正是 LiveTV 想替你省掉的东西。
 
 ## LiveTV 是什么
@@ -42,18 +40,9 @@ LiveTV 目前提供两类频道：
 
 ## 还有哪些限制
 
-- 仅支持 Android 9 及以上、64 位 `arm64-v8a` 设备，详细兼容性见 {{< relref "/docs/install" >}}。
+- 仅支持 Android 9 及以上、64 位 `arm64-v8a` 设备，详细兼容性见[安装与首次启动]({{< relref "/docs/install" >}})。
 - MGTV 清晰度当前固定，没有清晰度选择界面。
 - 电视端不支持 CCTV 频道。
 - 还没有节目单、云端同步观看历史和独立设置页。
 
-## 前置阅读
-
-第一次使用可先看 {{< relref "/docs/install" >}}（系统要求、下载安装与首次启动）。
-
-## 下一步
-
-- 想装来用：{{< relref "/docs/install" >}}
-- 在电视上使用：{{< relref "/docs/tv" >}}
-- 在手机或平板上使用：{{< relref "/docs/mobile" >}}
-- 遇到疑问：{{< relref "/docs/faq" >}}
+想装来用请看[安装与首次启动]({{< relref "/docs/install" >}})，在电视上使用请看[电视端]({{< relref "/docs/tv" >}})，在手机或平板上使用请看[手机/平板]({{< relref "/docs/mobile" >}})，遇到疑问请看[常见问题]({{< relref "/docs/faq" >}})。

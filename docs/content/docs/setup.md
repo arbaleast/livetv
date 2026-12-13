@@ -203,7 +203,4 @@ chmod +x scripts/install-android-sdk.sh
 
 如果上面都解决不了，把完整报错文本（不要只截最后一行）连同 `java -version`、`adb version` 的输出一起记录，再去查[环境、构建与调试手册]({{< relref "/docs/development" >}})的高级排错章节。
 
-## 下一步
-
-- [环境、构建与调试手册]({{< relref "/docs/development" >}})——日常构建命令、ADB 高级调试、日志规范。
-- [架构与数据流]({{< relref "/docs/architecture" >}})——了解工程结构与分层后再动手改代码。
+相关阅读：[环境、构建与调试手册]({{< relref "/docs/development" >}}) · [架构与数据流]({{< relref "/docs/architecture" >}})。

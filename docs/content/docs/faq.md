@@ -10,7 +10,7 @@ aliases: ["/docs/guide/faq"]
 
 ## 为什么电视上看不到央视频道？
 
-LiveTV 的央视频道（CCTV）是在手机和平板上通过内置网页播放器打开的，电视端目前还没有接入这种播放方式。所以在电视上只能看 MGTV 频道。想看央视频道，请换成手机或平板，用法见{{< relref "/docs/mobile" >}}。
+LiveTV 的央视频道（CCTV）是在手机和平板上通过内置网页播放器打开的，电视端目前还没有接入这种播放方式。所以在电视上只能看 MGTV 频道。想看央视频道，请换成手机或平板，用法见[手机/平板]({{< relref "/docs/mobile" >}})。
 
 ## 为什么不能手动切换清晰度？
 
@@ -33,4 +33,4 @@ LiveTV 的央视频道（CCTV）是在手机和平板上通过内置网页播放
 
 目前这些功能都还没有提供：没有节目单，观看历史不会跨设备同步，也没有独立的设置页。收藏的频道会保存在本机，换设备不会自动带过去。
 
-更多说明：{{< relref "/docs/overview" >}} · {{< relref "/docs/install" >}} · {{< relref "/docs/tv" >}} · {{< relref "/docs/mobile" >}}
+更多说明：[概览]({{< relref "/docs/overview" >}}) · [安装]({{< relref "/docs/install" >}}) · [电视端]({{< relref "/docs/tv" >}}) · [手机/平板]({{< relref "/docs/mobile" >}})
