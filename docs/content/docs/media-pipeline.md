@@ -66,12 +66,13 @@ aliases: ["/docs/dev/media-pipeline"]
 
 **设计方案**：先抓取旧 WebView 的最后一帧，再启动原生播放器并交接位图，最后彻底销毁 WebView；全程只保留一个活跃播放引擎。
 
-```mermaid
-flowchart TD
-    A["用户从 CCTV WebView 切到 MGTV"] --> B["抓取旧 WebView 最后一帧<br/>captureCrossEngineLastFrameAndFinish"]
-    B -->|PixelCopy + 非黑校验 + 2 Vsync| C["位图交接<br/>stash → consume → startSeamless"]
-    C --> D["启动原生播放器并销毁 WebView<br/>destroyWebView → view.destroy"]
-    D --> E["仅一个活跃播放引擎<br/>防双音轨"]
+```
+用户从 CCTV WebView 切到 MGTV
+  └→ 抓取旧 WebView 最后一帧（captureCrossEngineLastFrameAndFinish）
+      └─ 经 PixelCopy + 非黑校验 + 2 Vsync → 位图交接
+          └→ stash → consume → startSeamless
+              └→ 启动原生播放器并销毁 WebView（destroyWebView → view.destroy）
+                  └→ 仅一个活跃播放引擎（防双音轨）
 ```
 
 **实际实现坐标**：

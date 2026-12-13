@@ -21,20 +21,20 @@ aliases: ["/docs/dev", "/docs/dev/architecture"]
 - **一份频道目录**：CCTV 静态元数据与 MGTV 在线目录两路各自异步拉取，在内存合并成一份快照；任一源失败都不拖垮另一个。
 - **按频道 id 前缀分流播放**：`mgtv:` 走 Media3 原生播放（可叠加 Anime4K 超分）；`cctv:` 因播放依赖站点脚本而走隔离 WebView。两个引擎互不污染。
 
-```mermaid
-flowchart TD
-    A[单个 APK 启动] --> B{设备形态判定}
-    B -->|TV/遥控器| C[Leanback 浏览首页]
-    B -->|手机/平板触控| D[触控首页]
-    C --> E[统一频道目录]
-    D --> E
-    F[CCTV 静态元数据] --> E
-    G[MGTV 在线目录] --> E
-    E --> H{频道 id 前缀路由}
-    H -->|mgtv:| I[Media3 播放引擎]
-    H -->|cctv:| J[隔离 WebView 播放引擎]
-    I --> K[可叠加 Anime4K 超分]
-    J --> L[仅触控端, TV 不展示 CCTV]
+```
+单个 APK 启动
+  └→ 设备形态判定
+      ├─ TV / 遥控器 → Leanback 浏览首页
+      └─ 手机 / 平板触控 → 触控首页
+
+两路目录源：
+  ├─ CCTV 静态元数据
+  └─ MGTV 在线目录
+
+Leanback 浏览首页 / 触控首页 + 两路目录源 → 统一频道目录
+  └→ 频道 id 前缀路由
+      ├─ mgtv: → Media3 播放引擎 → 可叠加 Anime4K 超分
+      └─ cctv: → 隔离 WebView 播放引擎 → 仅触控端，TV 不展示 CCTV
 ```
 
 下面各节把这张图拆开讲。每套机制在全站只有一个权威落点；本文讲清"是什么、边界在哪"，具体实现与取舍分别跳到相邻文档。
@@ -83,12 +83,12 @@ flowchart TD
 
 数据流形状一句话：**两源各自异步拉取 → 按来源分槽保存 → 两槽齐备时合并一次写入单 store**。
 
-```mermaid
-flowchart LR
-    A["CCTV 源<br/>assets/cctv_channels.json"] -->|按来源分槽| C["CompositeCatalogCoordinator<br/>两槽持有快照"]
-    B["MGTV 源<br/>在线目录接口"] -->|按来源分槽| C
-    C -->|两槽齐备时合并一次| D["ChannelCatalogMerger.merge"]
-    D --> E["store.update<br/>单 store 快照"]
+```
+CCTV 源（assets/cctv_channels.json） ─┐
+                                      ├─ 按来源分槽 → CompositeCatalogCoordinator（两槽持有快照）
+MGTV 源（在线目录接口） ─────────────┘
+  └─ 两槽齐备时合并一次 → ChannelCatalogMerger.merge
+      └→ store.update（单 store 快照）
 ```
 
 **源码坐标**（聚合协调器是纯 Kotlin 的 `domain/repository/CompositeCatalogCoordinator.kt:21`，**不是** `data/catalog/`）：
