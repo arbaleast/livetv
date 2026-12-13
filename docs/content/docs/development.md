@@ -66,7 +66,7 @@ adb devices                                   # 确认设备已连接
 adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
 adb shell am start -n com.livetv.android/.MainActivity
 
-# 播放页必须带 extras：未传可定位频道的 extras 时不起播，页面显示「没有可播放的频道」空态。
+# 播放页必须带 extras（键名与定位顺序见下文）：未传可定位频道的 extras 时不起播，页面显示「没有可播放的频道」空态。
 # TV 端
 adb shell am start -n com.livetv.android/.ui.tv.TvPlayerActivity \
   --es channel_id <CHANNEL_ID> --es channel_name <CHANNEL_NAME> --es stream_url <STREAM_URL>
@@ -75,7 +75,11 @@ adb shell am start -n com.livetv.android/.ui.mobile.MobileNativePlayerActivity \
   --es channel_id <CHANNEL_ID> --es channel_name <CHANNEL_NAME> --es stream_url <STREAM_URL>
 ```
 
-extras 键名来自 `ui/player/NativePlayerHostActivity.kt` 的 `EXTRA_CHANNEL_ID` / `EXTRA_CHANNEL_NAME` / `EXTRA_STREAM_URL`（字面值 `channel_id` / `channel_name` / `stream_url`）；定位顺序是 `channel_id` → `stream_url` 匹配目录，都未命中时用 extras 构造临时频道，连 `stream_url` 都没传才进入空态。
+三个播放页 Activity（`.ui.tv.TvPlayerActivity`、`.ui.mobile.MobileNativePlayerActivity`、`.webplayer.CctvWebPlayerActivity`）在 Manifest 中均为 `exported=false`，上面用 `adb shell am start` 直启依赖 ADB shell 权限；普通应用无法这样拉起。
+
+频道定位优先级：**已保存的实例状态 `current_channel_id`（旋转或进程重建时恢复）优先于传入的 `channel_id`**；两者都没命中目录时，按非空的 `stream_url` 回退匹配（**空串会被忽略**，防止串台到空地址频道），仍未命中才用 extras 构造临时频道；连 `stream_url` 都没传才进入「没有可播放的频道」空态。
+
+完整 Intent Extra 键值（含 CCTV 网页播放页使用的独立键）见 `{{< relref "/docs/ui-routing" >}}`，本文不展开。
 
 应用包名：`com.livetv.android`；入口 Activity：`.MainActivity`（`LEANBACK_LAUNCHER`）。
 

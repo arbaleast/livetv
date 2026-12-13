@@ -66,35 +66,25 @@
 
 ## 构建、测试与发布
 
-所有 Gradle 命令建议附加 `--console=plain --no-daemon`（详见 [AGENTS.md](AGENTS.md)）：
+所有 Gradle 命令都附加 `--console=plain --no-daemon`。完整命令表与版本基线见 [环境、构建与调试](docs/content/docs/development.md)，首次配环境见 [从零搭建开发环境](docs/content/docs/setup.md)，测试分层见 [测试策略](docs/content/docs/testing.md)。
+
+快速入口（交付前全量校验）：
 
 ```bash
-# 纯 JVM 单元测试（66 个测试类 / 508 个用例，无需模拟器）
-./gradlew testDebugUnitTest --console=plain --no-daemon
-
-# Android Lint 静态检查
-./gradlew lintDebug --console=plain --no-daemon
-
-# 构建 Debug APK（产物：app/build/outputs/apk/debug/app-debug.apk）
-./gradlew assembleDebug --console=plain --no-daemon
-
-# 交付前全量校验
 ./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon
 ```
 
+- 纯 JVM 单测共 66 个测试类 / 508 个用例，无需模拟器；Debug APK 产物为 `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`。
+
 ### Release 签名与自动发版
 
-1. **本地签名构建**：复制 `keystore.properties.example` 为 `keystore.properties` 并配置 Keystore 路径与密码（均已加入 `.gitignore`，严禁入库），运行：
-   ```bash
-   ./gradlew assembleRelease --console=plain --no-daemon
-   # 产物：app/build/outputs/apk/release/app-release.apk
-   ```
-2. **GitHub Actions 自动发版**：在仓库 `Settings -> Secrets and variables -> Actions` 配置 `RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 后，推送 `v*` 标签（如 `git tag -a v1.0.3 -m "..." && git push origin v1.0.3`）即可通过 [.github/workflows/release.yml](.github/workflows/release.yml) 自动执行 Lint、单测、签名构建、验签并发布至 GitHub Releases。
+- **本地签名构建**：复制 `keystore.properties.example` 为 `keystore.properties` 并配置 Keystore 路径与密码（均已加入 `.gitignore`，严禁入库），运行 `./gradlew assembleRelease --console=plain --no-daemon`，产物为 `app/build/outputs/apk/release/app-arm64-v8a-release.apk`。
+- **GitHub Actions 自动发版**：在仓库 `Settings -> Secrets and variables -> Actions` 配置 `RELEASE_KEYSTORE_BASE64`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 后，推送 `v*` 标签（如 `git tag -a v1.0.3 -m "..." && git push origin v1.0.3`）即可通过 [.github/workflows/release.yml](.github/workflows/release.yml) 自动执行 Lint、单测、签名构建、验签并发布至 GitHub Releases。
 
 ### 真机安装
 
 ```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
 adb shell am start -n com.livetv.android/.MainActivity
 ```
 
@@ -146,7 +136,8 @@ app/src/main/java/com/livetv/android/
 | [架构与数据流](docs/content/docs/architecture.md) | 架构分层、数据流向、缓存边界与现行边界 |
 | [双源媒体管线](docs/content/docs/media-pipeline.md) | 目录合并、Media3/Anime4K 与 CCTV WebView 双播放引擎 |
 | [UI 与双端路由](docs/content/docs/ui-routing.md) | 设备分流、Leanback/触控隔离与按键拦截 |
-| [环境搭建](docs/content/docs/development.md) | 环境配置、Gradle 构建与 ADB 调试手册 |
+| [从零搭建开发环境](docs/content/docs/setup.md) | 新手向：JDK/SDK 安装到编译出第一个 APK |
+| [环境、构建与调试](docs/content/docs/development.md) | 面向已配好环境者：日常增量构建、ADB 调试与日志规范 |
 | [测试策略](docs/content/docs/testing.md) | 纯 JVM 单测分层与真机回归清单 |
 | [能力现状与路线图](docs/content/docs/roadmap.md) | 已完成里程碑与当前待实现项 |
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读索引 |
