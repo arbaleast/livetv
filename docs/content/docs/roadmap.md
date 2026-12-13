@@ -1,117 +1,51 @@
 ---
 title: "路线图 — 当前阶段与产品方向"
 linkTitle: "路线图"
-description: "LiveTV 的产品方向、三阶段演进、双端能力现状与范围边界"
+description: "LiveTV 的当前阶段目标、双端能力现状、进行中事项与后续规划边界"
 weight: 120
 aliases: ["/docs/dev/roadmap"]
 ---
 
-<style>
-.rm-hero{margin:0 0 2.1rem}
-.rm-kicker{font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;opacity:.62;margin:0}
-.rm-period{font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;opacity:.4;margin:.2rem 0 1.15rem}
-.rm-slogan{font-size:1.9rem;font-weight:600;letter-spacing:-.01em;line-height:1.25;margin:0 0 .7rem}
-.rm-lead{margin:0;max-width:34rem;opacity:.75;line-height:1.7}
-.rm-index{display:flex;flex-wrap:wrap;border-top:1px solid rgba(128,128,128,.22);border-bottom:1px solid rgba(128,128,128,.22);margin:0 0 2.2rem}
-.rm-cell{flex:1 1 0;min-width:10.5rem;padding:.9rem 1rem .9rem 0}
-.rm-cell + .rm-cell{padding-left:1.05rem;border-left:1px solid rgba(128,128,128,.22)}
-.rm-num{font-variant-numeric:tabular-nums;font-size:.72rem;opacity:.4;letter-spacing:.1em}
-.rm-code{display:block;font-size:.84rem;font-weight:600;letter-spacing:.12em;margin:.18rem 0 .12rem}
-.rm-cn{font-size:.8rem;opacity:.7}
-.rm-tag{display:inline-block;font-size:.68rem;line-height:1.55;padding:0 .45rem;border-radius:2px;letter-spacing:.04em;margin-top:.5rem;white-space:nowrap}
-.rm-green{color:#2f7d52;background:rgba(47,125,82,.12)}
-.rm-blue{color:#3b82f6;background:rgba(59,130,246,.12)}
-.rm-gray{color:rgba(128,128,128,.95);background:rgba(128,128,128,.14)}
-.rm-focus{border-left:2px solid #3b82f6;padding-left:1.15rem;margin-left:-1.15rem}
-.rm-stage{font-size:.72rem;letter-spacing:.18em;text-transform:uppercase;opacity:.48;margin:0 0 .3rem}
-.rm-pillars{display:flex;flex-wrap:wrap;gap:1.5rem 2rem;margin:1rem 0 0}
-.rm-pillar{flex:1 1 12rem;min-width:11rem}
-.rm-pillar-num{font-size:.7rem;opacity:.38;letter-spacing:.12em}
-.rm-pillar-title{font-weight:600;margin:.12rem 0 .3rem}
-.rm-pillar-desc{font-size:.85rem;opacity:.7;line-height:1.65;margin:0}
-@media (prefers-color-scheme: dark){
-.rm-green{color:#61c08d}
-.rm-blue{color:#7fb0ff}
-}
-</style>
+本页面面向 Android TV 与手机 / 平板的轻量直播播放器，记录当前阶段目标、双端能力现状与后续演进边界。它只回答现在做什么、能力到哪一步、未来往哪走，实现细节以架构与测试文档为准。
 
-<div class="rm-hero">
-<p class="rm-kicker">LiveTV / Product Roadmap</p>
-<p class="rm-period">2026 — Beyond</p>
-<p class="rm-slogan">从可用，到好用。</p>
-<p class="rm-lead">面向 Android TV 与移动设备的轻量直播播放器，围绕播放体验、跨端交互与长期可维护性持续演进。</p>
-</div>
+## 当前阶段与目标
 
-<div class="rm-index">
-<div class="rm-cell"><span class="rm-num">01</span><span class="rm-code">CORE</span><span class="rm-cn">核心能力</span><br><span class="rm-tag rm-green">已建立</span></div>
-<div class="rm-cell"><span class="rm-num">02</span><span class="rm-code">REFINE</span><span class="rm-cn">体验完善</span><br><span class="rm-tag rm-blue">进行重点</span></div>
-<div class="rm-cell"><span class="rm-num">03</span><span class="rm-code">EXPAND</span><span class="rm-cn">能力扩展</span><br><span class="rm-tag rm-gray">探索方向</span></div>
-</div>
+当前工作重心是体验完善与稳定性收敛，而不是继续堆叠新功能。本阶段的收敛目标是：双端主路径、跨端交互一致性与异常恢复达到稳定可用，核心回归项全部通过。
 
-## 01 / Core — Foundation
+## 双端能力现状
 
-建立双端运行与基础观看体验：一个安装包按设备形态分流，MGTV 走原生播放，CCTV 在移动端由网页播放器承载，并补齐移动端的频道检索与收藏。
+| 能力 | 手机 / 平板 | Android TV | 现状说明 |
+|---|---|---|---|
+| MGTV 播放 | 可用 | 可用 | 双端主播放链路 |
+| CCTV 播放 | 可用 | 不可用 | TV 端暂不提供播放入口，选中 CCTV 频道时提示暂不支持 |
+| 画面增强（三档超分） | 受限 | 不可用 | 手机与平板端仅对 MGTV 原生播放生效，不作用于 CCTV 网页播放 |
+| 画中画（PiP） | 可用 | 不可用 | 仅手机与平板端支持小窗播放 |
+| 本地收藏 | 可用 | 受限 | TV 端仅支持展示收藏分组，暂不提供收藏增删入口 |
+| 频道搜索 | 可用 | 不可用 | TV 端暂不提供搜索入口 |
 
----
+状态含义：可用表示该端已提供完整入口与能力；受限表示该端仅有部分能力、只在特定播放链路生效，或仅作展示；不可用表示该端暂无对应入口与能力。
 
-<div class="rm-focus">
+## 当前进行中事项
 
-## 02 / Refine — Current Focus
+- **播放可靠性**：弱网恢复、切台防抖与状态反馈、播放异常恢复，减少黑屏与卡顿中断。
+- **跨端交互一致性**：遥控器焦点手感、触控操作与状态提示收敛，降低手机与 TV 切换割裂感。
+- **频道浏览与检索体验**：补齐和打磨搜索、收藏管理与浏览效率，让目标频道更快被找到。
 
-<p class="rm-stage">当前重点</p>
-
-当前阶段的重心不是继续堆砌功能，而是消除日常使用中的摩擦：让播放更可靠、两端交互更一致、找台更快。
-
-<div class="rm-pillars">
-<div class="rm-pillar">
-<div class="rm-pillar-num">01</div>
-<div class="rm-pillar-title">播放可靠性</div>
-<p class="rm-pillar-desc">弱网恢复、切台反馈与异常处理，减少黑屏与卡顿带来的中断感。</p>
-</div>
-<div class="rm-pillar">
-<div class="rm-pillar-num">02</div>
-<div class="rm-pillar-title">跨端交互</div>
-<p class="rm-pillar-desc">遥控器焦点、触控操作与状态提示的一致性，降低跨设备切换的割裂感。</p>
-</div>
-<div class="rm-pillar">
-<div class="rm-pillar-num">03</div>
-<div class="rm-pillar-title">频道体验</div>
-<p class="rm-pillar-desc">检索、收藏与浏览效率，让想看的频道更快被找到。</p>
-</div>
-</div>
-
-</div>
-
----
-
-## 03 / Expand — Future Directions
+## 后续规划与范围边界
 
 核心体验稳定后，再逐步拓展信息密度与工程能力：
 
 | 方向 | 内容 |
 |---|---|
-| EPG | 节目与播放信息 |
-| Quality | 多清晰度选择 |
-| Localization | 多语言支持 |
-| Quality Assurance | 自动化回归验证 |
+| EPG 节目单 | 节目与播放信息 |
+| 清晰度选择 | 多码率切换，依赖上游源能力 |
+| 多语言 | 界面本地化 |
+| 自动化回归 | 补充端到端验证覆盖 |
 
-## 能力矩阵
+范围边界：
 
-| 能力 | 手机 / 平板 | Android TV |
-|---|---|---|
-| MGTV 播放 | 已支持 | 已支持 |
-| CCTV 播放 | 已支持 | 未支持 |
-| 画面增强（超分） | 已支持 | 未支持 |
-| 画中画 | 已支持 | 未支持 |
-| 收藏 | 已支持 | 待支持 |
-| 搜索 | 已支持 | 未支持 |
-
-Android TV 端当前仅提供 MGTV 频道播放；CCTV 频道在该端不展示播放入口，遇 CCTV 频道时以提示告知暂不支持。收藏项在两端可见，但 TV 端仅作展示分组，暂不提供收藏操作与搜索入口。画面增强只作用于 MGTV 频道。
-
-## 范围边界
-
-- 不做云端账号与跨设备状态同步。
+- 不做云端账号与跨设备同步。
 - 不建直播源聚合与爬虫后台。
-- 不引入重型依赖框架，不拆分多模块。
+- 不引入重型框架与多模块拆分。
 
-设计取舍见[设计取舍]({{< relref "/docs/design" >}})，系统结构见[架构与数据流]({{< relref "/docs/architecture" >}})，测试基线与回归边界见[测试策略]({{< relref "/docs/testing" >}})。
+设计取舍见[设计取舍]({{< relref "/docs/design" >}})，系统结构见[架构与数据流]({{< relref "/docs/architecture" >}})，测试基线与回归边界见[测试策略]({{< relref "/docs/testing" >}})，历史里程碑见[历史路线图]({{< relref "/docs/archive/roadmap-history" >}})。
