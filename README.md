@@ -66,7 +66,7 @@
 
 ## 构建、测试与发布
 
-所有 Gradle 命令都附加 `--console=plain --no-daemon`。完整命令表与版本基线见 [环境、构建与调试](docs/content/docs/development.md)，首次配环境见 [从零搭建开发环境](docs/content/docs/setup.md)，测试分层见 [测试策略](docs/content/docs/testing.md)。
+所有 Gradle 命令都附加 `--console=plain --no-daemon`。从零配环境、完整命令表与版本基线见 [环境搭建与日常开发](docs/content/docs/development.md)，测试分层见 [测试策略](docs/content/docs/testing.md)。
 
 快速入口（交付前全量校验）：
 
@@ -136,8 +136,7 @@ app/src/main/java/com/livetv/android/
 | [架构与数据流](docs/content/docs/architecture.md) | 架构分层、数据流向、缓存边界与现行边界 |
 | [双源媒体管线](docs/content/docs/media-pipeline.md) | 目录合并、Media3/Anime4K 与 CCTV WebView 双播放引擎 |
 | [UI 与双端路由](docs/content/docs/ui-routing.md) | 设备分流、Leanback/触控隔离与按键拦截 |
-| [从零搭建开发环境](docs/content/docs/setup.md) | 新手向：JDK/SDK 安装到编译出第一个 APK |
-| [环境、构建与调试](docs/content/docs/development.md) | 面向已配好环境者：日常增量构建、ADB 调试与日志规范 |
+| [环境搭建与日常开发](docs/content/docs/development.md) | 从零装工具、编 APK、装机运行，以及日常构建命令、ADB 调试与日志规范 |
 | [测试策略](docs/content/docs/testing.md) | 纯 JVM 单测分层与真机回归清单 |
 | [能力现状与路线图](docs/content/docs/roadmap.md) | 已完成里程碑与当前待实现项 |
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读索引 |
