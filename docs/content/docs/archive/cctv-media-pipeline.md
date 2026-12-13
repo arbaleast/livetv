@@ -5,7 +5,7 @@ weight: 10
 ---
 
 > [!WARNING]+ 历史档案
-> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide" >}})与[开发与架构]({{< relref "/docs/dev" >}})为准。
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/overview" >}})与[开发与架构]({{< relref "/docs/architecture" >}})为准。
 
 > [!NOTE]+ 适用范围说明
 > 本文「当前 APK 没有任何 JS/WASM 运行时 / 无 WebView 依赖」的结论仅针对早期原生 VDN + Media3 管线评估；现行手机端 CCTV 播放改用内置 WebView 容器，由 Chromium 提供 JS/WASM 运行时并缓存核心脚本资源，不以本文结论为准。

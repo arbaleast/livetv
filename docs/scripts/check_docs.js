@@ -109,17 +109,17 @@ function hugoPath(p) {
   return '/' + rp.slice(0, -3);
 }
 
-/** 可解析目标 = 物理页面路径 ∪ aliases（alias 也算合法 relref 目标）。 */
+/**
+ * 可解析目标 = 物理页面路径。
+ *
+ * 注意：Hugo 的 relref 只解析真实的 content 页面，不会把 Front Matter aliases 当作可跳转目标
+ * （alias 仅用于外部旧链接的重定向）。若把 alias 计入此集合，check_docs.js 会误判通过，
+ * 但 hugo 构建时报 REF_NOT_FOUND: page not found——这正是 archive 历史横幅曾踩的坑。
+ * 因此这里必须与 Hugo 语义一致：只收录 hugoPath() 产出的物理路径。
+ */
 function collectResolvable() {
   const paths = new Set();
-  for (const p of walkMd(CONTENT)) {
-    paths.add(hugoPath(p));
-    const { fm } = fmBlock(readText(p));
-    if (fm) {
-      const m = fm.match(/^aliases:\s*\[([^\]]*)\]/m);
-      if (m) m[1].split(',').map(a => a.trim().replace(/^["']|["']$/g, '')).filter(Boolean).forEach(a => paths.add(a));
-    }
-  }
+  for (const p of walkMd(CONTENT)) paths.add(hugoPath(p));
   return paths;
 }
 
