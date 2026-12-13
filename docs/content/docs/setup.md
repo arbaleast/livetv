@@ -23,14 +23,14 @@ aliases: ["/docs/setup"]
 
 Android 项目的工具链看起来很多，其实是一条固定流水线。先看图：
 
-```mermaid
-flowchart LR
-    A["源码<br/>.kt / .xml"] --> B["Gradle Wrapper<br/>./gradlew"]
-    B --> C["AGP 8.5.2<br/>+ Kotlin 1.9.24"]
-    C --> D["Android SDK 34"]
-    D --> E["Debug APK<br/>app-arm64-v8a-debug.apk"]
-    JDK["JDK 17<br/>提供 javac / JVM"] -.-> B
-    JDK -.-> C
+```
+源码（.kt / .xml）
+  └→ Gradle Wrapper（./gradlew）
+      ├─ 运行依赖：JDK 17 提供 javac / JVM
+      └→ AGP 8.5.2 + Kotlin 1.9.24
+          ├─ 编译依赖：JDK 17
+          └→ Android SDK 34
+              └→ Debug APK（app-arm64-v8a-debug.apk）
 ```
 
 用一句话串起来：**你写的源码，交给 Gradle Wrapper 领导的构建流程，调用 AGP 和 Kotlin 插件把它编译，编译过程需要 Android SDK 提供系统库，最终打包成 APK。** 逐个解释：
