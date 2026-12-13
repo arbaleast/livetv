@@ -41,12 +41,13 @@
 |---|---|---|
 | 语言 | Kotlin | `1.9.24` |
 | 播放器与特效 | AndroidX Media3（`exoplayer` / `ui` / `exoplayer-hls` / `effect`） | `1.4.1` |
+| 端侧语音唤醒 | sherpa-onnx（本地 AAR，离线中文广告关键词静音） | `2.0.3` |
 | TV UI 框架 | AndroidX Leanback | `1.0.0` |
 | 视图绑定 | ViewBinding | — |
 | 构建工具 | Android Gradle Plugin / Gradle Wrapper | `8.5.2` / `8.7` |
 | SDK | `compileSdk` / `targetSdk` / `minSdk` | `34` / `34` / `28` |
 
-异步与网络仅使用 JDK `HttpURLConnection`、`ExecutorService` 与主线程 `Handler`，详见[架构与数据流](docs/content/docs/architecture.md)。
+异步与网络仅使用 JDK `HttpURLConnection`、`ExecutorService` 与主线程 `Handler`，详见[代码地图与分层架构](docs/content/docs/develop/architecture.md)。
 
 ---
 
@@ -66,7 +67,7 @@
 
 ## 构建、测试与发布
 
-所有 Gradle 命令都附加 `--console=plain --no-daemon`。从零配环境、完整命令表与版本基线见 [环境搭建与日常开发](docs/content/docs/development.md)，测试分层见 [测试策略](docs/content/docs/testing.md)。
+所有 Gradle 命令都附加 `--console=plain --no-daemon`。从零配环境见 [第一次构建与运行](docs/content/docs/develop/quickstart.md)，完整命令表见 [构建、调试与日志命令速查](docs/content/docs/reference/commands.md)，测试分层见 [测试体系与真机回归](docs/content/docs/develop/testing.md)。
 
 快速入口（交付前全量校验）：
 
@@ -116,30 +117,42 @@ app/src/main/java/com/livetv/android/
 
 ## 文档索引
 
-完整文档入口见 [文档站](https://arbaleast.github.io/livetv/)。源码仓库内的 Markdown 已拍平到 `docs/content/docs/`，按「用户指南 → 设计 → 开发 → 路线图 → 历史档案」顺序阅读。
+完整文档站入口见 [LiveTV 文档站](https://arbaleast.github.io/livetv/)（总览快速开始见 [`/docs/`](https://arbaleast.github.io/livetv/docs/)），按读者任务划分为四个核心分区与公共参考页：
 
-**用户指南**
-
-| 文档 | 内容 |
-|---|---|
-| [概览](docs/content/docs/overview.md) | LiveTV 定位、支持平台、双源现状、能力边界与已知限制 |
-| [安装](docs/content/docs/install.md) | 系统要求、APK 下载安装与首次启动 |
-| [电视端操作](docs/content/docs/tv.md) | 遥控器按键、焦点导航、控制条与切台体验 |
-| [手机/平板操作](docs/content/docs/mobile.md) | 触控首页、播放手势、PiP 与超分开关 |
-| [常见问题](docs/content/docs/faq.md) | 双端差异、网络安全与切台表现 |
-
-**设计与开发**
+**使用指南（`docs/content/docs/guide/`）**
 
 | 文档 | 内容 |
 |---|---|
-| [设计决策与取舍](docs/content/docs/design.md) | 六项核心架构决策的问题、候选、理由与代价 |
-| [架构与数据流](docs/content/docs/architecture.md) | 架构分层、数据流向、缓存边界与现行边界 |
-| [双源媒体管线](docs/content/docs/media-pipeline.md) | 目录合并、Media3/Anime4K 与 CCTV WebView 双播放引擎 |
-| [UI 与双端路由](docs/content/docs/ui-routing.md) | 设备分流、Leanback/触控隔离与按键拦截 |
-| [环境搭建与日常开发](docs/content/docs/development.md) | 从零装工具、编 APK、装机运行，以及日常构建命令、ADB 调试与日志规范 |
-| [测试策略](docs/content/docs/testing.md) | 纯 JVM 单测分层与真机回归清单 |
-| [能力现状与路线图](docs/content/docs/roadmap.md) | 已完成里程碑与当前待实现项 |
-| [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读索引 |
+| [功能与平台概览](docs/content/docs/guide/overview.md) | LiveTV 定位、双端频道支持差异、增强能力与已知限制 |
+| [下载与安装](docs/content/docs/guide/install.md) | 64 位兼容性检查、手机与电视安装步骤及首次启动 |
+| [在 Android TV 上观看](docs/content/docs/guide/tv.md) | 遥控器按键速查、0.3 秒连按防抖切台与选台栏操作 |
+| [在手机与平板上观看](docs/content/docs/guide/mobile.md) | 触控首页搜索与收藏、亮度音量手势、画中画与三档超分 |
+| [常见问题与排障](docs/content/docs/guide/faq.md) | 双端差异、加载重试、广告自动静音与小窗权限排查 |
+
+**开发指南（`docs/content/docs/develop/`）与设计规划（`docs/content/docs/design/`）**
+
+| 文档 | 内容 |
+|---|---|
+| [第一次构建与运行](docs/content/docs/develop/quickstart.md) | JDK 17 与 SDK 34 配置、首次编译与真机安装排障 |
+| [代码地图与分层架构](docs/content/docs/develop/architecture.md) | 包结构目录树、单向依赖红线与内存/存储边界 |
+| [双源频道目录与合并](docs/content/docs/develop/catalog.md) | CCTV 静态名录与 MGTV 在线目录的分槽异步容错合并 |
+| [MGTV 原生播放、超分与广告静音](docs/content/docs/develop/mgtv-player.md) | 本地 MD5 签名、白盒选源、302 逐跳清头、Anime4K 超分与端侧 KWS 静音 |
+| [CCTV 网页播放与跨引擎切换](docs/content/docs/develop/cctv-webplayer.md) | 隔离 WebView、16 MB 脚本缓存、1-Slot 预热、2 秒保活与尾帧交接 |
+| [双端界面、按键拦截与画中画](docs/content/docs/develop/ui-routing.md) | 设备分流、Leanback 焦点记忆、`dispatchKeyEvent` 拦截与画中画门禁 |
+| [测试体系与真机回归](docs/content/docs/develop/testing.md) | 纯 JVM 单测全景、5 道源码守卫测试与强制真机回归清单 |
+| [核心架构取舍与已放弃方案](docs/content/docs/design/decisions.md) | 六项核心架构决策与已放弃历史方案定论 |
+| [双端能力矩阵与路线图](docs/content/docs/design/roadmap.md) | 双端能力支持对照矩阵、当前收敛重心与后续演进方向 |
+| [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读路由 |
+
+**参考手册（`docs/content/docs/reference/`）与公共页**
+
+| 文档 | 内容 |
+|---|---|
+| [构建、调试与日志命令速查](docs/content/docs/reference/commands.md) | Gradle 任务、Intent Extra 契约与 `LTV.*` 分模块日志抓取命令 |
+| [版本基线、运行参数与存储边界](docs/content/docs/reference/parameters.md) | 工具链版本、重试/预热/防抖/缓存时间阈值与持久化对照表 |
+| [下载与版本说明](docs/content/docs/release.md) | 官方 APK 兼容性要求、应用内更新与版本变更记录 |
+| [术语表](docs/content/docs/glossary.md) | 项目专有工程术语的大白话释义 |
+| [关于与免责声明](docs/content/docs/about.md) | 开源客户端原型定位与合规边界说明 |
 
 **历史档案（不作为现行说明）**
 

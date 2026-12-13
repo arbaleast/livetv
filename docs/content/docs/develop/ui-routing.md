@@ -1,0 +1,111 @@
+---
+title: 双端界面、按键拦截与画中画
+linkTitle: 双端界面与按键
+description: MainActivity 如何分流电视与触控设备、为什么遥控器按键必须在 dispatchKeyEvent 拦截、300ms 连按防抖与手机端画中画策略
+weight: 60
+aliases: ["/docs/ui-routing", "/docs/dev/ui-routing"]
+---
+
+LiveTV 用同一个安装包同时服务两套截然不同的交互方式：电视端只有遥控器的上下左右、确认与返回键，一切围绕「焦点高亮在哪」运转；手机与平板端没有焦点框，一切围绕手指滑动手势、浮层自动收起与横竖屏旋转运转。
+
+本页讲清代码里怎样用**一个入口分流点 + 一个纯净播放宿主**把两端隔离开，互不干扰。
+
+## 页面分流拓扑
+
+```text
+MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定设备形态）
+  │
+  ├─ [Android TV / Leanback 设备] 锁定横屏，留在当前 Activity 加载 MainBrowseFragment
+  │     ├─ 点选 mgtv: 频道 ──→ TvPlayerActivity（继承 NativePlayerHostActivity）
+  │     └─ 点选 cctv: 频道 ──→ TvChannelRoutePolicy 拦截并弹出「电视端暂不支持」提示
+  │
+  └─ [手机 / 平板触控设备] 启动 MobileMainActivity 后立即 finish() 自身
+        ├─ 点选 mgtv: 频道 ──→ MobileNativePlayerActivity（继承 NativePlayerHostActivity）
+        └─ 点选 cctv: 频道 ──→ CctvWebPlayerActivity（隔离 WebView 播放页）
+```
+
+### 1. 设备形态怎么判？（`util/DeviceUtils`）
+
+`DeviceUtils.isTvDevice` 检查两个系统信号：`UiModeManager` 当前是否为电视模式（`UI_MODE_TYPE_TELEVISION`），或者系统是否声明了 `FEATURE_LEANBACK` 特性——满足任意一条即判定为电视设备。为了能在无模拟器的纯 JVM 单测中覆盖所有组合，判定逻辑被拆成读取系统服务的薄门面与接收两个布尔/整型原始值的纯函数重载。
+
+### 2. 原生播放页如何共享底层又隔离交互？（`NativePlayerHostActivity`）
+
+电视端的 `TvPlayerActivity` 与手机端的 `MobileNativePlayerActivity` 都继承自 `ui/player/NativePlayerHostActivity`：
+
+- **宿主只管共性**：屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、沉浸式边到边全屏、`PlayerManager` 的创建与释放、目录兜底加载（`ensureCatalogLoaded`），以及从 Intent / 实例状态中定位初始频道（优先恢复旋转前保存的 `current_channel_id`，其次按 `channel_id` 查表，再其次按非空 `stream_url` 匹配，防止空地址串台；完整键值表见[构建、调试与日志命令速查]({{< relref "/docs/reference/commands" >}})）。
+- **宿主严禁判设备形态**：遥控器按键、选台抽屉焦点或触控亮度手势全部下沉到两个子类各自实现，保证改手机浮层不会把电视遥控器焦点改坏。
+
+## 电视端（Android TV）的三个关键机制
+
+### 1. 浏览页焦点记忆与 Presenter 生命周期（`MainBrowseFragment`）
+
+在基于 [Leanback]({{< relref "/docs/glossary#term-leanback" >}}) 的电视首页中，最破坏体验的毛病就是「刷新完目录或从播放页退回来，高亮框突然跳回第一行第一张卡片」。
+
+- **从播放页返回**：点击卡片打开播放页时绝不重建列表 Adapter，直接依赖 Fragment 视图状态让焦点原位保留。
+- **后台目录刷新后恢复焦点（`FocusRestorePolicy`）**：刷新前先记下当前所在行的**分类标识**与行内**频道 ID**；新目录合并回来后优先按标识找回对应行与卡片（即使上面新增或删减了分类行也不会错位），找不到标识时才退回有界行号或首行。
+- **卡片解绑防泄漏（`ChannelCardPresenter`）**：每个 `ListRow` 持有独立的 Presenter 实例；`onCreateViewHolder` 只从 `parent.context` 取上下文、不缓存 Activity 引用；`onUnbindViewHolder` 必须清空图片引用，防止已滑出屏幕的视图被长期持有。
+
+### 2. 为什么按键拦截必须写在 `dispatchKeyEvent` 而不是 `onKeyDown`？
+
+这是开发 Media3 电视播放页最经典的坑：
+
+> [!IMPORTANT] Media3 `PlayerView` 会抢先吞掉方向键
+> Android 的按键事件先经过 `Activity.dispatchKeyEvent` 向下分发给视图树，视图树没人消费时才会回到 `Activity.onKeyDown`。而 Media3 的 `PlayerView` 在自己的 `dispatchKeyEvent` 里一旦收到方向键或确认键、且底部控制条尚未完全显示，就会内部调用 `maybeShowController()` 并直接返回 `true` **把按键吞掉**——如果你把上下键切台写在 `onKeyDown` 里，真机上按上下键永远切不了台，只会把控制条弹出来！
+
+因此，`TvPlayerActivity`（以及手机端外接键盘/遥控器时的 `MobileNativePlayerActivity`）都在 `dispatchKeyEvent` 入口第一时间调用纯策略类 `util/PlayerKeyPolicy.resolveDispatchKeyDown` 决定谁来处理按键：
+
+- **也不查 `isControllerFullyVisible`**：控制条在收起动画期间该方法仍返回 `true`，且 Media3 切换流之后有可能异步自动弹起控制条吞掉后续按键。因此工程显式设置 `controllerAutoShow = false`，改由 Activity 自己维护布尔标记 `isControllerOpenedByUser`——只有**用户主动按确认键呼出过控制条**（或打开了侧边选台栏）时，方向键才交还给界面移动焦点；否则上下键一律执行切台。
+
+### 3. 遥控器连按 300ms 防抖与跳过不可播台（`TvZapDebouncePolicy`）
+
+每次真正切台都要重新请求签名、建立网络连接并初始化解码器。如果用户连按五下 <kbd>下</kbd> 键想跨五个台，每按一下都立刻拉流会导致一串请求堆积卡顿。
+
+`TvZapDebouncePolicy` 把「画面提示」和「真正拉流」拆成了两步：
+
+1. 每次按下方向键，本地立刻在频道环上向前推演一格（通过 `isPlayable` 回调自动跨过 `TvChannelRoutePolicy` 判为不支持的 `cctv:` 频道），并马上刷新左上角的台名预告；
+2. 同时重置 **300 毫秒**（`DEBOUNCE_MS`）计时器；只有当用户停手满 300 毫秒后，才真正调用 `switchToChannel` 发起一次拉流，同时清空旧频道残留的重试队列。
+
+## 手机与平板端的触控、旋转与画中画
+
+### 1. 触控外框控制器（`MobilePlayerChromeController`）
+
+手机原生播放页将顶栏、底栏、选台抽屉、亮度/音量滑动提示（HUD）与防误触锁屏按钮统一交由 `MobilePlayerChromeController` 和纯策略 `MobilePlayerChromePolicy` 托管：
+
+- 轻触画面显隐控制面板，面板展开后无操作满 **3.5 秒**（`CHROME_AUTO_HIDE_MS`）自动隐藏；锁屏图标满 **2 秒**隐藏，亮度/音量数值浮层满 **0.8 秒**隐藏。
+- **错误态永不自动隐藏浮层**：一旦播放进入报错状态，自动隐藏计时器立即暂停，确保「重试」按钮和切台入口一直停在屏幕上供用户点击；一旦恢复播放或切台离开错误态，立刻收起错误重试按钮。
+
+### 2. 按端屏幕方向与无缝旋转（`PlayerOrientationPolicy`）
+
+三个播放页在 `AndroidManifest.xml` 中均声明自行处理 `orientation|screenSize|screenLayout|smallestScreenSize` 配置变更，旋转屏幕时只重算安全区与挖孔屏内边距（`WindowInsets`），**不重建 Activity、不销毁 ExoPlayer 或 WebView**：
+
+- **电视端**：`TvPlayerActivity` 经 `PlayerTransitionAndPipPolicy.resolveInitialOrientation` 恒定锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`）。
+- **手机与平板端**：`MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 经 `PlayerTransitionHelper.resolveInitialOrientation` 默认以正/反重力横屏（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`）起播，支持用户点击底栏按钮手动切为竖屏；跨引擎切台时通过 Intent Extra 透传当前锁定方向，避免切台瞬间屏幕来回翻转。
+
+### 3. 画中画（PiP）六项准入门禁与比例钳制（`PlayerTransitionAndPipPolicy`）
+
+调用系统进入画中画 API 之前，必须先通过 `PlayerTransitionAndPipPolicy.canEnterPip` 的六项检查：**非电视设备、系统具备 PiP 硬件特性、当前未处于跨引擎切换途中、非播放错误态、播放器已就绪出画、Activity 未处于退出销毁过程**。
+
+同时 Android 系统要求小窗宽高比严格落在 `1:2.39` 至 `2.39:1` 之间（越界会直接抛异常崩溃），`resolvePipAspectRatio` 会将异常或未知视频尺寸兜底为 `16:9`，并将极端宽高比安全钳制在 `[101/240, 238/100]` 闭区间内。
+
+## 改代码前须知与必跑测试
+
+修改设备判定、按键路由、焦点恢复、旋转或画中画逻辑后，先执行策略层单测：
+
+```bash
+./gradlew testDebugUnitTest \
+  --tests "*DeviceUtilsTest" \
+  --tests "*TvChannelRoutePolicyTest" \
+  --tests "*PlayerKeyPolicyTest" \
+  --tests "*TvZapDebouncePolicyTest" \
+  --tests "*FocusRestorePolicyTest" \
+  --tests "*PlayerOrientationPolicyTest" \
+  --tests "*PlayerTransitionAndPipPolicyTest" \
+  --tests "*MobilePlayerChromePolicyTest" \
+  --tests "*MobileHomeLayoutGuardTest" \
+  --console=plain --no-daemon
+```
+
+> [!WARNING] 界面与按键改动必须双端真机回归
+> `dispatchKeyEvent` 与 Media3 控件的按键争夺、Leanback 焦点记忆以及挖孔屏安全区避让在纯 JVM 单测中不可见。凡改动本页涉及的 Activity 或布局文件，交付说明中必须标注并在真机（或对应形态模拟器）上实测遥控器按键与触控旋转。
+
+最后一站，让我们看看整套工程如何用离线单测与真机清单守住质量底线——[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。

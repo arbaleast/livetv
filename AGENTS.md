@@ -7,14 +7,17 @@
 | 任务场景 | 必读文档 |
 |---|---|
 | 新增、修改或维护任何文档 | `docs/AGENTS.md` |
-| 了解设计取舍与非目标 | `docs/content/docs/design.md` |
-| 改架构、分层依赖、包结构或数据流 | `docs/content/docs/architecture.md` |
-| 改 CCTV / MGTV 目录或播放管线 | `docs/content/docs/media-pipeline.md` |
-| 改 TV / 手机端分流、UI 布局或按键拦截 | `docs/content/docs/ui-routing.md` |
-| 从零配环境、编译第一个 APK（新手向） | `docs/content/docs/setup.md` |
-| 日常构建、增量编译、ADB 调试与抓日志 | `docs/content/docs/development.md` |
-| 写单测、评估回归风险 | `docs/content/docs/testing.md` |
-| 评估新功能或排期 | `docs/content/docs/roadmap.md` |
+| 了解设计取舍、非目标与已放弃路线 | `docs/content/docs/design/decisions.md` |
+| 改架构、分层依赖、包结构或数据流 | `docs/content/docs/develop/architecture.md` |
+| 改双源频道目录合并 | `docs/content/docs/develop/catalog.md` |
+| 改 MGTV 签名选源、302 跟随、Anime4K 超分或广告静音 | `docs/content/docs/develop/mgtv-player.md` |
+| 改 CCTV 隔离 WebView、预热保活或跨引擎切换 | `docs/content/docs/develop/cctv-webplayer.md` |
+| 改 TV / 手机端分流、UI 布局、按键拦截或画中画 | `docs/content/docs/develop/ui-routing.md` |
+| 从零配环境、编译第一个 APK（新手向） | `docs/content/docs/develop/quickstart.md` |
+| 查日常构建命令、Intent Extra 契约、ADB 调试与抓日志 | `docs/content/docs/reference/commands.md` |
+| 查工具链版本基线、运行期阈值常量与存储边界 | `docs/content/docs/reference/parameters.md` |
+| 写单测、评估守卫测试与真机回归风险 | `docs/content/docs/develop/testing.md` |
+| 评估双端能力矩阵、新功能或排期 | `docs/content/docs/design/roadmap.md` |
 
 ## 2. 全局硬约束
 

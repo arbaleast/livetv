@@ -29,7 +29,8 @@ const CONTENT = path.join(ROOT, 'docs', 'content');
 const DOCROOT = path.join(CONTENT, 'docs');
 const README = path.join(ROOT, 'README.md');
 const ROOT_AGENTS = path.join(ROOT, 'AGENTS.md');
-const DEPRECATED = ['docs/content/docs/guide/', 'docs/content/docs/dev/'];
+const DEPRECATED = ['docs/content/docs/dev/'];
+const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'design', 'reference', 'archive']);
 
 // ============================================================
 // 三层互斥符号定义（与 Phase 0b 同口径；☑ U+2611 仅归层 1）
@@ -167,12 +168,22 @@ function inlineCodeSpans(line) {
 // ============================================================
 function checkFrontMatter(errors, errorsPush) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
-  for (const p of fs.readdirSync(DOCROOT).filter(n => n.endsWith('.md')).sort().map(n => path.join(DOCROOT, n))) {
-    if (path.basename(p) === '_index.md') continue;
+  for (const p of walkMd(DOCROOT).sort()) {
     const { fm } = fmBlock(readText(p));
     if (fm === null) { push(rel(p), 1, 'FRONTMATTER_MISSING: 缺少 YAML Front Matter'); continue; }
     if (!/^title:\s*\S/m.test(fm)) push(rel(p), 1, 'FRONTMATTER_NO_TITLE: 缺少 title');
     if (!/^weight:\s*\S/m.test(fm)) push(rel(p), 1, 'FRONTMATTER_NO_WEIGHT: 缺少 weight');
+  }
+}
+function checkHomeData(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  const yml = path.join(ROOT, 'docs', 'data', 'home.yaml');
+  const alt = path.join(ROOT, 'docs', 'data', 'home.yml');
+  const p = fs.existsSync(yml) ? yml : (fs.existsSync(alt) ? alt : null);
+  if (!p) { push('docs/data/home.yaml', 1, 'HOME_DATA_MISSING: 缺少 OINK 首页数据文件，会导致站点根首页空白'); return; }
+  const text = readText(p);
+  if (!/^sections:\s*$/m.test(text) && !/^sections:\s*\[/m.test(text)) {
+    push(rel(p), 1, 'HOME_DATA_NO_SECTIONS: 缺少 sections 列表');
   }
 }
 function checkDuplicateH1(errors, errorsPush) {
@@ -195,7 +206,7 @@ function checkDeprecatedPaths(errors, errorsPush) {
 }
 function checkRelrefs(errors, errorsPush) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
-  const norm = s => s.replace(/\/+$/, '');
+  const norm = s => s.split('#')[0].replace(/\/+$/, '');
   const set = new Set([...collectResolvable()].map(norm));
   for (const p of walkMd(CONTENT)) {
     readText(p).split('\n').forEach((line, i) => {
@@ -258,18 +269,18 @@ function checkSymlinks(errors, errorsPush, root = CONTENT, repoRoot = ROOT) {
 }
 
 // ============================================================
-// A3. 目录白名单：docs/content/docs/ 下仅允许 archive 一个子目录
+// A3. 目录白名单：docs/content/docs/ 下仅允许五个指定分区目录
 // ============================================================
 function findUnexpectedDocsSubdirs(docsRoot = DOCROOT) {
   const bad = [];
   for (const e of fs.readdirSync(docsRoot, { withFileTypes: true })) {
-    if (e.isDirectory() && e.name !== 'archive') bad.push(rel(path.join(docsRoot, e.name)));
+    if (e.isDirectory() && !ALLOWED_DOCS_SUBDIRS.has(e.name)) bad.push(rel(path.join(docsRoot, e.name)));
   }
   return bad;
 }
 function checkDirWhitelist(errors, errorsPush) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
-  for (const d of findUnexpectedDocsSubdirs()) push(d, 1, 'UNEXPECTED_DOCS_SUBDIR: 仅允许 archive 子目录');
+  for (const d of findUnexpectedDocsSubdirs()) push(d, 1, 'UNEXPECTED_DOCS_SUBDIR: 不在允许的分区白名单内');
 }
 
 // ============================================================
@@ -281,17 +292,19 @@ function isArchive(relPath) { return relPath.startsWith('docs/content/docs/archi
 function isPublicArchivePath(rel) { return rel === 'docs/archive' || rel.startsWith('docs/archive/'); }
 function symbolTarget(relPath) {
   if (isArchive(relPath)) return false;
-  return relPath === 'README.md' || relPath === 'docs/content/_index.md' ||
-    relPath === 'docs/content/docs/_index.md' || /^docs\/content\/docs\/[^/]+\.md$/.test(relPath);
+  return relPath === 'README.md' || (relPath.startsWith('docs/content/') && relPath.endsWith('.md'));
 }
 const USER_LIKE = new Set([
-  'docs/content/_index.md', 'docs/content/docs/_index.md',
-  'docs/content/docs/overview.md', 'docs/content/docs/install.md',
-  'docs/content/docs/tv.md', 'docs/content/docs/mobile.md',
-  'docs/content/docs/faq.md', 'docs/content/docs/roadmap.md'
+  'docs/content/_index.md',
+  'docs/content/docs/release.md',
+  'docs/content/docs/about.md',
+  'docs/content/docs/design/roadmap.md'
 ]);
+function isUserLike(relPath) {
+  return USER_LIKE.has(relPath) || relPath.startsWith('docs/content/docs/guide/');
+}
 function boundaryLeaks(relPath, text) {
-  if (!USER_LIKE.has(relPath)) return [];
+  if (!isUserLike(relPath)) return [];
   const re = /\b[A-Za-z0-9_]+\.(?:kt|kts|java|xml)\b|app\/src\/|\.\/gradlew|gradlew\.bat|\badb\s+(?:connect|devices|install|shell|logcat)\b/g;
   return [...text.matchAll(re)].map(m => m[0]);
 }
@@ -318,8 +331,7 @@ function archiveBannerPresent(text) {
 // 禁止裸写或用行内反引号包成代码文本。作用范围为全站现行文档（不含 README / archive）。
 const RELREF_SHORTCODE_RE = /\{\{[<%</][-\s]*(?!\*?\/?\*)relref\b[^}]*?[%>]\}\}/gi;
 function relrefTarget(relPath) {
-  return relPath === 'docs/content/_index.md' || relPath === 'docs/content/docs/_index.md' ||
-    /^docs\/content\/docs\/[^/]+\.md$/.test(relPath);
+  return !isArchive(relPath) && relPath.startsWith('docs/content/') && relPath.endsWith('.md');
 }
 function bareOrCodeRelrefFindings(relPath, text) {
   if (!relrefTarget(relPath)) return [];
@@ -406,6 +418,7 @@ function checkStaticRules(errors, errorsPush) {
 function runStatic() {
   const errors = [];
   checkFrontMatter(errors);
+  checkHomeData(errors);
   checkDuplicateH1(errors);
   checkDeprecatedPaths(errors);
   checkRelrefs(errors);
@@ -419,16 +432,17 @@ function runStatic() {
     process.exitCode = 1;
     return errors;
   }
-  const nDocs = fs.readdirSync(DOCROOT).filter(n => n.endsWith('.md')).length;
+  const nDocs = walkMd(DOCROOT).length;
   let nRelref = 0;
   for (const p of walkMd(CONTENT)) nRelref += (readText(p).match(/relref\s+/g) || []).length;
   console.log('文档静态检查通过：');
   console.log(`  - ${nDocs} 篇文档 Front Matter 合规（含 title / weight）`);
+  console.log('  - OINK 根首页数据文件（docs/data/home.yaml）存在且包含 sections');
   console.log('  - 正文无一级 # 标题（已跳过代码围栏）');
-  console.log('  - 无废弃 guide/ dev/ 路径残留');
+  console.log('  - 无废弃 dev/ 路径残留');
   console.log(`  - ${nRelref} 处 relref 目标全部存在；README 相对链接/图片全部存在`);
   console.log('  - 逐级 symlink 拦截：无符号链接');
-  console.log('  - 目录白名单：docs/content/docs/ 下仅 archive 子目录');
+  console.log('  - 目录白名单：docs/content/docs/ 分区目录全部合法');
   console.log('  - 三层互斥符号：0（archive 豁免）');
   console.log('  - Mermaid 静态预检：0（启发式，权威校验见 --check-public；archive 豁免）');
   console.log('  - 词法职责边界与源码行号坐标：0（archive 豁免）');
@@ -951,17 +965,17 @@ function runSelfTest() {
 
     group('C4 静态规则矩阵（目录白名单/职责边界/横幅/内部编号）', () => {
       assert.deepEqual(findUnexpectedDocsSubdirs(DOCROOT), []);
-      assert.ok(boundaryLeaks('docs/content/docs/overview.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
+      assert.ok(boundaryLeaks('docs/content/docs/guide/overview.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
       assert.equal(boundaryLeaks('docs/content/docs/archive/old.md', 'TvPlayerActivity.kt').length, 0);
-      assert.ok(sourceCoordLeaks('docs/content/docs/architecture.md', '见 Foo.kt:12 与 Bar.kt:20-25').length >= 2);
-      assert.ok(sourceCoordLeaks('docs/content/docs/design.md', '见 Zoom.gradle:7').length >= 1);
-      assert.ok(sourceCoordLeaks('docs/content/docs/overview.md', '位于（:58）').length >= 1);
+      assert.ok(sourceCoordLeaks('docs/content/docs/develop/architecture.md', '见 Foo.kt:12 与 Bar.kt:20-25').length >= 2);
+      assert.ok(sourceCoordLeaks('docs/content/docs/design/decisions.md', '见 Zoom.gradle:7').length >= 1);
+      assert.ok(sourceCoordLeaks('docs/content/docs/guide/overview.md', '位于（:58）').length >= 1);
       assert.equal(sourceCoordLeaks('docs/content/docs/archive/old.md', '见 Foo.kt:12（:58）').length, 0);
-      assert.ok(internalIdLeaks('docs/content/docs/overview.md', 'P1-8 与 B12 与 阶段 5.5').length >= 3);
+      assert.ok(internalIdLeaks('docs/content/docs/guide/overview.md', 'P1-8 与 B12 与 阶段 5.5').length >= 3);
       assert.ok(archiveBannerPresent('---\ntitle: X\nweight: 1\n---\n\n> 历史档案，仅作参考'));
       assert.ok(!archiveBannerPresent('---\ntitle: X\nweight: 1\n---\n\n正文'));
       // BARE_OR_CODE_RELREF：合法可读链接放行；裸写 / 反引号包裹拦截；围栏与 archive 豁免。
-      const rp = 'docs/content/docs/install.md';
+      const rp = 'docs/content/docs/guide/install.md';
       assert.equal(bareOrCodeRelrefFindings(rp, '见[安装]({{< relref "/docs/install" >}})一页。').length, 0, '合法链接被误报');
       assert.ok(bareOrCodeRelrefFindings(rp, '见 {{< relref "/docs/install" >}} 一页。').some(f => f.kind === 'BARE'), '裸写未拦截');
       assert.ok(bareOrCodeRelrefFindings(rp, '见 `{{< relref "/docs/install" >}}` 一页。').some(f => f.kind === 'CODE'), '反引号包裹未拦截');

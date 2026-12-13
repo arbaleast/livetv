@@ -1,36 +1,62 @@
 ---
-title: 文档
+title: LiveTV 文档总览
 linkTitle: 文档
-description: LiveTV 文档总览——用户指南、设计决策、开发实现、路线图与历史档案
+description: Android TV 与手机/平板双端原生直播客户端的使用指南、开发手册、架构取舍与参考速查
 weight: 1
-aliases: ["/docs/guide", "/docs/dev"]
-no_list: true
 ---
 
-LiveTV 文档按「谁来读、解决什么问题」组织为一页一职责的 13 篇正文，另设历史档案区。建议按顺序阅读：先了解产品，再看设计与实现，最后查路线图与历史证据。
+通过左侧导航浏览[使用指南]({{< relref "/docs/guide" >}})、[开发指南]({{< relref "/docs/develop" >}})、[设计与规划]({{< relref "/docs/design" >}})、[参考手册]({{< relref "/docs/reference" >}})与[术语表]({{< relref "/docs/glossary" >}})，或直接前往[下载与版本说明]({{< relref "/docs/release" >}})获取安装包。
 
-## 用户指南（面向普通用户，只讲可见行为）
+当前文档对应发布基线 **LiveTV v1.0.2**（构建目标 Android 9 及以上、64 位 `arm64-v8a` 架构，基于 Kotlin `1.9.24` 与 AndroidX Media3 `1.4.1`）。
 
-| # | 文档 | 解决什么问题 |
-|---|---|---|
-| 10 | [概览]({{< relref "/docs/overview" >}}) | LiveTV 是什么、双端双源边界、已知限制 |
-| 20 | [安装]({{< relref "/docs/install" >}}) | 系统要求、APK 安装与首次启动 |
-| 30 | [电视端操作]({{< relref "/docs/tv" >}}) | 遥控器按键、焦点、选台栏与切台体验 |
-| 40 | [手机/平板操作]({{< relref "/docs/mobile" >}}) | 触控首页、手势、浮层、PiP 与 AI 超分 |
-| 50 | [常见问题]({{< relref "/docs/faq" >}}) | 双端差异、网络限制、切台表现的疑问 |
+> [!WARNING] 免责声明与项目边界
+> **LiveTV 是面向个人学习与双端媒体架构验证的开源客户端原型。** 应用不提供任何自建流媒体服务端、账号体系或付费内容，安装包内不内置任何直播流地址或第三方鉴权凭据；所有频道均由客户端在本地直接访问公开网页或公开目录接口获取。详细说明见[关于与免责声明]({{< relref "/docs/about" >}})。
 
-## 设计与开发（面向开发者，只写 main 已实现事实）
+LiveTV 解决的核心痛点是「传统 IPTV 播放器装好后还要自己找源、配列表」：同一个安装包在电视上自动呈现遥控器横向浏览界面，在手机与平板上自动呈现触控频道墙，打开即看。
 
-| # | 文档 | 解决什么问题 |
-|---|---|---|
-| 60 | [环境搭建与日常开发]({{< relref "/docs/development" >}}) | 从零装工具、编 APK、装机运行，以及日常构建命令、ADB 调试与版本基线 |
-| 70 | [架构与数据流]({{< relref "/docs/architecture" >}}) | 鸟瞰：工程形态、包结构、双源数据流、缓存边界、技术债 |
-| 80 | [双源媒体管线]({{< relref "/docs/media-pipeline" >}}) | 两条播放链路：Media3/Anime4K 与 CCTV/WebView 的实现细节 |
-| 90 | [UI 与双端路由]({{< relref "/docs/ui-routing" >}}) | 双端分流、按键拦截、按端旋转策略 |
-| 100 | [测试策略]({{< relref "/docs/testing" >}}) | 纯 JVM 单测分层、运行命令、真机回归清单 |
-| 110 | [设计决策与取舍]({{< relref "/docs/design" >}}) | 为什么这样设计：目标、单 APK 双端、双源、双引擎、极简约束、已放弃方案 |
-| 120 | [能力现状与路线图]({{< relref "/docs/roadmap" >}}) | 已完成里程碑与待实现规划 |
+## 快速开始
 
-## 历史档案（不作为现行说明）
+按你的使用场景选择对应标签页，照步骤做完即可验证可用：
 
-[历史档案区]({{< relref "/docs/archive" >}})收录早期 CCTV 媒体管线研究、MGTV 接入报告及审计证据，仅作设计取舍的历史背景；现行实现请以用户指南与开发文档为准。
+{{< tabs group="quickstart" default="mobile" >}}
+{{< tab label="手机与平板" value="mobile" >}}
+
+1. **确认设备要求**：系统版本为 Android 9 或更高，且为近几年主流 64 位处理器（`arm64-v8a`）。
+2. **下载并安装**：在浏览器打开 [GitHub Releases](https://github.com/arbaleast/livetv/releases)，下载最新版本的 `livetv-v*-release.apk` 并点击安装（首次安装需按系统提示允许「安装未知来源应用」）。
+3. **验证可用**：保持设备联网并打开 LiveTV，首页加载出频道分类与卡片后，点选任意频道即可出画；在画面左/右半屏上下滑动可调节亮度与音量。
+
+完整手势、小窗（画中画）与三档 AI 超分说明见[在手机与平板上观看]({{< relref "/docs/guide/mobile" >}})。
+
+{{< /tab >}}
+{{< tab label="Android TV 电视" value="tv" >}}
+
+1. **传输安装包**：在电脑或手机上从 [GitHub Releases](https://github.com/arbaleast/livetv/releases) 下载 `livetv-v*-release.apk`，通过 U 盘或局域网互传工具发到电视上完成安装。
+2. **验证可用**：用遥控器打开 LiveTV，方向键移动高亮框选中频道，按 <kbd>确认</kbd> 进入播放；播放中按 <kbd>上</kbd> / <kbd>下</kbd> 切台，按 <kbd>左</kbd> 呼出侧边选台栏。
+3. **注意平台边界**：电视端当前仅支持 **MGTV 频道**；央视频道（CCTV）因依赖网页脚本播放，仅在手机与平板端提供。
+
+详细安装排障见[下载与安装]({{< relref "/docs/guide/install" >}})，遥控器键位见[在 Android TV 上观看]({{< relref "/docs/guide/tv" >}})。
+
+{{< /tab >}}
+{{< tab label="从源码构建" value="source" >}}
+
+在已安装 **JDK 17** 与 **Android SDK Platform 34** 的机器上执行：
+
+```bash
+git clone https://github.com/arbaleast/livetv.git
+cd livetv
+./gradlew assembleDebug --console=plain --no-daemon
+```
+
+**验证构建与装机**：终端输出 `BUILD SUCCESSFUL` 后，连接开启了 USB 调试的 64 位真机安装并拉起首页：
+
+```bash
+adb install -r app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+adb shell am start -n com.livetv.android/.MainActivity
+```
+
+首次配环境或遇到 JDK / SDK 报错请看[第一次构建与运行]({{< relref "/docs/develop/quickstart" >}})；想先看懂代码结构请读[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+
+{{< /tab >}}
+{{< /tabs >}}
+
+## 分区导航

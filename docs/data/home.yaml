@@ -1,0 +1,81 @@
+sections:
+  - hero
+  - features
+  - steps
+  - cta
+
+hero:
+  eyebrow: "v1.0.2 · Android TV 与手机 / 平板双端"
+  title: "LiveTV"
+  lead: "免自备播放源、免服务端、免登录的原生 Android 直播客户端原型。同一份安装包按设备形态自动切换遥控器大屏或触控界面，内置双源频道目录、AI 实时超分与画中画。"
+  note: "支持 Android 9 及以上 64 位（arm64-v8a）手机、平板与电视设备"
+  actions:
+    - label: "快速开始"
+      url: "/docs/"
+      style: "primary"
+      icon: "fa-solid fa-rocket"
+    - label: "下载安装包"
+      url: "/docs/release/"
+      style: "ghost"
+      icon: "fa-solid fa-download"
+    - label: "开发指南"
+      url: "/docs/develop/"
+      style: "ghost"
+      icon: "fa-solid fa-code"
+
+features:
+  title: "核心能力与工程特性"
+  lead: "围绕「装上就能看」的用户体验与「脱离模拟器秒级单测」的极简架构构建"
+  columns: 3
+  items:
+    - icon: "fa-solid fa-tv"
+      title: "单包双端自适应"
+      desc: "启动时自动识别设备：Android TV 进入遥控器横向焦点浏览，手机与平板进入响应式触控频道墙。"
+      url: "/docs/guide/overview/"
+    - icon: "fa-solid fa-layer-group"
+      title: "双源容错频道目录"
+      desc: "整合 MGTV 在线目录与 CCTV 随包目录，两路独立异步加载、分槽合并，任一来源波动不会清空另一来源。"
+      url: "/docs/develop/catalog/"
+    - icon: "fa-solid fa-wand-magic-sparkles"
+      title: "实时超分与广告静音"
+      desc: "原生播放链路集成 Anime4K 三档 OpenGL 超分辨率与端侧语音关键词检测（KWS）广告自动静音。"
+      url: "/docs/develop/mgtv-player/"
+    - icon: "fa-solid fa-bolt"
+      title: "秒切预热与无黑屏交接"
+      desc: "手机端 CCTV 隔离网页容器支持相邻台静音预热与 2 秒回切保活，跨播放引擎切换时自动抓取尾帧消除黑屏。"
+      url: "/docs/develop/cctv-webplayer/"
+    - icon: "fa-solid fa-feather"
+      title: "零重型框架依赖"
+      desc: "单模块工程，不引入依赖注入、数据库或第三方网络框架，手工装配在源码入口一眼可见。"
+      url: "/docs/design/decisions/"
+    - icon: "fa-solid fa-vial-circle-check"
+      title: "500+ 纯 JVM 单测守卫"
+      desc: "核心状态机、签名、选源与路由策略全部剥离 Android 框架依赖，配合源码扫描测试锁死分层红线。"
+      url: "/docs/develop/testing/"
+
+steps:
+  title: "三步开看"
+  lead: "无需注册账号，无需自行寻找或导入直播源列表"
+  items:
+    - icon: "fa-solid fa-download"
+      title: "获取 64 位安装包"
+      desc: "前往发布页下载最新 `livetv-v*-release.apk`，或克隆仓库在本地执行一条构建命令生成安装包。"
+    - icon: "fa-solid fa-mobile-screen-button"
+      title: "安装到手机、平板或电视"
+      desc: "手机与平板直接在文件管理器点击安装；Android TV 可通过 U 盘或局域网互传工具完成安装。"
+    - icon: "fa-solid fa-play"
+      title: "打开应用直接选台"
+      desc: "首次打开保持联网即可拉取最新频道列表，点选频道立即播放。"
+
+cta:
+  title: "按你的目标进入文档"
+  desc: "终端用户三分钟完成安装与上手；开发者可顺着代码地图快速读懂双源管线与双端交互。"
+  actions:
+    - label: "浏览文档总入口"
+      url: "/docs/"
+      style: "primary"
+      icon: "fa-solid fa-book-open"
+    - label: "第一次构建源码"
+      url: "/docs/develop/quickstart/"
+      style: "ghost"
+      icon: "fa-solid fa-terminal"
