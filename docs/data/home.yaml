@@ -79,3 +79,7 @@ cta:
       url: "/docs/develop/quickstart/"
       style: "ghost"
       icon: "fa-solid fa-terminal"
+    - label: "查看路线图"
+      url: "/docs/design/roadmap/"
+      style: "ghost"
+      icon: "fa-solid fa-route"

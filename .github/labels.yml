@@ -1,0 +1,14 @@
+# 路线图状态标签约定
+# 供 Issue 模板按阶段打标；roadmap.md 的「状态」列取自这些标签。
+- name: now
+  color: "1d76db"
+  description: 当前进行中，正在打磨的主路径
+- name: next
+  color: "fbca05"
+  description: 已规划，核心体验收敛后按优先级推进
+- name: later
+  color: "5319e7"
+  description: 长期探索，依赖外部条件且不承诺交付时间
+- name: shipped
+  color: "0e8a16"
+  description: 已交付，关联 Release 并归档到历史路线图
