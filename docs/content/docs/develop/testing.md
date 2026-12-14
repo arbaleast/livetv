@@ -119,7 +119,7 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 | 2 | logcat 过滤 `LTV.Cctv`「分片解密完成」计数是否增长 | 解密是否持续生效 |
 | 3 | 截图：清晰、无花屏、无外围网页杂项（唯一主观项） | 解码是否正确 |
 
-前两条可写进脚本反复执行，主观比对压到最小。adb 参数与日志过滤写法见[构建、调试与日志命令速查]({{< relref "/docs/reference/commands" >}})。
+前两条可写进脚本反复执行，主观比对压到最小。adb 参数与日志过滤写法见[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})。
 
 #### 进阶：引入仪器测试的成熟组合
 
@@ -132,4 +132,4 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 - **fake 优先**：数据源用带内存状态的 fake 替换真实网络，逻辑用本地单测覆盖，仪器测试只留关键用户旅程。
 
 > [!NOTE]
-> 引入仪器测试属于新增测试基础设施，按文档先行门禁需先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。
+> 引入仪器测试属于新增测试基础设施，按文档先行门禁需先在此文档与[参数基线]({{< relref "/docs/develop/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。

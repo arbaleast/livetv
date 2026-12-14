@@ -67,7 +67,7 @@
 
 ## 构建、测试与发布
 
-所有 Gradle 命令都附加 `--console=plain --no-daemon`。从零配环境见 [第一次构建与运行](docs/content/docs/develop/quickstart.md)，完整命令表见 [构建、调试与日志命令速查](docs/content/docs/reference/commands.md)，测试分层见 [测试体系与真机回归](docs/content/docs/develop/testing.md)。
+所有 Gradle 命令都附加 `--console=plain --no-daemon`。从零配环境见 [第一次构建与运行](docs/content/docs/develop/quickstart.md)，完整命令表见 [构建、调试与日志命令速查](docs/content/docs/develop/commands.md)，测试分层见 [测试体系与真机回归](docs/content/docs/develop/testing.md)。
 
 快速入口（交付前全量校验）：
 
@@ -140,16 +140,15 @@ app/src/main/java/com/livetv/android/
 | [CCTV 专题](docs/content/docs/develop/cctv/_index.md) | 鉴权签名、直播载荷解密方案、网页兜底与跨引擎切换 |
 | [双端界面、按键拦截与画中画](docs/content/docs/develop/ui-routing.md) | 设备分流、Leanback 焦点记忆、`dispatchKeyEvent` 拦截与画中画门禁 |
 | [测试体系与真机回归](docs/content/docs/develop/testing.md) | 纯 JVM 单测全景、5 道源码守卫测试与强制真机回归清单 |
-| [架构决策](docs/content/docs/design/decisions.md) | 五项核心架构决策与已放弃历史方案定论 |
-| [双端能力矩阵与路线图](docs/content/docs/design/roadmap.md) | 双端能力支持对照矩阵、当前收敛重心与后续演进方向 |
+| [构建、调试与日志命令速查](docs/content/docs/develop/commands.md) | Gradle 任务、Intent Extra 契约与 `LTV.*` 分模块日志抓取命令 |
+| [版本基线、运行参数与存储边界](docs/content/docs/develop/parameters.md) | 工具链版本、重试/预热/防抖/缓存时间阈值与持久化对照表 |
+| [设计与路线图](docs/content/docs/design/roadmap.md) | 五项核心架构取舍、已放弃方案定论、当前收敛重心与后续演进方向 |
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读路由 |
 
-**参考手册（`docs/content/docs/reference/`）与公共页**
+**公共页**
 
 | 文档 | 内容 |
 |---|---|
-| [构建、调试与日志命令速查](docs/content/docs/reference/commands.md) | Gradle 任务、Intent Extra 契约与 `LTV.*` 分模块日志抓取命令 |
-| [版本基线、运行参数与存储边界](docs/content/docs/reference/parameters.md) | 工具链版本、重试/预热/防抖/缓存时间阈值与持久化对照表 |
 | [下载与版本说明](docs/content/docs/release.md) | 官方 APK 兼容性要求、应用内更新与版本变更记录 |
 | [术语表](docs/content/docs/glossary.md) | 项目专有工程术语的大白话释义 |
 | [关于与免责声明](docs/content/docs/about.md) | 开源客户端原型定位与合规边界说明 |

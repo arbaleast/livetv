@@ -2,7 +2,7 @@
 title: 构建、调试与日志命令速查
 linkTitle: 命令与日志速查
 description: Gradle 构建与单测命令、产物路径、ADB 直启播放页 Intent Extra 契约及 LTV.* 结构化日志过滤命令
-weight: 10
+weight: 80
 ---
 
 本仓库所有 `./gradlew` 命令必须附带 `--console=plain --no-daemon`（Windows 将 `./gradlew` 换为 `gradlew.bat`），避免动态进度条污染输出或遗留常驻后台守护进程。
@@ -97,4 +97,4 @@ mkdir -p .tmp && adb logcat -d -v time > .tmp/logcat.txt
 grep -E "E/|W/|FATAL|AndroidRuntime" .tmp/logcat.txt | tail -200
 ```
 
-工具链版本与运行期时间阈值请查阅姊妹篇[版本基线、运行参数与存储边界]({{< relref "/docs/reference/parameters" >}})。
+工具链版本与运行期时间阈值请查阅姊妹篇[版本基线、运行参数与存储边界]({{< relref "/docs/develop/parameters" >}})。

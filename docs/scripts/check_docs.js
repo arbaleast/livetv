@@ -30,7 +30,7 @@ const DOCROOT = path.join(CONTENT, 'docs');
 const README = path.join(ROOT, 'README.md');
 const ROOT_AGENTS = path.join(ROOT, 'AGENTS.md');
 const DEPRECATED = ['docs/content/docs/dev/'];
-const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'design', 'reference', 'archive']);
+const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'design', 'archive']);
 
 // ============================================================
 // 三层互斥符号定义（与 Phase 0b 同口径；☑ U+2611 仅归层 1）
@@ -968,7 +968,7 @@ function runSelfTest() {
       assert.ok(boundaryLeaks('docs/content/docs/guide/overview.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
       assert.equal(boundaryLeaks('docs/content/docs/archive/old.md', 'TvPlayerActivity.kt').length, 0);
       assert.ok(sourceCoordLeaks('docs/content/docs/develop/architecture.md', '见 Foo.kt:12 与 Bar.kt:20-25').length >= 2);
-      assert.ok(sourceCoordLeaks('docs/content/docs/design/decisions.md', '见 Zoom.gradle:7').length >= 1);
+      assert.ok(sourceCoordLeaks('docs/content/docs/design/roadmap.md', '见 Zoom.gradle:7').length >= 1);
       assert.ok(sourceCoordLeaks('docs/content/docs/guide/overview.md', '位于（:58）').length >= 1);
       assert.equal(sourceCoordLeaks('docs/content/docs/archive/old.md', '见 Foo.kt:12（:58）').length, 0);
       assert.ok(internalIdLeaks('docs/content/docs/guide/overview.md', 'P1-8 与 B12 与 阶段 5.5').length >= 3);

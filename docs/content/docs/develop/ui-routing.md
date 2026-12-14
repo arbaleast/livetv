@@ -38,7 +38,7 @@ MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定�
 
 电视端的 `TvPlayerActivity` 与手机端的 `MobileNativePlayerActivity` 都继承自 `ui/player/NativePlayerHostActivity`：
 
-- **宿主只管共性**：屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、沉浸式边到边全屏、`PlayerManager` 的创建与释放、目录兜底加载（`ensureCatalogLoaded`），以及从 Intent / 实例状态中定位初始频道（优先恢复旋转前保存的 `current_channel_id`，其次按 `channel_id` 查表，再其次按非空 `stream_url` 匹配，防止空地址串台；完整键值表见[构建、调试与日志命令速查]({{< relref "/docs/reference/commands" >}})）。
+- **宿主只管共性**：屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、沉浸式边到边全屏、`PlayerManager` 的创建与释放、目录兜底加载（`ensureCatalogLoaded`），以及从 Intent / 实例状态中定位初始频道（优先恢复旋转前保存的 `current_channel_id`，其次按 `channel_id` 查表，再其次按非空 `stream_url` 匹配，防止空地址串台；完整键值表见[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})）。
 - **宿主严禁判设备形态**：遥控器按键、选台抽屉焦点或触控亮度手势全部下沉到两个子类各自实现，保证改手机浮层不会把电视遥控器焦点改坏。
 
 ## 电视端（Android TV）的三个关键机制

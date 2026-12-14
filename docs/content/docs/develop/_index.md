@@ -16,4 +16,4 @@ aliases: ["/docs/dev"]
 3. **按需深入具体链路**：改频道拉取看[双源频道目录与合并]({{< relref "/docs/develop/catalog" >}})；改原生播放或超分看[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/mgtv-player" >}})；央视鉴权、直播解密与网页兜底看独立的[CCTV 专题]({{< relref "/docs/develop/cctv" >}})；改界面或遥控器看[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui-routing" >}})。
 4. **[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})**：提交前跑通离线单测守卫并核对真机必验项。
 
-日常高频构建命令、日志过滤标签与运行阈值表已独立收纳在[参考手册]({{< relref "/docs/reference" >}})，方便随时查表。
+主干走完后，日常构建命令、日志过滤标签与运行阈值表收在两篇速查页里随时回查：[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})与[版本基线、运行参数与存储边界]({{< relref "/docs/develop/parameters" >}})。

@@ -1,11 +1,11 @@
 ---
 title: LiveTV 文档总览
 linkTitle: 文档
-description: Android TV 与手机/平板双端原生直播客户端的使用指南、开发手册、架构取舍与参考速查
+description: Android TV 与手机/平板双端原生直播客户端的使用指南、开发手册、架构取舍与命令参数速查
 weight: 1
 ---
 
-通过左侧导航浏览[使用指南]({{< relref "/docs/guide" >}})、[开发指南]({{< relref "/docs/develop" >}})、[设计与规划]({{< relref "/docs/design" >}})、[参考手册]({{< relref "/docs/reference" >}})与[术语表]({{< relref "/docs/glossary" >}})，或直接前往[下载与版本说明]({{< relref "/docs/release" >}})获取安装包。
+通过左侧导航浏览[使用指南]({{< relref "/docs/guide" >}})、[开发指南]({{< relref "/docs/develop" >}})、[设计与规划]({{< relref "/docs/design" >}})与[术语表]({{< relref "/docs/glossary" >}})，或直接前往[下载与版本说明]({{< relref "/docs/release" >}})获取安装包。构建命令与运行阈值两张速查表已并入[开发指南]({{< relref "/docs/develop" >}})末尾。
 
 当前文档对应发布基线 **LiveTV v1.0.2**（构建目标 Android 9 及以上、64 位 `arm64-v8a` 架构，基于 Kotlin `1.9.24` 与 AndroidX Media3 `1.4.1`）。
 

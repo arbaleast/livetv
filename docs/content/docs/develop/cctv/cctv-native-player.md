@@ -118,7 +118,7 @@ mgtv / 静态 → 原生 Media3            mgtv / 静态 → 原生 Media3（不
 - **接管流程**：手机端切回 `CctvWebPlayerActivity`，沿用既有的跨引擎尾帧交接，避免黑屏与双音轨；电视端仍无 WebView 引擎，保持提示不支持。
 - **结果**：手机端形成「原生优先、WebView 兜底」的双通道，把原生方案的脆弱风险限制在可恢复范围内。
 
-沿着这条线可以继续看[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})核对各接入点，或回到[架构决策]({{< relref "/docs/design/decisions" >}})理解双引擎方案的来由。
+沿着这条线可以继续看[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})核对各接入点，或回到[设计与路线图]({{< relref "/docs/design/roadmap" >}})理解双引擎方案的来由。
 
 ## 参考
 

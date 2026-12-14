@@ -7,22 +7,21 @@
 | 任务场景 | 必读文档 |
 |---|---|
 | 新增、修改或维护任何文档 | `docs/AGENTS.md` |
-| 了解设计取舍、非目标与已放弃路线 | `docs/content/docs/design/decisions.md` |
+| 了解设计取舍、非目标、已放弃路线、双端能力矩阵、新功能或排期 | `docs/content/docs/design/roadmap.md` |
 | 改架构、分层依赖、包结构或数据流 | `docs/content/docs/develop/architecture.md` |
 | 改双源频道目录合并 | `docs/content/docs/develop/catalog.md` |
 | 改 MGTV 签名选源、302 跟随、Anime4K 超分或广告静音 | `docs/content/docs/develop/mgtv-player.md` |
 | 改 CCTV 隔离 WebView、预热保活或跨引擎切换 | `docs/content/docs/develop/cctv-webplayer.md` |
 | 改 TV / 手机端分流、UI 布局、按键拦截或画中画 | `docs/content/docs/develop/ui-routing.md` |
 | 从零配环境、编译第一个 APK（新手向） | `docs/content/docs/develop/quickstart.md` |
-| 查日常构建命令、Intent Extra 契约、ADB 调试与抓日志 | `docs/content/docs/reference/commands.md` |
-| 查工具链版本基线、运行期阈值常量与存储边界 | `docs/content/docs/reference/parameters.md` |
+| 查日常构建命令、Intent Extra 契约、ADB 调试与抓日志 | `docs/content/docs/develop/commands.md` |
+| 查工具链版本基线、运行期阈值常量与存储边界 | `docs/content/docs/develop/parameters.md` |
 | 写单测、评估守卫测试与真机回归风险 | `docs/content/docs/develop/testing.md` |
-| 评估双端能力矩阵、新功能或排期 | `docs/content/docs/design/roadmap.md` |
 
 ## 2. 全局硬约束
 
 - **文档先行与人工过审门禁（Doc-First Gate）**：
-  1. **先写文档并停下待审**：凡涉及新增功能、用户可见交互变更、架构/分层/数据流调整或新增关键参数（不改变既有行为与边界的纯内部 Bug 修复、等价局部重构除外），**严禁直接修改 `app/` 源码**。必须先按 `docs/AGENTS.md` 编写或更新对应文档（用户行为写 `guide/`，链路与取舍写 `develop/` 或 `design/`，参数命令写 `reference/`），通过 `node docs/scripts/check_docs.js` 校验后**立即暂停并请用户人工审核文档**。
+  1. **先写文档并停下待审**：凡涉及新增功能、用户可见交互变更、架构/分层/数据流调整或新增关键参数（不改变既有行为与边界的纯内部 Bug 修复、等价局部重构除外），**严禁直接修改 `app/` 源码**。必须先按 `docs/AGENTS.md` 编写或更新对应文档（用户行为写 `guide/`，链路与取舍写 `develop/` 或 `design/`，参数命令并入 `develop/`），通过 `node docs/scripts/check_docs.js` 校验后**立即暂停并请用户人工审核文档**。
   2. **审核通过后再落代码**：只有在用户明确确认文档通过后，才允许按文档划定的边界编写业务代码与单元测试；编码验证完成后，交付前再双向核对一次类名、阈值与测试基线，确保文档与最终代码完全一致。
 - **Gradle 命令**：所有 `./gradlew` 命令必须附带 `--console=plain --no-daemon`；优先跑受影响任务，交付前跑全量 `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon`。
 - **架构红线**：单 `app` 模块，禁止引入 Hilt/Dagger/Room 等重型依赖；严禁在源码/布局中硬编码频道或播放 URL。

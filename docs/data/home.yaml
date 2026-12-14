@@ -47,7 +47,7 @@ features:
     - icon: "fa-solid fa-feather"
       title: "零重型框架依赖"
       desc: "单模块工程，不引入依赖注入、数据库或第三方网络框架，手工装配在源码入口一眼可见。"
-      url: "/docs/design/decisions/"
+      url: "/docs/design/roadmap/"
     - icon: "fa-solid fa-vial-circle-check"
       title: "500+ 纯 JVM 单测守卫"
       desc: "核心状态机、签名、选源与路由策略全部剥离 Android 框架依赖，配合源码扫描测试锁死分层红线。"

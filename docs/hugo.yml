@@ -16,7 +16,6 @@ languages:
         - { name: 文档首页, pageRef: /docs, weight: 10 }
         - { name: 使用指南, pageRef: /docs/guide, weight: 20 }
         - { name: 开发指南, pageRef: /docs/develop, weight: 30 }
-        - { name: 参考手册, pageRef: /docs/reference, weight: 40 }
         - { name: 下载与版本, pageRef: /docs/release, weight: 50 }
 
 # OINK 原生 Markdown 组件必需的三项 Goldmark 前置设置
