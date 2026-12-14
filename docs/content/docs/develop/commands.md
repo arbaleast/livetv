@@ -19,6 +19,7 @@ weight: 80
 | **构建本地签名 Release 包** | `./gradlew assembleRelease --console=plain --no-daemon` | `app/build/outputs/apk/release/app-arm64-v8a-release.apk` |
 | **交付前强制全量校验** | `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon` | Debug APK + Lint 报告 + 单测报告 |
 | **校验文档站静态规范** | `node docs/scripts/check_docs.js --self-test && node docs/scripts/check_docs.js` | 终端打印校验汇总 |
+{#gradle-tasks-table .wide}
 
 快速筛选 Lint 告警或失败单测断言：
 
@@ -64,6 +65,7 @@ adb shell input keyevent KEYCODE_BACK
 | `CctvWebPlayerActivity.EXTRA_CHANNEL_NAME` | `com.livetv.android.extra.CCTV_CHANNEL_NAME` | 手机端央视网页播放页频道名称 |
 | `PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION` | `com.livetv.android.extra.PREFERRED_ORIENTATION` | 手机端跨引擎切台时透传的当前屏幕锁定方向 |
 | `PlayerTransitionAndPipPolicy.EXTRA_FROM_CROSS_SWITCH` | `com.livetv.android.extra.FROM_CROSS_SWITCH` | 标记本次启动来自跨引擎无缝切台，触发消费暂存尾帧 Bitmap |
+{#intent-extra-contract-table .wide}
 
 ## `LTV.*` 分模块结构化日志抓取
 
@@ -79,6 +81,7 @@ adb shell input keyevent KEYCODE_BACK
 | `AD_KWS` | `LTV.AdKws` | `sherpa-onnx` 离线关键词推理耗时告警与 `AdMuteStateMachine` 静音状态跃迁 |
 | `UI_TV` | `LTV.UiTv` | 电视端浏览页焦点与遥控器交互事件 |
 | `UI_MOBILE` | `LTV.UiMobile` | 手机端触控浮层、画中画状态与加载过渡遮罩 |
+{#logcat-tag-table .wide}
 
 常用抓日志命令（复现问题前务必先执行 `adb logcat -c` 清空旧日志）：
 

@@ -21,6 +21,7 @@ weight: 90
 | **AndroidX Leanback** | `1.0.0` | Android TV 遥控器横向浏览组件库 |
 | **sherpa-onnx（本地 AAR）** | `2.0.3` | `app/libs/sherpa-onnx-2.0.3.aar`，端侧离线中文关键词唤醒推理 |
 | **JUnit / org.json（仅测试期）** | `4.13.2` / `20231013` | `testImplementation`，仅供本地纯 JVM 单测执行，不打入 APK |
+{#toolchain-version-table .wide}
 
 ## 运行期核心策略与时间阈值
 
@@ -35,6 +36,7 @@ weight: 90
 | **明文 HTTP 放行白名单** | 仅 `*.qing.mgtv.com` | `res/xml/network_security_config.xml` | 兼容芒果 CDN 边缘 `302` 明文回源；Debug 构建额外放行本地回环 |
 | **广告静音自动恢复静默时长** | `8000 ms`（8 秒） | `player/AdMuteStateMachine` | 自动静音后连续 8 秒未再检出广告词即恢复原音量 |
 | **手动调音覆盖冷却期** | `30000 ms`（30 秒） | `player/AdMuteStateMachine` | 用户手动按音量键后立即恢复声音，且 30 秒内或切台前不再自动静音 |
+{#native-playback-threshold-table .wide}
 
 ### 央视网页容器（`webplayer/`）与双端交互浮层
 
@@ -50,6 +52,7 @@ weight: 90
 | `LOCK_BUTTON_AUTO_HIDE_MS` | `2000 ms`（2 秒） | `ui/mobile/MobilePlayerChromePolicy` | 手机锁屏态下防误触解锁图标自动隐藏延迟 |
 | `HUD_AUTO_HIDE_DELAY_MS` | `800 ms`（0.8 秒） | `ui/mobile/MobilePlayerChromePolicy` | 亮度与音量滑动调节百分比指示器自动消失延迟 |
 | **画中画安全宽高比区间** | `[101/240, 238/100]`（兜底 `16:9`） | `ui/shared/PlayerTransitionAndPipPolicy` | 将任意视频宽高比安全钳制在 Android 系统允许的 `1:2.39 ~ 2.39:1` 内 |
+{#cctv-web-threshold-table .wide}
 
 ### 央视流本地解密（已落地，参数经真机验证）
 
@@ -62,6 +65,7 @@ weight: 90
 | **回源 UA / Referer** | Lavf 系列 UA + 直播页 Referer | 解密 DataSource | 取分片必须用 Lavf UA，浏览器 UA 返回 403 |
 | **每个 NAL 前置驱动** | 解密前先更新一次播放器状态 | native 解密器 | 用更新产出值选择本轮变换步骤，缺此步画面退回花屏 |
 | **分片会话策略** | 每分片重置 native 模块状态 | native 解密器 | 当前直播分片可独立解密，不依赖跨分片控制 NAL |
+{#cctv-decrypt-param-table .wide}
 
 ## 运行期存储与持久化对照表
 
@@ -71,3 +75,4 @@ weight: 90
 | **进程内 LRU 内存** | 央视网页播放器核心脚本字节数组（上限 16 MB）与跨引擎单次尾帧 Bitmap | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | **不保留**（进程销毁即清空） |
 | **`SharedPreferences`** | 本地收藏频道 ID 集合、超分画质档位偏好、UI 开关、匿名设备 UUID | `PlayerUiPreferences` / `MgtvDeviceId` | **长期保留**（随应用卸载清除） |
 | **应用私有文件目录** | 切台加载过渡提示短文案配置缓存 | `LoadingCopyRepository` | **保留**（随远程更新覆盖） |
+{#storage-boundary-table .wide}
