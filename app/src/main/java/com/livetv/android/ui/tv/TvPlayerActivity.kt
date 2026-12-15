@@ -5,12 +5,19 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.livetv.android.R
+import com.livetv.android.databinding.ViewTvEpgCardBinding
+import com.livetv.android.data.cctv.CctvEpgRepository
+import com.livetv.android.domain.epg.CctvEpgProgram
+import com.livetv.android.domain.epg.CctvEpgResolution
+import com.livetv.android.domain.epg.CctvEpgSchedule
+import com.livetv.android.domain.epg.CctvEpgTime
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.player.PlaybackError
@@ -23,9 +30,11 @@ import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.util.PlayerKeyPolicy
 import com.livetv.android.util.TvChannelRouteAction
 import com.livetv.android.util.TvChannelRoutePolicy
+import com.livetv.android.util.TvEpgGuidePolicy
 import com.livetv.android.util.TvZapDebouncePolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.Instant
 
 /**
  * Android TV 端原生播放页。
@@ -49,6 +58,12 @@ class TvPlayerActivity : NativePlayerHostActivity() {
 
         /** 切台 OSD 的最长驻留时间：即使起播回调没来，也不能把提示条一直挂在画面上。 */
         private const val ZAP_OSD_MAX_LINGER_MS = 2_500L
+
+        /** 展开态最多展示的连续节目档数（含当前档）。 */
+        private const val MAX_EPG_GUIDE_CARDS = 6
+
+        /** 展开态进度对齐系统时钟的刷新间隔（毫秒）。 */
+        private const val EPG_GUIDE_CLOCK_INTERVAL_MS = 1_000L
     }
 
     /** 当前抽屉展示的行数据，供旋转后重新居中定位当前频道。 */
@@ -74,6 +89,36 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     private val zapCommitRunnable = Runnable { commitPendingZap() }
 
     private val zapOsdHideRunnable = Runnable { hideZapOsd() }
+
+    // ---------------- 电视端完整 EPG 覆层（仅电视端，手机端不加载） ----------------
+
+    /**
+     * 覆层三态：HIDDEN 未呼出（按键表逐字保持原样）、COMPACT 紧凑信息条、
+     * EXPANDED 展开节目流。仅电视端使用，切台或离页一律复位 HIDDEN。
+     */
+    private var epgOverlayState = PlayerKeyPolicy.EpgOverlayState.HIDDEN
+
+    /** 展开态的连续节目窗口，进入展开时从仓储快照+窗口函数计算一次。 */
+    private var epgGuideWindow: List<CctvEpgProgram> = emptyList()
+
+    /** 展开态当前聚焦的卡片下标，钳制在窗口范围内。 */
+    private var epgGuideFocusIndex = 0
+
+    /** 当前展示的 EPG 频道 id（切台时更新；空或跳过时为 null）。 */
+    private var epgGuideChannelId: String? = null
+
+    /** 展开态每秒对齐系统时钟刷新进度的回调。 */
+    private val epgClockRunnable = Runnable { refreshEpgGuideClock() }
+    private val hideEpgBarRunnable = Runnable {
+        if (!isFinishing && !isDestroyed) {
+            binding.tvEpgBar.visibility = View.GONE
+            binding.tvEpgProgram.visibility = View.GONE
+            binding.tvEpgNext.visibility = View.GONE
+        }
+    }
+
+    /** 卡片项视图复用引用，避免每次焦点移动都重新 inflate。 */
+    private val epgGuideCardViews = mutableListOf<View>()
 
     /**
      * 抽屉内容的原始 padding：首次分发 insets 时捕获（此时尚未被改写），
@@ -163,6 +208,253 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     override fun onChannelRendered(channel: Channel) {
         hideZapOsd()
         showTvChannelName(autoHide = true)
+        bindPersistentEpgInfo(channel)
+    }
+
+    /**
+     * EPG 常驻信息条：切台 OSD 退场后仍在播放界面显示「正在播 / 接下来播」文案。
+     * 与切台 OSD 数据同源（都读 Phase 1 快照）、世代同源（[pendingZapGeneration]），
+     * 但生命周期不同：OSD 随切台隐藏，本条持续到下一次切台或频道无数据。
+     * 间隙期与失败只隐藏，不弹提示、不阻塞切台。
+     */
+    private fun bindPersistentEpgInfo(channel: Channel) {
+        hidePersistentEpgBar()
+        val epgId = channel.epgId.trim()
+        if (epgId.isEmpty() || epgId == CctvEpgRepository.SKIP_EPG_ID) return
+        val repository = app.cctvEpgRepository
+        val generation = pendingZapGeneration
+
+        fun bind(resolution: CctvEpgResolution) {
+            if (isFinishing || isDestroyed) return
+            if (generation != pendingZapGeneration) return
+            val playing = resolution as? CctvEpgResolution.Playing ?: return
+            val nowTitle = playing.program.title.trim()
+            // 无正在播（跨夜空档）整块隐藏，不把下一档提升为正在播
+            if (nowTitle.isEmpty()) return
+            val nextTitle = playing.next?.title?.trim()
+            binding.tvEpgProgram.text = getString(R.string.tv_zap_osd_now_playing, nowTitle)
+            binding.tvEpgProgram.visibility = View.VISIBLE
+            if (nextTitle.isNullOrEmpty()) {
+                // 有正在播但无下一档：只隐藏下一档那一行
+                binding.tvEpgNext.visibility = View.GONE
+            } else {
+                binding.tvEpgNext.text = getString(R.string.tv_zap_osd_next_program, nextTitle)
+                binding.tvEpgNext.visibility = View.VISIBLE
+            }
+            binding.tvEpgBar.visibility = View.VISIBLE
+            epgGuideChannelId = epgId
+            // 切台轻提示 4 秒后自动收起，不永久遮挡屏幕、也不劫持左键与确认键。
+            zapHandler.removeCallbacks(hideEpgBarRunnable)
+            zapHandler.postDelayed(hideEpgBarRunnable, CHANNEL_NAME_AUTO_HIDE_DELAY_MS)
+        }
+
+        bind(repository.resolveNow(epgId))
+        repository.refreshAsync(epgId) { resolution ->
+            zapHandler.post { bind(resolution) }
+        }
+    }
+
+    private fun hidePersistentEpgBar() {
+        zapHandler.removeCallbacks(hideEpgBarRunnable)
+        if (!isFinishing && !isDestroyed) {
+            binding.tvEpgBar.visibility = View.GONE
+            binding.tvEpgProgram.visibility = View.GONE
+            binding.tvEpgNext.visibility = View.GONE
+        }
+        resetEpgOverlay()
+    }
+
+    // ---------------- 完整 EPG 覆层：状态机与视图（仅电视端） ----------------
+
+    /** 切台 / 离页时把覆层整体复位到纯播放态，清掉窗口、焦点、时钟与卡片。 */
+    private fun resetEpgOverlay() {
+        epgOverlayState = PlayerKeyPolicy.EpgOverlayState.HIDDEN
+        epgGuideChannelId = null
+        epgGuideWindow = emptyList()
+        epgGuideFocusIndex = 0
+        zapHandler.removeCallbacks(epgClockRunnable)
+        epgGuideCardViews.clear()
+        cancelEpgGuideAnimation()
+        if (!isFinishing && !isDestroyed) {
+            binding.tvEpgScrim.visibility = View.GONE
+            binding.tvEpgGuide.visibility = View.GONE
+            binding.tvEpgGuideCards.removeAllViews()
+        }
+    }
+
+    /** 立即取消覆层动画并复位变换，保证切台 / 展开重入时从干净状态开始。 */
+    private fun cancelEpgGuideAnimation() {
+        binding.tvEpgGuide.animate().cancel()
+        binding.tvEpgScrim.animate().cancel()
+        binding.tvEpgGuide.alpha = 1f
+        binding.tvEpgGuide.translationY = 0f
+        binding.tvEpgScrim.alpha = 1f
+    }
+
+    /** 展开入场：220ms 淡入 + 轻微上移；只动画面板与遮罩，不设焦点、不参与父容器测量。 */
+    private fun animateEpgGuideIn() {
+        cancelEpgGuideAnimation()
+        val shift = 16f * resources.displayMetrics.density
+        binding.tvEpgGuide.alpha = 0f
+        binding.tvEpgGuide.translationY = shift
+        binding.tvEpgScrim.alpha = 0f
+        binding.tvEpgGuide.animate().alpha(1f).translationY(0f)
+            .setDuration(TvEpgGuidePolicy.PANEL_ANIM_MS).start()
+        binding.tvEpgScrim.animate().alpha(1f)
+            .setDuration(TvEpgGuidePolicy.PANEL_ANIM_MS).start()
+    }
+
+    /** 收起出场：220ms 淡出 + 轻微下移，动画结束再 GONE；状态机已先行切换，按键零阻塞。 */
+    private fun animateEpgGuideOut() {
+        cancelEpgGuideAnimation()
+        val shift = 16f * resources.displayMetrics.density
+        binding.tvEpgGuide.animate().alpha(0f).translationY(shift)
+            .setDuration(TvEpgGuidePolicy.PANEL_ANIM_MS)
+            .withEndAction {
+                if (!isFinishing && !isDestroyed) {
+                    binding.tvEpgGuide.visibility = View.GONE
+                    binding.tvEpgScrim.visibility = View.GONE
+                }
+                cancelEpgGuideAnimation()
+            }.start()
+        binding.tvEpgScrim.animate().alpha(0f)
+            .setDuration(TvEpgGuidePolicy.PANEL_ANIM_MS).start()
+    }
+
+    /**
+     * 按右键呼出完整节目流：窗口函数从仓储快照取「当前 + 后续 N 档」，
+     * 与 resolveNow 共用排序与跨夜判定。无数据则不弹空面板。
+     */
+    private fun expandEpgGuide() {
+        if (epgOverlayState == PlayerKeyPolicy.EpgOverlayState.EXPANDED) return
+        val epgId = epgGuideChannelId ?: currentChannel?.epgId?.trim()
+        if (epgId.isNullOrEmpty() || epgId == CctvEpgRepository.SKIP_EPG_ID) return
+        val now = Instant.now()
+        val window = CctvEpgSchedule.windowFromNow(
+            app.cctvEpgRepository.currentPrograms(epgId),
+            now,
+            MAX_EPG_GUIDE_CARDS,
+        )
+        if (window.isEmpty()) return
+
+        zapHandler.removeCallbacks(hideEpgBarRunnable)
+        epgGuideWindow = window
+        epgGuideFocusIndex = 0
+        epgOverlayState = PlayerKeyPolicy.EpgOverlayState.EXPANDED
+        renderEpgGuideHeader(window[0], now)
+        renderEpgGuideCards(window)
+        binding.tvEpgGuideHint.text = getString(R.string.tv_epg_guide_hint_expanded)
+        if (!isFinishing && !isDestroyed) {
+            binding.tvEpgBar.visibility = View.GONE
+            binding.tvEpgScrim.visibility = View.VISIBLE
+            binding.tvEpgGuide.visibility = View.VISIBLE
+            animateEpgGuideIn()
+        }
+        refreshEpgGuideClock()
+    }
+
+    /** 展开态确认键 / 返回键：直接收起面板回纯播放态。 */
+    private fun collapseEpgGuide() {
+        if (epgOverlayState != PlayerKeyPolicy.EpgOverlayState.EXPANDED) return
+        epgOverlayState = PlayerKeyPolicy.EpgOverlayState.HIDDEN
+        zapHandler.removeCallbacks(epgClockRunnable)
+        if (!isFinishing && !isDestroyed) {
+            animateEpgGuideOut()
+        }
+    }
+
+    /** 紧凑态返回键：整块收起覆层，回纯播放。 */
+    private fun hideEpgOverlayToHidden() {
+        hidePersistentEpgBar()
+    }
+
+    /** 展开态左右键：在窗口内移动焦点，重绘高亮并把选中卡片滚到可视区。 */
+    private fun moveEpgGuideFocus(delta: Int) {
+        if (epgOverlayState != PlayerKeyPolicy.EpgOverlayState.EXPANDED) return
+        val next = TvEpgGuidePolicy.moveFocus(epgGuideFocusIndex, delta, epgGuideWindow.size)
+        if (next < 0 || next == epgGuideFocusIndex) return
+        epgGuideFocusIndex = next
+        epgGuideCardViews.forEachIndexed { index, view ->
+            view.setBackgroundResource(
+                if (index == epgGuideFocusIndex) R.drawable.bg_tv_epg_card_focused
+                else R.drawable.bg_tv_epg_card
+            )
+        }
+        val card = epgGuideCardViews.getOrNull(epgGuideFocusIndex)
+        val scroll = binding.tvEpgGuideCardsScroll
+        if (card != null) {
+            val target = card.left + card.width / 2 - scroll.width / 2
+            scroll.post { scroll.smoothScrollTo(target.coerceAtLeast(0), 0) }
+        }
+    }
+
+    /** 覆层头部：频道角标、LIVE、系统时钟、当前节目名与时段。 */
+    private fun renderEpgGuideHeader(playing: CctvEpgProgram, now: Instant) {
+        val channel = currentChannel
+        binding.tvEpgGuideChannel.text = channel?.name.orEmpty()
+        binding.tvEpgGuideTitle.text = playing.title.trim()
+        binding.tvEpgGuideRange.text = getString(
+            R.string.tv_epg_guide_time_range,
+            CctvEpgTime.formatClock(playing.startInstant),
+            CctvEpgTime.formatClock(playing.endInstant),
+        )
+        binding.tvEpgGuideClock.text = CctvEpgTime.formatClock(now)
+    }
+
+    /** 展开态节目卡片：时长换算宽度并钳制，当前档显示顶部进度细线。 */
+    private fun renderEpgGuideCards(window: List<CctvEpgProgram>) {
+        binding.tvEpgGuideCards.removeAllViews()
+        epgGuideCardViews.clear()
+        val density = resources.displayMetrics.density
+        window.forEachIndexed { index, program ->
+            val cardBinding = ViewTvEpgCardBinding.inflate(layoutInflater, binding.tvEpgGuideCards, false)
+            cardBinding.tvEpgCardTime.text = getString(
+                R.string.tv_epg_guide_time_range,
+                CctvEpgTime.formatClock(program.startInstant),
+                CctvEpgTime.formatClock(program.endInstant),
+            )
+            cardBinding.tvEpgCardTitle.text = program.title.trim()
+            cardBinding.tvEpgCardDuration.text = getString(
+                R.string.tv_epg_guide_duration,
+                program.durationSeconds / 60,
+            )
+            cardBinding.tvEpgCardProgress.visibility =
+                if (index == 0) View.VISIBLE else View.GONE
+            val widthPx = (TvEpgGuidePolicy.cardWidthDp(program.durationSeconds) * density).toInt()
+            cardBinding.root.layoutParams = ViewGroup.LayoutParams(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
+            cardBinding.root.setBackgroundResource(
+                if (index == epgGuideFocusIndex) R.drawable.bg_tv_epg_card_focused
+                else R.drawable.bg_tv_epg_card
+            )
+            binding.tvEpgGuideCards.addView(cardBinding.root)
+            epgGuideCardViews.add(cardBinding.root)
+        }
+    }
+
+    /** 每秒对齐系统时钟：刷新时钟文本、当前档进度条宽度与已播 / 剩余分钟。 */
+    private fun refreshEpgGuideClock() {
+        if (epgOverlayState != PlayerKeyPolicy.EpgOverlayState.EXPANDED) return
+        val playing = epgGuideWindow.firstOrNull() ?: return
+        if (isFinishing || isDestroyed) return
+        val now = Instant.now()
+        binding.tvEpgGuideClock.text = CctvEpgTime.formatClock(now)
+        binding.tvEpgGuideProgressText.text = getString(
+            R.string.tv_epg_guide_progress,
+            TvEpgGuidePolicy.elapsedMinutes(playing, now),
+            TvEpgGuidePolicy.remainingMinutes(playing, now),
+        )
+        binding.tvEpgGuideProgressFill.post {
+            val trackWidth = binding.tvEpgGuideProgressFill.parent.let { parent ->
+                (parent as? View)?.width ?: 0
+            }
+            if (trackWidth > 0 && !isFinishing && !isDestroyed) {
+                val lp = binding.tvEpgGuideProgressFill.layoutParams
+                lp.width = (trackWidth * TvEpgGuidePolicy.progressOf(playing, now)).toInt().coerceIn(0, trackWidth)
+                binding.tvEpgGuideProgressFill.layoutParams = lp
+            }
+        }
+        zapHandler.removeCallbacks(epgClockRunnable)
+        zapHandler.postDelayed(epgClockRunnable, EPG_GUIDE_CLOCK_INTERVAL_MS)
     }
 
     override fun onControllerHidden() {
@@ -236,6 +528,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
                     isErrorState = playerManager.playbackState is PlaybackState.Error,
                     isScreenLocked = isScreenLocked,
                     isErrorPanelVisible = isErrorCardVisible(),
+                    epgOverlayState = epgOverlayState,
                 )
             ) {
                 PlayerKeyPolicy.KeyAction.SWITCH_PREV_CHANNEL -> {
@@ -244,6 +537,31 @@ class TvPlayerActivity : NativePlayerHostActivity() {
 
                 PlayerKeyPolicy.KeyAction.SWITCH_NEXT_CHANNEL -> {
                     return queueZap(direction = 1)
+                }
+
+                PlayerKeyPolicy.KeyAction.EXPAND_EPG_GUIDE -> {
+                    expandEpgGuide()
+                    return true
+                }
+
+                PlayerKeyPolicy.KeyAction.COLLAPSE_EPG_GUIDE -> {
+                    collapseEpgGuide()
+                    return true
+                }
+
+                PlayerKeyPolicy.KeyAction.MOVE_EPG_FOCUS_PREV -> {
+                    moveEpgGuideFocus(-1)
+                    return true
+                }
+
+                PlayerKeyPolicy.KeyAction.MOVE_EPG_FOCUS_NEXT -> {
+                    moveEpgGuideFocus(1)
+                    return true
+                }
+
+                PlayerKeyPolicy.KeyAction.HIDE_EPG_GUIDE -> {
+                    hideEpgOverlayToHidden()
+                    return true
                 }
 
                 PlayerKeyPolicy.KeyAction.OPEN_DRAWER -> {
@@ -287,6 +605,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
                     isScreenLocked = isScreenLocked,
                     isDrawerOpen = isDrawerOpen,
                     isControllerVisible = isControllerOpenedByUser || binding.playerView.isControllerFullyVisible,
+                    epgOverlayState = epgOverlayState,
                 )
             ) {
                 PlayerKeyPolicy.KeyAction.CLOSE_DRAWER -> {
@@ -297,6 +616,16 @@ class TvPlayerActivity : NativePlayerHostActivity() {
                 PlayerKeyPolicy.KeyAction.CLOSE_CONTROLLER -> {
                     isControllerOpenedByUser = false
                     binding.playerView.hideController()
+                    return true
+                }
+
+                PlayerKeyPolicy.KeyAction.COLLAPSE_EPG_GUIDE -> {
+                    collapseEpgGuide()
+                    return true
+                }
+
+                PlayerKeyPolicy.KeyAction.HIDE_EPG_GUIDE -> {
+                    hideEpgOverlayToHidden()
                     return true
                 }
 
@@ -468,6 +797,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
 
     private fun showZapOsd(channel: Channel) {
         zapHandler.removeCallbacks(zapOsdHideRunnable)
+        hidePersistentEpgBar()
         val total = navigator.channels.size
         val position = navigator.channels.indexOfFirst { it.id == channel.id } + 1
         val category = categories.firstOrNull { cat -> cat.channels.any { it.id == channel.id } }?.name
@@ -478,12 +808,69 @@ class TvPlayerActivity : NativePlayerHostActivity() {
             getString(R.string.tv_zap_osd_meta, position, total, category)
         }
         binding.tvZapOsd.visibility = View.VISIBLE
+        bindZapProgramInfo(channel)
+    }
+
+    /**
+     * 切台 OSD 的轻量节目位（Phase 1）：只对有 EPG 源的 CCTV 频道生效，只显示
+     * 「正在播 / 接下来播」文案，不含时间轴、进度条与详情（那些属 Phase 2）。
+     *
+     * 复用 [pendingZapGeneration] 做世代校验：每次切台它都会递增，旧台异步回包
+     * 据此丢弃，避免上一频道文案闪回；同步读缓存命中即显示，未命中后台抓取，
+     * 失败与未命中都只隐藏节目位、不阻塞切台。间隙期（跨夜空档）整块隐藏，
+     * 有正在播但无下一档时只隐藏下一档那一行。
+     */
+    private fun bindZapProgramInfo(channel: Channel) {
+        // 先隐藏两位，避免快速连按时残留上一台节目文案
+        binding.tvZapOsdProgram.visibility = View.GONE
+        binding.tvZapOsdNext.visibility = View.GONE
+
+        val epgId = channel.epgId.trim()
+        if (epgId.isEmpty() || epgId == CctvEpgRepository.SKIP_EPG_ID) return
+        val repository = app.cctvEpgRepository
+        val generation = pendingZapGeneration
+
+        fun bind(resolution: CctvEpgResolution) {
+            if (isFinishing || isDestroyed) return
+            if (generation != pendingZapGeneration) return
+            val playing = resolution as? CctvEpgResolution.Playing
+            if (playing == null) {
+                // Gap / Empty：整块隐藏，不单独显示下一档
+                binding.tvZapOsdProgram.visibility = View.GONE
+                binding.tvZapOsdNext.visibility = View.GONE
+                return
+            }
+            val nowTitle = playing.program.title.trim()
+            if (nowTitle.isEmpty()) {
+                binding.tvZapOsdProgram.visibility = View.GONE
+            } else {
+                binding.tvZapOsdProgram.text = getString(R.string.tv_zap_osd_now_playing, nowTitle)
+                binding.tvZapOsdProgram.visibility = View.VISIBLE
+            }
+            val nextTitle = playing.next?.title?.trim()
+            if (nextTitle.isNullOrEmpty()) {
+                // 有正在播但无下一档：只隐藏下一档那一行
+                binding.tvZapOsdNext.visibility = View.GONE
+            } else {
+                binding.tvZapOsdNext.text = getString(R.string.tv_zap_osd_next_program, nextTitle)
+                binding.tvZapOsdNext.visibility = View.VISIBLE
+            }
+        }
+
+        // 同步读缓存：命中即显示，未命中也先按隐藏态落一次，避免残留上一台
+        bind(repository.resolveNow(epgId))
+        // 未命中后台抓取，回主线程绑定；命中或失败都不阻塞切台
+        repository.refreshAsync(epgId) { resolution ->
+            zapHandler.post { bind(resolution) }
+        }
     }
 
     private fun hideZapOsd() {
         zapHandler.removeCallbacks(zapOsdHideRunnable)
         if (!isFinishing && !isDestroyed) {
             binding.tvZapOsd.visibility = View.GONE
+            binding.tvZapOsdProgram.visibility = View.GONE
+            binding.tvZapOsdNext.visibility = View.GONE
         }
     }
 

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    EPG 展开态的横向节目卡片项：时段 + 标题 + 时长，顶部进度细线仅当前节目可见。
+    无封面分支——源接口无封面字段，文字填满卡片，不留灰框。
+    宽度由代码按 durationSeconds 换算并钳制，不在布局里写死。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tv_epg_card_root"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_tv_epg_card"
+    android:orientation="vertical"
+    android:paddingStart="@dimen/tv_card_padding"
+    android:paddingTop="@dimen/tv_card_padding"
+    android:paddingEnd="@dimen/tv_card_padding"
+    android:paddingBottom="@dimen/tv_card_padding">
+
+    <TextView
+        android:id="@+id/tv_epg_card_progress"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_marginBottom="6dp"
+        android:background="@color/tv_accent"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/tv_epg_card_time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/tv_text_secondary"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/tv_epg_card_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:textColor="@color/tv_text_primary"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tv_epg_card_duration"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:textColor="@color/tv_text_tertiary"
+        android:textSize="12sp" />
+</LinearLayout>

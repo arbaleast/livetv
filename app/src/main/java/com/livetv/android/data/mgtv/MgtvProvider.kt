@@ -92,7 +92,7 @@ class MgtvProvider(
         description = currentProgram.trim().ifEmpty { "芒果TV" },
         streamUrl = "",
         logo = logoUrl,
-        epgId = cameraId,
+        epgId = resolveEpgId(name, cameraId),
         enabled = true,
     )
 
@@ -108,6 +108,30 @@ class MgtvProvider(
          * npuk「换节点重试」也不换节点。上游修复后把这里清空即可恢复。
          */
         private val DENYLIST_CAMERA_IDS = setOf("229")
+
+        private val CCTV_EPG_NAME_REGEX = Regex("""^CCTV[-\s]*(4K|8K|[0-9]{1,2}\+|[0-9]{1,2})""")
+
+        /**
+         * 芒果源中的央视频道（如「CCTV-1综合」「CCTV-5+」）需要映射到央视节目单接口的
+         * 标准 `epgId`（如 `cctv1`、`cctv5plus`），其余卫视频道沿用 `cameraId`。
+         */
+        internal fun resolveEpgId(channelName: String, fallbackCameraId: String): String {
+            val match = CCTV_EPG_NAME_REGEX.find(channelName.trim().uppercase())
+                ?: return fallbackCameraId
+            val token = match.groupValues[1]
+            return when {
+                token == "4K" -> "cctv4k"
+                token == "8K" -> "cctv8k"
+                token.endsWith("+") -> {
+                    val num = token.dropLast(1).toIntOrNull() ?: return fallbackCameraId
+                    "cctv${num}plus"
+                }
+                else -> {
+                    val num = token.toIntOrNull() ?: return fallbackCameraId
+                    "cctv$num"
+                }
+            }
+        }
 
         /** 兜底：若服务端换了分类 id，按名称再挡一次。 */
         private val AGGREGATOR_CATEGORY_NAMES = setOf("热门")

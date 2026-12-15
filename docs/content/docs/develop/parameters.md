@@ -1,7 +1,7 @@
 ---
 title: 版本基线、运行参数与存储边界
 linkTitle: 版本与参数参考
-description: 构建工具链与依赖版本基线、播放重试/预热/防抖/缓存核心常量表，以及内存与磁盘持久化对照表
+description: 构建工具链与依赖版本基线、播放重试/预热/防抖/缓存与 CCTV 节目单抓取核心常量表，以及内存与磁盘持久化对照表
 weight: 90
 ---
 
@@ -16,6 +16,7 @@ weight: 90
 | **Android Gradle Plugin** | `8.5.2` | 根目录 `build.gradle.kts` |
 | **Kotlin** | `1.9.24` | 根目录 `build.gradle.kts` |
 | **Android SDK（compile / target / min）** | `34` / `34` / `28` | 最低支持 Android 9，目标 API Android 14 |
+| **Android NDK（原生 so 重编）** | `r27c` | 仅在重编 `libcctvdecrypt.so` 满足 16 KB 页对齐时需要，常规 Gradle 构建不依赖本机 NDK；用法见脚本 `scripts/rebuild-cctvdecrypt-16k.sh` |
 | **打包 ABI 分包** | `arm64-v8a` | `isUniversalApk = false`，仅输出 64 位 ARM 安装包 |
 | **AndroidX Media3** | `1.4.1` | `exoplayer` / `ui` / `exoplayer-hls` / `effect`（OpenGL 超分帧处理） |
 | **AndroidX Leanback** | `1.0.0` | Android TV 遥控器横向浏览组件库 |
@@ -54,6 +55,34 @@ weight: 90
 | **画中画安全宽高比区间** | `[101/240, 238/100]`（兜底 `16:9`） | `ui/shared/PlayerTransitionAndPipPolicy` | 将任意视频宽高比安全钳制在 Android 系统允许的 `1:2.39 ~ 2.39:1` 内 |
 {#cctv-web-threshold-table .wide}
 
+### CCTV 节目单（EPG）抓取与缓存
+
+> 本表参数来自[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})的编码落地，与 `data/cctv` 的 `CctvEpgHttpClient` / `CctvEpgStore` / `CctvEpgRepository` 实现一致；常量调整时请同步更新本表。
+
+| 参数常量 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| `CONNECT_TIMEOUT_MS` | `5000 ms`（5 秒） | `data/cctv/CctvEpgHttpClient` | EPG 接口连接超时，对齐 `CctvDnHttpClient`，超时即按未命中隐藏 |
+| `READ_TIMEOUT_MS` | `8000 ms`（8 秒） | `data/cctv/CctvEpgHttpClient` | EPG 接口读取超时 |
+| `MAX_RESPONSE_BYTES` | `512 * 1024`（512 KB） | `data/cctv/CctvEpgHttpClient` | 响应体字节上限，超限归类 `ResponseTooLarge`，不并入网络错误 |
+| `EPG_CACHE_TTL_MS` | `10 * 60 * 1000 ms`（10 分钟） | `data/cctv/CctvEpgStore` | 进程内节目缓存有效期，覆盖一次直播窗口后判过期重取 |
+| `NEXT_DAY_HOUR` | `21`（北京时间 21 点） | `data/cctv/CctvEpgRepository` | 晚间抓取窗口起点，到点后当日一档补拉次日 |
+| `EARLY_MORNING_END_HOUR` | `5`（北京时间 5 点） | `data/cctv/CctvEpgRepository` | 凌晨跨日边界，未命中时懒补前一日起点 |
+| `SKIP_EPG_ID` | `cctv4k` | `data/cctv/CctvEpgRepository` | 点播轮播频道，无节目单，直接跳过不抓取 |
+| **节目时区** | `Asia/Shanghai` 固定 | `domain/epg/CctvEpgTime` | 仅用于请求日期 `d` 与展示时刻格式化，不参与绝对时刻比较 |
+{#cctv-epg-param-table .wide}
+
+### 手机端 EPG 融合底栏与节目单抽屉
+
+> 本表对应[手机端 EPG 界面设计]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})的「融合底栏 + 右侧竖向抽屉」实现参数。
+
+| 参数常量 | 当前值 | 归属类 / 资源 | 作用说明 |
+|---|---|---|---|
+| `CHROME_AUTO_HIDE_MS` | `3500 ms`（3.5 秒） | `ui/mobile/MobilePlayerChromePolicy` | 播放器顶栏与融合底栏统一自动隐藏时长 |
+| `EPG_GUIDE_CLOCK_INTERVAL_MS` | `1000 ms`（1 秒） | `util/TvEpgGuidePolicy` | 融合时间轴与节目单抽屉的进度刷新周期 |
+| 时间轴进度条高度 | `3dp` | `res/layout/view_mobile_player_chrome.xml` | `chrome_epg_progress_track` 细进度条高度 |
+| 节目单抽屉宽度 | `280dp` | `res/layout/view_mobile_player_chrome.xml` | 与右侧选台抽屉保持一致，深黑底 `#E60B0D12` |
+{#mobile-epg-present-param-table .wide}
+
 ### 央视流本地解密（已落地，参数经真机验证）
 
 > 本表参数来自[本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})的真机验证，已与 native 实现保持一致；官方 wasm 版本变动后需重新标定。
@@ -71,7 +100,7 @@ weight: 90
 
 | 存储介质 | 存放的具体数据 | 归属类 | 应用进程重启后是否保留？ |
 |---|---|---|---|
-| **进程内存快照** | 统一频道目录（`ChannelCatalogStore`）、双源最新槽位、带过期时间的流地址缓存 | `LiveTvApplication` / `CompositeCatalogCoordinator` / `StreamRefreshCoordinator` | **不保留**（冷启动重新拉取） |
+| **进程内存快照** | 统一频道目录（`ChannelCatalogStore`）、双源最新槽位、带过期时间的流地址缓存、CCTV 节目单按频道缓存（TTL 10 分钟） | `LiveTvApplication` / `CompositeCatalogCoordinator` / `StreamRefreshCoordinator` / `CctvEpgStore` | **不保留**（冷启动重新拉取） |
 | **进程内 LRU 内存** | 央视网页播放器核心脚本字节数组（上限 16 MB）与跨引擎单次尾帧 Bitmap | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | **不保留**（进程销毁即清空） |
 | **`SharedPreferences`** | 本地收藏频道 ID 集合、超分画质档位偏好、UI 开关、匿名设备 UUID | `PlayerUiPreferences` / `MgtvDeviceId` | **长期保留**（随应用卸载清除） |
 | **应用私有文件目录** | 切台加载过渡提示短文案配置缓存 | `LoadingCopyRepository` | **保留**（随远程更新覆盖） |

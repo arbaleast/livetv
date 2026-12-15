@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
@@ -11,13 +12,21 @@ import android.view.ViewGroup
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.livetv.android.R
+import com.livetv.android.databinding.ViewMobileEpgDrawerItemBinding
 import com.livetv.android.databinding.ViewMobilePlayerChromeBinding
+import com.livetv.android.domain.epg.CctvEpgProgram
+import com.livetv.android.domain.epg.CctvEpgTime
 import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.shared.ChannelDrawerAdapter
 import com.livetv.android.ui.shared.ChannelDrawerModel
 import com.livetv.android.ui.shared.ChannelDrawerRow
+import com.livetv.android.util.CctvEpgPresentation
+import com.livetv.android.util.EpgDataState
+import com.livetv.android.util.MobileEpgGuidePolicy
+import com.livetv.android.util.TvEpgGuidePolicy
 import com.livetv.android.util.VideoEnhanceMode
+import java.time.Instant
 
 /**
  * 手机端共享播放器 UI 外框控制器（MGTV 原生页与 CCTV WebView 页共用）。
@@ -109,6 +118,15 @@ internal class MobilePlayerChromeController(
     private val bottomBaseRight = binding.chromeBottomBar.paddingRight
     private val bottomBaseBottom = binding.chromeBottomBar.paddingBottom
 
+    private val epgPanelBaseLeft = binding.chromeEpgPanel.paddingLeft
+    private val epgPanelBaseTop = binding.chromeEpgPanel.paddingTop
+    private val epgPanelBaseRight = binding.chromeEpgPanel.paddingRight
+    private val epgPanelBaseBottom = binding.chromeEpgPanel.paddingBottom
+
+    /** displayCutout 安全区缓存，供底栏与融合 EPG 信息条幂等恢复。 */
+    private var cutoutHorizontalPx = 0
+    private var cutoutBottomPx = 0
+
     private val drawerBaseLeft = binding.chromeDrawerContent.paddingLeft
     private val drawerBaseTop = binding.chromeDrawerContent.paddingTop
     private val drawerBaseRight = binding.chromeDrawerContent.paddingRight
@@ -117,7 +135,12 @@ internal class MobilePlayerChromeController(
     private val lockBaseStartMargin =
         (binding.chromeLock.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
 
-    private val autoHideControlsRunnable = Runnable { hideControls(force = false) }
+    private val autoHideControlsRunnable = Runnable {
+        val next = stateMachine.onAutoHideTimeout()
+        if (next.phase != ChromeUiPhase.Visible) {
+            applyPhaseToViews(animate = true)
+        }
+    }
     private val autoHideLockRunnable = Runnable {
         if (stateMachine.state.isScreenLocked) {
             stateMachine.hideLockButton()
@@ -128,11 +151,41 @@ internal class MobilePlayerChromeController(
         fadeOutToGone(binding.chromeHud, MobilePlayerChromePolicy.HUD_FADE_MS)
     }
 
+    // ---------------- 底部完整 EPG 节目流面板（原生页与 CCTV 网页兜底页双端挂接） ----------------
+
+    /** 完整节目列表，由页面按切台世代绑定；切台立即覆盖，避免旧台数据被误展开。 */
+    private var epgGuidePrograms: List<CctvEpgProgram> = emptyList()
+
+    /** 当前展开窗口，供时钟 tick 检测跨档变化；窗口空表示无正在播节目。 */
+    private var epgGuideWindow: List<CctvEpgProgram> = emptyList()
+
+    /** 频道名直接展示，不从 epgId 派生数字号，避免 cctv5 / cctv5plus 撞号。 */
+    private var epgGuideChannelName: String = ""
+
+    /** 频道 epgId，仅用于派生频道号角标（数字段 + 后缀），不参与展示名。 */
+    private var epgGuideEpgId: String = ""
+
+    /** 数据状态：由组装器按「请求是否完成 / 世代是否最新 / 是否有正在播」判定，决定面板能否出现。 */
+    private var epgDataState: EpgDataState = EpgDataState.NoSource
+
+    /** 加载遮罩是否正在显示；显示期间冻结自动隐藏倒计时，退场后重置完整 3.5 秒。 */
+    private var loadingOverlayVisible: Boolean = false
+
+    /** 应用是否处于前台，仅「信息条或节目单抽屉可见 + 前台 + 非 PiP」时启动局部时钟。 */
+    private var epgGuideForeground: Boolean = true
+
+    private val epgGuideClockRunnable = Runnable { tickEpgGuideClock() }
+
     val rootView: View get() = binding.chromeRoot
     val isScreenLocked: Boolean get() = stateMachine.state.isScreenLocked
     val isDrawerOpen: Boolean get() = stateMachine.state.isDrawerOpen
+    val isEpgDrawerOpen: Boolean get() = stateMachine.state.isEpgDrawerOpen
     val isControlsVisible: Boolean get() = stateMachine.state.topBarVisible
     val isInPictureInPicture: Boolean get() = stateMachine.state.isInPictureInPicture
+    /** 面板是否可以出现：四态相位允许 + 数据就绪；供返回仲裁与外部查询。 */
+    val isEpgPanelEligible: Boolean get() = stateMachine.isPanelEligible() && epgDataState == EpgDataState.Ready
+    /** 当前播放器 UI 相位（Hidden / Switching / Visible / Browsing）。 */
+    val phase get() = stateMachine.state.phase
 
     init {
         applyCapabilitySlots()
@@ -222,6 +275,8 @@ internal class MobilePlayerChromeController(
         binding.chromeErrorRetry.setOnClickListener { callbacks.onAction(PlayerAction.Reload) }
         binding.chromeErrorChannels.setOnClickListener { openDrawer() }
         binding.chromeDrawerScrim.setOnClickListener { closeDrawer() }
+        binding.chromeEpgNextBtn.setOnClickListener { openEpgDrawer() }
+        binding.chromeEpgDrawerScrim.setOnClickListener { closeEpgDrawer(restoreControls = true) }
     }
 
     fun applyCutoutInsets(windowInsets: WindowInsetsCompat) {
@@ -235,14 +290,16 @@ internal class MobilePlayerChromeController(
             topBaseRight + cutout.right,
             topBaseBottom,
         )
-        val bottomHorizontalSafe = maxOf(cutout.left, cutout.right)
-        binding.chromeBottomBar.setPadding(
-            bottomBaseLeft + bottomHorizontalSafe,
-            bottomBaseTop,
-            bottomBaseRight + bottomHorizontalSafe,
-            bottomBaseBottom + cutout.bottom,
-        )
+        cutoutHorizontalPx = maxOf(cutout.left, cutout.right)
+        cutoutBottomPx = cutout.bottom
+        applyBottomBarPadding()
         binding.chromeDrawerContent.setPadding(
+            drawerBaseLeft,
+            drawerBaseTop + cutout.top,
+            drawerBaseRight + cutout.right,
+            drawerBaseBottom + maxOf(cutout.bottom, stableDrawerBottom),
+        )
+        binding.chromeEpgDrawerContent.setPadding(
             drawerBaseLeft,
             drawerBaseTop + cutout.top,
             drawerBaseRight + cutout.right,
@@ -264,6 +321,28 @@ internal class MobilePlayerChromeController(
                 binding.chromeVideoInfo.layoutParams = lp
             }
         }
+    }
+
+    /**
+     * 幂等重算底栏与底部组合容器 padding：
+     * - 底部安全区外移至组合容器 `chrome_bottom_stack` 外层，保证 EPG 面板可见时不被系统手势区/挖孔遮挡，
+     *   面板 `GONE` 时底栏也能稳稳回落到安全区上方；
+     * - 横屏 EPG 展开时压薄底栏上下留白给卡片让空间，其余场景恢复基础值。
+     */
+    private fun applyBottomBarPadding() {
+        binding.chromeBottomStack.setPadding(0, 0, 0, cutoutBottomPx)
+        binding.chromeBottomBar.setPadding(
+            bottomBaseLeft + cutoutHorizontalPx,
+            bottomBaseTop,
+            bottomBaseRight + cutoutHorizontalPx,
+            bottomBaseBottom,
+        )
+        binding.chromeEpgPanel.setPadding(
+            epgPanelBaseLeft + cutoutHorizontalPx,
+            epgPanelBaseTop,
+            epgPanelBaseRight + cutoutHorizontalPx,
+            epgPanelBaseBottom,
+        )
     }
 
     // ---------------- 状态更新 ----------------
@@ -296,16 +375,22 @@ internal class MobilePlayerChromeController(
             hideViewImmediately(binding.chromeHud)
             hideViewImmediately(binding.chromeDrawerScrim)
             hideViewImmediately(binding.chromeDrawerPanel)
+            hideViewImmediately(binding.chromeEpgDrawerScrim)
+            hideViewImmediately(binding.chromeEpgDrawerPanel)
             hideViewImmediately(binding.chromeVideoInfo)
             hideViewImmediately(binding.chromeAdMuteBadge)
+            hideEpgGuideViews(animate = false)
+            // 进入 PiP 立即撤销待执行 tick，不依赖下一次 tick 的 shouldRunClock 检查。
+            stopEpgGuideClock()
             binding.chromeDrawerPanel.translationX = 0f
+            binding.chromeEpgDrawerPanel.translationX = 0f
             binding.chromeErrorCard.visibility = View.GONE
         } else {
             if (stateMachine.state.isErrorVisible) {
                 binding.chromeErrorCard.visibility = View.VISIBLE
             }
             binding.chromeAdMuteBadge.visibility = if (adMutedBadgeActive) View.VISIBLE else View.GONE
-            syncBarVisibility(animate = false)
+            applyPhaseToViews(animate = false)
             rescheduleAutoHideIfNeeded()
         }
     }
@@ -406,6 +491,7 @@ internal class MobilePlayerChromeController(
             stateMachine.setDrawerOpen(false)
             callbacks.onDrawerVisibilityChanged(false)
         }
+        stateMachine.setEpgDrawerOpen(false)
         stateMachine.hideControls(force = true)
         hideViewImmediately(binding.chromeTopBar)
         hideViewImmediately(binding.chromeBottomBar)
@@ -413,7 +499,13 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeHud)
         hideViewImmediately(binding.chromeDrawerScrim)
         hideViewImmediately(binding.chromeDrawerPanel)
+        hideViewImmediately(binding.chromeEpgDrawerScrim)
+        hideViewImmediately(binding.chromeEpgDrawerPanel)
+        // 切台世代推进后清空面板数据与时钟，避免新台沿用旧台列表被误展开
+        clearEpgData()
+        hideEpgGuideViews(animate = false)
         binding.chromeDrawerPanel.translationX = 0f
+        binding.chromeEpgDrawerPanel.translationX = 0f
     }
 
     fun setCatalog(categories: List<ChannelCategory>, currentChannelId: String?) {
@@ -424,10 +516,262 @@ internal class MobilePlayerChromeController(
         }
     }
 
+    // ---------------- EPG 数据绑定与遮罩时序（供两个播放页挂接） ----------------
+
+    /**
+     * 由页面在切台世代校验通过后绑定完整节目列表、频道名与频道标识。
+     *
+     * 只更新数据内存与数据状态，不主动改相位：面板能否出现由 [applyPhaseToViews]
+     * 用「四态相位 + 数据就绪」统一决定，慢回包只更新内存，绝不重新弹出打断观看。
+     * [generationCurrent] / [requestComplete] 由页面按世代与请求完成情况传入，
+     * 交给组装器区分「加载中 / 无源 / 跨夜空档 / 就绪」，避免把能力开关误当成有数据。
+     */
+    fun bindEpgGuide(
+        programs: List<CctvEpgProgram>,
+        channelName: String,
+        epgId: String,
+        generationCurrent: Boolean = true,
+        requestComplete: Boolean = true,
+    ) {
+        epgGuidePrograms = programs
+        epgGuideChannelName = channelName
+        epgGuideEpgId = epgId
+        epgDataState = CctvEpgPresentation.resolveState(
+            programs, Instant.now(), generationCurrent, requestComplete,
+        )
+        applyPhaseToViews(animate = false)
+    }
+
+    /** 应用前后台切换：仅面板可见态据此启动或撤销局部 tick，后台不空转。 */
+    fun setEpgGuideForeground(foreground: Boolean) {
+        epgGuideForeground = foreground
+        if (isClockRunning()) startEpgGuideClock() else stopEpgGuideClock()
+    }
+
+    /** 切台入口：进入 Switching 冻结倒计时，清空旧台数据，防止旧列表被误渲染。 */
+    fun beginChannelSwitch() {
+        clearEpgData()
+        stateMachine.beginChannelSwitch()
+        applyPhaseToViews(animate = false)
+    }
+
+    /** 起播就绪：Switching → Visible，重置完整 3.5 秒倒计时。 */
+    fun markPlaybackReady() {
+        stateMachine.markPlaybackReady()
+        applyPhaseToViews(animate = false)
+    }
+
+    /** 加载遮罩开始显示：冻结 3.5 秒倒计时，不改变相位。 */
+    fun onLoadingOverlayShown() {
+        loadingOverlayVisible = true
+        stateMachine.freezeAutoHide()
+        rescheduleAutoHideIfNeeded()
+    }
+
+    /** 加载遮罩退场：重置完整 3.5 秒倒计时（仅 Visible 相位解冻生效）。 */
+    fun onLoadingOverlayHidden() {
+        loadingOverlayVisible = false
+        stateMachine.unfreezeAndRestart()
+        rescheduleAutoHideIfNeeded()
+    }
+
+    /** 用户在面板内按住 / 横滑：Visible → Browsing，暂停倒计时且不回弹滚动。 */
+    fun enterEpgBrowsing() {
+        stateMachine.enterBrowsing()
+        rescheduleAutoHideIfNeeded()
+    }
+
+    /** 用户松手：Browsing → Visible，恢复倒计时；滚动位置由控制器保持不回弹。 */
+    fun exitEpgBrowsing() {
+        stateMachine.exitBrowsing()
+        rescheduleAutoHideIfNeeded()
+    }
+
+    private fun clearEpgData() {
+        epgGuidePrograms = emptyList()
+        epgGuideWindow = emptyList()
+        epgGuideChannelName = ""
+        epgGuideEpgId = ""
+        epgDataState = EpgDataState.Loading
+    }
+
+    /** 面板当前是否实际可见。 */
+    private fun isPanelVisible(): Boolean = binding.chromeEpgPanel.visibility == View.VISIBLE
+
+    /** 1000ms 局部 tick 是否该运行：相位允许 tick + 信息条或节目单抽屉可见 + 前台。 */
+    private fun isClockRunning(): Boolean =
+        stateMachine.isClockEligible() &&
+            epgGuideForeground &&
+            !isDrawerOpen &&
+            (isPanelVisible() || isEpgDrawerOpen)
+
+    // ---------------- 底部融合 EPG 信息条 & 右侧节目单抽屉 ----------------
+
+    /** 呼出整套 UI：相位进入 Visible，信息条随「相位 + 数据就绪」出现在播放按钮上方。 */
+    fun expandEpgGuide() {
+        if (!capabilities.showEpgGuide) return
+        stateMachine.showControls()
+        applyPhaseToViews(animate = true)
+    }
+
+    /** 收起节目单抽屉或整套 UI 回到 Hidden（返回键、切台等）。 */
+    fun collapseEpgGuide() {
+        if (binding.chromeEpgDrawerPanel.visibility == View.VISIBLE) {
+            closeEpgDrawer(restoreControls = false)
+            return
+        }
+        stateMachine.hideControls(force = true)
+        applyPhaseToViews(animate = true)
+    }
+
+    /** 旋转后按新视口重算进度条宽度与抽屉列表高度。 */
+    fun onConfigurationChangedForEpgGuide() {
+        if (isPanelVisible()) {
+            epgGuideWindow = MobileEpgGuidePolicy.windowFromNow(epgGuidePrograms, Instant.now())
+            renderEpgGuide()
+        }
+        if (isEpgDrawerOpen) {
+            epgGuideWindow = MobileEpgGuidePolicy.windowFromNow(epgGuidePrograms, Instant.now())
+            renderEpgDrawerList()
+        }
+    }
+
+    /**
+     * 统一相位应用：顶栏、底栏、锁屏按钮与融合 EPG 信息条由四态相位一次性同步，
+     * 信息条再叠加「数据就绪」条件；3.5 秒倒计时统一在此重排，不再散落多处。
+     */
+    private fun applyPhaseToViews(animate: Boolean) {
+        if (isInPictureInPicture) return
+        val st = stateMachine.state
+        setViewVisible(binding.chromeTopBar, st.topBarVisible, animate)
+        setViewVisible(binding.chromeBottomBar, st.bottomBarVisible, animate)
+        setViewVisible(binding.chromeLock, st.lockButtonVisible, animate)
+        val showPanel = capabilities.showEpgGuide &&
+            stateMachine.isPanelEligible() && epgDataState == EpgDataState.Ready
+        if (showPanel) {
+            if (!isPanelVisible()) {
+                epgGuideWindow = MobileEpgGuidePolicy.windowFromNow(epgGuidePrograms, Instant.now())
+                renderEpgGuide()
+                showEpgGuideViews(animate)
+            }
+            if (isClockRunning()) startEpgGuideClock() else stopEpgGuideClock()
+        } else {
+            hideEpgGuideViews(animate)
+        }
+        rescheduleAutoHideIfNeeded()
+    }
+
+    private fun showEpgGuideViews(animate: Boolean) {
+        if (animate) {
+            fadeInView(binding.chromeEpgPanel, TvEpgGuidePolicy.PANEL_ANIM_MS)
+        } else {
+            binding.chromeEpgPanel.visibility = View.VISIBLE
+            binding.chromeEpgPanel.alpha = 1f
+        }
+        binding.chromeEpgPanel.post { updateLockButtonOffset() }
+    }
+
+    private fun hideEpgGuideViews(animate: Boolean) {
+        if (!isEpgDrawerOpen) {
+            stopEpgGuideClock()
+        }
+        binding.chromeLock.animate().translationY(0f).setDuration(if (animate) TvEpgGuidePolicy.PANEL_ANIM_MS else 0L).start()
+        if (animate) {
+            fadeOutToGone(binding.chromeEpgPanel, TvEpgGuidePolicy.PANEL_ANIM_MS)
+        } else {
+            hideViewImmediately(binding.chromeEpgPanel)
+        }
+    }
+
+    /** 渲染融合在底栏上方的 2 行 EPG 信息条：当前节目 + 下一档入口 + 进度条与剩余分钟。 */
+    private fun renderEpgGuide() {
+        val window = epgGuideWindow
+        val current = window.firstOrNull() ?: return
+        val next = window.getOrNull(1)
+        val ctx = binding.chromeRoot.context
+        val now = Instant.now()
+
+        binding.chromeEpgPanelTitle.text = current.title
+        binding.chromeEpgNextBtn.text = if (next != null) {
+            ctx.getString(R.string.mobile_epg_next_program, next.title)
+        } else {
+            ctx.getString(R.string.mobile_epg_today_guide)
+        }
+        binding.chromeEpgStartTime.text = CctvEpgTime.formatClock(current.startInstant)
+        updateEpgGuideProgress(current, now)
+    }
+
+    /** 只刷新进度文案与前景条宽度，时钟 tick 内跨档未变时走这里。 */
+    private fun updateEpgGuideProgress(current: CctvEpgProgram, now: Instant) {
+        val ctx = binding.chromeRoot.context
+        val info = CctvEpgPresentation.progress(current, now)
+        binding.chromeEpgPanelProgressText.text = ctx.getString(
+            R.string.mobile_epg_end_remaining,
+            CctvEpgTime.formatClock(current.endInstant),
+            info.remainingMinutes,
+        )
+        binding.chromeEpgPanelProgressFill.post {
+            val track = binding.chromeEpgPanelProgressFill.parent as? View ?: return@post
+            if (track.width <= 0) return@post
+            val lp = binding.chromeEpgPanelProgressFill.layoutParams
+            lp.width = (track.width * info.ratio).toInt().coerceIn(0, track.width)
+            binding.chromeEpgPanelProgressFill.layoutParams = lp
+        }
+    }
+
+    private fun updateLockButtonOffset() {
+        if (!isPanelVisible()) {
+            binding.chromeLock.translationY = 0f
+            return
+        }
+        val stackHeight = binding.chromeBottomStack.height
+        val topHeight = binding.chromeTopBar.height
+        if (stackHeight > 0) {
+            binding.chromeLock.translationY = -((stackHeight - topHeight) / 2f).coerceAtLeast(0f)
+        }
+    }
+
+    /** 1000ms 局部 tick：只更新进度与剩余分钟；跨档时重绘信息条与右侧节目单抽屉。 */
+    private fun tickEpgGuideClock() {
+        if (!isClockRunning()) return
+        val now = Instant.now()
+        val window = MobileEpgGuidePolicy.windowFromNow(epgGuidePrograms, now)
+        if (window.isEmpty()) {
+            epgDataState = EpgDataState.OvernightGap
+            hideEpgGuideViews(animate = true)
+            if (isEpgDrawerOpen) {
+                closeEpgDrawer(restoreControls = false)
+            }
+            return
+        }
+        if (MobileEpgGuidePolicy.currentProgramChanged(
+                epgGuideWindow.firstOrNull(), window.firstOrNull(),
+            )
+        ) {
+            epgGuideWindow = window
+            if (isPanelVisible()) renderEpgGuide()
+            if (isEpgDrawerOpen) renderEpgDrawerList()
+        } else if (isPanelVisible()) {
+            updateEpgGuideProgress(window.first(), now)
+        }
+        handler.postDelayed(epgGuideClockRunnable, TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS)
+    }
+
+    private fun startEpgGuideClock() {
+        handler.removeCallbacks(epgGuideClockRunnable)
+        if (isClockRunning()) {
+            handler.postDelayed(epgGuideClockRunnable, TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS)
+        }
+    }
+
+    private fun stopEpgGuideClock() {
+        handler.removeCallbacks(epgGuideClockRunnable)
+    }
+
     // ---------------- 顶/底栏与锁屏 ----------------
 
     fun showControls(animate: Boolean = true) {
-        if (isInPictureInPicture || isScreenLocked || isDrawerOpen) return
+        if (isInPictureInPicture || isScreenLocked || isDrawerOpen || isEpgDrawerOpen) return
         stateMachine.showControls()
         syncBarVisibility(animate = animate)
         rescheduleAutoHideIfNeeded()
@@ -448,6 +792,8 @@ internal class MobilePlayerChromeController(
         if (prevLock && !next.lockButtonVisible) {
             fadeOutToGone(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
         }
+        // 顶/底栏与面板同生共死：相位收起后统一同步，面板随 Hidden 一并退场。
+        applyPhaseToViews(animate = true)
     }
 
     fun toggleControls() {
@@ -472,6 +818,10 @@ internal class MobilePlayerChromeController(
         callbacks.onLockStateChanged(next.isScreenLocked)
 
         if (next.isScreenLocked) {
+            hideEpgGuideViews(animate = true)
+            hideViewImmediately(binding.chromeEpgDrawerScrim)
+            hideViewImmediately(binding.chromeEpgDrawerPanel)
+            binding.chromeEpgDrawerPanel.translationX = 0f
             fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
             fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
             fadeInView(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
@@ -507,6 +857,7 @@ internal class MobilePlayerChromeController(
             }
 
             ChromeBackAction.CLOSE_DRAWER -> closeDrawer()
+            ChromeBackAction.CLOSE_EPG_GUIDE -> collapseEpgGuide()
             ChromeBackAction.PASS_THROUGH -> Unit
         }
         return action
@@ -519,11 +870,9 @@ internal class MobilePlayerChromeController(
         )
     }
 
+    /** 顶/底栏、锁屏按钮与 EPG 面板统一由相位同步，不再各自维护显隐单元。 */
     private fun syncBarVisibility(animate: Boolean) {
-        val st = stateMachine.state
-        setViewVisible(binding.chromeTopBar, st.topBarVisible, animate)
-        setViewVisible(binding.chromeBottomBar, st.bottomBarVisible, animate)
-        setViewVisible(binding.chromeLock, st.lockButtonVisible, animate)
+        applyPhaseToViews(animate)
     }
 
     private fun rescheduleAutoHideIfNeeded() {
@@ -574,6 +923,7 @@ internal class MobilePlayerChromeController(
 
     fun showError(message: String, showRetry: Boolean = true) {
         stateMachine.setErrorVisible(true)
+        hideEpgGuideViews(animate = true)
         binding.chromeErrorMessage.text = message
         binding.chromeErrorRetry.visibility = if (showRetry) View.VISIBLE else View.GONE
         if (isInPictureInPicture) {
@@ -581,7 +931,10 @@ internal class MobilePlayerChromeController(
             return
         }
         binding.chromeErrorCard.visibility = View.VISIBLE
-        if (!isScreenLocked && !isDrawerOpen) {
+        hideViewImmediately(binding.chromeEpgDrawerScrim)
+        hideViewImmediately(binding.chromeEpgDrawerPanel)
+        binding.chromeEpgDrawerPanel.translationX = 0f
+        if (!isScreenLocked && !isDrawerOpen && !isEpgDrawerOpen) {
             showControls(animate = true)
         }
         handler.removeCallbacks(autoHideControlsRunnable)
@@ -590,6 +943,7 @@ internal class MobilePlayerChromeController(
     fun hideError() {
         stateMachine.setErrorVisible(false)
         binding.chromeErrorCard.visibility = View.GONE
+        syncBarVisibility(animate = true)
         rescheduleAutoHideIfNeeded()
     }
 
@@ -600,6 +954,10 @@ internal class MobilePlayerChromeController(
         handler.removeCallbacks(autoHideControlsRunnable)
         stateMachine.setDrawerOpen(true)
         callbacks.onDrawerVisibilityChanged(true)
+        hideEpgGuideViews(animate = true)
+        hideViewImmediately(binding.chromeEpgDrawerScrim)
+        hideViewImmediately(binding.chromeEpgDrawerPanel)
+        binding.chromeEpgDrawerPanel.translationX = 0f
 
         fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
         fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
@@ -654,6 +1012,106 @@ internal class MobilePlayerChromeController(
         if (restoreControls || stateMachine.state.isWebNativeControlsVisible || !stateMachine.state.isPlaying) {
             showControls(animate = true)
         }
+    }
+
+    // ---------------- 右侧今日节目单抽屉 ----------------
+
+    fun openEpgDrawer() {
+        if (isInPictureInPicture || isScreenLocked || epgGuideWindow.isEmpty()) return
+        handler.removeCallbacks(autoHideControlsRunnable)
+        val wasDrawerOpen = stateMachine.state.isDrawerOpen
+        stateMachine.setEpgDrawerOpen(true)
+        if (wasDrawerOpen) {
+            callbacks.onDrawerVisibilityChanged(false)
+            hideViewImmediately(binding.chromeDrawerScrim)
+            hideViewImmediately(binding.chromeDrawerPanel)
+            binding.chromeDrawerPanel.translationX = 0f
+        }
+        hideEpgGuideViews(animate = true)
+
+        fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        fadeOutToGone(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
+
+        renderEpgDrawerList()
+
+        binding.chromeEpgDrawerScrim.animate().cancel()
+        binding.chromeEpgDrawerScrim.alpha = 0f
+        binding.chromeEpgDrawerScrim.visibility = View.VISIBLE
+        binding.chromeEpgDrawerScrim.animate()
+            .alpha(1f)
+            .setDuration(MobilePlayerChromePolicy.DRAWER_ANIM_MS)
+            .start()
+
+        binding.chromeEpgDrawerPanel.animate().cancel()
+        val slideOffset = drawerSlideOffsetPx()
+        binding.chromeEpgDrawerPanel.translationX = slideOffset
+        binding.chromeEpgDrawerPanel.visibility = View.VISIBLE
+        binding.chromeEpgDrawerPanel.animate()
+            .translationX(0f)
+            .setDuration(MobilePlayerChromePolicy.DRAWER_ANIM_MS)
+            .start()
+
+        if (isClockRunning()) startEpgGuideClock() else stopEpgGuideClock()
+    }
+
+    fun closeEpgDrawer(restoreControls: Boolean = false) {
+        if (!stateMachine.state.isEpgDrawerOpen && binding.chromeEpgDrawerPanel.visibility != View.VISIBLE) {
+            return
+        }
+        stateMachine.setEpgDrawerOpen(false)
+        stopEpgGuideClock()
+
+        binding.chromeEpgDrawerScrim.animate().cancel()
+        binding.chromeEpgDrawerScrim.animate()
+            .alpha(0f)
+            .setDuration(MobilePlayerChromePolicy.DRAWER_ANIM_MS)
+            .withEndAction {
+                binding.chromeEpgDrawerScrim.visibility = View.GONE
+                binding.chromeEpgDrawerScrim.alpha = 1f
+            }
+            .start()
+
+        binding.chromeEpgDrawerPanel.animate().cancel()
+        val slideOffset = drawerSlideOffsetPx()
+        binding.chromeEpgDrawerPanel.animate()
+            .translationX(slideOffset)
+            .setDuration(MobilePlayerChromePolicy.DRAWER_ANIM_MS)
+            .withEndAction {
+                binding.chromeEpgDrawerPanel.visibility = View.GONE
+                binding.chromeEpgDrawerPanel.translationX = 0f
+            }
+            .start()
+
+        if (restoreControls || stateMachine.state.isWebNativeControlsVisible || !stateMachine.state.isPlaying) {
+            showControls(animate = true)
+        }
+    }
+
+    private fun renderEpgDrawerList() {
+        val ctx = binding.chromeRoot.context
+        val channelTitle = epgGuideChannelName.ifBlank { epgGuideEpgId }
+        binding.chromeEpgDrawerTitle.text = ctx.getString(R.string.mobile_epg_drawer_title, channelTitle)
+        val window = MobileEpgGuidePolicy.windowFromNow(epgGuidePrograms, Instant.now())
+        epgGuideWindow = window
+
+        binding.chromeEpgDrawerList.removeAllViews()
+        window.forEachIndexed { index, program ->
+            val row = ViewMobileEpgDrawerItemBinding.inflate(
+                LayoutInflater.from(ctx), binding.chromeEpgDrawerList, false,
+            )
+            val isCurrent = index == 0
+            row.epgDrawerItemTime.text = ctx.getString(
+                R.string.tv_epg_guide_time_range,
+                CctvEpgTime.formatClock(program.startInstant),
+                CctvEpgTime.formatClock(program.endInstant),
+            )
+            row.epgDrawerItemTitle.text = program.title
+            row.epgDrawerItemBadge.visibility = if (isCurrent) View.VISIBLE else View.GONE
+            row.root.isSelected = isCurrent
+            binding.chromeEpgDrawerList.addView(row.root)
+        }
+        binding.chromeEpgDrawerScroll.scrollTo(0, 0)
     }
 
     fun scrollDrawerToCurrentChannel() {
@@ -839,6 +1297,9 @@ internal class MobilePlayerChromeController(
         binding.chromeHud.animate().cancel()
         binding.chromeDrawerScrim.animate().cancel()
         binding.chromeDrawerPanel.animate().cancel()
+        binding.chromeEpgDrawerScrim.animate().cancel()
+        binding.chromeEpgDrawerPanel.animate().cancel()
+        binding.chromeEpgPanel.animate().cancel()
     }
 
     companion object {

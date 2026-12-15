@@ -30,7 +30,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
+import com.livetv.android.data.cctv.CctvEpgEndpoints
+import com.livetv.android.data.cctv.CctvEpgRepository
 import com.livetv.android.databinding.ViewMobilePlayerChromeBinding
+import com.livetv.android.domain.epg.CctvEpgResolution
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
@@ -206,16 +209,17 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         super.onConfigurationChanged(newConfig)
         applyImmersive()
         ViewCompat.requestApplyInsets(root)
-        if (::chrome.isInitialized && chrome.isDrawerOpen) {
-            chrome.scrollDrawerToCurrentChannel()
+        if (::chrome.isInitialized) {
+            if (chrome.isDrawerOpen) chrome.scrollDrawerToCurrentChannel()
+            chrome.onConfigurationChangedForEpgGuide()
         }
     }
 
     override fun onStart() {
         super.onStart()
         engine.onHostStart()
+        if (::chrome.isInitialized) chrome.setEpgGuideForeground(true)
     }
-
     override fun onResume() {
         super.onResume()
         switchingEngine = false
@@ -230,6 +234,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
     }
 
     override fun onStop() {
+        if (::chrome.isInitialized) chrome.setEpgGuideForeground(false)
         super.onStop()
         engine.onHostStop(isChangingConfigurations)
     }
@@ -643,6 +648,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         animateEntry: Boolean,
     ) {
         restoreChromeVisibility()
+        chrome.beginChannelSwitch()
         if (::loadingOverlay.isInitialized) {
             val channelName = switchingDisplayName()
             loadingOverlay.showForCctvScene(
@@ -651,14 +657,27 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
                 generation = generation,
                 translucentForLastFrame = translucentForLastFrame,
                 animateEntry = animateEntry,
-                categoryKey = LoadingCategoryResolver.resolve(
-                    channelId = engine.currentChannelId,
-                    channelName = channelName,
-                    categories = categories,
-                ),
+                categoryKey = LoadingCategoryResolver.resolve(engine.currentChannelId, channelName, categories),
             )
+            refreshProgramInfo(engine.currentChannelId, generation)
         }
+        chrome.onLoadingOverlayShown()
         chrome.rootView.bringToFront()
+    }
+
+    private fun refreshProgramInfo(channelId: String, generation: Long) {
+        val id = CctvEpgEndpoints.resolveEpgId(categories, channelId)
+        if (id.isEmpty() || id == CctvEpgRepository.SKIP_EPG_ID) return
+        val repository = app.cctvEpgRepository
+        fun bind(resolution: CctvEpgResolution) {
+            if (isFinishing || isDestroyed) return
+            val playing = resolution as? CctvEpgResolution.Playing
+            loadingOverlay.bindProgramInfo(playing?.program?.title, playing?.next?.title, generation)
+            chrome.bindEpgGuide(repository.currentPrograms(id), switchingDisplayName(), id,
+                isGenerationCurrent(generation), true)
+        }
+        bind(repository.resolveNow(id))
+        repository.refreshAsync(id) { resolution -> root.post { bind(resolution) } }
     }
 
     private fun showUnavailableMessage(messageRes: Int) {
@@ -821,6 +840,8 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         } else {
             loadingOverlay.hide(animate = animate, generation = generation)
         }
+        chrome.onLoadingOverlayHidden()
+        chrome.markPlaybackReady()
         (application as LiveTvApplication).loadingCopyRepository.refreshIfNeededAsync()
     }
 

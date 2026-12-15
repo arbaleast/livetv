@@ -23,6 +23,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.livetv.android.R
 import com.livetv.android.data.cctv.CctvDnStreamResolver
+import com.livetv.android.data.cctv.CctvEpgRepository
+import com.livetv.android.domain.epg.CctvEpgResolution
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.player.PlaybackState
@@ -61,6 +63,13 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     private var mobileChrome: MobilePlayerChromeController? = null
     private var mobileLoadingOverlay: MobilePlayerLoadingOverlay? = null
+
+    /**
+     * 手机端 EPG 常驻条的切台世代：每次切台递增，只在旧代次回包到达时用于丢弃判断。
+     * 不复用遮罩 [MobilePlayerLoadingOverlay.currentGeneration]，因为遮罩在起播 hide 时会自增，
+     * 而常驻条需在遮罩退场后继续展示，两者生命周期不同。
+     */
+    private var epgBarGeneration = 0L
 
     /** 手机端设备是否支持系统画中画。 */
     private var supportsPip = false
@@ -150,6 +159,19 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     override fun onConfigurationChangedForChrome() {
         mobileChrome?.scrollDrawerToCurrentChannel()
+        // 横竖屏切换改变每行卡片数与面板最大高度，展开态需按新尺寸重排。
+        mobileChrome?.onConfigurationChangedForEpgGuide()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        mobileChrome?.setEpgGuideForeground(true)
+    }
+
+    override fun onStop() {
+        // 进后台立即撤销 EPG 面板 tick，避免空转；super.onStop 会停播放器与播放钩子。
+        mobileChrome?.setEpgGuideForeground(false)
+        super.onStop()
     }
 
     override fun onReleaseChrome() {
@@ -244,7 +266,10 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         PlayerUiPreferences.setLastPlayedChannelId(this, channel.id)
         switchHintJob?.cancel()
         hideStatus()
+        epgBarGeneration += 1L
         mobileChrome?.dismissAllImmediately()
+        // 切台即冻结自动隐藏倒计时，顶栏/底栏同步出，面板相位进入 Switching。
+        mobileChrome?.beginChannelSwitch()
         updateOverlayChannelInfo()
         updateFavoriteButton()
         val surfaceView = binding.playerView.videoSurfaceView as? SurfaceView
@@ -308,6 +333,47 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         ) { handoffBitmap -> onReady(handoffBitmap) }
     }
 
+    /**
+     * 手机加载遮罩的节目信息轻接线：只对有 EPG 源的 CCTV 频道生效。
+     *
+     * 先同步读进程内缓存，命中即把「正在播 / 接下来播」喂给现成的 [MobilePlayerLoadingOverlay.bindProgramInfo]；
+     * 未命中则后台异步抓取并回传，缓存结果与世代一起绑定。世代在发起时捕获，切台后旧台回包
+     * 会被遮罩的世代校验丢弃，避免上一频道文案闪回。MGTV / `cctv4k` 等无源频道直接跳过，
+     * 界面行为与无 EPG 时完全一致。
+     */
+    private fun refreshProgramInfo(channel: Channel) {
+        val overlay = mobileLoadingOverlay ?: return
+        val epgId = channel.epgId.trim()
+        if (epgId.isEmpty() || epgId == CctvEpgRepository.SKIP_EPG_ID) return
+        val repository = app.cctvEpgRepository
+        val overlayGeneration = overlay.currentGeneration()
+        val barGeneration = epgBarGeneration
+
+        fun bind(resolution: CctvEpgResolution) {
+            if (isFinishing || isDestroyed) return
+            val nowPlaying = (resolution as? CctvEpgResolution.Playing)?.program?.title
+            val nextProgram = (resolution as? CctvEpgResolution.Playing)?.next?.title
+            // 遮罩世代随起播 hide 自增，只用于过渡期文案；世代失效时遮罩自行丢弃。
+            overlay.bindProgramInfo(nowPlaying, nextProgram, overlayGeneration)
+            // 完整节目流绑定当前世代的全量列表与频道名。世代过期时仍更新内存，
+            // 但由控制器按 Loading 判定保持面板 GONE，旧台回包不会唤醒面板。
+            mobileChrome?.bindEpgGuide(
+                programs = repository.currentPrograms(epgId),
+                channelName = channel.name,
+                epgId = epgId,
+                generationCurrent = barGeneration == epgBarGeneration,
+                requestComplete = true,
+            )
+        }
+
+        // 先同步读缓存：命中即显示，缺失也先按「整条隐藏」落一次，避免残留上一台。
+        bind(repository.resolveNow(epgId))
+        // 未命中时后台抓取；命中或失败都不阻塞主线程，界面行为幂等。
+        repository.refreshAsync(epgId) { resolution ->
+            binding.root.post { bind(resolution) }
+        }
+    }
+
     // ---------------- 触控状态渲染 ----------------
 
     override fun renderPlaybackState(state: PlaybackState) {
@@ -333,6 +399,9 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                             LoadingCategoryKey.OTHER
                         },
                     )
+                    if (ch != null) refreshProgramInfo(ch)
+                    // 遮罩显示期间冻结自动隐藏倒计时，待起播遮罩退场再完整重置。
+                    mobileChrome?.onLoadingOverlayShown()
                 }
             }
 
@@ -350,6 +419,9 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 mobileLoadingOverlay?.hide(animate = true)
                 binding.errorText.visibility = View.GONE
                 mobileChrome?.hideError()
+                // 起播且遮罩退场：Switching→Visible 并重置完整 3.5 秒倒计时。
+                mobileChrome?.onLoadingOverlayHidden()
+                mobileChrome?.markPlaybackReady()
                 app.loadingCopyRepository.refreshIfNeededAsync()
             }
 

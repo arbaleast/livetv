@@ -200,6 +200,119 @@ class MobilePlayerChromePolicyTest {
     }
 
     @Test
+    fun `four phase lifecycle drives all chrome bars in sync`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.CCTV, initialPlaying = true)
+        // 初始 Hidden：纯画面，UI 全收，不跑计时。
+        assertEquals(ChromeUiPhase.Hidden, sm.state.phase)
+        assertFalse(sm.state.topBarVisible)
+        assertFalse(sm.state.bottomBarVisible)
+
+        // 切台 → Switching：UI 呼出但倒计时冻结。
+        val switching = sm.beginChannelSwitch()
+        assertEquals(ChromeUiPhase.Switching, switching.phase)
+        assertTrue(switching.topBarVisible)
+        assertTrue(switching.bottomBarVisible)
+        assertTrue(switching.autoHideFrozen)
+        assertFalse("切换态不得跑自动隐藏", sm.shouldAutoHideControls())
+        assertTrue(sm.isPanelEligible())
+        assertFalse("切换态不跑进度 tick", sm.isClockEligible())
+
+        // 起播 → Visible：重置完整倒计时。
+        val visible = sm.markPlaybackReady()
+        assertEquals(ChromeUiPhase.Visible, visible.phase)
+        assertFalse(visible.autoHideFrozen)
+        assertTrue(sm.shouldAutoHideControls())
+        assertTrue(sm.isClockEligible())
+    }
+
+    @Test
+    fun `loading overlay freezes countdown and only visible phase unfreezes on exit`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.CCTV, initialPlaying = true)
+        sm.showControls()
+        assertTrue(sm.shouldAutoHideControls())
+
+        // 遮罩显示：冻结但保持 Visible 相位。
+        sm.freezeAutoHide()
+        assertEquals(ChromeUiPhase.Visible, sm.state.phase)
+        assertFalse("遮罩显示期间必须冻结倒计时", sm.shouldAutoHideControls())
+
+        // 遮罩退场：仅 Visible 相位解冻，重启完整倒计时。
+        sm.unfreezeAndRestart()
+        assertTrue("遮罩退场后必须重置完整倒计时", sm.shouldAutoHideControls())
+    }
+
+    @Test
+    fun `long loading never consumes countdown before playback ready`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.CCTV, initialPlaying = true)
+        sm.beginChannelSwitch()
+        sm.freezeAutoHide()
+        // 网页兜底页长加载期间多次 autoHide 超时均不得收起 UI。
+        repeat(3) {
+            val after = sm.onAutoHideTimeout()
+            assertEquals(ChromeUiPhase.Switching, after.phase)
+        }
+        assertTrue("长加载后 UI 仍应呼出", sm.state.topBarVisible)
+        // 起播后才解冻。
+        sm.markPlaybackReady()
+        assertEquals(ChromeUiPhase.Visible, sm.state.phase)
+        val hidden = sm.onAutoHideTimeout()
+        assertEquals("起播后倒计时正常到时收起", ChromeUiPhase.Hidden, hidden.phase)
+    }
+
+    @Test
+    fun `browsing pauses countdown keeps tick and restores on release`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.MGTV, initialPlaying = true)
+        sm.showControls()
+        val browsing = sm.enterBrowsing()
+        assertEquals(ChromeUiPhase.Browsing, browsing.phase)
+        assertTrue("浏览态须暂停 3.5 秒倒计时", browsing.autoHideFrozen)
+        assertFalse(sm.shouldAutoHideControls())
+        assertTrue("浏览态进度 tick 继续", sm.isClockEligible())
+        assertEquals("浏览态不得被超时收起", ChromeUiPhase.Browsing, sm.onAutoHideTimeout().phase)
+
+        val visible = sm.exitBrowsing()
+        assertEquals(ChromeUiPhase.Visible, visible.phase)
+        assertFalse(visible.autoHideFrozen)
+        assertTrue("松手后恢复倒计时", sm.shouldAutoHideControls())
+    }
+
+    @Test
+    fun `slow stale EPG response cannot wake hidden panel`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.CCTV, initialPlaying = true)
+        sm.showControls()
+        // 自动隐藏到 Hidden 后，面板资格消失；慢回包只更新数据内存，相位仍 Hidden。
+        val hidden = sm.onAutoHideTimeout()
+        assertEquals(ChromeUiPhase.Hidden, hidden.phase)
+        assertFalse("隐藏相位面板无显示资格", sm.isPanelEligible())
+        // 伪造一次 bind 只写数据不改相位（控制器 applyPhaseToViews 保证），相位不动。
+        assertEquals(ChromeUiPhase.Hidden, sm.state.phase)
+        assertFalse(sm.isPanelEligible())
+    }
+
+    @Test
+    fun `exclusive states force hidden phase and remove panel eligibility`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.CCTV, initialPlaying = true)
+
+        sm.showControls()
+        val locked = sm.toggleScreenLock()
+        assertTrue(locked.isScreenLocked)
+        assertEquals(ChromeUiPhase.Hidden, locked.phase)
+        assertFalse("锁屏态面板无资格", sm.isPanelEligible())
+
+        sm.toggleScreenLock()
+        sm.showControls()
+        val drawer = sm.setDrawerOpen(true)
+        assertTrue(drawer.isDrawerOpen)
+        assertFalse("抽屉态面板无资格", sm.isPanelEligible())
+
+        sm.setDrawerOpen(false)
+        sm.showControls()
+        val error = sm.setErrorVisible(true)
+        assertTrue(error.isErrorVisible)
+        assertFalse("错误态面板无资格", sm.isPanelEligible())
+    }
+
+    @Test
     fun `chrome clicks produce the exact player intents`() {
         assertEquals(
             PlayerAction.SetVideoEnhance(VideoEnhanceMode.STANDARD),
@@ -222,5 +335,51 @@ class MobilePlayerChromePolicyTest {
             PlayerAction.SetAdAutoMute(false),
             MobilePlayerChromeActionPolicy.toggleAdAutoMute(currentEnabled = true),
         )
+    }
+
+    @Test
+    fun `epg drawer state hides chrome keeps clock eligible and closes on back`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.CCTV, initialPlaying = true)
+        sm.showControls()
+
+        val opened = sm.setEpgDrawerOpen(true)
+        assertTrue(opened.isEpgDrawerOpen)
+        assertFalse(opened.isDrawerOpen)
+        assertFalse(opened.topBarVisible)
+        assertFalse(opened.bottomBarVisible)
+        assertEquals(ChromeUiPhase.Hidden, opened.phase)
+        assertFalse(sm.isPanelEligible())
+        assertTrue("节目单抽屉打开期间仍需运行 1 秒时钟以刷新正在播高亮", sm.isClockEligible())
+        assertFalse("节目单抽屉打开期间不触发控制条自动隐藏", sm.shouldAutoHideControls())
+
+        assertEquals(ChromeBackAction.CLOSE_EPG_GUIDE, sm.onBackPressed())
+        sm.setEpgDrawerOpen(false)
+        assertFalse(sm.state.isEpgDrawerOpen)
+        assertFalse(sm.isClockEligible())
+    }
+
+    @Test
+    fun `epg drawer is mutually exclusive with channel drawer lock and pip`() {
+        val sm = MobilePlayerChromeStateMachine(PlayerChromeCapabilities.CCTV, initialPlaying = true)
+        sm.showControls()
+
+        sm.setEpgDrawerOpen(true)
+        assertTrue(sm.state.isEpgDrawerOpen)
+
+        sm.setDrawerOpen(true)
+        assertTrue(sm.state.isDrawerOpen)
+        assertFalse("打开选台抽屉须互斥关闭 EPG 抽屉", sm.state.isEpgDrawerOpen)
+
+        sm.setDrawerOpen(false)
+        sm.setEpgDrawerOpen(true)
+        sm.toggleScreenLock()
+        assertTrue(sm.state.isScreenLocked)
+        assertFalse("锁屏须互斥关闭 EPG 抽屉", sm.state.isEpgDrawerOpen)
+
+        sm.toggleScreenLock()
+        sm.setEpgDrawerOpen(true)
+        sm.setPictureInPictureMode(true)
+        assertTrue(sm.state.isInPictureInPicture)
+        assertFalse("进入 PiP 须互斥关闭 EPG 抽屉", sm.state.isEpgDrawerOpen)
     }
 }

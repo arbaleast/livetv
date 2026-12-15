@@ -37,8 +37,19 @@ class CctvDnAuthResponseTest {
     }
 
     @Test
+    fun `parses status 2 mobile soft restriction when ack is yes and hls manifest is present`() {
+        val raw = """{"ack":"yes","status":"2","play":"0","tip_num":"T4","manifest":{"hls_cdrm":"$hls"}}"""
+
+        val parsed = CctvDnAuthResponse.parse(raw)
+
+        assertEquals("2", parsed?.status)
+        assertEquals("0", parsed?.play)
+        assertEquals(hls, parsed?.hlsMasterUrl)
+    }
+
+    @Test
     fun `rejects failure status codes`() {
-        listOf("20", "25", "23").forEach { status ->
+        listOf("20", "21", "25", "23").forEach { status ->
             val raw = """{"ack":"yes","status":"$status","play":"0","manifest":{"hls_cdrm":"$hls"}}"""
             assertNull("status=$status 应判失败", CctvDnAuthResponse.parse(raw))
         }

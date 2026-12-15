@@ -104,7 +104,8 @@ weight: 70
 
 ## 七、代价与限制
 
-- 增加一份 wasm2c 生成的 native 代码与预编译 `libcctvdecrypt.so`，包体相应增大；构建不依赖本机 NDK / CMake，但 native 代码需随官方 wasm 版本跟进维护，离线对拍脚本是每次版本更新的第一道校验。
+- 增加一份 wasm2c 生成的 native 代码与预编译 `libcctvdecrypt.so`，包体相应增大；native 代码需随官方 wasm 版本跟进维护，离线对拍脚本是每次版本更新的第一道校验。
+- 预编译 so 按 16 KB 页对齐（ELF 的 `PT_LOAD` 段对齐值为 `0x4000`），满足 Android 15+ 设备的 16 KB 页要求，避免系统提示段对齐检查失败。常规 Gradle 构建不依赖本机 NDK / CMake；只有官方 wasm 版本更新、需要重编 so 时才用 NDK r27c，重编脚本 `scripts/rebuild-cctvdecrypt-16k.sh` 内置链接对齐与 JNI 符号自检。
 - 分片解密采用「一次性读完整片」方式，单分片内存占用约 1–2 MB，由分段缓冲供播放器消费。
 - 解密器是会话状态机，切台时由播放器通知 native 释放线程上下文；极端并发或 wasm 版本突变时自动降级透传，由网页兜底接管。
 

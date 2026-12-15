@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 手机端 EPG 当前档卡片：高不透明深蓝玻璃底（#EB112244）压住背后字幕 + 1px 强调色细描边 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#EB112244" />
+    <corners android:radius="10dp" />
+    <stroke android:width="1px" android:color="#B33B82F6" />
+</shape>

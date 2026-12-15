@@ -22,6 +22,8 @@ data class PlayerChromeCapabilities(
     val showReload: Boolean,
     /** 是否显示广告语音自动静音开关（仅原生 Media3 引擎启用）。 */
     val showAdMuteToggle: Boolean = false,
+    /** 是否挂接底部完整 EPG 面板（原生 Media3 播放页与 CCTV 网页兜底页均启用）。 */
+    val showEpgGuide: Boolean = false,
 ) {
     companion object {
         val MGTV = PlayerChromeCapabilities(
@@ -31,6 +33,7 @@ data class PlayerChromeCapabilities(
             showWebControlToggle = false,
             showReload = false,
             showAdMuteToggle = true,
+            showEpgGuide = true,
         )
 
         val CCTV = PlayerChromeCapabilities(
@@ -40,13 +43,14 @@ data class PlayerChromeCapabilities(
             showWebControlToggle = true,
             showReload = true,
             showAdMuteToggle = false,
+            showEpgGuide = true,
         )
     }
 }
 
 /** 手机端共享外框统一时序常量。 */
 object MobilePlayerChromePolicy {
-    /** 顶/底栏自动隐藏延迟（ms）。 */
+    /** 顶/底栏 / EPG 面板统一自动隐藏延迟（ms），也是唯一计时器的时长。 */
     const val CHROME_AUTO_HIDE_MS: Long = 3_500L
 
     /** 顶/底栏与锁屏按钮淡入淡出时长（ms）。 */
@@ -65,18 +69,49 @@ object MobilePlayerChromePolicy {
     const val DRAWER_ANIM_MS: Long = 220L
 }
 
+/**
+ * 播放器 UI 与 EPG 面板共用的四态生命周期。
+ *
+ * 顶栏、底栏、锁屏按钮与完整 EPG 面板由这一个相位统一驱动，不再各有一条独立显隐链路：
+ * - [Hidden]：纯画面，UI 全收，不跑任何计时器；
+ * - [Switching]：切台中，UI 呼出、倒计时冻结，等起播 / 遮罩退场；
+ * - [Visible]：完整 UI，3.5 秒倒计时与 1000ms 节目进度局部 tick 同时运行；
+ * - [Browsing]：用户在面板内按住 / 横滑浏览，3.5 秒倒计时暂停、tick 继续但不回弹滚动。
+ */
+enum class ChromeUiPhase {
+    Hidden,
+    Switching,
+    Visible,
+    Browsing,
+    ;
+
+    /** 当前相位是否具备展示 EPG 面板的资格（实际是否显示还要看是否有 EPG 数据）。 */
+    val panelEligible: Boolean
+        get() = this != Hidden
+
+    /** 当前相位是否运行 1000ms 节目进度局部 tick（切台 / 隐藏态不跑）。 */
+    val clockEligible: Boolean
+        get() = this == Visible || this == Browsing
+}
+
 enum class ChromeBackAction {
     BLOCKED_BY_LOCK,
     CLOSE_DRAWER,
+    CLOSE_EPG_GUIDE,
     PASS_THROUGH,
 }
 
 data class MobilePlayerChromeState(
+    /** 统一生命周期相位，是顶/底栏、锁屏按钮与 EPG 面板显隐的唯一权威。 */
+    val phase: ChromeUiPhase = ChromeUiPhase.Hidden,
     val topBarVisible: Boolean = false,
     val bottomBarVisible: Boolean = false,
     val lockButtonVisible: Boolean = false,
+    /** 3.5 秒倒计时是否被冻结（切换 / 遮罩显示 / 浏览态为真）。 */
+    val autoHideFrozen: Boolean = false,
     val isScreenLocked: Boolean = false,
     val isDrawerOpen: Boolean = false,
+    val isEpgDrawerOpen: Boolean = false,
     val isErrorVisible: Boolean = false,
     val isWebNativeControlsVisible: Boolean = false,
     val isPlaying: Boolean = true,
@@ -85,6 +120,9 @@ data class MobilePlayerChromeState(
 
 /**
  * 手机端播放器共享外框状态机（纯 Kotlin，无 Android 依赖）。
+ *
+ * 一行相位取代旧的「控制条显隐 + isEpgGuideExpanded」两套并行状态：
+ * 所有 UI 同步显隐，3.5 秒倒计时只有一条，切换 / 浏览时冻结，遮罩退场时重置。
  */
 class MobilePlayerChromeStateMachine(
     val capabilities: PlayerChromeCapabilities,
@@ -93,38 +131,103 @@ class MobilePlayerChromeStateMachine(
     var state: MobilePlayerChromeState = MobilePlayerChromeState(isPlaying = initialPlaying)
         private set
 
-    fun showControls(): MobilePlayerChromeState {
-        if (state.isInPictureInPicture || state.isScreenLocked || state.isDrawerOpen) return state
+    /** 按目标相位统一刷新顶/底栏、锁屏按钮与冻结标记。互斥态（锁/抽屉/错/PiP）强制 Hidden。 */
+    private fun applyPhase(target: ChromeUiPhase, frozen: Boolean? = null): MobilePlayerChromeState {
+        val blocked = state.isScreenLocked || state.isDrawerOpen || state.isEpgDrawerOpen ||
+            state.isErrorVisible || state.isInPictureInPicture
+        val phase = if (blocked && target != ChromeUiPhase.Hidden) ChromeUiPhase.Hidden else target
+        val uiVisible = phase != ChromeUiPhase.Hidden
         state = state.copy(
-            topBarVisible = true,
-            bottomBarVisible = canShowBottomBar(
-                isScreenLocked = false,
-                isDrawerOpen = false,
+            phase = phase,
+            topBarVisible = uiVisible,
+            bottomBarVisible = uiVisible && canShowBottomBar(
+                isScreenLocked = state.isScreenLocked,
+                isDrawerOpen = state.isDrawerOpen,
                 isWebNativeControlsVisible = state.isWebNativeControlsVisible,
             ),
-            lockButtonVisible = true,
-        )
-        return state
-    }
-
-    fun hideControls(force: Boolean = false): MobilePlayerChromeState {
-        if (!force && !shouldAutoHideControls()) return state
-        state = state.copy(
-            topBarVisible = false,
-            bottomBarVisible = false,
             lockButtonVisible = if (state.isScreenLocked && !state.isInPictureInPicture) {
                 state.lockButtonVisible
             } else {
-                false
+                uiVisible
             },
+            autoHideFrozen = frozen ?: (phase == ChromeUiPhase.Switching || phase == ChromeUiPhase.Browsing),
         )
         return state
     }
 
-    fun toggleControls(): MobilePlayerChromeState {
-        if (state.isInPictureInPicture) return state
-        return if (state.topBarVisible) hideControls(force = true) else showControls()
+    /** 轻触呼出整套 UI：Hidden / 非互斥 → Visible，重置完整 3.5 秒倒计时。 */
+    fun showControls(): MobilePlayerChromeState = applyPhase(ChromeUiPhase.Visible, frozen = false)
+
+    /** 收起整套 UI（自动隐藏到时、轻触非面板、返回、离屏等）：任意 → Hidden。 */
+    fun hideControls(force: Boolean = false): MobilePlayerChromeState =
+        applyPhase(ChromeUiPhase.Hidden, frozen = false)
+
+    /** 轻触切换：仅 Hidden ↔ Visible；浏览 / 切换态轻触不做相位跳转。 */
+    fun toggleControls(): MobilePlayerChromeState = when (state.phase) {
+        ChromeUiPhase.Hidden -> applyPhase(ChromeUiPhase.Visible, frozen = false)
+        ChromeUiPhase.Visible -> applyPhase(ChromeUiPhase.Hidden, frozen = false)
+        else -> state
     }
+
+    /** 切台入口：任意 → Switching，UI 呼出但倒计时冻结，等待起播 / 遮罩退场。 */
+    fun beginChannelSwitch(): MobilePlayerChromeState =
+        applyPhase(ChromeUiPhase.Switching, frozen = true)
+
+    /** 起播就绪：Switching → Visible，重置完整 3.5 秒倒计时。 */
+    fun markPlaybackReady(): MobilePlayerChromeState =
+        if (state.phase == ChromeUiPhase.Switching) {
+            applyPhase(ChromeUiPhase.Visible, frozen = false)
+        } else {
+            state
+        }
+
+    /** 遮罩开始显示：冻结 3.5 秒倒计时，不改变相位（切换期仍在 Switching）。 */
+    fun freezeAutoHide(): MobilePlayerChromeState {
+        state = state.copy(autoHideFrozen = true)
+        return state
+    }
+
+    /** 遮罩退场：重置完整 3.5 秒倒计时；仅 Visible 相位解冻生效。 */
+    fun unfreezeAndRestart(): MobilePlayerChromeState {
+        if (state.phase == ChromeUiPhase.Visible) {
+            state = state.copy(autoHideFrozen = false)
+        }
+        return state
+    }
+
+    /** 用户在面板内按住 / 横滑：Visible → Browsing，暂停 3.5 秒倒计时且不回弹滚动。 */
+    fun enterBrowsing(): MobilePlayerChromeState =
+        if (state.phase == ChromeUiPhase.Visible) {
+            applyPhase(ChromeUiPhase.Browsing, frozen = true)
+        } else {
+            state
+        }
+
+    /** 用户松手：Browsing → Visible，恢复 3.5 秒倒计时；滚动位置由控制器保持不回弹。 */
+    fun exitBrowsing(): MobilePlayerChromeState =
+        if (state.phase == ChromeUiPhase.Browsing) {
+            applyPhase(ChromeUiPhase.Visible, frozen = false)
+        } else {
+            state
+        }
+
+    /** 唯一计时器到时：只有 Visible 相位会超时收起；冻结 / 浏览 / 切换态不消费。 */
+    fun onAutoHideTimeout(): MobilePlayerChromeState =
+        if (state.phase == ChromeUiPhase.Visible && !state.autoHideFrozen) {
+            applyPhase(ChromeUiPhase.Hidden, frozen = false)
+        } else {
+            state
+        }
+
+    /** 融合 EPG 区是否具备显示资格：相位允许且非互斥，实际还要有 EPG 数据。 */
+    fun isPanelEligible(): Boolean =
+        state.phase.panelEligible && !state.isScreenLocked && !state.isDrawerOpen &&
+            !state.isEpgDrawerOpen && !state.isErrorVisible && !state.isInPictureInPicture
+
+    /** 1000ms 进度 tick 是否运行：Visible / Browsing 相位或节目单抽屉打开。 */
+    fun isClockEligible(): Boolean =
+        (state.phase.clockEligible || state.isEpgDrawerOpen) &&
+            !state.isInPictureInPicture && !state.isErrorVisible
 
     fun toggleScreenLock(): MobilePlayerChromeState {
         if (state.isInPictureInPicture) return state
@@ -132,14 +235,18 @@ class MobilePlayerChromeStateMachine(
         state = if (nextLocked) {
             state.copy(
                 isScreenLocked = true,
+                phase = ChromeUiPhase.Hidden,
                 topBarVisible = false,
                 bottomBarVisible = false,
                 lockButtonVisible = true,
                 isDrawerOpen = false,
+                isEpgDrawerOpen = false,
+                autoHideFrozen = false,
             )
         } else {
             state.copy(
                 isScreenLocked = false,
+                phase = ChromeUiPhase.Visible,
                 topBarVisible = true,
                 bottomBarVisible = canShowBottomBar(
                     isScreenLocked = false,
@@ -147,6 +254,7 @@ class MobilePlayerChromeStateMachine(
                     isWebNativeControlsVisible = state.isWebNativeControlsVisible,
                 ),
                 lockButtonVisible = true,
+                autoHideFrozen = false,
             )
         }
         return state
@@ -174,9 +282,12 @@ class MobilePlayerChromeStateMachine(
         state = if (open) {
             state.copy(
                 isDrawerOpen = true,
+                isEpgDrawerOpen = false,
+                phase = ChromeUiPhase.Hidden,
                 topBarVisible = false,
                 bottomBarVisible = false,
                 lockButtonVisible = false,
+                autoHideFrozen = false,
             )
         } else {
             state.copy(isDrawerOpen = false)
@@ -184,8 +295,40 @@ class MobilePlayerChromeStateMachine(
         return state
     }
 
+    fun setEpgDrawerOpen(open: Boolean): MobilePlayerChromeState {
+        if (open && state.isInPictureInPicture) return state
+        state = if (open) {
+            state.copy(
+                isEpgDrawerOpen = true,
+                isDrawerOpen = false,
+                phase = ChromeUiPhase.Hidden,
+                topBarVisible = false,
+                bottomBarVisible = false,
+                lockButtonVisible = false,
+                autoHideFrozen = false,
+            )
+        } else {
+            state.copy(isEpgDrawerOpen = false)
+        }
+        return state
+    }
+
     fun setErrorVisible(visible: Boolean): MobilePlayerChromeState {
-        state = state.copy(isErrorVisible = visible)
+        val wasError = state.isErrorVisible
+        state = if (visible) {
+            state.copy(
+                isErrorVisible = true,
+                isEpgDrawerOpen = false,
+                phase = ChromeUiPhase.Hidden,
+                topBarVisible = false,
+                bottomBarVisible = false,
+                autoHideFrozen = false,
+            )
+        } else {
+            state.copy(isErrorVisible = false)
+        }
+        // 错误解除视为回到正常播放：重新呼出整套 UI 并复位倒计时；仍被锁/抽屉/PiP 阻塞时 applyPhase 强制 Hidden。
+        if (wasError && !visible) applyPhase(ChromeUiPhase.Visible, frozen = false)
         return state
     }
 
@@ -233,10 +376,13 @@ class MobilePlayerChromeStateMachine(
         state = if (inPip) {
             state.copy(
                 isInPictureInPicture = true,
+                phase = ChromeUiPhase.Hidden,
                 topBarVisible = false,
                 bottomBarVisible = false,
                 lockButtonVisible = false,
                 isDrawerOpen = false,
+                isEpgDrawerOpen = false,
+                autoHideFrozen = false,
             )
         } else {
             val restoreNativeTopBar = state.isWebNativeControlsVisible && !state.isScreenLocked
@@ -250,18 +396,27 @@ class MobilePlayerChromeStateMachine(
         return state
     }
 
+    /**
+     * 是否启动唯一的 3.5 秒自动隐藏计时器：Visible 相位、未冻结、非互斥、正在播放。
+     * Browsing 暂停计时、Switching 冻结计时、其余相位不跑计时。
+     */
     fun shouldAutoHideControls(): Boolean =
-        !state.isInPictureInPicture &&
-            state.topBarVisible &&
+        state.phase == ChromeUiPhase.Visible &&
+            !state.autoHideFrozen &&
+            !state.isInPictureInPicture &&
             !state.isScreenLocked &&
             !state.isDrawerOpen &&
+            !state.isEpgDrawerOpen &&
             !state.isErrorVisible &&
             !state.isWebNativeControlsVisible &&
             state.isPlaying
 
+    /** 系统返回仲裁：锁 > 选台抽屉 > 节目单抽屉 > UI 可见（收整套）> 透传。 */
     fun onBackPressed(): ChromeBackAction = when {
         state.isScreenLocked -> ChromeBackAction.BLOCKED_BY_LOCK
         state.isDrawerOpen -> ChromeBackAction.CLOSE_DRAWER
+        state.isEpgDrawerOpen -> ChromeBackAction.CLOSE_EPG_GUIDE
+        state.phase != ChromeUiPhase.Hidden -> ChromeBackAction.CLOSE_EPG_GUIDE
         else -> ChromeBackAction.PASS_THROUGH
     }
 

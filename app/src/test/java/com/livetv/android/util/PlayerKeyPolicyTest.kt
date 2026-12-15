@@ -62,7 +62,7 @@ class PlayerKeyPolicyTest {
             ),
         )
         assertEquals(
-            KeyAction.PASS_THROUGH,
+            KeyAction.EXPAND_EPG_GUIDE,
             PlayerKeyPolicy.resolveDispatchKeyDown(
                 keyCode = PlayerKeyPolicy.KEYCODE_DPAD_RIGHT,
                 isTouchChrome = false,
@@ -285,6 +285,178 @@ class PlayerKeyPolicyTest {
                 isErrorState = true,
                 isScreenLocked = false,
                 isErrorPanelVisible = false,
+            ),
+        )
+    }
+
+    // ---- 电视端 EPG 覆层态 ----
+
+    private fun dispatchWithOverlay(keyCode: Int, overlay: PlayerKeyPolicy.EpgOverlayState) =
+        PlayerKeyPolicy.resolveDispatchKeyDown(
+            keyCode = keyCode,
+            isTouchChrome = false,
+            isDrawerOpen = false,
+            isControllerOpenedByUser = false,
+            isErrorState = false,
+            epgOverlayState = overlay,
+        )
+
+    @Test
+    fun `compact overlay keeps drawer and controller keys intact while right expands guide`() {
+        val c = PlayerKeyPolicy.EpgOverlayState.COMPACT
+        assertEquals(KeyAction.OPEN_DRAWER, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_LEFT, c))
+        assertEquals(KeyAction.EXPAND_EPG_GUIDE, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_RIGHT, c))
+        assertEquals(KeyAction.OPEN_CONTROLLER, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_CENTER, c))
+        assertEquals(KeyAction.OPEN_CONTROLLER, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_ENTER, c))
+        assertEquals(KeyAction.SWITCH_PREV_CHANNEL, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_UP, c))
+        assertEquals(KeyAction.SWITCH_NEXT_CHANNEL, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_DOWN, c))
+    }
+
+    @Test
+    fun `expanded overlay left right move focus and center collapses`() {
+        val e = PlayerKeyPolicy.EpgOverlayState.EXPANDED
+        assertEquals(KeyAction.MOVE_EPG_FOCUS_PREV, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_LEFT, e))
+        assertEquals(KeyAction.MOVE_EPG_FOCUS_NEXT, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_RIGHT, e))
+        assertEquals(KeyAction.COLLAPSE_EPG_GUIDE, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_CENTER, e))
+        assertEquals(KeyAction.COLLAPSE_EPG_GUIDE, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_ENTER, e))
+        assertEquals(KeyAction.SWITCH_PREV_CHANNEL, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_UP, e))
+        assertEquals(KeyAction.SWITCH_NEXT_CHANNEL, dispatchWithOverlay(PlayerKeyPolicy.KEYCODE_DPAD_DOWN, e))
+    }
+
+    @Test
+    fun `overlay never bypasses locked error drawer controller priority`() {
+        val e = PlayerKeyPolicy.EpgOverlayState.EXPANDED
+        // 抽屉优先于覆层
+        assertEquals(
+            KeyAction.PASS_THROUGH,
+            PlayerKeyPolicy.resolveDispatchKeyDown(
+                keyCode = PlayerKeyPolicy.KEYCODE_DPAD_LEFT,
+                isTouchChrome = false,
+                isDrawerOpen = true,
+                isControllerOpenedByUser = false,
+                isErrorState = false,
+                epgOverlayState = e,
+            ),
+        )
+        // 错误卡优先于覆层
+        assertEquals(
+            KeyAction.PASS_THROUGH,
+            PlayerKeyPolicy.resolveDispatchKeyDown(
+                keyCode = PlayerKeyPolicy.KEYCODE_DPAD_CENTER,
+                isTouchChrome = false,
+                isDrawerOpen = false,
+                isControllerOpenedByUser = false,
+                isErrorState = false,
+                isErrorPanelVisible = true,
+                epgOverlayState = e,
+            ),
+        )
+        // 控制器打开时透传给 PlayerView
+        assertEquals(
+            KeyAction.PASS_THROUGH,
+            PlayerKeyPolicy.resolveDispatchKeyDown(
+                keyCode = PlayerKeyPolicy.KEYCODE_DPAD_RIGHT,
+                isTouchChrome = false,
+                isDrawerOpen = false,
+                isControllerOpenedByUser = true,
+                isErrorState = false,
+                epgOverlayState = e,
+            ),
+        )
+    }
+
+    @Test
+    fun `overlay on touch chrome or error state keeps legacy semantics`() {
+        // 手机端（触控 chrome）不吃覆层语义
+        assertEquals(
+            KeyAction.PASS_THROUGH,
+            PlayerKeyPolicy.resolveDispatchKeyDown(
+                keyCode = PlayerKeyPolicy.KEYCODE_DPAD_LEFT,
+                isTouchChrome = true,
+                isDrawerOpen = false,
+                isControllerOpenedByUser = false,
+                isErrorState = false,
+                epgOverlayState = PlayerKeyPolicy.EpgOverlayState.COMPACT,
+            ),
+        )
+        // 错误态保留确认键重试，不被覆层吞掉
+        assertEquals(
+            KeyAction.MANUAL_RESET,
+            PlayerKeyPolicy.resolveDispatchKeyDown(
+                keyCode = PlayerKeyPolicy.KEYCODE_DPAD_CENTER,
+                isTouchChrome = false,
+                isDrawerOpen = false,
+                isControllerOpenedByUser = false,
+                isErrorState = true,
+                epgOverlayState = PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+            ),
+        )
+    }
+
+    @Test
+    fun `back key steps out of overlay one layer at a time`() {
+        assertEquals(
+            KeyAction.COLLAPSE_EPG_GUIDE,
+            PlayerKeyPolicy.resolveBackKeyDown(
+                isTouchChrome = false,
+                isScreenLocked = false,
+                isDrawerOpen = false,
+                isControllerVisible = false,
+                epgOverlayState = PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+            ),
+        )
+        assertEquals(
+            KeyAction.HIDE_EPG_GUIDE,
+            PlayerKeyPolicy.resolveBackKeyDown(
+                isTouchChrome = false,
+                isScreenLocked = false,
+                isDrawerOpen = false,
+                isControllerVisible = false,
+                epgOverlayState = PlayerKeyPolicy.EpgOverlayState.COMPACT,
+            ),
+        )
+        // 隐藏态维持既有透传
+        assertEquals(
+            KeyAction.PASS_THROUGH,
+            PlayerKeyPolicy.resolveBackKeyDown(
+                isTouchChrome = false,
+                isScreenLocked = false,
+                isDrawerOpen = false,
+                isControllerVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `back key overlay never bypasses locked drawer controller priority`() {
+        assertEquals(
+            KeyAction.SHOW_LOCKED_HINT,
+            PlayerKeyPolicy.resolveBackKeyDown(
+                isTouchChrome = true,
+                isScreenLocked = true,
+                isDrawerOpen = false,
+                isControllerVisible = false,
+                epgOverlayState = PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+            ),
+        )
+        assertEquals(
+            KeyAction.CLOSE_DRAWER,
+            PlayerKeyPolicy.resolveBackKeyDown(
+                isTouchChrome = false,
+                isScreenLocked = false,
+                isDrawerOpen = true,
+                isControllerVisible = false,
+                epgOverlayState = PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+            ),
+        )
+        assertEquals(
+            KeyAction.CLOSE_CONTROLLER,
+            PlayerKeyPolicy.resolveBackKeyDown(
+                isTouchChrome = false,
+                isScreenLocked = false,
+                isDrawerOpen = false,
+                isControllerVisible = true,
+                epgOverlayState = PlayerKeyPolicy.EpgOverlayState.COMPACT,
             ),
         )
     }

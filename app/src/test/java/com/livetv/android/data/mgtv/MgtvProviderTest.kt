@@ -90,4 +90,13 @@ class MgtvProviderTest {
 
         assertEquals(listOf("mgtv:287", "mgtv:280"), ids)
     }
+
+    @Test
+    fun `resolveEpgId maps CCTV channel names to standard cctv ids and preserves fallback for others`() {
+        assertEquals("cctv1", MgtvProvider.resolveEpgId("CCTV-1综合", "284"))
+        assertEquals("cctv5plus", MgtvProvider.resolveEpgId("CCTV-5+ 体育赛事", "290"))
+        assertEquals("cctv13", MgtvProvider.resolveEpgId("CCTV13新闻", "291"))
+        assertEquals("cctv4k", MgtvProvider.resolveEpgId("CCTV-4K超高清", "292"))
+        assertEquals("287", MgtvProvider.resolveEpgId("湖南卫视", "287"))
+    }
 }

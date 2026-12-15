@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- EPG 节目卡片焦点/正在播态：更亮表面色 + 强调描边 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/tv_card_surface_focused" />
+    <corners android:radius="@dimen/tv_card_corner_radius" />
+    <stroke android:width="2dp" android:color="@color/tv_card_focused_stroke" />
+</shape>

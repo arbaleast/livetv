@@ -20,4 +20,21 @@
     <dimen name="tv_osd_margin">44dp</dimen>
     <dimen name="tv_action_button_min_width">132dp</dimen>
     <dimen name="tv_action_button_height">48dp</dimen>
+
+    <!--
+      手机端完整 EPG 面板独立尺寸：横竖屏各一套，不沿用 TV 的按分钟换算与钳制区间。
+      横屏面板高度封顶由代码用 MobileEpgGuidePolicy.PANEL_MAX_HEIGHT_RATIO 计算，
+      这里只作为默认 layout 高度；卡片宽度由代码按视口与可见档数分配。
+    -->
+    <dimen name="mobile_epg_panel_header_height">20dp</dimen>
+    <dimen name="mobile_epg_panel_padding">12dp</dimen>
+    <dimen name="mobile_epg_card_padding">10dp</dimen>
+    <dimen name="mobile_epg_card_spacing">8dp</dimen>
+    <dimen name="mobile_epg_progress_height">4dp</dimen>
+    <dimen name="mobile_epg_card_min_width">148dp</dimen>
+    <dimen name="mobile_epg_card_max_width">300dp</dimen>
+    <!-- 共享时间轴标尺高度与指针/刻度宽度：刻度严格对齐卡片左边界 -->
+    <dimen name="mobile_epg_timeline_height">14dp</dimen>
+    <dimen name="mobile_epg_timeline_pointer_width">2dp</dimen>
+    <dimen name="mobile_epg_timeline_tick_width">1dp</dimen>
 </resources>

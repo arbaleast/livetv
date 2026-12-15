@@ -163,6 +163,27 @@
     <!-- TV 切台 OSD：目标频道名 + 序号/总数 + 分类 -->
     <string name="tv_zap_osd_meta">%1$d / %2$d · %3$s</string>
     <string name="tv_zap_osd_meta_no_category">%1$d / %2$d</string>
+    <!-- TV 切台 OSD 轻量节目位（Phase 1）：只显示当前/下一节目文案，不含时间轴 -->
+    <string name="tv_zap_osd_now_playing">正在播：%1$s</string>
+    <string name="tv_zap_osd_next_program">接下来：%1$s</string>
+    <!-- TV 端 EPG 展开节目指南（Phase 3）：频道态、进度、多档卡片与按键提示 -->
+    <string name="tv_epg_live">直播</string>
+    <string name="tv_epg_guide_time_range">%1$s–%2$s</string>
+    <string name="tv_epg_guide_progress">已播 %1$d 分钟 · 剩余 %2$d 分钟</string>
+    <string name="tv_epg_guide_duration">%1$d 分钟</string>
+    <string name="tv_epg_guide_hint_compact">左右键或确认 展开节目单 · 返回 关闭</string>
+    <string name="tv_epg_guide_hint_expanded">左右键 选择节目 · 确认/返回 关闭 · 上下键 切台</string>
+    <string name="mobile_epg_next_program">下一档：%1$s ›</string>
+    <string name="mobile_epg_today_guide">今日节目单 ›</string>
+    <string name="mobile_epg_drawer_title">%1$s · 今日节目单</string>
+    <string name="mobile_epg_drawer_now_badge">正在播</string>
+    <string name="mobile_epg_end_remaining">%1$s · 剩 %2$d 分钟</string>
+    <string name="tv_epg_guide_empty">暂无节目信息</string>
+    <!-- 手机端 EPG 展开面板：只用触屏手势措辞，不照抄遥控器按键提示 -->
+    <string name="mobile_epg_guide_hint">左右滑动浏览节目 · 点空白处收起</string>
+    <string name="mobile_epg_guide_expand_desc">展开完整节目单</string>
+    <!-- 频道号角标：数字段 + 后缀（如 05 4k），无后缀时只显示数字 -->
+    <string name="mobile_epg_channel_number_suffix">%1$s %2$s</string>
     <!-- TV 错误卡：副标题指引（按钮本身就是重试与选台，不再提示按键） -->
     <string name="player_error_card_hint">选择「重试」重新连接，或「选台」切换到其他频道</string>
 

@@ -7,6 +7,9 @@ import android.os.Looper
 import com.livetv.android.data.cctv.CctvCatalogCoordinator
 import com.livetv.android.data.cctv.CctvChannelCatalog
 import com.livetv.android.data.cctv.CctvDnStreamResolver
+import com.livetv.android.data.cctv.CctvEpgRepository
+import com.livetv.android.data.cctv.CctvEpgStore
+import com.livetv.android.data.cctv.HttpCctvEpgFetcher
 import com.livetv.android.data.mgtv.HttpMgtvSourceFetcher
 import com.livetv.android.data.mgtv.MgtvCatalogCoordinator
 import com.livetv.android.data.mgtv.MgtvCatalogFetcher
@@ -117,6 +120,20 @@ class LiveTvApplication : Application() {
             fallbackResolver = StaticStreamResolver,
             cctvResolver = CctvDnStreamResolver(logSink = logSink),
             isCctvNativePlayable = { id -> CctvDnStreamResolver.isNativePlayable(id) },
+        )
+    }
+
+    /**
+     * CCTV 节目单（EPG）仓储：抓取窗口判定、同频道请求单飞、剥壳解析与进程内缓存。
+     *
+     * 界面层只消费 [CctvEpgRepository.currentPrograms] / [CctvEpgRepository.resolveNow]，
+     * 世代留在 UI 侧；抓取与解析在仓储的后台单线程池完成，不阻塞主线程。
+     * MGTV 频道没有可用 EPG 源，不接此仓储。
+     */
+    val cctvEpgRepository: CctvEpgRepository by lazy {
+        CctvEpgRepository(
+            fetcher = HttpCctvEpgFetcher(),
+            store = CctvEpgStore(),
         )
     }
 

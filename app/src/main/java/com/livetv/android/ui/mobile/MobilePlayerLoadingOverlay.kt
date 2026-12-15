@@ -432,6 +432,12 @@ internal class MobilePlayerLoadingOverlay(
     }
 
     /**
+     * 当前加载世代（只读）。调用方发起异步 EPG 抓取时捕获此值，回包再传入 [bindProgramInfo]，
+     * 确保切台后旧频道的节目不会闪回到新频道画面。
+     */
+    fun currentGeneration(): Long = activeGeneration
+
+    /**
      * 本地 EPG 缓存命中时绑定无框当前/下档节目信息；缓存 miss（`nowPlaying` 为空）时整块保持 `View.GONE`。
      */
     fun bindProgramInfo(
