@@ -6,7 +6,7 @@ weight: 10
 aliases: ["/docs/setup", "/docs/dev/setup", "/docs/development"]
 ---
 
-本页带你从零克隆代码、装好必需工具、编译出第一个 Debug 安装包，并在真实设备上看到首页启动。日常增量编译与日志抓取速查请直接看[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})。
+本页带你从零克隆代码、装好必需工具、编译出第一个 Debug 安装包，并在真实设备上看到首页启动。日常增量编译与日志抓取速查请直接看[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
 ## 前置准备与一个关键细节
 

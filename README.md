@@ -68,7 +68,7 @@
 
 ## 构建、测试与发布
 
-所有 Gradle 命令均需附加 `--console=plain --no-daemon`。从零配置环境见[第一次构建与运行](docs/content/docs/develop/quickstart.md)，完整命令表见[构建、调试与日志命令速查](docs/content/docs/develop/commands.md)，测试分层见[测试体系与真机回归](docs/content/docs/develop/testing.md)。
+所有 Gradle 命令均需附加 `--console=plain --no-daemon`。从零配置环境见[第一次构建与运行](docs/content/docs/develop/quickstart.md)，完整命令表见[构建、调试与日志命令速查](docs/content/docs/reference/commands.md)，测试分层见[测试体系与真机回归](docs/content/docs/develop/testing.md)。
 
 快速入口（交付前全量校验）：
 
@@ -118,41 +118,45 @@ app/src/main/java/com/livetv/android/
 
 ## 文档索引
 
-完整文档站入口见 [LiveTV 文档站](https://arbaleast.github.io/livetv/)（总览快速开始见 [`/docs/`](https://arbaleast.github.io/livetv/docs/)），按读者任务划分为四个核心分区与公共参考页：
+完整文档站入口见 [LiveTV 文档站](https://arbaleast.github.io/livetv/)（总览见 [`/docs/`](https://arbaleast.github.io/livetv/docs/)），遵循 [ruanyf/document-style-guide](https://github.com/ruanyf/document-style-guide) 文档体系划分：
 
-**使用指南（`docs/content/docs/guide/`）**
+**简介、快速上手与入门篇（`docs/content/docs/` & `guide/`）**
 
 | 文档 | 内容 |
 |---|---|
-| [功能与平台概览](docs/content/docs/guide/overview.md) | LiveTV 定位、双端频道支持差异、增强能力与已知限制 |
-| [下载与安装](docs/content/docs/guide/install.md) | 64 位兼容性检查、手机与电视安装步骤及首次启动 |
+| [产品简介](docs/content/docs/introduction.md) | LiveTV 定位、双端频道支持差异、增强能力与已知限制 |
+| [快速上手](docs/content/docs/getting-started.md) | 手机 / 平板、Android TV 与源码构建三场景 3 分钟入门 |
+| [环境准备](docs/content/docs/guide/prerequisite.md) | Android 9+ 与 64 位兼容性检查、网络与权限前置条件 |
+| [安装指南](docs/content/docs/guide/installation.md) | 官方签名 APK 下载、双端安装步骤与首次启动验证 |
+| [设置与播放选项](docs/content/docs/guide/configuration.md) | 播放浮层开关、AI 超分、广告静音、画面比例与本地收藏 |
 | [在 Android TV 上观看](docs/content/docs/guide/tv.md) | 遥控器按键速查、0.3 秒连按防抖切台与选台栏操作 |
 | [在手机与平板上观看](docs/content/docs/guide/mobile.md) | 触控首页搜索与收藏、亮度音量手势、画中画与三档超分 |
-| [常见问题与排障](docs/content/docs/guide/faq.md) | 双端差异、加载重试、广告自动静音与小窗权限排查 |
+| [常见问题（FAQ）](docs/content/docs/faq.md) | 双端播放机制、清晰度策略、节目单范围与本地存储问答 |
 
-**开发指南（`docs/content/docs/develop/`）与设计规划（`docs/content/docs/design/`）**
+**进阶篇（`develop/`）、参考手册（`reference/`）与设计规划（`design/`）**
 
 | 文档 | 内容 |
 |---|---|
 | [第一次构建与运行](docs/content/docs/develop/quickstart.md) | JDK 17 与 SDK 34 配置、首次编译与真机安装排障 |
-| [代码地图与分层架构](docs/content/docs/develop/architecture.md) | 包结构目录树、单向依赖红线与内存/存储边界 |
+| [代码地图与分层架构](docs/content/docs/develop/architecture.md) | 包结构目录树、单向依赖红线与内存 / 存储边界 |
 | [双源频道目录与合并](docs/content/docs/develop/catalog.md) | CCTV 静态名录与 MGTV 在线目录的分槽异步容错合并 |
 | [MGTV 原生播放、超分与广告静音](docs/content/docs/develop/mgtv-player.md) | 本地 MD5 签名、白盒选源、302 逐跳清头、Anime4K 超分与端侧 KWS 静音 |
-| [CCTV 专题](docs/content/docs/develop/cctv/_index.md) | 鉴权签名、直播载荷解密方案、网页兜底与跨引擎切换 |
+| [CCTV 专题](docs/content/docs/develop/cctv/_index.md) | 鉴权签名、直播载荷解密、电子节目单与网页兜底 |
 | [双端界面、按键拦截与画中画](docs/content/docs/develop/ui-routing.md) | 设备分流、Leanback 焦点记忆、`dispatchKeyEvent` 拦截与画中画门禁 |
-| [测试体系与真机回归](docs/content/docs/develop/testing.md) | 纯 JVM 单测全景、5 道源码守卫测试与强制真机回归清单 |
-| [构建、调试与日志命令速查](docs/content/docs/develop/commands.md) | Gradle 任务、Intent Extra 契约与 `LTV.*` 分模块日志抓取命令 |
-| [版本基线、运行参数与存储边界](docs/content/docs/develop/parameters.md) | 工具链版本、重试/预热/防抖/缓存时间阈值与持久化对照表 |
+| [测试体系与真机回归](docs/content/docs/develop/testing.md) | 纯 JVM 单测全景、6 组源码守卫测试与强制真机回归清单 |
+| [构建、调试与日志命令速查](docs/content/docs/reference/commands.md) | Gradle 任务、Intent Extra 契约与 `LTV.*` 分模块日志抓取命令 |
+| [版本基线、运行参数与存储边界](docs/content/docs/reference/parameters.md) | 工具链版本、重试 / 预热 / 防抖 / 缓存时间阈值与持久化对照表 |
 | [设计与路线图](docs/content/docs/design/roadmap.md) | 五项核心架构取舍、已放弃方案定论、当前收敛重心与后续演进方向 |
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读路由 |
 
-**公共页**
+**附录（`docs/content/docs/appendix/`）**
 
 | 文档 | 内容 |
 |---|---|
-| [下载与版本说明](docs/content/docs/release.md) | 官方 APK 兼容性要求、应用内更新与版本变更记录 |
-| [术语表](docs/content/docs/glossary.md) | 项目专有工程术语的大白话释义 |
-| [关于与免责声明](docs/content/docs/about.md) | 开源客户端原型定位与合规边界说明 |
+| [术语表](docs/content/docs/appendix/glossary.md) | 项目专有工程术语的白话释义 |
+| [故障处理](docs/content/docs/appendix/troubleshooting.md) | 安装报错、黑屏转圈、广告静音误判与画中画异常排查 |
+| [下载与版本说明](docs/content/docs/appendix/changelog.md) | 官方 APK 兼容性要求、应用内更新与版本变更记录 |
+| [反馈与免责声明](docs/content/docs/appendix/feedback.md) | 问题反馈模板、开源客户端原型定位与合规边界说明 |
 
 **历史档案（不作为现行说明）**
 

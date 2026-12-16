@@ -1,24 +1,19 @@
 ---
-title: 下载与安装
-linkTitle: 下载与安装
-description: 检查设备 64 位兼容性、获取官方 APK 安装包，并安装到手机、平板或 Android TV
+title: 安装指南
+linkTitle: 安装指南
+description: 获取官方签名 APK 安装包，并按手机、平板或 Android TV 设备类型完成安装与首启验证
 weight: 20
 aliases: ["/docs/install", "/docs/guide/install"]
 ---
 
-将 LiveTV 安装到手机、平板或电视只需三步：确认系统版本、下载 `.apk` 安装包、允许未知来源安装。全程无需账号与额外配置。
-
-## 确认设备满足要求
-
-1. **系统版本**：打开设备“设置 → 关于手机 / 关于本机”，确认 **Android 版本为 9 或更高**。
-2. **64 位处理器**：近几年主流手机、平板及新款 4K 电视盒均为 64 位 ARM（`arm64-v8a`），可直接安装；部分早期低配 32 位电视盒或老旧手机不支持，安装时会提示“解析包错误”或“应用未安装”。
+确认设备满足[环境准备]({{< relref "/docs/guide/prerequisite" >}})后，按以下三步完成下载、安装与验证。全程无需账号与额外配置。
 
 ## 下载官方安装包
 
-打开 [GitHub Releases 发布页](https://github.com/arbaleast/livetv/releases)，在最新一条版本的 **Assets** 区域下载以 `.apk` 结尾的文件（例如 `livetv-v1.0.2-release.apk`）。
+打开 [GitHub Releases 发布页](https://github.com/arbaleast/livetv/releases)，在最新版本的 **Assets** 区域下载以 `.apk` 结尾的文件（例如 `livetv-v1.0.2-release.apk`）。
 
 > [!TIP] 认准 `.apk` 后缀
-> 发布页中的 `.json` 或源码压缩包仅供版本校验与开发归档，不是安装包。下载完成后请确认文件大小正常、后缀为 `.apk`。
+> 发布页中的 `.json` 或源码压缩包仅供版本校验与开发归档，不是安装包。下载完成后确认文件大小正常、后缀为 `.apk`。
 
 ## 按设备类型完成安装
 
@@ -27,7 +22,7 @@ aliases: ["/docs/install", "/docs/guide/install"]
 
 1. 打开系统的“文件管理”或浏览器的“下载内容”，点击刚下载的 `livetv-v*-release.apk`。
 2. 若系统弹出“出于安全考虑，禁止安装此来源的未知应用”，点击**设置**，打开“允许来自此来源的应用”开关，随后返回继续点击**安装**。
-3. 看到“应用安装完成”后，桌面即会出现 **LiveTV** 图标。
+3. 看到“应用安装完成”后，桌面即出现 **LiveTV** 图标。
 
 {{< /tab >}}
 {{< tab label="Android TV（U 盘安装）" value="tv-usb" >}}
@@ -57,12 +52,4 @@ aliases: ["/docs/install", "/docs/guide/install"]
 - **手机与平板**：首页加载出分类胶囊栏与频道卡片网格；点击任意频道即可进入全屏或竖屏播放。
 - **Android TV**：首页呈现横向频道行，焦点落在首张卡片上；按遥控器 <kbd>确认</kbd> 键即可打开直播。
 
-## 常见安装报错处理
-
-| 报错提示 | 常见原因 | 解决方法 |
-|---|---|---|
-| **解析软件包时出现问题** | 设备为 32 位系统，或 `.apk` 下载中途中断不完整 | 先核对文件大小并重新下载一次；若仍报同错，说明该设备为 32 位架构，暂不支持 |
-| **应用未安装（签名冲突）** | 设备上已装有自行编译或其他签名的旧版 LiveTV | 先在系统设置中**卸载旧版 LiveTV**（注意本地收藏会一并清除），再重新安装 |
-| **首页频道列表为空** | 首次启动时设备未联网或网络受限，未能拉取在线目录 | 检查 Wi-Fi 或移动数据连接后点击页面上的“重试”刷新目录 |
-
-装好后可继续查看[在 Android TV 上观看]({{< relref "/docs/guide/tv" >}})或[在手机与平板上观看]({{< relref "/docs/guide/mobile" >}})。
+安装过程中若遇到“解析软件包时出现问题”“签名冲突”或首页列表为空，请前往[故障处理]({{< relref "/docs/appendix/troubleshooting" >}})按报错关键词排查。装好后可继续查看[设置与播放选项]({{< relref "/docs/guide/configuration" >}})。

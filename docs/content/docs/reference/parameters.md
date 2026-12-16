@@ -2,7 +2,8 @@
 title: 版本基线、运行参数与存储边界
 linkTitle: 版本与参数参考
 description: 构建工具链与依赖版本基线、播放重试/预热/防抖/缓存与 CCTV 节目单抓取核心常量表，以及内存与磁盘持久化对照表
-weight: 90
+weight: 20
+aliases: ["/docs/develop/parameters"]
 ---
 
 本页集中记录当前 `main` 分支的构建版本基线、运行期关键阈值常量与存储介质边界。调整源码中的对应常量时，请同步更新本表。

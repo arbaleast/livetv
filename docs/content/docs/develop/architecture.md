@@ -67,7 +67,7 @@ app/src/main/java/com/livetv/android/
 | 所在包 / 类 | 允许依赖什么 | 严禁依赖或塞入什么 |
 |---|---|---|
 | `domain/` | 纯 Kotlin 标准库 | 严禁依赖 `data/`、`ui/` 或任何 `android.*` 类 |
-| `player/`（除 `PlayerManager.kt`） | 纯 Kotlin、`domain/` | 严禁 `import android.*` 或 `androidx.media3.*`（由 [守卫测试]({{< relref "/docs/glossary#term-guard-test" >}}) `PlayerLayerPurityTest` 自动扫描拦截） |
+| `player/`（除 `PlayerManager.kt`） | 纯 Kotlin、`domain/` | 严禁 `import android.*` 或 `androidx.media3.*`（由 [守卫测试]({{< relref "/docs/appendix/glossary#term-guard-test" >}}) `PlayerLayerPurityTest` 自动扫描拦截） |
 | `player/PlayerManager.kt` | Android、Media3、`domain/`、`media/` | 只做 ExoPlayer 宿主桥接，严禁把重试退避或上下切台算法直接写死在里面 |
 | `data/` | 纯 Kotlin、`domain/`、`org.json` | 严禁反向引用 `ui/`，严禁硬编码真实 Cookie、Token 或抓包签名串 |
 | `ui/player/NativePlayerHostActivity` | `domain/`、`PlayerManager`、基础 View | 作为双端共用播放宿主，严禁在宿主内写“如果是电视 / 如果是手机”的分支判断 |
@@ -81,7 +81,7 @@ app/src/main/java/com/livetv/android/
 
 阅读源码时请记住一条铁律：**频道目录、节目单缓存与直播流地址只活在进程内存里，从不写磁盘数据库或缓存文件。** 系统回收进程后，下次冷启动会自动重新拉取最新目录与流地址。
 
-唯一会写入设备存储的只有三小块轻量数据：`SharedPreferences` 里的用户偏好（本地收藏频道 ID、超分档位、设备匿名 UUID）、远程刷新的加载提示短文案，以及系统 WebView 自身的常规浏览器目录（注意 CCTV 核心脚本的 16 MB LRU 缓存同样是**进程内内存缓存**，详见[版本基线、运行参数与存储边界]({{< relref "/docs/develop/parameters" >}})）。
+唯一会写入设备存储的只有三小块轻量数据：`SharedPreferences` 里的用户偏好（本地收藏频道 ID、超分档位、设备匿名 UUID）、远程刷新的加载提示短文案，以及系统 WebView 自身的常规浏览器目录（注意 CCTV 核心脚本的 16 MB LRU 缓存同样是**进程内内存缓存**，详见[版本基线、运行参数与存储边界]({{< relref "/docs/reference/parameters" >}})）。
 
 ## 改动架构层时的必跑检查
 

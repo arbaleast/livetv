@@ -5,11 +5,11 @@ weight: 50
 ---
 
 > [!WARNING]+ 历史档案
-> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide/overview" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 
 
-> 关联主索引与源码证据：[PROJECT_AUDIT.md](PROJECT_AUDIT.md)（`AUD-04`、`AUD-15`、`AUD-16`）
+> 关联主索引与源码证据：[PROJECT_AUDIT.md](project-audit.md)（`AUD-04`、`AUD-15`、`AUD-16`）
 
 ---
 

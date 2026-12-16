@@ -5,11 +5,11 @@ weight: 40
 ---
 
 > [!WARNING]+ 历史档案
-> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide/overview" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 
 
-> 编号规范与详细代码证据见 [PROJECT_AUDIT.md](PROJECT_AUDIT.md)。本清单严格区分 **P0 / P1（完整 7 项评估）** 与 **P2（紧凑决策表）**。
+> 编号规范与详细代码证据见 [PROJECT_AUDIT.md](project-audit.md)。本清单严格区分 **P0 / P1（完整 7 项评估）** 与 **P2（紧凑决策表）**。
 
 ---
 
@@ -54,7 +54,7 @@ weight: 40
 ### `AUD-05`：`AGENTS.md` 与 `docs/` 文档系统性漂移
 1. **当前实现**：多篇文档仍将已删除的 M3U/订阅类、旧版测试计数、旧 UI 组件名及 Debug-only 假设当成现状。
 2. **存在的问题**：严重误导 AI Agent 与新协作者（尤其是 `AGENTS.md` §0–§1 的路由规则直接与当前 `PlayerActivity`/`webplayer` 冲突）。
-3. **代码证据**：见 [PROJECT_AUDIT.md §4](PROJECT_AUDIT.md#4-文档漂移清单aud-05)。
+3. **代码证据**：见 [PROJECT_AUDIT.md §4](project-audit.md#4-文档漂移清单aud-05)。
 4. **预期收益**：恢复「文档 100% 基于事实」基线，消除后续协作与自动化决策误判。
 5. **实施成本**：1 人日 / 低复杂度（分批校准 `AGENTS.md` 与 `docs/*.md`）。
 6. **风险与回滚点**：纯文档更新，零代码风险。
@@ -102,7 +102,7 @@ weight: 40
 | `AUD-13` | TV 与 `PlayerActivity` 导入 `ui/mobile/` | 包依赖反向耦合 | `MainBrowseFragment.kt:30-31`、`PlayerActivity.kt:46-56` | 理清包边界，符合文档分层 | 1 人日 | 仅搬迁包名，需同步单测 | **暂缓**（待功能稳定后做包整理） |
 | `AUD-14` | 双大 Activity + 重复手势/抽屉代码 | 单文件过长（2,203 / 1,504 行），维护成本上升 | `CctvWebPlayerActivity.kt`、`PlayerActivity.kt`、`CctvWebGestureController.kt` | 提升可读性、消除手势数值分叉 | 2–3 人日 | 拆错易引入生命周期回归 | **暂缓**（先收口手势公式即可，勿大规模拆分） |
 
-> `AUD-15` 与 `AUD-16`（测试缺口）的完整 7 项评估见 [TEST_GAP.md](TEST_GAP.md)。
+> `AUD-15` 与 `AUD-16`（测试缺口）的完整 7 项评估见 [TEST_GAP.md](test-gap.md)。
 
 ---
 

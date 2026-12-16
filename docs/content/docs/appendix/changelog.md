@@ -2,8 +2,9 @@
 title: 下载与版本说明
 linkTitle: 下载与版本
 description: 获取官方签名 APK 安装包、核对设备兼容性与查阅历史版本变更
-weight: 50
+weight: 30
 icon: fa-solid fa-download
+aliases: ["/docs/release"]
 ---
 
 所有正式版安装包均通过 GitHub Actions 自动编译、签名并发布至官方仓库发布页。
@@ -16,7 +17,7 @@ icon: fa-solid fa-download
 > - **最低系统版本**：Android 9（API 28）及以上。
 > - **处理器架构**：仅打包 **64 位 ARM（`arm64-v8a`）**。应用内置了端侧语音检测推理引擎，为控制安装包体积，未打包 32 位（`armeabi-v7a`）或 x86 架构。若在老旧 32 位电视盒上安装提示“解析包错误”或“应用与设备不兼容”，说明硬件架构不在支持范围内。
 
-发布资产中除 `.apk` 外的校验文件或源码压缩包仅供完整性核对与归档，日常安装无需下载。拿到安装包后的具体安装步骤见[下载与安装]({{< relref "/docs/guide/install" >}})。
+发布资产中除 `.apk` 外的校验文件或源码压缩包仅供完整性核对与归档，日常安装无需下载。拿到安装包后的具体安装步骤见[下载与安装]({{< relref "/docs/guide/installation" >}})。
 
 ## 应用内更新检查
 
@@ -33,4 +34,4 @@ LiveTV 启动首页后会在后台自动检查是否有新版本可用。发现�
 | `v1.0.1` | 打通 GitHub Actions 自动签名、验签与 GitHub Releases 产物归档流程。 |
 | `v1.0.0` | 首个正式可用基线：双端自适应入口、MGTV + CCTV 双源目录、Anime4K 三档实时超分、视频信息面板与手机端 CCTV 预热秒切。 |
 
-后续功能方向见[设计与路线图]({{< relref "/docs/design/roadmap" >}})，当前双端能力支持现状见[功能与平台概览]({{< relref "/docs/guide/overview" >}})。
+后续功能方向见[设计与路线图]({{< relref "/docs/design/roadmap" >}})，当前双端能力支持现状见[功能与平台概览]({{< relref "/docs/introduction" >}})。

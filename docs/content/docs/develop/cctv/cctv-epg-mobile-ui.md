@@ -88,4 +88,4 @@ Hidden ──轻触画面──→ Visible（顶栏 + 融合底栏同现，启�
 ## 边界与追溯
 
 - 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})；电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})；触控控制条、旋转与画中画机制见[双端界面与按键]({{< relref "/docs/develop/ui-routing" >}})。
-- 常量与尺寸收敛记录见[开发参数参考]({{< relref "/docs/develop/parameters" >}})。
+- 常量与尺寸收敛记录见[开发参数参考]({{< relref "/docs/reference/parameters" >}})。

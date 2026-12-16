@@ -30,7 +30,7 @@ const DOCROOT = path.join(CONTENT, 'docs');
 const README = path.join(ROOT, 'README.md');
 const ROOT_AGENTS = path.join(ROOT, 'AGENTS.md');
 const DEPRECATED = ['docs/content/docs/dev/'];
-const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'design', 'archive']);
+const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'reference', 'design', 'appendix', 'archive']);
 
 // ============================================================
 // 三层互斥符号定义（与 Phase 0b 同口径；☑ U+2611 仅归层 1）
@@ -296,8 +296,12 @@ function symbolTarget(relPath) {
 }
 const USER_LIKE = new Set([
   'docs/content/_index.md',
-  'docs/content/docs/release.md',
-  'docs/content/docs/about.md',
+  'docs/content/docs/introduction.md',
+  'docs/content/docs/getting-started.md',
+  'docs/content/docs/faq.md',
+  'docs/content/docs/appendix/changelog.md',
+  'docs/content/docs/appendix/feedback.md',
+  'docs/content/docs/appendix/troubleshooting.md',
   'docs/content/docs/design/roadmap.md'
 ]);
 function isUserLike(relPath) {
@@ -965,17 +969,17 @@ function runSelfTest() {
 
     group('C4 静态规则矩阵（目录白名单/职责边界/横幅/内部编号）', () => {
       assert.deepEqual(findUnexpectedDocsSubdirs(DOCROOT), []);
-      assert.ok(boundaryLeaks('docs/content/docs/guide/overview.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
+      assert.ok(boundaryLeaks('docs/content/docs/introduction.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
       assert.equal(boundaryLeaks('docs/content/docs/archive/old.md', 'TvPlayerActivity.kt').length, 0);
       assert.ok(sourceCoordLeaks('docs/content/docs/develop/architecture.md', '见 Foo.kt:12 与 Bar.kt:20-25').length >= 2);
       assert.ok(sourceCoordLeaks('docs/content/docs/design/roadmap.md', '见 Zoom.gradle:7').length >= 1);
-      assert.ok(sourceCoordLeaks('docs/content/docs/guide/overview.md', '位于（:58）').length >= 1);
+      assert.ok(sourceCoordLeaks('docs/content/docs/introduction.md', '位于（:58）').length >= 1);
       assert.equal(sourceCoordLeaks('docs/content/docs/archive/old.md', '见 Foo.kt:12（:58）').length, 0);
-      assert.ok(internalIdLeaks('docs/content/docs/guide/overview.md', 'P1-8 与 B12 与 阶段 5.5').length >= 3);
+      assert.ok(internalIdLeaks('docs/content/docs/introduction.md', 'P1-8 与 B12 与 阶段 5.5').length >= 3);
       assert.ok(archiveBannerPresent('---\ntitle: X\nweight: 1\n---\n\n> 历史档案，仅作参考'));
       assert.ok(!archiveBannerPresent('---\ntitle: X\nweight: 1\n---\n\n正文'));
       // BARE_OR_CODE_RELREF：合法可读链接放行；裸写 / 反引号包裹拦截；围栏与 archive 豁免。
-      const rp = 'docs/content/docs/guide/install.md';
+      const rp = 'docs/content/docs/guide/installation.md';
       assert.equal(bareOrCodeRelrefFindings(rp, '见[安装]({{< relref "/docs/install" >}})一页。').length, 0, '合法链接被误报');
       assert.ok(bareOrCodeRelrefFindings(rp, '见 {{< relref "/docs/install" >}} 一页。').some(f => f.kind === 'BARE'), '裸写未拦截');
       assert.ok(bareOrCodeRelrefFindings(rp, '见 `{{< relref "/docs/install" >}}` 一页。').some(f => f.kind === 'CODE'), '反引号包裹未拦截');

@@ -6,7 +6,7 @@ weight: 25
 aliases: ["/docs/design/epg"]
 ---
 
-本篇评估“选台时看到正在播什么”这一诉求，能否用合规稳定、无需自建服务端的方式落地，并按数据源把结论分成两层：**CCTV 场景已选定央视网源、数据链路与两端界面已编码落地并完成真机验证；MGTV 场景维持长期探索**。面向评估者与规划审阅者，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)，进度以 Issue 为准。现状能力见[功能与平台概览]({{< relref "/docs/guide/overview" >}})，方向索引见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
+本篇评估“选台时看到正在播什么”这一诉求，能否用合规稳定、无需自建服务端的方式落地，并按数据源把结论分成两层：**CCTV 场景已选定央视网源、数据链路与两端界面已编码落地并完成真机验证；MGTV 场景维持长期探索**。面向评估者与规划审阅者，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)，进度以 Issue 为准。现状能力见[功能与平台概览]({{< relref "/docs/introduction" >}})，方向索引见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
 
 > [!NOTE] 结论速览
 > 代码里原本铺好节目单标识与信息卡脚手架，缺的曾是数据源：公开源普遍没有授权承诺、没有稳定性保障，还要额外处理时区对齐与频道映射。央视网源与 CCTV 的 `epgId` 天然对齐，一次解决映射难点，据此已完成 [CCTV 节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})及两端界面的编码，进入真机验证。合规风险仍是产品化前的评估项，不以技术落地视为可正式交付。MGTV 没有可用源，维持探索、不承诺交付时间。
@@ -20,7 +20,7 @@ aliases: ["/docs/design/epg"]
 | 启用开关 | 加载场景策略已为四类场景标记允许显示信息卡，并由播放页在加载期接入，命中即显示 | 同上 |
 | 网页端接口 | 隔离 WebView 主动拦截央视网的节目单与列表接口，把它们当作播放页外围资源；节目数据改由客户端仓储提供 | [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}}) |
 
-CCTV 场景已把脚手架补齐为可用功能：仓储与缓存给信息卡喂真实数据，两端界面也已接入。原先“无人调用且接口被拦”的技术债结论是落地前的历史判断，详见[技术债历史档案]({{< relref "/docs/archive/audit/TECH_DEBT" >}})。
+CCTV 场景已把脚手架补齐为可用功能：仓储与缓存给信息卡喂真实数据，两端界面也已接入。原先“无人调用且接口被拦”的技术债结论是落地前的历史判断，详见[技术债历史档案]({{< relref "/docs/archive/audit/tech-debt" >}})。
 
 ## 用户价值与产品边界
 
@@ -76,5 +76,5 @@ CCTV 场景已把脚手架补齐为可用功能：仓储与缓存给信息卡喂
 ## 边界与追溯
 
 - 本篇只做可行性判断与场景分层，具体接口实现、参数与代码以开发文档为准；CCTV 的落地实现见[数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})、[电视端界面]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})与[手机端界面]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})。
-- 现状事实以现行源码为准；历史判断见[技术债历史档案]({{< relref "/docs/archive/audit/TECH_DEBT" >}})与[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})。
+- 现状事实以现行源码为准；历史判断见[技术债历史档案]({{< relref "/docs/archive/audit/tech-debt" >}})与[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})。
 - 进度与状态以 Issue 为准，本篇只记录场景分层结论，不单独维护进度；交付状态变化后只更新关联 Issue。

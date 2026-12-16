@@ -2,7 +2,7 @@
 title: 在 Android TV 上观看
 linkTitle: 电视端操作
 description: 用遥控器在大屏上浏览频道、连按防抖切台、呼出侧边选台栏与处理播放异常
-weight: 30
+weight: 40
 aliases: ["/docs/tv", "/docs/guide/tv"]
 ---
 
@@ -42,4 +42,4 @@ aliases: ["/docs/tv", "/docs/guide/tv"]
 1. 应用会先自动尝试重连（若有备用线路会自动切换），期间画面显示加载与重试状态提示。
 2. 若多次自动重试仍未连上，屏幕中央会弹出错误提示卡，此时直接按一下遥控器 <kbd>确认</kbd> 键即可从主线路重新发起连接，或按 <kbd>上</kbd> / <kbd>下</kbd> 先切到其他频道观看。
 
-更多常见疑问见[常见问题与排障]({{< relref "/docs/guide/faq" >}})。
+更多常见疑问见[常见问题与排障]({{< relref "/docs/faq" >}})。

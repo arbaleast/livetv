@@ -74,10 +74,10 @@ weight: 50
 - **回切靠上一台**（`previousSlot`）：从 CCTV-1 切到 CCTV-5 时，旧的 CCTV-1 `WebView` 不立刻销毁，而是静音、移出可见层，在 `previousSlot` 里保留 **2 秒**（`PREVIOUS_SLOT_TTL_MS`）。若发现切错并在 2 秒内切回，引擎直接把现成的槽位提回前台解除静音，瞬时回切；满 2 秒未回切则销毁回收内存。
 - **预热靠下一台**（`warmSlot`）：待 `previousSlot` 释放、当前台稳定播放 **1.8 秒**后，引擎按 `CctvWebWarmPoolPolicy` 选出最可能切去的下一个频道，在 `warmSlot` 中提前加载网页并屏蔽媒体出声。真正点到时 `promoteWarmSlot` 直接把它切为前台主视图，并由 **1.5 秒**看门狗兜底起播。
 
-[代次防抖]({{< relref "/docs/glossary#term-generation" >}})（`CctvWebSwitchGeneration`）负责管住连点错乱：每次切台递增全局 `generation`，旧频道迟到的异步回调发现自己的代次已过期就自动丢弃，不会把旧台的加载遮罩或错误状态盖到新台上。
+[代次防抖]({{< relref "/docs/appendix/glossary#term-generation" >}})（`CctvWebSwitchGeneration`）负责管住连点错乱：每次切台递增全局 `generation`，旧频道迟到的异步回调发现自己的代次已过期就自动丢弃，不会把旧台的加载遮罩或错误状态盖到新台上。
 
 > [!NOTE]+ 两种预热的术语
-> 相邻台预热与 2 秒回切保活的术语定义见[预热]({{< relref "/docs/glossary#term-warmup" >}})与[回切保活]({{< relref "/docs/glossary#term-keep-alive" >}})。
+> 相邻台预热与 2 秒回切保活的术语定义见[预热]({{< relref "/docs/appendix/glossary#term-warmup" >}})与[回切保活]({{< relref "/docs/appendix/glossary#term-keep-alive" >}})。
 
 ## 消除跨引擎黑屏与双音轨：尾帧交接
 

@@ -51,8 +51,8 @@ aliases: ["/docs/media-pipeline", "/docs/dev/media-pipeline"]
 
 这是 MGTV 能否真实出画最容易踩坑的一环，涉及两项安全与兼容性机制：
 
-1. **[Host 白名单与逐跳清头]({{< relref "/docs/glossary#term-host-allowlist" >}})**：请求上游流地址时需要携带 `Referer` 等源站专用请求头。一旦遇到 HTTP `301/302` 重定向（最多跟随 5 跳），数据源工厂会在每一跳**先清空旧 DataSpec 上的全部请求头**，再调用 `HeaderHostPolicy.isHostAllowed` 检查新目标域名是否仍在允许后缀白名单内——只有命中白名单才重新附上请求头，防止专有请求头在跨域跳转时泄漏给第三方节点。
-2. **[302 明文回源例外]({{< relref "/docs/glossary#term-cleartext-origin" >}})**：芒果 CDN 边缘节点会把 `https://` 的 `.m3u8` 请求 `302` 重定向到**明文 `http://*.qing.mgtv.com/...`** 节点，且该回源节点强制校验原始协议（若客户端强行改成 `https://` 访问会直接吃 `403`）。因此 `ScopedHeaderDataSourceFactory` 允许白名单内的 `http://` 跳转目标，同时在 `app/src/main/res/xml/network_security_config.xml` 中**仅对 `*.qing.mgtv.com` 放行明文 HTTP**，其余所有域名依旧全局禁止明文流量。
+1. **[Host 白名单与逐跳清头]({{< relref "/docs/appendix/glossary#term-host-allowlist" >}})**：请求上游流地址时需要携带 `Referer` 等源站专用请求头。一旦遇到 HTTP `301/302` 重定向（最多跟随 5 跳），数据源工厂会在每一跳**先清空旧 DataSpec 上的全部请求头**，再调用 `HeaderHostPolicy.isHostAllowed` 检查新目标域名是否仍在允许后缀白名单内——只有命中白名单才重新附上请求头，防止专有请求头在跨域跳转时泄漏给第三方节点。
+2. **[302 明文回源例外]({{< relref "/docs/appendix/glossary#term-cleartext-origin" >}})**：芒果 CDN 边缘节点会把 `https://` 的 `.m3u8` 请求 `302` 重定向到**明文 `http://*.qing.mgtv.com/...`** 节点，且该回源节点强制校验原始协议（若客户端强行改成 `https://` 访问会直接吃 `403`）。因此 `ScopedHeaderDataSourceFactory` 允许白名单内的 `http://` 跳转目标，同时在 `app/src/main/res/xml/network_security_config.xml` 中**仅对 `*.qing.mgtv.com` 放行明文 HTTP**，其余所有域名依旧全局禁止明文流量。
 
 ## Anime4K 实时超分与端侧广告静音
 

@@ -5,7 +5,7 @@ weight: 20
 ---
 
 > [!WARNING]+ 历史档案
-> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide/overview" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 > [!NOTE]+ 结论时效性说明
 > 本文原「No-Go」判断、§6 四项阻断（主线程解析 M1 / Media3 底层重试 M2 / MGTV 未进 UI P5 / HTTP 302 报错）、§7③「TV 端未接入 MGTV」与 §7④「技术债 #29（302 沿用请求头）」均已解除或修复，属于历史结论。

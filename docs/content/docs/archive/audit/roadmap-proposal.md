@@ -5,11 +5,11 @@ weight: 30
 ---
 
 > [!WARNING]+ 历史档案
-> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide/overview" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 
 
-> 关联审计报告：[PROJECT_AUDIT.md](PROJECT_AUDIT.md) · [TECH_DEBT.md](TECH_DEBT.md) · [TEST_GAP.md](TEST_GAP.md)
+> 关联审计报告：[PROJECT_AUDIT.md](project-audit.md) · [TECH_DEBT.md](tech-debt.md) · [TEST_GAP.md](test-gap.md)
 > 遵循原则：不拆多模块、不引入 DI/重型第三方框架、不通过删功能简化架构。
 
 ---
@@ -51,8 +51,8 @@ flowchart LR
 |---|---|---|---|---:|
 | 2.1 | 切台 `PixelCopy` 与网络解析/WebView 加载并行化 | `AUD-06` | 1) 当前串行等待 `PixelCopy`；2) 白耗 1 Vsync+截图时间；3) `PlayerActivity.kt:872-881`、`CctvWebPlayerActivity.kt:988-1016`；4) 缩短切台 TTFF；5) 1 人日；6) 需保证截帧先于新表面覆盖；7) **是** | 1.0d |
 | 2.2 | `Anime4kCnnGlEffect` 预缓存 Uniform Location | `AUD-07` | 1) 每帧 17–18 pass 查 `glGetUniformLocation`；2) CPU/GC 开销大；3) `Anime4kCnnGlEffect.kt:160-165,194-223`；4) 降低超分帧耗时；5) 0.5 人日；6) 真机双档位回归；7) **是** | 0.5d |
-| 2.3 | 补齐 L1 HTTP / `ScopedHeaderDataSourceFactory` / `NoRetryOnClientErrorPolicy` 单测 | `AUD-16` | 详见 [TEST_GAP.md §3 方案 A](TEST_GAP.md#3-l1l4-分层测试落地方案含-7-项评估) | 1.0d |
-| 2.4 | 落地 L3 真机 ADB 自动化回归脚本 + L4 CI `assembleRelease` 门禁 | `AUD-04` | 详见 [TEST_GAP.md §3 方案 C / D](TEST_GAP.md#3-l1l4-分层测试落地方案含-7-项评估) | 2.0d |
+| 2.3 | 补齐 L1 HTTP / `ScopedHeaderDataSourceFactory` / `NoRetryOnClientErrorPolicy` 单测 | `AUD-16` | 详见 [TEST_GAP.md §3 方案 A](test-gap.md#3-l1l4-分层测试落地方案含-7-项评估) | 1.0d |
+| 2.4 | 落地 L3 真机 ADB 自动化回归脚本 + L4 CI `assembleRelease` 门禁 | `AUD-04` | 详见 [TEST_GAP.md §3 方案 C / D](test-gap.md#3-l1l4-分层测试落地方案含-7-项评估) | 2.0d |
 
 **Month 2 验收标准**：
 - L1 单测覆盖 302 跨协议脱敏、401/403/429/5xx 与读超时边界；PR CI 强制校验 `assembleRelease`。
@@ -66,7 +66,7 @@ flowchart LR
 
 | 序号 | 任务项 | 对应编号 | 7 项评估结论摘要 | 预估工时 |
 |---|---|---|---|---:|
-| 3.1 | 引入轻量 `androidTest`（D-Pad 拦截 + Activity 生命周期 + WebView `onRenderProcessGone`） | `AUD-15` | 详见 [TEST_GAP.md §3 方案 B](TEST_GAP.md#3-l1l4-分层测试落地方案含-7-项评估) | 2.5d |
+| 3.1 | 引入轻量 `androidTest`（D-Pad 拦截 + Activity 生命周期 + WebView `onRenderProcessGone`） | `AUD-15` | 详见 [TEST_GAP.md §3 方案 B](test-gap.md#3-l1l4-分层测试落地方案含-7-项评估) | 2.5d |
 | 3.2 | 收口双端手势数学 & 上移 TV 复用的共享辅助类（仅限确实复用的类） | `AUD-13`、`AUD-14` | 1) TV 与 `PlayerActivity` 导入 `ui/mobile/`；手势数学微弱分叉；2) 包耦合与微小重复；3) `CctvWebGestureController.kt:158-201`、`MainBrowseFragment.kt:30-31`；4) 消除反向依赖；5) 1.5 人日；6) 纯包移动与单函数收口，易回滚；7) **是**（轻量整理，不拆大 Activity） | 1.5d |
 
 **Month 3 验收标准**：

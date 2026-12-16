@@ -6,7 +6,7 @@ weight: 25
 ---
 
 > [!WARNING]+ 历史档案
-> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/guide/overview" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
+> 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 > 本文归档原路线图移出的已完成里程碑与内部规划编号，仅作演进脉络参考。现行阶段与方向见[路线图]({{< relref "/docs/design/roadmap" >}})。
 
@@ -52,4 +52,4 @@ weight: 25
 
 ## 5. 已移除的历史管线
 
-> M3U 解析 / 内置与远程订阅及其 UI 曾于阶段四~八实现，后随代码一并移除；留痕见[技术债清单]({{< relref "/docs/archive/audit/TECH_DEBT" >}})与[项目审计]({{< relref "/docs/archive/audit/PROJECT_AUDIT" >}})。现行目录仅 CCTV 静态元数据 + MGTV 公开目录两源，见[媒体管线]({{< relref "/docs/develop/mgtv-player" >}})。
+> M3U 解析 / 内置与远程订阅及其 UI 曾于阶段四~八实现，后随代码一并移除；留痕见[技术债清单]({{< relref "/docs/archive/audit/tech-debt" >}})与[项目审计]({{< relref "/docs/archive/audit/project-audit" >}})。现行目录仅 CCTV 静态元数据 + MGTV 公开目录两源，见[媒体管线]({{< relref "/docs/develop/mgtv-player" >}})。

@@ -38,14 +38,14 @@ MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定�
 
 电视端的 `TvPlayerActivity` 与手机端的 `MobileNativePlayerActivity` 都继承自 `ui/player/NativePlayerHostActivity`：
 
-- **宿主只管共性**：屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、沉浸式边到边全屏、`PlayerManager` 的创建与释放、目录兜底加载（`ensureCatalogLoaded`），以及从 Intent / 实例状态中定位初始频道（优先恢复旋转前保存的 `current_channel_id`，其次按 `channel_id` 查表，再其次按非空 `stream_url` 匹配，防止空地址串台；完整键值表见[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})）。
+- **宿主只管共性**：屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、沉浸式边到边全屏、`PlayerManager` 的创建与释放、目录兜底加载（`ensureCatalogLoaded`），以及从 Intent / 实例状态中定位初始频道（优先恢复旋转前保存的 `current_channel_id`，其次按 `channel_id` 查表，再其次按非空 `stream_url` 匹配，防止空地址串台；完整键值表见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})）。
 - **宿主严禁判设备形态**：遥控器按键、选台抽屉焦点或触控亮度手势全部下沉到两个子类各自实现，保证改手机浮层不会把电视遥控器焦点改坏。
 
 ## 电视端（Android TV）的三个关键机制
 
 ### 浏览页焦点记忆与 Presenter 生命周期（`MainBrowseFragment`）
 
-在基于 [Leanback]({{< relref "/docs/glossary#term-leanback" >}}) 的电视首页中，最破坏体验的问题是“刷新完目录或从播放页退回来，高亮框突然跳回第一行第一张卡片”。
+在基于 [Leanback]({{< relref "/docs/appendix/glossary#term-leanback" >}}) 的电视首页中，最破坏体验的问题是“刷新完目录或从播放页退回来，高亮框突然跳回第一行第一张卡片”。
 
 - **从播放页返回**：点击卡片打开播放页时绝不重建列表 Adapter，直接利用 Fragment 视图状态让焦点原位保留。
 - **后台目录刷新后恢复焦点（`FocusRestorePolicy`）**：刷新前先记下当前所在行的**分类标识**与行内**频道 ID**；新目录合并回来后优先按标识找回对应行与卡片（即使上面新增或删减了分类行也不会错位），找不到标识时才退回有界行号或首行。

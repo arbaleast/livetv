@@ -2,8 +2,9 @@
 title: 术语表
 linkTitle: 术语表
 description: 用大白话解释 LiveTV 文档与源码中出现的专有概念（分槽合并、1-Slot 预热、保活 TTL、尾帧交接、302 明文回源、黄金向量等）
-weight: 60
+weight: 10
 icon: fa-solid fa-spell-check
+aliases: ["/docs/glossary"]
 ---
 
 阅读开发文档或源码注释时遇到陌生的工程缩写，可在下方直接对照它的白话含义以及在本项目中的具体作用。

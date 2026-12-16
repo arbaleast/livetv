@@ -9,7 +9,7 @@ weight: 30
 
 ## 为什么两路数据各自直写仓库会互相冲掉
 
-应用启动时两路并发：读本地 `assets/cctv_channels.json` 只要几毫秒，联网拉 MGTV 目录可能几百毫秒甚至弱网失败。因为返回快慢不一，若谁先回来就直接覆盖全局快照 `ChannelCatalogStore`，后回来的 MGTV 会冲掉先回来的 CCTV；更糟的是某次 MGTV 超时返回空列表，会把用户正在看的整份频道表清空。所以 `domain/repository/` 层用[分槽合并]({{< relref "/docs/glossary#term-slot-merge" >}})把两路先各自成槽，再合成总表。
+应用启动时两路并发：读本地 `assets/cctv_channels.json` 只要几毫秒，联网拉 MGTV 目录可能几百毫秒甚至弱网失败。因为返回快慢不一，若谁先回来就直接覆盖全局快照 `ChannelCatalogStore`，后回来的 MGTV 会冲掉先回来的 CCTV；更糟的是某次 MGTV 超时返回空列表，会把用户正在看的整份频道表清空。所以 `domain/repository/` 层用[分槽合并]({{< relref "/docs/appendix/glossary#term-slot-merge" >}})把两路先各自成槽，再合成总表。
 
 ## 一次刷新如何合成一份频道快照
 

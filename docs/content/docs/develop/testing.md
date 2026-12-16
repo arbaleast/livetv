@@ -48,7 +48,7 @@ LiveTV 是单 `app` 模块、无 `app/src/androidTest` 源集，直播画质与�
 
 ### 守卫测试
 
-输入输出测试锁不住不改变功能输出的结构性违规（代码越界、夹带真实凭据）——这类违规功能照常跑通，输入输出测试看不出异常，却会破坏分层边界或泄露秘密。这 6 组扫描源码文本与资源文件补这个盲区，越界即报错并指明违规文件（[守卫测试]({{< relref "/docs/glossary#term-guard-test" >}})）：
+输入输出测试锁不住不改变功能输出的结构性违规（代码越界、夹带真实凭据）——这类违规功能照常跑通，输入输出测试看不出异常，却会破坏分层边界或泄露秘密。这 6 组扫描源码文本与资源文件补这个盲区，越界即报错并指明违规文件（[守卫测试]({{< relref "/docs/appendix/glossary#term-guard-test" >}})）：
 
 | 守卫测试类 | 保护什么红线 | 什么时候失败 |
 |---|---|---|
@@ -57,7 +57,7 @@ LiveTV 是单 `app` 模块、无 `app/src/androidTest` 源集，直播画质与�
 | `data/mgtv/MgtvEndpointsTest` | MGTV 数据层只走动态签名，严禁残留抓包隐私或写死签名 | `data/mgtv/*.kt` 检出 32 位十六进制疑似 `sign` 字面量、IP 地址、`Cookie`、`ftc=` 等抓包痕迹 |
 | `webplayer/CctvWebPrototypeGuardTest` | 隔离 WebView 播放器的安全配置与资源边界 | 破坏 WebView 容器的域名限制或安全开关约定 |
 | `ui/mobile/MobileHomeLayoutGuardTest` | 手机触控首页布局契约与双栏/单栏组件完整性 | 改坏手机首页 XML 布局的关键触控容器与无障碍属性 |
-| `data/mgtv/MgtvSignerTest` | 本地签名与独立参考实现的[黄金向量]({{< relref "/docs/glossary#term-golden-vector" >}})完全一致 | 无意改动参数排序、空字符串拼接、盐值位置或大小写格式 |
+| `data/mgtv/MgtvSignerTest` | 本地签名与独立参考实现的[黄金向量]({{< relref "/docs/appendix/glossary#term-golden-vector" >}})完全一致 | 无意改动参数排序、空字符串拼接、盐值位置或大小写格式 |
 
 ### L3 真机验证
 
@@ -119,7 +119,7 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 | 2 | `logcat` 过滤 `LTV.Cctv`“分片解密完成”计数是否增长 | 解密是否持续生效 |
 | 3 | 截图：清晰、无花屏、无外围网页杂项（唯一主观项） | 解码是否正确 |
 
-前两条可写进脚本反复执行，主观比对压到最小。ADB 参数与日志过滤写法见[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})。
+前两条可写进脚本反复执行，主观比对压到最小。ADB 参数与日志过滤写法见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
 #### 进阶：引入仪器测试的成熟组合
 
@@ -132,4 +132,4 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 - **fake 优先**：数据源用带内存状态的 fake 替换真实网络，逻辑用本地单测覆盖，仪器测试只留关键用户旅程。
 
 > [!NOTE]
-> 引入仪器测试属于新增测试基础设施，按文档先行门禁需先在此文档与[参数基线]({{< relref "/docs/develop/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。
+> 引入仪器测试属于新增测试基础设施，按文档先行门禁需先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。

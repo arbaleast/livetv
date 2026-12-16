@@ -1,9 +1,10 @@
 ---
-title: 关于与免责声明
-linkTitle: 关于与声明
-description: LiveTV 的项目定位、技术验证边界、合规声明与明确不做的事项
-weight: 70
+title: 反馈与免责声明
+linkTitle: 反馈与声明
+description: 问题反馈渠道与模板、LiveTV 项目定位、技术验证边界与合规声明
+weight: 40
 icon: fa-solid fa-scale-balanced
+aliases: ["/docs/about"]
 ---
 
 LiveTV 是一个围绕 **Android TV 大屏遥控器交互** 与 **手机 / 平板触控体验** 构建的开源直播客户端技术原型，仓库托管于 [github.com/arbaleast/livetv](https://github.com/arbaleast/livetv)。

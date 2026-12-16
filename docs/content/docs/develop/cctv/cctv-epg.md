@@ -7,7 +7,7 @@ aliases: ["/docs/develop/cctv/cctv-epg"]
 ---
 
 > [!NOTE] 数据链路已编码落地并完成手机真机验证
-> 对应[设计与路线图]({{< relref "/docs/design/roadmap" >}})中 CCTV 节目单方向，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)。抓取、解析、时区、缓存四层与手机原生融合底栏、手机网页兜底遮罩、电视切台预告位均已编码并通过 JVM 单测，手机端真机实测通过；超时、字节上限、TTL 与窗口常量见[参数速查表]({{< relref "/docs/develop/parameters" >}})。两端界面设计见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})。
+> 对应[设计与路线图]({{< relref "/docs/design/roadmap" >}})中 CCTV 节目单方向，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)。抓取、解析、时区、缓存四层与手机原生融合底栏、手机网页兜底遮罩、电视切台预告位均已编码并通过 JVM 单测，手机端真机实测通过；超时、字节上限、TTL 与窗口常量见[参数速查表]({{< relref "/docs/reference/parameters" >}})。两端界面设计见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})。
 
 本篇把 [EPG 可行性调研]({{< relref "/docs/design/epg" >}})中已选定央视网源的 CCTV 场景落实为数据链路设计。数据层与两端界面分工如下：
 
@@ -115,7 +115,7 @@ epgCallback({"data":{"cctv1":{"isLive":"...","liveSt":1797250020,
 | 电视切台预告 | `TvPlayerActivity.showZapOsd`：台名 `tvZapOsdName` 与位置 / 分类 `tvZapOsdMeta` 之外，已通过 `bindZapProgramInfo` 绑定当前 / 下一节目文案 | 电视切台预告位已接入 EPG 文案，世代校验防旧台闪回；完整节目流见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}}) |
 | 电视切台防抖 | `TvZapDebouncePolicy.DEBOUNCE_MS = 300L`，`shouldCommit` / `remainingDelay` | 沿用现有 300 ms，不另立阈值 |
 | 抓取结果范式 | `CctvDnFetchResult`：`RawJson` / `HttpError` / `NetworkError` 三态；`HttpCctvDnFetcher` 把 `TooLarge` 与 `InvalidUrl` 都并入 `NetworkError` | EPG 结果类型同构，并将 `Success` / `Timeout` / `ResponseTooLarge` 拆为独立态，不再混并 |
-| HTTP 超时与字节上限 | `CctvDnHttpClient` 的超时与字节上限常量，`readCapped` 超限返回 null；具体数值见[参数速查表]({{< relref "/docs/develop/parameters" >}}) | EPG 复用同量级超时与上限，数值只在参数速查表登记，不在本页重复 |
+| HTTP 超时与字节上限 | `CctvDnHttpClient` 的超时与字节上限常量，`readCapped` 超限返回 null；具体数值见[参数速查表]({{< relref "/docs/reference/parameters" >}}) | EPG 复用同量级超时与上限，数值只在参数速查表登记，不在本页重复 |
 | 播放页顶层容器 | 原生 `activity_player.xml` 根 `FrameLayout`，`PlayerView`（Media3，SurfaceView）铺满；`CctvWebPlayerActivity` 根 `FrameLayout` + `WebView` | 两端 EPG 界面分别适配 SurfaceView 与 WebView 底层，不绑死单一引擎 |
 
 ## 实现链路：抓取、解析、时区、缓存四层
@@ -174,7 +174,7 @@ data/cctv：CctvEpgStore 纯内存缓存，按 epgId 存结果 + fetchedAtEpochM
 | 晚间（北京时间 21:00 后） | 当日 + 次日两档合并去重后按时间排序入库 |
 | 当前时刻未命中且处于凌晨跨日边界 | 懒补拉前一日 + 当日合并入库 |
 
-落地实现按“北京小时 + 当前是否有正在播节目”两条件收敛为三档：白天只取当日；晚间 21 点后当日 + 次日合并；凌晨 5 点前且未命中则前一日 + 当日合并。窗口小时常量见[参数速查表]({{< relref "/docs/develop/parameters" >}})。
+落地实现按“北京小时 + 当前是否有正在播节目”两条件收敛为三档：白天只取当日；晚间 21 点后当日 + 次日合并；凌晨 5 点前且未命中则前一日 + 当日合并。窗口小时常量见[参数速查表]({{< relref "/docs/reference/parameters" >}})。
 
 > [!IMPORTANT] 跨夜空档的展示语义
 > 实测发现前一日接口末条止于当日 23:59（如 `23:33–23:59`），当日接口首条约 01:09，中间约 70 分钟无节目数据。因此凌晨窗口可能出现“补了昨日仍无正在播节目”的真实空档。展示按两条件收敛：没有任何正在播放节目时整块隐藏（不单独显示下一档）；有正在播放但无下一档节目时只隐藏下一档那一行，正在播那行照常显示。仓库对这类空档记一条负缓存，避免每次切台反复补拉昨日，但仍不编造节目。
@@ -231,7 +231,7 @@ data/cctv：CctvEpgStore 纯内存缓存，按 epgId 存结果 + fetchedAtEpochM
 
 ## 参数落点
 
-编码后，连接 / 读取超时、响应字节上限、缓存 TTL、晚间补次日与凌晨补前日的窗口小时、跳过频道 ID 与节目时区已全部并入[参数速查表]({{< relref "/docs/develop/parameters" >}})的 CCTV 节目单小节，与 `CctvEpgHttpClient` / `CctvEpgStore` / `CctvEpgRepository` 常量逐字一致。本页不再重复数值，避免双写漂移。
+编码后，连接 / 读取超时、响应字节上限、缓存 TTL、晚间补次日与凌晨补前日的窗口小时、跳过频道 ID 与节目时区已全部并入[参数速查表]({{< relref "/docs/reference/parameters" >}})的 CCTV 节目单小节，与 `CctvEpgHttpClient` / `CctvEpgStore` / `CctvEpgRepository` 常量逐字一致。本页不再重复数值，避免双写漂移。
 
 ## 验证方式与验收门禁
 

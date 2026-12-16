@@ -6,7 +6,7 @@ weight: 20
 aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
 ---
 
-本页说明 LiveTV 为什么这样设计、明确不做什么，以及接下来往哪走。前两节是已经稳定的设计取舍，后几节是仍在演进的方向；每项规划都关联一个 GitHub Issue，交付状态以 Issue 为准。想先看“现在装上能看什么”请读[功能与平台概览]({{< relref "/docs/guide/overview" >}})，现行代码落点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+本页说明 LiveTV 为什么这样设计、明确不做什么，以及接下来往哪走。前两节是已经稳定的设计取舍，后几节是仍在演进的方向；每项规划都关联一个 GitHub Issue，交付状态以 Issue 为准。想先看“现在装上能看什么”请读[功能与平台概览]({{< relref "/docs/introduction" >}})，现行代码落点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
 
 > [!NOTE] 边界速览
 > 零账号、零自建服务端、零内置直播源——理由见下方“五项核心架构取舍”。
@@ -41,10 +41,10 @@ CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰�
 
 | 历史方案 | 当前定论 | 背景档案 |
 |---|---|---|
-| **M3U 本地导入与远程订阅管线** | 已彻底移除，连同相关 UI 与测试一并删除 | [技术债历史档案]({{< relref "/docs/archive/audit/TECH_DEBT" >}}) |
+| **M3U 本地导入与远程订阅管线** | 已彻底移除，连同相关 UI 与测试一并删除 | [技术债历史档案]({{< relref "/docs/archive/audit/tech-debt" >}}) |
 | **早期“原生 VDN + Media3 播 CCTV 不可行”判断** | 已失效，鉴权已还原为本地可复现签名并配齐流解密 | [CCTV 媒体管线研究归档]({{< relref "/docs/archive/cctv-media-pipeline" >}}) |
 | **早期“MGTV 无法接入”判断** | 已失效，各项阻断均已解决并稳定出画 | [MGTV 接入报告归档]({{< relref "/docs/archive/mgtv-gap-report" >}}) |
-| **多模块拆分与 Hilt / Room 引入提案** | 已否决，维持单模块手写装配 | [架构剖析历史档案]({{< relref "/docs/archive/audit/ARCHITECTURE_REVIEW" >}}) |
+| **多模块拆分与 Hilt / Room 引入提案** | 已否决，维持单模块手写装配 | [架构剖析历史档案]({{< relref "/docs/archive/audit/architecture-review" >}}) |
 
 ## 当前在打磨什么
 
@@ -76,4 +76,4 @@ CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰�
 
 ## 已交付的里程碑
 
-已完成事项按版本归档，不在本页堆叠；可查阅[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})与[下载与版本说明]({{< relref "/docs/release" >}})。
+已完成事项按版本归档，不在本页堆叠；可查阅[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})与[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})。

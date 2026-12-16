@@ -6,7 +6,7 @@
 
 ### 目录树与分区白名单
 
-文档站基于 Hugo + OINK（`github.com/pgsty/oink`）构建，按**读者意图与任务**划分为四个分区及三个顶层公共页。`docs/content/docs/` 下仅允许 `guide`、`develop`、`design`、`archive` 四个子目录；命令、Intent 契约、版本与阈值两张速查表并入 `develop/`：
+文档站基于 Hugo + OINK（`github.com/pgsty/oink`）构建，目录体系严格对齐 [ruanyf/document-style-guide/docs/structure.md](https://github.com/ruanyf/document-style-guide/blob/master/docs/structure.md)。`docs/content/docs/` 下仅允许 `guide`、`develop`、`reference`、`design`、`appendix`、`archive` 六个子目录：
 
 ```text
 docs/
@@ -14,13 +14,15 @@ docs/
 └── content/
     ├── _index.md                     # 站点根元数据
     └── docs/
-        ├── _index.md                 # 文档总入口：版本基线 + 免责声明警告框 + 三场景快速开始 Tabs + 分区卡片
-        ├── guide/                    # 使用指南（面向终端用户：零代码术语、任务导向）
-        ├── develop/                  # 开发指南（面向开发者：先讲协作主线与原因，再落到包与类名）
-        ├── design/                   # 设计与规划（架构取舍、已放弃方案与路线图，单页承载）
-        ├── release.md                # 下载与版本说明（安装包兼容性、校验与版本记录）
-        ├── glossary.md               # 术语表（带 #term-* 锚点，供全站概念链接）
-        ├── about.md                  # 关于与免责声明（开源原型边界与合规说明）
+        ├── _index.md                 # 文档总入口与导航表
+        ├── introduction.md           # 简介（Introduction）：产品定位、双端频道差异与边界
+        ├── getting-started.md        # 快速上手（Getting Started）：三场景 3 分钟入门
+        ├── guide/                    # 入门篇 / 使用篇（Basics）：环境准备、安装、设置与双端操作
+        ├── develop/                  # 进阶篇 / 开发篇（Advanced）：构建、架构、播放管线、界面与测试
+        ├── reference/                # 参考手册（Reference）：命令 / 日志契约与版本 / 阈值唯一权威表
+        ├── design/                   # 设计与规划：核心架构取舍、已放弃方案、路线图与可行性调研
+        ├── faq.md                    # 常见问题（FAQ）：高频产品机制问答
+        ├── appendix/                 # 附录（Appendix）：术语表、故障处理、版本说明、反馈与免责声明
         └── archive/                  # 历史档案（保留顶部历史横幅，不充当现行功能说明）
 ```
 
@@ -28,9 +30,10 @@ docs/
 
 | 分区 / 页面 | 读者 | 必须写清什么 | 严禁出现 |
 |---|---|---|---|
-| `guide/**`、`release.md`、`about.md`、`design/roadmap.md` | 普通用户 / 评估者 | 可见行为、操作步骤、如何确认成功、异常排查与产品边界；`design/roadmap.md` 另需用白话写清架构取舍的背景、理由、代价与已放弃方案，不堆源码细节 | `.kt`/`.kts`/`.java`/`.xml` 文件名、`app/src/`、`./gradlew`、`adb` 命令、内部阶段号 |
-| `develop/**`（含末尾两张速查表 `commands.md`、`parameters.md`） | 开发者 | 链路页先用白话与流程图讲清“触发 → 流转 → 结果”，再落到类职责、坑与必跑验证；速查页集中收录构建命令、Intent Extra 契约、日志 Tag、版本与阈值唯一权威表，不展开叙事 | 源码行号（`Foo.kt:12`）、反驳旧文档的废话（如“不是旧目录”）、无上下文的散乱常量表 |
-| `glossary.md` | 全站读者 | 每个专有概念的一句话白话定义 + 在本项目中的具体含义 | 未在项目中使用的泛泛百科词条 |
+| `introduction.md`、`getting-started.md`、`faq.md`、`guide/**`、`appendix/troubleshooting.md`、`appendix/changelog.md`、`appendix/feedback.md`、`design/roadmap.md` | 普通用户 / 评估者 | 可见行为、前置条件、操作步骤、如何确认成功、故障排查与产品边界；`design/roadmap.md` 另需用白话写清架构取舍的背景、理由、代价与已放弃方案，不堆源码细节 | `.kt`/`.kts`/`.java`/`.xml` 文件名、`app/src/`、`./gradlew`、`adb` 命令、内部阶段号 |
+| `develop/**` | 开发者 | 先用白话与流程图讲清“触发 → 流转 → 结果”，再落到类职责、易错点与必跑验证 | 源码行号（`Foo.kt:12`）、反驳旧文档的废话（如“不是旧目录”）、无上下文的散乱常量表 |
+| `reference/**` | 开发者 | 集中收录构建命令、Intent Extra 契约、日志 Tag、工具链版本与运行阈值唯一权威表，不展开冗长叙事 | 源码行号、重复叙事 |
+| `appendix/glossary.md` | 全站读者 | 每个专有概念的一句话白话定义 + 在本项目中的具体含义（带 `#term-*` 锚点） | 未在项目中使用的泛泛百科词条 |
 | `archive/**` | 查阅历史背景者 | 原始调研、GAP 报告与审计记录，前 20 行必须含历史档案提示 | 充当现行实现依据 |
 
 ## 写作风格与排版规范
@@ -76,8 +79,8 @@ docs/
     | 风险 / 前置条件 / 关键提示 | `[!WARNING]` / `[!IMPORTANT]` / `[!NOTE]` / `[!TIP]` | 视觉突出，不淹没正文 |
     | 目录结构 / 数据流向 | `text` / `filetree` 围栏，仅用 `→ ├ └ ─ │` | 项目禁 Mermaid，纯文本树 |
     | 命令 | `bash` 或对应语言围栏 | 可直接复制执行 |
-    | 数值 / 阈值唯一权威 | 集中到 `develop/parameters.md`，本文引用 | 单一权威，避免双写 |
-    | 术语 | 首现链到 glossary `#term-*` | 白话定义统一 |
+    | 数值 / 阈值唯一权威 | 集中到 `reference/parameters.md`，本文引用 | 单一权威，避免双写 |
+    | 术语 | 首现链到 `appendix/glossary.md` `#term-*` | 白话定义统一 |
     | 站内跳转 | `[文字]({{< relref "/docs/..." >}})` | 规范链接，可校验 |
 
 ## 维护红线与交付检查
@@ -86,7 +89,7 @@ docs/
 - **只覆写、不追加**：代码变更后直接更新现行描述，严禁残留 `阶段 X 新增`、`P1-8`、`B12`、`D1` 等内部编号或时间线注记。
 - **源码定位到类/方法为止**：现行文档严禁写源码行号（如 `Foo.kt:37` 或 `(:58)`），防止代码微调导致文档失真。
 - **站内链接规范**：正文内部跳转统一写成可读 Markdown 链接 `[显示文字]({{< relref "/docs/..." >}})`（支持 `#anchor`），禁止裸写 `{{< relref >}}` 或用反引号包裹短代码。
-- **单一权威落点**：构建依赖版本与运行阈值集中在 `develop/parameters.md`，日常命令与日志标签集中在 `develop/commands.md`，其余页面按需引用。
+- **单一权威落点**：构建依赖版本与运行阈值集中在 `reference/parameters.md`，日常命令与日志标签集中在 `reference/commands.md`，其余页面按需引用。
 - **交付前必跑校验**：
 
   ```bash
