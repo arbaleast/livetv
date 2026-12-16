@@ -1,10 +1,16 @@
 ---
-title: 电子节目单（EPG）可行性调研
-linkTitle: EPG 可行性调研
+title: 电子节目单（EPG）可行性调研（归档）
+linkTitle: EPG 可行性调研（归档）
 description: 评估为 LiveTV 增加电子节目单所需的公开数据源、时区对齐、频道映射与合规风险，并给出是否进入实现的结论
 weight: 25
 aliases: ["/docs/design/epg"]
 ---
+
+> [!WARNING]+ 历史档案
+> 本文为可行性调研档案，记录当时的判断与结论，不作为现行实现说明。现行能力请以[功能与平台概览]({{< relref "/docs/introduction" >}})为准，落地实现见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})。
+
+> [!NOTE]+ 结论时效性
+> 调研结论已按场景分层兑现：CCTV（`cctv1`–`cctv17`）已编码落地并完成真机验证，授权仍是产品化前的评估项；MGTV 无稳定可对齐的公开源，维持长期探索。进度以 [Issue #8](https://github.com/arbaleast/livetv/issues/8)为准，本篇只保留当时的可行性与难点判断。
 
 本篇评估“选台时看到正在播什么”这一诉求，能否用合规稳定、无需自建服务端的方式落地，并按数据源把结论分成两层：**CCTV 场景已选定央视网源、数据链路与两端界面已编码落地并完成真机验证；MGTV 场景维持长期探索**。面向评估者与规划审阅者，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)，进度以 Issue 为准。现状能力见[功能与平台概览]({{< relref "/docs/introduction" >}})，方向索引见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
 

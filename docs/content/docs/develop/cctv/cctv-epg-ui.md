@@ -154,5 +154,5 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 ## 边界与追溯
 
 - 本文数据能力、按键冲突与降级结论均来自 `app/` 源码核对，已按上述修订边界落地 `TvPlayerActivity` 与 `PlayerKeyPolicy`，纯逻辑单测与编译均通过，待电视真机验证。
-- 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})；可行性与原始难点见[EPG 可行性调研]({{< relref "/docs/design/epg" >}})；方向与排期见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
+- 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})；可行性与原始难点见[EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})；方向与排期见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
 - 双端按键的真机门禁见[双端界面与按键]({{< relref "/docs/develop/ui-routing" >}})。
