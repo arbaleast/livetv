@@ -120,18 +120,16 @@ app/src/main/java/com/livetv/android/
 
 完整文档站入口见 [LiveTV 文档站](https://arbaleast.github.io/livetv/)（总览见 [`/docs/`](https://arbaleast.github.io/livetv/docs/)），遵循 [ruanyf/document-style-guide](https://github.com/ruanyf/document-style-guide) 文档体系划分：
 
-**简介、快速上手与入门篇（`docs/content/docs/` & `guide/`）**
+**简介与入门篇（`docs/content/docs/` & `guide/`）**
 
 | 文档 | 内容 |
 |---|---|
 | [产品简介](docs/content/docs/introduction.md) | LiveTV 定位、双端频道支持差异、增强能力与已知限制 |
-| [快速上手](docs/content/docs/getting-started.md) | 手机 / 平板、Android TV 与源码构建三场景 3 分钟入门 |
 | [环境准备](docs/content/docs/guide/prerequisite.md) | Android 9+ 与 64 位兼容性检查、网络与权限前置条件 |
 | [安装指南](docs/content/docs/guide/installation.md) | 官方签名 APK 下载、双端安装步骤与首次启动验证 |
 | [设置与播放选项](docs/content/docs/guide/configuration.md) | 播放浮层开关、AI 超分、广告静音、画面比例与本地收藏 |
 | [在 Android TV 上观看](docs/content/docs/guide/tv.md) | 遥控器按键速查、0.3 秒连按防抖切台与选台栏操作 |
 | [在手机与平板上观看](docs/content/docs/guide/mobile.md) | 触控首页搜索与收藏、亮度音量手势、画中画与三档超分 |
-| [常见问题（FAQ）](docs/content/docs/faq.md) | 双端播放机制、清晰度策略、节目单范围与本地存储问答 |
 
 **进阶篇（`develop/`）、参考手册（`reference/`）与设计规划（`design/`）**
 

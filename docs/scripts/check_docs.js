@@ -297,8 +297,6 @@ function symbolTarget(relPath) {
 const USER_LIKE = new Set([
   'docs/content/_index.md',
   'docs/content/docs/introduction.md',
-  'docs/content/docs/getting-started.md',
-  'docs/content/docs/faq.md',
   'docs/content/docs/appendix/changelog.md',
   'docs/content/docs/appendix/feedback.md',
   'docs/content/docs/appendix/troubleshooting.md',

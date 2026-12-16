@@ -14,12 +14,10 @@ languages:
     menus:
       main:
         - { name: 文档首页, pageRef: /docs, weight: 10 }
-        - { name: 快速上手, pageRef: /docs/getting-started, weight: 15 }
         - { name: 入门篇, pageRef: /docs/guide, weight: 20 }
         - { name: 进阶篇, pageRef: /docs/develop, weight: 30 }
         - { name: 参考手册, pageRef: /docs/reference, weight: 40 }
-        - { name: FAQ, pageRef: /docs/faq, weight: 50 }
-        - { name: 附录与下载, pageRef: /docs/appendix, weight: 60 }
+        - { name: 附录与下载, pageRef: /docs/appendix, weight: 50 }
 
 # OINK 原生 Markdown 组件必需的三项 Goldmark 前置设置
 markup:

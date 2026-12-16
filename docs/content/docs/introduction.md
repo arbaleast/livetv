@@ -61,4 +61,4 @@ LiveTV 当前整合了两路公开频道来源，在手机与电视上的支持�
 2. **清晰度自动选择**：当前自动挑选该频道最高可用的合规清晰度，暂不提供手动切换码率的菜单。
 3. **节目单范围与无云同步**：电子节目单当前覆盖 CCTV 1–17 直播频道，MGTV 频道暂未提供节目单；收藏列表仅保存在当前设备本地，不支持跨设备同步。
 
-下一步可前往[快速上手]({{< relref "/docs/getting-started" >}})或[环境准备]({{< relref "/docs/guide/prerequisite" >}})开始安装。
+下一步可前往[环境准备]({{< relref "/docs/guide/prerequisite" >}})或[安装指南]({{< relref "/docs/guide/installation" >}})开始安装。

@@ -16,12 +16,10 @@ docs/
     └── docs/
         ├── _index.md                 # 文档总入口与导航表
         ├── introduction.md           # 简介（Introduction）：产品定位、双端频道差异与边界
-        ├── getting-started.md        # 快速上手（Getting Started）：三场景 3 分钟入门
         ├── guide/                    # 入门篇 / 使用篇（Basics）：环境准备、安装、设置与双端操作
         ├── develop/                  # 进阶篇 / 开发篇（Advanced）：构建、架构、播放管线、界面与测试
         ├── reference/                # 参考手册（Reference）：命令 / 日志契约与版本 / 阈值唯一权威表
         ├── design/                   # 设计与规划：核心架构取舍、已放弃方案、路线图与可行性调研
-        ├── faq.md                    # 常见问题（FAQ）：高频产品机制问答
         ├── appendix/                 # 附录（Appendix）：术语表、故障处理、版本说明、反馈与免责声明
         └── archive/                  # 历史档案（保留顶部历史横幅，不充当现行功能说明）
 ```
@@ -30,7 +28,7 @@ docs/
 
 | 分区 / 页面 | 读者 | 必须写清什么 | 严禁出现 |
 |---|---|---|---|
-| `introduction.md`、`getting-started.md`、`faq.md`、`guide/**`、`appendix/troubleshooting.md`、`appendix/changelog.md`、`appendix/feedback.md`、`design/roadmap.md` | 普通用户 / 评估者 | 可见行为、前置条件、操作步骤、如何确认成功、故障排查与产品边界；`design/roadmap.md` 另需用白话写清架构取舍的背景、理由、代价与已放弃方案，不堆源码细节 | `.kt`/`.kts`/`.java`/`.xml` 文件名、`app/src/`、`./gradlew`、`adb` 命令、内部阶段号 |
+| `introduction.md`、`guide/**`、`appendix/troubleshooting.md`、`appendix/changelog.md`、`appendix/feedback.md`、`design/roadmap.md` | 普通用户 / 评估者 | 可见行为、前置条件、操作步骤、如何确认成功、故障排查与产品边界；`design/roadmap.md` 另需用白话写清架构取舍的背景、理由、代价与已放弃方案，不堆源码细节 | `.kt`/`.kts`/`.java`/`.xml` 文件名、`app/src/`、`./gradlew`、`adb` 命令、内部阶段号 |
 | `develop/**` | 开发者 | 先用白话与流程图讲清“触发 → 流转 → 结果”，再落到类职责、易错点与必跑验证 | 源码行号（`Foo.kt:12`）、反驳旧文档的废话（如“不是旧目录”）、无上下文的散乱常量表 |
 | `reference/**` | 开发者 | 集中收录构建命令、Intent Extra 契约、日志 Tag、工具链版本与运行阈值唯一权威表，不展开冗长叙事 | 源码行号、重复叙事 |
 | `appendix/glossary.md` | 全站读者 | 每个专有概念的一句话白话定义 + 在本项目中的具体含义（带 `#term-*` 锚点） | 未在项目中使用的泛泛百科词条 |

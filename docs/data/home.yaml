@@ -10,8 +10,8 @@ hero:
   lead: "免自备播放源、免服务端、免登录的原生 Android 直播客户端原型。同一份安装包按设备形态自动切换遥控器大屏或触控界面，内置双源频道目录、AI 实时超分与画中画。"
   note: "支持 Android 9 及以上 64 位（arm64-v8a）手机、平板与电视设备"
   actions:
-    - label: "快速上手"
-      url: "/docs/getting-started/"
+    - label: "安装指南"
+      url: "/docs/guide/installation/"
       style: "primary"
       icon: "fa-solid fa-rocket"
     - label: "下载安装包"
