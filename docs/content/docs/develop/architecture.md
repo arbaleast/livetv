@@ -12,21 +12,27 @@ LiveTV 刻意保持**极简工程形态**：整个仓库只有一个 `app` 模�
 
 当你点开桌面图标、再点开一个频道时，代码里只发生三步接力：
 
-```text
-1. 入口分流（MainActivity）
-   ├─ 识别为电视 / 遥控器设备 ──→ 留在当前页加载 MainBrowseFragment（Leanback 横向行）
-   └─ 识别为手机 / 平板触控设备 ─→ 启动 MobileMainActivity（响应式触控频道墙）并结束自身
+```mermaid
+flowchart TD
+    Start["点开桌面图标、再点频道"] --> Step1["入口分流 · MainActivity 判设备形态"]
 
-2. 双源拉目录（CompositeCatalogCoordinator → ChannelCatalogStore）
-   ├─ 随包静态读取：CctvCatalogCoordinator 读取 assets/cctv_channels.json（18 路元数据，无播放链接）
-   └─ 在线接口拉取：MgtvCatalogCoordinator 请求公开目录并解析为标准频道模型
-   └─ 两路各自放入独立槽位，合并去重后写入进程内存快照 ChannelCatalogStore
+    Step1 -->|电视 / 遥控器| TvHome["留在当前页 · MainBrowseFragment（Leanback 横向行）"]
+    Step1 -->|手机 / 平板触控| MobileHome["启动 MobileMainActivity 并结束自身（触控频道墙）"]
 
-3. 按频道前缀选播放引擎
-   ├─ mgtv: 前缀 ──→ 原生播放页（TvPlayerActivity / MobileNativePlayerActivity）
-   │                 经 MgtvStreamResolver 签名选源 → Media3 ExoPlayer 硬解（手机端可叠加 Anime4K 超分）
-   └─ cctv: 前缀 ──→ 同样进入原生播放页，经 CctvDnStreamResolver 本地鉴权 + CctvDecryptDataSource 分片解密 → Media3 ExoPlayer
-                     手机端 CCTV-4K 轮播或原生失效时切 CctvWebPlayerActivity（隔离 WebView 兜底），电视端 1–17 始终原生播放
+    TvHome --> Step2
+    MobileHome --> Step2
+
+    Step2["双源拉目录 · CompositeCatalogCoordinator"] --> Static["静态随包 · CctvCatalogCoordinator 读 assets 名录（仅元数据，无播放链接）"]
+    Step2 --> Online["在线接口 · MgtvCatalogCoordinator 拉取并解析公开目录"]
+
+    Static --> Merge["双槽位独立写入 → 合并去重"]
+    Online --> Merge
+    Merge --> Snapshot["写入进程内存快照 ChannelCatalogStore"]
+
+    Snapshot --> Step3["按频道前缀选播放引擎"]
+    Step3 -->|mgtv:| MgtvPlay["原生播放页 · 签名选源 → Media3 硬解（手机可叠加 Anime4K）"]
+    Step3 -->|cctv:| CctvPlay["原生播放页 · 本地鉴权 + 分片解密 → Media3"]
+    CctvPlay --> Fallback["手机 4K 轮播 / 原生失效 → CctvWebPlayerActivity 兜底（电视 1–17 始终原生）"]
 ```
 
 除此之外，首页启动后还有一条独立的后台支线：`AppUpdateCoordinator` 拉取更新清单做版本号比对，有新版本时在电视端弹出 `TvUpdateDialog`、在手机端弹出 `MobileUpdateDialog`。

@@ -12,19 +12,21 @@ LiveTV 用同一个安装包同时服务两套截然不同的交互方式：电�
 
 ## 页面分流拓扑
 
-```text
-MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定设备形态）
-  │
-  ├─ [Android TV / Leanback 设备] 锁定横屏，留在当前 Activity 加载 MainBrowseFragment
-  │     ├─ 点选 mgtv: 频道 ──→ TvPlayerActivity（继承 NativePlayerHostActivity）
-  │     └─ 点选 cctv: 频道 ──→ TvPlayerActivity（同样走原生播放，不再拦截）
-  │
-  └─ [手机 / 平板触控设备] 启动 MobileMainActivity 后立即 finish() 自身
-        ├─ 点选 mgtv: 频道 ──→ MobileNativePlayerActivity（继承 NativePlayerHostActivity）
-        └─ 点选 cctv: 频道 ──→ MobileNativePlayerActivity（原生优先，含本地解密）
-                              ├─ cctv4k 点播轮播 ──→ CctvWebPlayerActivity（常驻兜底）
-                              └─ cctv1–17 原生失败 ──→ CctvWebPlayerActivity（隔离兜底）
-                                                      └─ 兜底内再切 cctv1–17 → 回流原生
+```mermaid
+flowchart TD
+    Entry["MainActivity 唯一桌面入口<br/>DeviceUtils.isTvDevice 判设备形态"]
+    Entry -->|电视 / Leanback| Tv["锁定横屏，留当前 Activity<br/>加载 MainBrowseFragment"]
+    Entry -->|手机 / 平板触控| Mobile["启动 MobileMainActivity 后 finish 自身"]
+
+    Tv -->|mgtv:| TvMgtv["TvPlayerActivity（继承 NativePlayerHostActivity）"]
+    Tv -->|cctv:| TvCctv["TvPlayerActivity（同样原生播放，不再拦截）"]
+
+    Mobile -->|mgtv:| MobMgtv["MobileNativePlayerActivity（继承 NativePlayerHostActivity）"]
+    Mobile -->|cctv:| MobCctv["MobileNativePlayerActivity（原生优先，含本地解密）"]
+
+    MobCctv -->|cctv4k 轮播| WebKeep["CctvWebPlayerActivity（常驻兜底）"]
+    MobCctv -->|cctv1–17 原生失败| WebFallback["CctvWebPlayerActivity（隔离兜底）"]
+    WebFallback -->|兜底内再切 cctv1–17| BackNative["回流原生播放"]
 ```
 
 > [!IMPORTANT]+ CCTV 原生优先
@@ -61,6 +63,23 @@ MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定�
 因此，`TvPlayerActivity`（以及手机端外接键盘或遥控器时的 `MobileNativePlayerActivity`）都在 `dispatchKeyEvent` 入口第一时间调用纯策略类 `util/PlayerKeyPolicy.resolveDispatchKeyDown` 决定按键归属：
 
 - **不查询 `isControllerFullyVisible`**：控制条在收起动画期间该方法仍返回 `true`，且 Media3 切换流之后可能异步自动弹起控制条吞掉后续按键。工程显式设置 `controllerAutoShow = false`，改由 Activity 自行维护布尔标记 `isControllerOpenedByUser`——只有**用户主动按确认键呼出过控制条**（或展开了侧边选台栏、完整节目单面板）时，方向键才交还给界面移动焦点；否则上下键一律执行切台。
+
+一次方向键从系统分发到最终归属的判定链如下：
+
+```mermaid
+flowchart TD
+    Key["遥控器方向 / 确认键"] --> Dispatch["Activity.dispatchKeyEvent 向下分发"]
+    Dispatch --> PV{"PlayerView.dispatchKeyEvent<br/>控制条尚未完全显示且收到方向 / 确认键？"}
+    PV -->|是| Swallow["maybeShowController 并 return true<br/>按键被吞，只弹控制条"]
+    PV -->|否| Tree["视图树继续分发"]
+    Tree --> Consumed{"视图树有人消费？"}
+    Consumed -->|否| OnDown["回到 Activity.onKeyDown"]
+    Consumed -->|是| Handled["交由该视图处理"]
+    Dispatch --> Policy["入口即调 PlayerKeyPolicy.resolveDispatchKeyDown"]
+    Policy --> Judge{"isControllerOpenedByUser？"}
+    Judge -->|是| Focus["方向键交还界面移动焦点"]
+    Judge -->|否| Zap["上下键执行切台"]
+```
 
 ### 遥控器连按 300 ms 防抖与跳过不可播台（`TvZapDebouncePolicy`）
 

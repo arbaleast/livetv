@@ -53,13 +53,20 @@ aliases: ["/docs/develop/cctv/cctv-epg-mobile-ui"]
 
 沿用 `MobilePlayerChromeStateMachine` 与单一 `CHROME_AUTO_HIDE_MS`（`3.5 秒`）计时器：
 
-```text
-Hidden ──轻触画面──→ Visible（顶栏 + 融合底栏同现，启动 3.5 秒倒计时 + 1000 ms 进度刷新）
-  │                    │
-  │                    ├─3.5 s 到时 / 轻触空白 / 系统返回──→ Hidden
-  │                    └─点击“下一档 ›”──→ 打开节目单抽屉（收起顶/底栏，暂停自动隐藏）
-  │                                               │
-  └──────────点击抽屉外遮罩 / 系统返回──────────────┘
+```mermaid
+stateDiagram-v2
+    [*] --> Hidden
+    Hidden --> Visible: 轻触画面
+    Visible --> Hidden: 3.5 秒到时 / 轻触空白 / 系统返回
+    Visible --> Browsing: 面板内按住或横滑
+    Browsing --> Visible: 松手
+    Visible --> Switching: 切台（冻结倒计时）
+    Switching --> Visible: 起播就绪、遮罩退场
+
+    note right of Visible
+      点击“下一档”打开节目单抽屉时，顶 / 底栏收起并暂停自动隐藏；
+      点抽屉外遮罩或按系统返回关闭，回到 Visible
+    end note
 ```
 
 - **切台与加载遮罩**：切台时清空旧台节目数据并重置状态；若加载遮罩（`MobilePlayerLoadingOverlay`）正在显示，冻结 `3.5 秒` 倒计时，待起播就绪、遮罩退场后再给足完整 `3.5 秒`。

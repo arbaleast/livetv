@@ -10,18 +10,18 @@ aliases: ["/docs/media-pipeline", "/docs/dev/media-pipeline"]
 
 ## 一条流从点击到出画的全过程
 
-```text
-点选 mgtv: 频道
-  └→ PlayerManager 请求流地址（RoutingStreamResolver → StreamRefreshCoordinator）
-       └→ MgtvStreamResolver.resolve()
-            ├─ 1. 本地签名请求：MgtvSigner 计算 32 位大写 MD5 sign，HttpMgtvSourceFetcher 拉取源列表
-            └─ 2. 白盒过滤选源：MgtvSourceSelector 剔除 DRM / HDCP / 非 https / 非 m3u8，选最高合规清晰度
-       └→ 返回带过期时间戳与域名白名单的 ResolvedStream
-  └→ Media3 ExoPlayer 拉取 HLS 分片（经 ScopedHeaderDataSourceFactory 拦截）
-       └─ 3. 302 跳转与请求头隔离：逐跳清空旧请求头，按 HeaderHostPolicy 白名单重新过滤，放行 *.qing.mgtv.com 明文回源
-  └→ 音视频解码后处理（仅在对应开关开启时激活）
-       ├─ 视频帧：media3-effect 挂载 Anime4kCnnGlEffect（4 通道 GLSL 着色器实时超分）
-       └─ 音频流：AdAudioTapProcessor 旁路采样 → SherpaOnnxAdAudioDetector 离线检出广告词 → AdMuteStateMachine 自动静音
+```mermaid
+flowchart TD
+    Click["点选 mgtv: 频道"] --> Resolve["PlayerManager 请求流地址（RoutingStreamResolver → StreamRefreshCoordinator）"]
+    Resolve --> Mgtv["MgtvStreamResolver.resolve"]
+    Mgtv --> Sign["本地签名请求：MgtvSigner 算 sign、拉源列表"]
+    Sign --> Select["白盒过滤选源：剔除 DRM / HDCP / 非 https / 非 m3u8"]
+    Select --> Stream["返回带过期时间戳与域名白名单的 ResolvedStream"]
+    Stream --> Hls["Media3 ExoPlayer 拉 HLS 分片（ScopedHeaderDataSourceFactory 拦截）"]
+    Hls --> Redirect["逐跳清头与白名单复核，放行明文回源"]
+    Redirect --> Post["音视频解码后处理（仅在对应开关开启时激活）"]
+    Post --> Video["视频帧：Anime4kCnnGlEffect 实时超分"]
+    Post --> Audio["音频流：旁路采样 → 离线检出 → AdMuteStateMachine 静音"]
 ```
 
 ## 本地计算签名与白盒选源（`data/mgtv/`）
@@ -69,6 +69,18 @@ aliases: ["/docs/media-pipeline", "/docs/dev/media-pipeline"]
 1. **音频分流（`AdAudioTapProcessor`）**：在 ExoPlayer 音频渲染链路上旁路重采样出 16 kHz 单声道 PCM 数据块，推入独立后台线程 `livetv-ad-audio`。
 2. **离线关键词唤醒（`SherpaOnnxAdAudioDetector`）**：加载 `assets/ad_kws/` 下的 `sherpa-onnx` 中文流式关键词模型。若原生库或模型文件缺失，自动静默降级为关闭（fail-closed），绝不崩溃或阻塞播放。
 3. **纯状态机决策（`AdMuteStateMachine`）**：检出 A 级强广告词立即将播放器目标音量设为 `0f`，检出 B 级弱广告词在时间滑窗内累计达标后静音；连续 **8 秒**未再检出广告词自动恢复音量 `1f`。若用户在静音期间手动按音量键调音，状态机立刻恢复声音并进入 **30 秒冷却期**（切台时自动重置）。
+
+状态机的四态与转移如下（状态名对齐源码 `Status` 枚举）：
+
+```mermaid
+stateDiagram-v2
+    [*] --> DISABLED
+    DISABLED --> MONITORING: 库与模型就绪，旁路启用
+    MONITORING --> MUTED_BY_AD: 检出 A 级强词 / B 级滑窗达标
+    MUTED_BY_AD --> MONITORING: 连续 8 秒未检出，恢复 1f
+    MUTED_BY_AD --> USER_OVERRIDDEN_COOLDOWN: 静音期用户手动调音
+    USER_OVERRIDDEN_COOLDOWN --> MONITORING: 冷却 30 秒结束 / 切台重置
+```
 
 ## 改代码前须知与必跑测试
 

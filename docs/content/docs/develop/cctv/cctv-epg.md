@@ -122,21 +122,15 @@ epgCallback({"data":{"cctv1":{"isLive":"...","liveSt":1797250020,
 
 分层遵循既有红线：领域层纯 Kotlin，数据层用 `org.json` 解析、可依赖领域层，界面层只消费缓存结果，不碰网络。
 
-```text
-触发（手机加载场景 / 电视切台预告）
-  │  取当前频道 epgId，为空或 cctv4k 则跳过；日期 d 由注入的北京时间提供者给出
-  ↓
-data/cctv：CctvEpgRepository 协调抓取（常态当日；晚间补次日；凌晨未命中懒补昨日）
-  │  CctvEpgFetcher 经 CctvEpgHttpClient 取 JSON/JSONP → stripJsonp 剥壳 → CctvEpgFetchResult 五态
-  │  CctvEpgParser 用 org.json 解析为统一节目列表（Instant 绝对时刻）
-  ↓
-domain/epg：CctvEpgSchedule.resolveNow（节目列表 + 当前时刻）按绝对时间定位「正在播 / 接下来播」
-  │
-  ↓
-data/cctv：CctvEpgStore 纯内存缓存，按 epgId 存结果 + fetchedAtEpochMillis（TTL 判过期）
-  │
-  ↓
-界面：手机加载遮罩 bindProgramInfo / 电视预告位 / 两端 EPG 界面；缓存未命中整条隐藏
+```mermaid
+flowchart TD
+    Trigger["触发：手机加载场景 / 电视切台预告<br/>取 epgId，为空或 cctv4k 则跳过"]
+    Trigger --> Repo["data/cctv · CctvEpgRepository 协调抓取<br/>常态当日 / 晚间补次日 / 凌晨未命中懒补昨日"]
+    Repo --> Fetch["CctvEpgFetcher 取 JSON/JSONP → stripJsonp 剥壳 → CctvEpgFetchResult 五态"]
+    Fetch --> Parse["CctvEpgParser 用 org.json 解析为节目列表（Instant 绝对时刻）"]
+    Parse --> Domain["domain/epg · CctvEpgSchedule.resolveNow<br/>按绝对时刻定位「正在播 / 接下来播」"]
+    Domain --> Store["data/cctv · CctvEpgStore 纯内存缓存<br/>按 epgId 存结果 + 抓取时刻（TTL 判过期）"]
+    Store --> UI["界面：手机加载遮罩 / 电视预告位 / 两端 EPG 界面<br/>缓存未命中整条隐藏"]
 ```
 
 ### 抓取层（`data/cctv`）
@@ -181,7 +175,35 @@ data/cctv：CctvEpgStore 纯内存缓存，按 epgId 存结果 + fetchedAtEpochM
 
 ### 缓存与职责边界
 
-明确 `Repository` 与 `Store` 职责分离，且世代留在 UI 侧，消除原草案把 `generation` 放进 `Store` 的反向副作用：
+明确 `Repository` 与 `Store` 职责分离，且世代留在 UI 侧，消除原草案把 `generation` 放进 `Store` 的反向副作用。三个组件自上而下接力，缓存更新按情形分四种收敛：
+
+```mermaid
+flowchart TD
+    subgraph R["CctvEpgRepository · 请求协调"]
+        direction TB
+        R1["按 epgId 独立单飞合并回调<br/>多日合并去重 · 窗口判定 · 解析入库"]
+        R2["不持有世代 · 不直接写界面"]
+    end
+    subgraph S["CctvEpgStore · 纯内存缓存"]
+        direction TB
+        S1["按 epgId 存结果 + 抓取时刻 · TTL 判过期"]
+        S2["不按世代丢弃合法数据 · 不碰网络 · 不落磁盘"]
+    end
+    subgraph U["UI 绑定侧 · 世代防闪回"]
+        direction TB
+        U1["持有 channelGeneration"]
+        U2["判定回包是否仍属当前频道 · 不做缓存淘汰"]
+    end
+    R --> S --> U
+    subgraph M["缓存更新矩阵 · 切台绝不展示上一频道数据"]
+        direction TB
+        M1["请求失败：保留未过期缓存，无缓存则隐藏"]
+        M2["业务为空：不覆盖有效缓存，仅无缓存记空命中"]
+        M3["业务有效：按 epgId 覆盖写入并刷新抓取时刻"]
+        M4["切台瞬间：UI 以新世代绑定，旧台回包丢弃，Store 保留旧台缓存"]
+    end
+    U --> M
+```
 
 | 组件 | 职责 | 不做什么 |
 |---|---|---|

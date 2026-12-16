@@ -76,6 +76,28 @@ weight: 50
 
 [代次防抖]({{< relref "/docs/appendix/glossary#term-generation" >}})（`CctvWebSwitchGeneration`）负责管住连点错乱：每次切台递增全局 `generation`，旧频道迟到的异步回调发现自己的代次已过期就自动丢弃，不会把旧台的加载遮罩或错误状态盖到新台上。
 
+一前一后两个槽位的并发交接时序如下：
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant E as CctvWebEngine
+    participant P as previousSlot
+    participant W as warmSlot
+
+    U->>E: 切到 CCTV-5
+    E->>P: 旧 CCTV-1 静音并移出可见层
+    Note over E,P: previousSlot 限时保留，支持瞬时回切
+    E->>E: 当前台稳定后选出下一台
+    E->>W: 预热最可能切去的频道并屏蔽出声
+    Note over E,W: warmSlot 提前加载，看门狗兜底起播
+    U->>E: 限时内切回 CCTV-1
+    E->>P: 提回前台、解除静音瞬时回切
+    U->>E: 点到已预热频道
+    E->>W: promoteWarmSlot 切为前台主视图
+    Note over E: 每次切台递增 generation，迟到回调代次过期即丢弃
+```
+
 > [!NOTE]+ 两种预热的术语
 > 相邻台预热与 2 秒回切保活的术语定义见[预热]({{< relref "/docs/appendix/glossary#term-warmup" >}})与[回切保活]({{< relref "/docs/appendix/glossary#term-keep-alive" >}})。
 
@@ -85,19 +107,19 @@ weight: 50
 
 交接由 `CctvWebSwitchPolicy`、`CrossEngineSwitchCoordinator` 与 `ui/shared/PlayerTransitionHelper` 三方接力，核心思路是**先用一张旧画面的截图垫场，再彻底清场，最后新画面就绪才撤幕**：
 
-```text
-在 CCTV 抽屉点选一个原生可播频道
-  └→ CctvWebSwitchPolicy.decide() ──→ 返回 SwitchToNativePlayer(targetChannel)
-       ├─ cctv1–17 直播：从兜底回流原生（原生优先）
-       └─ MGTV / IPTV：跨源切回原生
-  └→ CrossEngineSwitchCoordinator.start()
-       ├─ 1. 递增代次、收起浮层与预热槽，等待 2 个 Vsync 渲染节拍确保画面干净
-       ├─ 2. PixelCopy.request 抓取当前窗口最后一帧，并做非纯黑像素校验
-       ├─ 3. PlayerTransitionHelper.stashCrossEngineLastFrame() 暂存尾帧 Bitmap 到进程内存
-       ├─ 4. 彻底销毁当前与后台全部 WebView
-       └─ 5. 屏蔽系统转场动画、透传横竖屏方向，拉起原生播放页并 finish 自身
-  └→ 原生播放页启动
-       └→ consumeCrossEngineLastFrame() 取出尾帧铺在加载遮罩底层，首帧出画后撤幕并回收 Bitmap
+```mermaid
+flowchart TD
+    Pick["在 CCTV 抽屉点选原生可播频道"] --> Decide["CctvWebSwitchPolicy.decide<br/>返回 SwitchToNativePlayer"]
+    Decide -->|cctv1–17 直播| Back["从兜底回流原生（原生优先）"]
+    Decide -->|MGTV / IPTV| Cross["跨源切回原生"]
+    Back --> Coord
+    Cross --> Coord
+    Coord["CrossEngineSwitchCoordinator.start"] --> S1["1. 递增代次、收浮层与预热槽，等 2 个 Vsync"]
+    S1 --> S2["2. PixelCopy.request 抓最后一帧并校验非纯黑"]
+    S2 --> S3["3. PlayerTransitionHelper 暂存尾帧 Bitmap 到进程内存"]
+    S3 --> S4["4. 彻底销毁当前与后台全部 WebView"]
+    S4 --> S5["5. 屏蔽转场动画、透传方向，拉起原生并 finish 自身"]
+    S5 --> Consume["原生页 consumeCrossEngineLastFrame<br/>尾帧铺遮罩底层，首帧出画后撤幕并回收"]
 ```
 
 `CctvWebSwitchPolicy.decide()` 的回流判定按目标频道分三类：

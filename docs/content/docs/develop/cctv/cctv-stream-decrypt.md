@@ -30,14 +30,14 @@ weight: 70
 
 一句话思路：**不改鉴权、不改播放器主体，只在分片字节流送进 Media3 之前，由 DataSource 内联调用 wasm 解密器解出视频 NAL 载荷**。
 
-```text
-频道选择（cctv1–cctv17）
-  → CctvDnStreamResolver 鉴权拿到 hls_cdrm master（沿用现行实现，不变）
-  → Media3 用带解密能力的 DataSource 请求真实 CDN 分片
-        → DataSource 读取分片字节流
-        → 经 JNI 调用 wasm 解密器逐分片解出视频 NAL 载荷
-        → 把解密后的字节流交回 Media3
-  → Media3 硬解出画（沿用现行 PlayerManager，不变）
+```mermaid
+flowchart TD
+    Pick["频道选择 cctv1–cctv17"] --> Resolve["CctvDnStreamResolver 鉴权拿到 hls_cdrm master（沿用现行实现，不变）"]
+    Resolve --> Ds["Media3 用带解密能力的 DataSource 请求真实 CDN 分片"]
+    Ds --> Read["DataSource 读取分片字节流"]
+    Read --> Jni["经 JNI 调用 wasm 解密器逐分片解出视频 NAL 载荷"]
+    Jni --> Back["把解密后的字节流交回 Media3"]
+    Back --> Play["Media3 硬解出画（沿用现行 PlayerManager，不变）"]
 ```
 
 关键取舍是**把解密挂在 DataSource 与 CDN 之间，而不是再起一个本地 HTTP 代理**：DataSource 本就是分片字节进入播放器的入口，在这里内联解密，天然复用播放器已有的切台、重试、缓存与生命周期管理；不额外占用回环端口，也没有代理线程的启停与端口冲突问题。这条链路落在[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})里 `media/` 层已有的 DataSource 扩展点（现行 `ScopedHeaderDataSourceFactory` 属于同类机制）。
