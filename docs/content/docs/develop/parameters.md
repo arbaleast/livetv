@@ -73,14 +73,13 @@ weight: 90
 
 ### 手机端 EPG 融合底栏与节目单抽屉
 
-> 本表对应[手机端 EPG 界面设计]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})的「融合底栏 + 右侧竖向抽屉」实现参数。
+> 本表对应[手机端 EPG 界面设计]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})的“融合底栏 + 右侧竖向抽屉”实现参数。播放器统一自动隐藏时长沿用上表 `CHROME_AUTO_HIDE_MS`（3.5 秒），不在此重复。
 
 | 参数常量 | 当前值 | 归属类 / 资源 | 作用说明 |
 |---|---|---|---|
-| `CHROME_AUTO_HIDE_MS` | `3500 ms`（3.5 秒） | `ui/mobile/MobilePlayerChromePolicy` | 播放器顶栏与融合底栏统一自动隐藏时长 |
 | `EPG_GUIDE_CLOCK_INTERVAL_MS` | `1000 ms`（1 秒） | `util/TvEpgGuidePolicy` | 融合时间轴与节目单抽屉的进度刷新周期 |
-| 时间轴进度条高度 | `3dp` | `res/layout/view_mobile_player_chrome.xml` | `chrome_epg_progress_track` 细进度条高度 |
-| 节目单抽屉宽度 | `280dp` | `res/layout/view_mobile_player_chrome.xml` | 与右侧选台抽屉保持一致，深黑底 `#E60B0D12` |
+| 时间轴进度条高度 | `3 dp` | `res/layout/view_mobile_player_chrome.xml` | `chrome_epg_progress_track` 细进度条高度 |
+| 节目单抽屉宽度 | `280 dp` | `res/layout/view_mobile_player_chrome.xml` | 与右侧选台抽屉保持一致，深黑底 `#E60B0D12` |
 {#mobile-epg-present-param-table .wide}
 
 ### 央视流本地解密（已落地，参数经真机验证）
@@ -98,7 +97,7 @@ weight: 90
 
 ## 运行期存储与持久化对照表
 
-| 存储介质 | 存放的具体数据 | 归属类 | 应用进程重启后是否保留？ |
+| 存储介质 | 存放的具体数据 | 归属类 | 应用进程重启后是否保留 |
 |---|---|---|---|
 | **进程内存快照** | 统一频道目录（`ChannelCatalogStore`）、双源最新槽位、带过期时间的流地址缓存、CCTV 节目单按频道缓存（TTL 10 分钟） | `LiveTvApplication` / `CompositeCatalogCoordinator` / `StreamRefreshCoordinator` / `CctvEpgStore` | **不保留**（冷启动重新拉取） |
 | **进程内 LRU 内存** | 央视网页播放器核心脚本字节数组（上限 16 MB）与跨引擎单次尾帧 Bitmap | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | **不保留**（进程销毁即清空） |

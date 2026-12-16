@@ -25,7 +25,7 @@ hero:
 
 features:
   title: "核心能力与工程特性"
-  lead: "围绕「装上就能看」的用户体验与「脱离模拟器秒级单测」的极简架构构建"
+  lead: "围绕“装上就能看”的用户体验与“脱离模拟器秒级单测”的极简架构构建"
   columns: 3
   items:
     - icon: "fa-solid fa-tv"
@@ -43,13 +43,13 @@ features:
     - icon: "fa-solid fa-bolt"
       title: "秒切预热与无黑屏交接"
       desc: "手机端 CCTV 隔离网页容器支持相邻台静音预热与 2 秒回切保活，跨播放引擎切换时自动抓取尾帧消除黑屏。"
-      url: "/docs/develop/cctv-webplayer/"
+      url: "/docs/develop/cctv/cctv-webplayer/"
     - icon: "fa-solid fa-feather"
       title: "零重型框架依赖"
       desc: "单模块工程，不引入依赖注入、数据库或第三方网络框架，手工装配在源码入口一眼可见。"
       url: "/docs/design/roadmap/"
     - icon: "fa-solid fa-vial-circle-check"
-      title: "500+ 纯 JVM 单测守卫"
+      title: "600+ 纯 JVM 单测守卫"
       desc: "核心状态机、签名、选源与路由策略全部剥离 Android 框架依赖，配合源码扫描测试锁死分层红线。"
       url: "/docs/develop/testing/"
 

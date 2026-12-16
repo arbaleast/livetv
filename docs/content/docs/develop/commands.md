@@ -76,6 +76,7 @@ adb shell input keyevent KEYCODE_BACK
 | `PLAYER` | `LTV.Player` | `PlayerManager` 会话起播、403 续期重解析、退避重试与致命错误 |
 | `HTTP` | `LTV.Http` | `ScopedHeaderDataSourceFactory` 的 3xx 跳转跟随与 Host 白名单请求头过滤 |
 | `MGTV` | `LTV.Mgtv` | MGTV 目录抓取、流解析耗时与白盒选源结果 |
+| `CCTV` | `LTV.Cctv` | CCTV 本地 VDN 鉴权流解析与分片实时解密状态 |
 | `CCTV_WEB` | `LTV.CctvWeb` | 手机端央视网页容器预建连、预热槽晋升、2 秒旧槽保活与销毁生命周期 |
 | `WEB_CACHE` | `LTV.WebCache` | 央视核心 `.js` / `.wasm` 内存 LRU 缓存命中与后台预拉取统计 |
 | `AD_KWS` | `LTV.AdKws` | `sherpa-onnx` 离线关键词推理耗时告警与 `AdMuteStateMachine` 静音状态跃迁 |

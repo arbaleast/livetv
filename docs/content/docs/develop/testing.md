@@ -20,23 +20,23 @@ aliases: ["/docs/testing", "/docs/dev/testing"]
 
 ## 测试分层
 
-LiveTV 是单 app 模块、无 `app/src/androidTest` 源集，直播画质与切台时序在模拟器上失真，故不设模拟器仪器测试中间层。三层按"底层便宜确定就多写、顶层慢而脆就少而精"划分，遵循[测试金字塔](https://developer.android.com/training/testing/fundamentals/strategies)：底座 L1 锁分支逻辑，中层守卫锁结构红线，塔尖 L3 锁 L1 碰不到的硬件行为。下面三节依次对应这三层。
+LiveTV 是单 `app` 模块、无 `app/src/androidTest` 源集，直播画质与切台时序在模拟器上容易失真，故不设模拟器仪器测试中间层。三层按“底层便宜确定就多写、顶层慢而脆就少而精”划分，遵循[测试金字塔](https://developer.android.com/training/testing/fundamentals/strategies)：底座 L1 锁分支逻辑，中层守卫锁结构红线，塔尖 L3 锁 L1 触达不到的硬件行为。
 
 ### L1 单元测试
 
-`app/src/test/` 现有 71 个测试类、537 个 `@Test`（复核：`find app/src/test -name "*Test.kt" | wc -l`、`grep -rn "@Test" app/src/test --include="*.kt" | wc -l`），按七个顶层包覆盖全部核心策略：
+`app/src/test/` 现有 79 个测试类、639 个 `@Test`（复核命令：`find app/src/test -name "*Test.kt" | wc -l`、`grep -rn "@Test" app/src/test --include="*.kt" | wc -l`），按七个顶层包覆盖全部核心策略：
 
 | 测试包路径 | 测试类数 | 核心覆盖内容与代表测试类 |
 |---|---|---|
-| `data/`（`cctv` / `mgtv` / `update`） | 16 | MGTV MD5 签名黄金向量（`MgtvSignerTest`）、白盒选源过滤（`MgtvSourceSelectorTest`）、本地回环 HTTP 客户端、CCTV VDN 签名黄金向量与鉴权解析（`CctvDnSignerTest` / `CctvDnAuthResponseTest` / `CctvDnStreamResolverTest`）、频道名录与应用更新清单 |
-| `domain/`（`repository` / `stream` / `logging` / `model`） | 12 | 双槽异步乱序合并（`CompositeCatalogCoordinatorTest`）、分类去重（`ChannelCatalogMergerTest`）、临期主动刷新与 403/429 快速失败（`StreamRefreshCoordinatorTest`）、Host 后缀伪造拦截（`HeaderHostPolicyTest`）、日志 URL 脱敏 |
+| `data/`（`cctv` / `mgtv` / `update`） | 20 | MGTV MD5 签名黄金向量（`MgtvSignerTest`）、白盒选源过滤（`MgtvSourceSelectorTest`）、本地回环 HTTP 客户端、CCTV VDN 签名黄金向量与鉴权解析（`CctvDnSignerTest` / `CctvDnAuthResponseTest` / `CctvDnStreamResolverTest`）、央视节目单解析与多日缓存合并（`CctvEpgRepositoryTest`）、频道名录与应用更新清单 |
+| `domain/`（`repository` / `stream` / `logging` / `model` / `epg`） | 13 | 双槽异步乱序合并（`CompositeCatalogCoordinatorTest`）、分类去重（`ChannelCatalogMergerTest`）、临期主动刷新与 403/429 快速失败（`StreamRefreshCoordinatorTest`）、节目单时间对位（`CctvEpgScheduleTest`）、Host 后缀伪造拦截（`HeaderHostPolicyTest`）、日志 URL 脱敏 |
 | `webplayer/` | 13 | 预建连单次触发（`CctvWebWarmupTest`）、16 MB 内存 LRU 缓存命中与超限淘汰（`CctvWebStaticResourceCacheTest`）、切台代次单调防抖（`CctvWebSwitchGenerationTest`）、选台路由动作与 4K 轮播池 |
-| `ui/`（`mobile` / `shared`） | 10 | 手机网格列数与 dp 阈值（`MobileChannelListTest`）、浮层自动隐藏策略、画中画准入与极端宽高比钳制（`PlayerTransitionAndPipPolicyTest`）、选台抽屉分组模型 |
-| `util/` | 9 | TV / 触控设备判定、遥控器按键分发（`PlayerKeyPolicyTest`）、300ms 连按防抖（`TvZapDebouncePolicyTest`）、刷新焦点恢复、亮度音量手势数学计算、超分档位策略 |
+| `util/` | 12 | TV / 触控设备判定、遥控器按键分发（`PlayerKeyPolicyTest`）、300 ms 连按防抖（`TvZapDebouncePolicyTest`）、双端节目单展示策略（`TvEpgGuidePolicyTest` / `MobileEpgGuidePolicyTest`）、刷新焦点恢复、亮度音量手势数学计算、超分档位策略 |
+| `ui/`（`mobile` / `shared`） | 10 | 手机网格列数与 dp 阈值（`MobileChannelListTest`）、浮层与节目单抽屉状态机（`MobilePlayerChromePolicyTest`）、画中画准入与极端宽高比钳制（`PlayerTransitionAndPipPolicyTest`）、选台抽屉分组模型 |
 | `player/` | 8 | 纯策略层零 Android 依赖扫描（`PlayerLayerPurityTest`）、播放状态机归约（`PlaybackReducerTest`）、退避重试与切备用源（`RetryPolicyTest`）、首尾循环切台、广告静音状态机 |
-| `media/` | 1 | 端侧广告关键词检测模型资产完整性校验（`AdKwsAssetsTest`） |
+| `media/` | 3 | CCTV 分片解密后缀策略与分段缓冲（`CctvDecryptPolicyTest` / `CctvDecryptBufferTest`）、端侧广告关键词检测模型资产完整性校验（`AdKwsAssetsTest`） |
 
-#### 编写铁律
+### 单元测试编写铁律
 
 新增单测遵守以下写法，让断言真实、可回归、不自我欺骗：
 
@@ -79,18 +79,18 @@ Activity 转场、视图树竞争、硬件解码、OpenGL 渲染只在真机发�
 
 #### 回归清单：何时必须上真机
 
-真机成本高，只验 L1 原理覆盖不到的四类改动：视图树竞争、硬件解码、OpenGL 渲染、Activity 转场时序。触碰下列模块时按"结构化信号优先"逐项验证，提交说明注明：
+真机成本高，因此只验证 L1 原理覆盖不到的四类改动：视图树竞争、硬件解码、OpenGL 渲染、Activity 转场时序。触碰下列模块时按“结构化信号优先”逐项验证，并在提交说明中注明：
 
-| 你改动了哪里 | 真机必验动作与合格标准 |
+| 改动模块 | 真机必验动作与合格标准 |
 |---|---|
 | **双端入口分流（`MainActivity` / `DeviceUtils`）** | 手机打开直接进触控频道墙且按返回直接回桌面（无残留空白页）；电视打开进 Leanback 横向行且自动锁横屏 |
-| **遥控器按键与防抖（`TvPlayerActivity` / `PlayerKeyPolicy`）** | 正常播放按上下键能连续切台（连按 5 下只在停手 0.3 秒后拉流 1 次，控制条不自动乱弹）；按确认呼出控制条后上下键在按钮间移焦点而不再切台；按返回先关选台栏/控制条再退出播放页 |
-| **状态提示与错误重试** | 切台瞬间左上角「已切换到：xxx」提示清晰可见并数秒后自动消失；断网触发错误卡后按确认键（或手机点重试）立即重连，恢复出画后无残留「重试」按钮 |
+| **遥控器按键与防抖（`TvPlayerActivity` / `PlayerKeyPolicy`）** | 正常播放按上下键能连续切台（连按 5 下只在停手 0.3 秒后拉流 1 次，控制条不自动乱弹）；按确认呼出控制条后上下键在按钮间移焦点而不再切台；按返回先关选台栏 / 节目单 / 控制条再退出播放页 |
+| **状态提示与错误重试** | 切台瞬间左上角“已切换到：xxx”提示清晰可见并数秒后自动消失；断网触发错误卡后按确认键（或手机点重试）立即重连，恢复出画后无残留“重试”按钮 |
 | **手机旋转与画中画（`MobileNativePlayerActivity`）** | 横竖屏切换不中断直播、不回退到旧频道，挖孔屏与底部手势条无遮挡；出画后点小窗能悬浮，未出画或报错时点小窗有友好提示且不崩溃 |
-| **CCTV 网页容器与跨引擎切台（`webplayer/`）** | 手机 CCTV 4K 进 `CctvWebPlayerActivity` 且画面铺满无网页杂项；抽屉切 CCTV 1–17 后 `topResumedActivity` 变 `MobileNativePlayerActivity` 且「分片解密完成」计数增长；切台 2 秒内瞬开；跨 CCTV/MGTV 无黑屏闪烁、无两个频道同时出声 |
-| **Anime4K 超分与广告静音（`media/`）** | 切换「超分关 / AI 超分 / AI 强力」画面实时变化、视频信息面板帧率正常；广告静音触发后按机身音量加键立刻恢复声音 |
+| **CCTV 网页容器与跨引擎切台（`webplayer/`）** | 手机 CCTV-4K 进 `CctvWebPlayerActivity` 且画面铺满无网页杂项；抽屉切 CCTV 1–17 后 `topResumedActivity` 变 `MobileNativePlayerActivity` 且“分片解密完成”计数增长；切台 2 秒内瞬开；跨 CCTV / MGTV 无黑屏闪烁、无两个频道同时出声 |
+| **Anime4K 超分与广告静音（`media/`）** | 切换“超分关 / AI 超分 / AI 强力”画面实时变化、视频信息面板帧率正常；广告静音触发后按机身音量加键立刻恢复声音 |
 
-无结构化信号的项（无花屏、无两个频道同时出声）才用截图与听感辅助确认，每条合格标准都对应明确观测手段，不会因"看着差不多"放过回归。
+无结构化信号的项（无花屏、无两个频道同时出声）才用截图与听感辅助确认，每条合格标准都对应明确观测手段，不因“看着差不多”放过回归。
 
 #### 操作：实时坐标 + 单条命令
 
@@ -111,15 +111,15 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 
 #### 判定：结构化信号优先，截图辅助
 
-引擎路由、解密、切台的正确性本质是"状态变了没有"，所以判定建立在可脚本复现的 Activity 栈与 `LTV.*` 日志上；截图只兜花屏这类无信号的视觉问题。
+引擎路由、解密、切台的正确性本质是“状态变了没有”，因此判定建立在可脚本复现的 Activity 栈与 `LTV.*` 日志上；截图只兜底花屏这类无信号的视觉问题。
 
 | 顺序 | 观测信号（可脚本） | 回答什么 |
 |---|---|---|
-| 1 | `dumpsys activity activities` 取 `topResumedActivity`：`MobileNativePlayerActivity` / `CctvWebPlayerActivity` | 进了原生 / WebView |
-| 2 | logcat 过滤 `LTV.Cctv`「分片解密完成」计数是否增长 | 解密是否持续生效 |
+| 1 | `dumpsys activity activities` 取 `topResumedActivity`：`MobileNativePlayerActivity` / `CctvWebPlayerActivity` | 进入了原生还是 WebView |
+| 2 | `logcat` 过滤 `LTV.Cctv`“分片解密完成”计数是否增长 | 解密是否持续生效 |
 | 3 | 截图：清晰、无花屏、无外围网页杂项（唯一主观项） | 解码是否正确 |
 
-前两条可写进脚本反复执行，主观比对压到最小。adb 参数与日志过滤写法见[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})。
+前两条可写进脚本反复执行，主观比对压到最小。ADB 参数与日志过滤写法见[命令、日志与参数速查]({{< relref "/docs/develop/commands" >}})。
 
 #### 进阶：引入仪器测试的成熟组合
 

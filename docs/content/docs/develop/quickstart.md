@@ -61,7 +61,7 @@ echo $ANDROID_HOME     # 应指向有效的 Android SDK 目录（Windows 用 ech
 
 ## 三步编译并装到真机
 
-### 1. 克隆仓库并执行首次编译
+### 克隆仓库并执行首次编译
 
 在仓库根目录执行（Windows 将 `./gradlew` 换为 `gradlew.bat`）：
 
@@ -71,12 +71,12 @@ cd livetv
 ./gradlew assembleDebug --console=plain --no-daemon
 ```
 
-> [!NOTE] 为什么要加 `--console=plain --no-daemon`？
+> [!NOTE] 统一附带 `--console=plain --no-daemon` 的原因
 > `--console=plain` 关闭动态进度条刷屏、保留清晰报错上下文；`--no-daemon` 每次跑完即释放后台进程，防止多项目切换 JDK 时常驻守护进程卡死或占满内存。这是本仓库所有 Gradle 命令的统一约定。
 
 **如何确认成功**：终端末尾输出 `BUILD SUCCESSFUL`，且 `ls -lh app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` 能看到约数十 MB 的安装包。首次运行需要下载 Gradle 8.7 与 Media3 依赖，耗时几分钟属正常现象（本地默认优先走国内镜像源加速）。
 
-### 2. 跑一次离线单元测试
+### 跑一次离线单元测试
 
 无需插手机、也无需启动模拟器，验证本地代码与架构守卫全部通过：
 
@@ -84,11 +84,11 @@ cd livetv
 ./gradlew testDebugUnitTest --console=plain --no-daemon
 ```
 
-**如何确认成功**：数秒内输出 `BUILD SUCCESSFUL`，500 余个纯 JVM 单元测试全部通过。
+**如何确认成功**：数秒内输出 `BUILD SUCCESSFUL`，600 余个纯 JVM 单元测试全部通过。
 
-### 3. 安装到 64 位设备并拉起首页
+### 安装到 64 位设备并拉起首页
 
-在手机或电视上开启「开发者选项 → USB 调试」（或无线调试），连接电脑后执行：
+在手机或电视上开启“开发者选项 → USB 调试”（或无线调试），连接电脑后执行：
 
 ```bash
 adb devices

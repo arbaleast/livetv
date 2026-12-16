@@ -28,7 +28,7 @@ UI 触发刷新（MainBrowseFragment / MobileMainActivity / NativePlayerHostActi
 
 三个细节保证合并结果稳定：
 
-1. **空结果保留旧槽**：`CompositeCatalogCoordinator` 遇到某侧返回空列表（如弱网导致 MGTV 拉取失败）时，视其为「本次无新数据」，保留该槽上一次成功拉到的有效列表；只有两侧历史槽位都为空，合并结果才为空。因此单次网络抖动不会清空频道表。
+1. **空结果保留旧槽**：`CompositeCatalogCoordinator` 遇到某侧返回空列表（如弱网导致 MGTV 拉取失败）时，视其为“本次无新数据”，保留该槽上一次成功拉到的有效列表；只有两侧历史槽位都为空，合并结果才为空。因此单次网络抖动不会清空频道表。
 2. **两路到齐只回调一次**：`refresh(callback)` 用原子计数器等两路加载器都结束（无论成败），回调触发那一刻 `ChannelCatalogStore` 里放的必是合并后的完整目录，首页不会先闪半截列表再跳动重排。
 3. **排序去重固定**：`ChannelCatalogMerger` 把 CCTV 分类排在 MGTV 之前，剔除无频道的空分类；两侧出现相同分类 ID 时合并其下频道并按 `channel.id` 保序去重，每次刷新顺序一致。
 
@@ -67,4 +67,4 @@ UI 触发刷新（MainBrowseFragment / MobileMainActivity / NativePlayerHostActi
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` / `mgtv:` 前缀的频道，播放阶段据此分流进两套隔离管线——接着读[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/mgtv-player" >}})与[CCTV 网页播放与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道，播放阶段据此分流进各自解析管线——接着读 [MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/mgtv-player" >}}) 与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。

@@ -1,6 +1,6 @@
 # LiveTV
 
-面向 **Android TV** 与 **Android 手机/平板** 的双端直播电视客户端，基于单 `app` 模块与纯原生技术栈构建（无 DI 框架、无数据库、无第三方网络/UI 重型依赖）。
+面向 **Android TV** 与 **Android 手机 / 平板** 的双端直播电视客户端，基于单 `app` 模块与纯原生技术栈构建（无 DI 框架、无数据库、无第三方网络或 UI 重型依赖）。
 
 仓库地址：<https://github.com/arbaleast/livetv> · 最新版本发布：[GitHub Releases](https://github.com/arbaleast/livetv/releases)
 
@@ -20,18 +20,19 @@
 
 ## 核心特性
 
-- **双端自适应入口**（`MainActivity`）：自动识别设备形态，Android TV 进入 Leanback 横向浏览界面，手机/平板进入暗黑影院风触控首页（竖屏网格 / 横屏双栏「继续观看 + 频道墙」）。
+- **双端自适应入口**（`MainActivity`）：自动识别设备形态，Android TV 进入 Leanback 横向浏览界面，手机与平板进入暗黑影院风触控首页（竖屏网格 / 横屏双栏“继续观看 + 频道墙”）。
 - **双源频道目录**：整合 **CCTV 静态目录**（元数据）与 **MGTV 公开目录**（免签名抓取 + 播放地址解析），由分槽协调器合并写入全局快照。
-- **原生 Media3 播放器（MGTV / IPTV）**：
-  - 支持 HLS 直播流播放、亮度/音量手势、画中画（PiP）、横竖屏切换与选台抽屉；
-  - 集成 **Anime4K v4 CNN（2x / 4x）OpenGL 实时超分辨率**（`media3-effect`），支持「超分 关 / AI 超分 / AI 强力」三档切换；
-  - 集成 **Stats for Nerds 视频信息悬浮面板**（实时展示编码、分辨率、帧率、码率、丢帧与超分状态）；
-  - 失败时按每源 2 次退避重试（`1500ms / 3000ms`）→ 自动切备用源；HTTP `401 / 403 / 429` 跳过退避立即切源。
-- **手机端 CCTV 隔离播放器（`webplayer/`）**：
-  - 在独立 `WebView` 容器内加载官方直播页（CCTV 1–17 及 4K 点播池），提供两阶段纯净视口聚焦与原控切换；
-  - 精确外围资源黑名单拦截（P2P/埋点/非播放资源）+ 核心播放器脚本/WASM 进程内 LRU 缓存；
-  - 支持 **1-Slot 频次/跳转习惯概率预热** 与 **上一台保活回切（2s TTL）**，实现常见切台与回切的瞬切体验。
-- **手机端高频体验细节**：支持实时内联搜索（滑动自动收起软键盘）、本地收藏、空态/断网重试按钮与防连点保护。
+- **双端原生 Media3 播放器（CCTV 1–17 / MGTV / IPTV）**：
+  - 支持 HLS 直播流播放、本地 CCTV VDN 鉴权与 wasm 分片实时解密、亮度 / 音量手势、画中画（PiP）、横竖屏切换与选台抽屉；
+  - 支持 **央视电子节目单（EPG）**，双端实时展示正在播与下一档节目及进度时间轴，手机端点击下一档可滑出右侧今日完整节目单抽屉；
+  - 集成 **Anime4K v4 CNN（2x / 4x）OpenGL 实时超分辨率**（`media3-effect`），支持“超分关 / AI 超分 / AI 强力”三档切换；
+  - 集成 **端侧离线语音关键词（KWS）广告自动静音** 与 **Stats for Nerds 视频信息悬浮面板**（实时展示编码、分辨率、帧率、码率、丢帧与超分状态）；
+  - 失败时按每源 2 次退避重试（`1500 ms / 3000 ms`）并自动切换备用源；遇到 HTTP `401 / 403 / 429` 跳过退避立即切源。
+- **手机端 CCTV 隔离网页容器（`webplayer/`，4K 轮播与失效兜底）**：
+  - 在独立 `WebView` 容器内承载 CCTV-4K 点播轮播池，并在原生通道异常时自动接管兜底，提供两阶段纯净视口聚焦与原控切换；
+  - 精确拦截外围资源（P2P、埋点与非播放资源），配合核心播放器脚本 / WASM 进程内 16 MB LRU 缓存；
+  - 支持 **1-Slot 频次 / 跳转习惯概率预热** 与 **上一台保活回切（2 s TTL）**，跨引擎切换采用 `PixelCopy` 尾帧交接消除黑屏。
+- **手机端高频体验细节**：支持实时内联搜索（滑动自动收起软键盘）、本地收藏、空态 / 断网重试按钮与防连点保护。
 
 ---
 
@@ -67,7 +68,7 @@
 
 ## 构建、测试与发布
 
-所有 Gradle 命令都附加 `--console=plain --no-daemon`。从零配环境见 [第一次构建与运行](docs/content/docs/develop/quickstart.md)，完整命令表见 [构建、调试与日志命令速查](docs/content/docs/develop/commands.md)，测试分层见 [测试体系与真机回归](docs/content/docs/develop/testing.md)。
+所有 Gradle 命令均需附加 `--console=plain --no-daemon`。从零配置环境见[第一次构建与运行](docs/content/docs/develop/quickstart.md)，完整命令表见[构建、调试与日志命令速查](docs/content/docs/develop/commands.md)，测试分层见[测试体系与真机回归](docs/content/docs/develop/testing.md)。
 
 快速入口（交付前全量校验）：
 
@@ -75,7 +76,7 @@
 ./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon
 ```
 
-- 纯 JVM 单测共 66 个测试类 / 508 个用例，无需模拟器；Debug APK 产物为 `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`。
+- 纯 JVM 单测共 79 个测试类、639 个用例，无需模拟器；Debug APK 产物位于 `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`。
 
 ### Release 签名与自动发版
 
@@ -164,7 +165,7 @@ app/src/main/java/com/livetv/android/
 
 ## 当前边界与限制
 
-- **双端差异**：Android TV 端保持原生 Leanback + ExoPlayer，暂不支持 CCTV WebView 播放；CCTV 1–17 仅在手机/平板端播放。
-- **尚未实现**：EPG 节目单、云端同步历史与独立设置页。
-- **网络安全**：默认禁止明文 HTTP，Release 仅对 MGTV CDN 302 回源域名 `*.qing.mgtv.com` 放行明文；`debug` 构建额外对 `127.0.0.1` / `localhost` 放行。
-- **测试覆盖**：全部 66 个测试类（508 个用例）为纯 JVM 单元测试，UI 与真机播放链路通过真机 ADB 回归验证。
+- **双端差异**：CCTV 1–17 与 MGTV 频道在手机、平板与 Android TV 双端均走原生 Media3 播放；CCTV-4K 点播轮播依赖隔离 WebView 容器，仅在手机与平板端提供。
+- **尚未实现**：MGTV 频道节目单、观看历史云同步与独立设置页。
+- **网络安全**：默认禁止明文 HTTP，Release 构建仅对 MGTV CDN 302 回源域名 `*.qing.mgtv.com` 放行明文；Debug 构建额外对 `127.0.0.1` 与 `localhost` 放行。
+- **测试覆盖**：全部 79 个测试类（639 个用例）均为纯 JVM 单元测试，界面交互与真机播放链路通过 ADB 真机回归验证。

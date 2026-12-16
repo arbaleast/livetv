@@ -1,7 +1,7 @@
 ---
 title: LiveTV 文档
 linkTitle: 首页
-description: 免自备源、免服务端、免登录的 Android TV 与手机/平板双端直播客户端文档
+description: 免自备源、免服务端、免登录的 Android TV 与手机 / 平板双端直播客户端文档
 weight: 1
 ---
 

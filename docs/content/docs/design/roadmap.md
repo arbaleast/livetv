@@ -6,10 +6,10 @@ weight: 20
 aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
 ---
 
-本页说明 LiveTV 为什么这样设计、明确不做什么，以及接下来往哪走。前两节是已经稳定的设计取舍，后几节是仍在演进的方向；每项规划都关联一个 GitHub Issue，交付状态以 Issue 为准。想先看「现在装上能看什么」请读[功能与平台概览]({{< relref "/docs/guide/overview" >}})，现行代码落点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+本页说明 LiveTV 为什么这样设计、明确不做什么，以及接下来往哪走。前两节是已经稳定的设计取舍，后几节是仍在演进的方向；每项规划都关联一个 GitHub Issue，交付状态以 Issue 为准。想先看“现在装上能看什么”请读[功能与平台概览]({{< relref "/docs/guide/overview" >}})，现行代码落点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
 
 > [!NOTE] 边界速览
-> 零账号、零自建服务端、零内置直播源——理由见下方「五项核心架构取舍」。
+> 零账号、零自建服务端、零内置直播源——理由见下方“五项核心架构取舍”。
 
 ## 五项核心架构取舍
 
@@ -31,7 +31,7 @@ aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
 
 两路频道统一走原生 Media3 ExoPlayer。CCTV 鉴权还原为一次本地可复现的 MD5 签名，鉴权链路因此可原生化；隔离 WebView 退为手机端专用的失效兜底，仅在上游规则变动导致原生失效时接管。这样 CCTV 与 MGTV 共用播放宿主与硬解链路，电视端不再受 WebView 引擎缺失所限。代价是要维护本地鉴权实现，手机端仍保留一套隔离 WebView 及尾帧交接逻辑。机制细节见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})。
 
-CCTV 直播流本地解密落地后，1–17 原生播放已能清晰出画，原生优先重新成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先原生；只有原生失败（鉴权/起播异常）才降级 WebView，4K 点播轮播是唯一天生走 WebView 的常驻频道。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期钉在 WebView。见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
+CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰出画，原生优先成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先走原生；只有原生失败（鉴权或起播异常）才降级到 WebView，4K 点播轮播是唯一天生走 WebView 的常驻频道。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期留在 WebView。详见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
 
 ### 单模块 + 手写装配 + 纯 Kotlin 策略层
 
@@ -42,8 +42,8 @@ CCTV 直播流本地解密落地后，1–17 原生播放已能清晰出画，�
 | 历史方案 | 当前定论 | 背景档案 |
 |---|---|---|
 | **M3U 本地导入与远程订阅管线** | 已彻底移除，连同相关 UI 与测试一并删除 | [技术债历史档案]({{< relref "/docs/archive/audit/TECH_DEBT" >}}) |
-| **早期「原生 VDN + Media3 播 CCTV 不可行」判断** | 已失效，鉴权已还原为本地可复现签名 | [CCTV 媒体管线研究归档]({{< relref "/docs/archive/cctv-media-pipeline" >}}) |
-| **早期「MGTV 无法接入」判断** | 已失效，各项阻断均已解决并稳定出画 | [MGTV 接入报告归档]({{< relref "/docs/archive/mgtv-gap-report" >}}) |
+| **早期“原生 VDN + Media3 播 CCTV 不可行”判断** | 已失效，鉴权已还原为本地可复现签名并配齐流解密 | [CCTV 媒体管线研究归档]({{< relref "/docs/archive/cctv-media-pipeline" >}}) |
+| **早期“MGTV 无法接入”判断** | 已失效，各项阻断均已解决并稳定出画 | [MGTV 接入报告归档]({{< relref "/docs/archive/mgtv-gap-report" >}}) |
 | **多模块拆分与 Hilt / Room 引入提案** | 已否决，维持单模块手写装配 | [架构剖析历史档案]({{< relref "/docs/archive/audit/ARCHITECTURE_REVIEW" >}}) |
 
 ## 当前在打磨什么
@@ -72,7 +72,7 @@ CCTV 直播流本地解密落地后，1–17 原生播放已能清晰出画，�
 
 | 探索方向 | 待解问题 | 跟踪 Issue |
 |---|---|---|
-| 电子节目单（EPG） | 选台时看到「正在播什么」，依赖合规稳定的公开节目单源与本地时区对齐 | [#8](https://github.com/arbaleast/livetv/issues/8) |
+| 电子节目单（EPG）扩展 | CCTV 1–17 节目单已在双端落地；MGTV 频道仍依赖合规稳定的公开节目单源与频道映射 | [#8](https://github.com/arbaleast/livetv/issues/8) |
 
 ## 已交付的里程碑
 
