@@ -6,9 +6,9 @@ weight: 10
 aliases: ["/docs/setup", "/docs/dev/setup", "/docs/development"]
 ---
 
-本页带你从零克隆代码、装好必需工具、编译出第一个 Debug 安装包，并在真实设备上看到首页启动。日常增量编译与日志抓取速查请直接看[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
+本页覆盖从克隆代码、安装工具到编译首个 Debug 安装包并在真机验证首页启动的完整流程。日常增量编译与日志抓取速查见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
-## 前置准备与一个关键细节
+## 前置准备
 
 开始前只需要准备两样工具：**JDK 17** 与 **Android SDK（Platform 34 + Build-Tools 34.0.0）**；Gradle 无需手动安装，一律使用仓库自带的 `./gradlew`（自动拉取 Gradle 8.7）。这些版本是本项目的唯一基线，数值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，日常命令见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 

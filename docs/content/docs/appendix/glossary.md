@@ -41,7 +41,7 @@ aliases: ["/docs/glossary"]
 
 ### Host 白名单与逐跳清头 {#term-host-allowlist}
 
-> 拉取某些直播源时需要附带专用请求头（如 `Referer`）。遇到 HTTP `302` 跳转到新地址时，播放器在每一跳都会**先清空旧请求头**，核对新域名仍在受信任的域名后缀白名单内才重新挂上请求头（白名单之外宁可不带也绝不误传，即 fail-closed），防止把请求头泄漏给第三方域名。详见[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/player/media3-pipeline" >}})。
+> 拉取某些直播源时需要附带专用请求头（如 `Referer`）。遇到 HTTP `302` 跳转到新地址时，播放器在每一跳都会**先清空旧请求头**，核对新域名仍在受信任的域名后缀白名单内才重新挂上请求头（白名单之外宁可不带也绝不误传，即 fail-closed），防止把请求头泄漏给第三方域名。详见[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})。
 
 ### 302 明文回源 {#term-cleartext-origin}
 

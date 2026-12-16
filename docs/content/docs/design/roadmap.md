@@ -1,12 +1,12 @@
 ---
 title: 设计与路线图
-linkTitle: 设计与规划
+linkTitle: 路线图与排期
 description: 五项核心架构取舍、已放弃的历史方案、当前打磨重心、后续演进方向与已交付里程碑，规划项关联 GitHub Issue 便于追溯
 weight: 20
 aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
 ---
 
-本页说明 LiveTV 为什么这样设计、明确不做什么，以及接下来往哪走。前两节是已经稳定的设计取舍，后几节是仍在演进的方向；每项规划都关联一个 GitHub Issue，交付状态以 Issue 为准。想先看“现在装上能看什么”请读[功能与平台概览]({{< relref "/docs/introduction" >}})，现行代码落点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+本页记录 LiveTV 的设计取舍、边界与演进方向。前两节是已稳定的设计取舍，后几节是仍在演进的方向；每项规划关联一个 GitHub Issue，交付状态以 Issue 为准。当前功能范围见[功能与平台概览]({{< relref "/docs/introduction" >}})，代码落点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
 
 > [!NOTE] 边界速览
 > 零账号、零自建服务端、零内置直播源——理由见下方“五项核心架构取舍”。

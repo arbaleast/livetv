@@ -6,7 +6,7 @@ weight: 30
 aliases: ["/docs/develop/catalog", "/docs/catalog"]
 ---
 
-应用里绝大多数看不见的东西都是数据：首页那份频道表、点台时拿到的播放地址、电视上的节目单、升级提示和诊断日志。这些数据有的来自随包静态文件，有的来自联网接口，有的只在进程内存里活一会儿，有的落进私有目录。本页是全项目的数据字典，按结构、设计、处理和存储四个维度讲清每一类数据长什么样、怎么流动、停在哪里。维护数据链路的开发者在改字段、解析规则或缓存策略前，先在这里定位它属于哪一层；终端用户行为见[产品简介]({{< relref "/docs/introduction" >}})与[使用指南]({{< relref "/docs/guide" >}})。
+本页是全项目的数据字典，覆盖频道目录、直播流、节目单、应用更新、日志与设备标识五类数据的结构、来源、处理与存储边界，供维护数据链路的开发者在改字段、解析规则或缓存策略前定位所属层。数据来自随包静态文件或联网接口，驻留在进程内存或私有目录；终端用户行为见[产品简介]({{< relref "/docs/introduction" >}})与[使用指南]({{< relref "/docs/guide" >}})。
 
 ## 数据全景与分层设计
 
@@ -25,7 +25,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## 频道目录数据
 
-首页那份频道表不是从一个接口拉回来的，而是随包的 CCTV 静态名录与联网获取的 MGTV 公开目录异步拼成的进程内快照。本类讲清两路快慢不一的数据如何安全合并、互不覆盖。
+频道目录是随包 CCTV 静态名录与联网 MGTV 公开目录异步合并成的进程内快照。本节讲清两路快慢不一的数据如何安全合并、互不覆盖。
 
 **结构**。`Channel` 携带频道 ID、名称、分类、台标与节目单标识，`streamUrl` 恒为空字符串——目录阶段只给台名与归属，播放地址在点台时实时解析；`ChannelCategory` 持有非空频道列表。两路的频道 ID 带不同前缀：CCTV 路统一 `cctv:`，MGTV 路统一 `mgtv:`，播放阶段据此分流。
 
@@ -68,9 +68,9 @@ flowchart TD
 
 ## 节目单数据
 
-电视端的电子节目单从 CCTV 公开接口按日拉取，经脱壳、解析、跨日合并后交给界面展示。
+双端共用的电子节目单从 CCTV 公开接口按日拉取，经脱壳、解析、跨日合并后交给界面展示。
 
-**结构**。`CctvEpgProgram` 是单档节目，含标题与起止时刻。这里有三套互不等同的状态，分属三层，勿混为一谈：抓取层 `CctvEpgFetchResult` 的五态（成功、HTTP 错误、网络错误、超时、响应过大）描述一次请求发生了什么；领域层 `CctvEpgResolution` 的三态（正在播放 `Playing`、跨夜空档 `Gap`、无节目单 `Empty`）回答“此刻落在哪一档”；展示层的 `EpgDataState` 四态（`Loading`、`NoSource`、`OvernightGap`、`Ready`）决定界面此刻渲染什么。领域三态按绝对时刻对位，跨夜空档不会被下一档节目顶替。
+**结构**。`CctvEpgProgram` 是单档节目，含标题与起止时刻。节目单有三套分属不同层的状态：抓取层 `CctvEpgFetchResult` 的五态（成功、HTTP 错误、网络错误、超时、响应过大）描述一次请求发生了什么；领域层 `CctvEpgResolution` 的三态（正在播放 `Playing`、跨夜空档 `Gap`、无节目单 `Empty`）回答“此刻落在哪一档”；展示层的 `EpgDataState` 四态（`Loading`、`NoSource`、`OvernightGap`、`Ready`）决定界面此刻渲染什么。领域三态按绝对时刻对位，跨夜空档不会被下一档节目顶替。
 
 三套状态按层分工，抓取结果经对位后决定领域状态，领域状态再决定界面渲染：
 
@@ -106,7 +106,7 @@ flowchart TD
 
 ## 应用更新数据
 
-更新链路的核心是先校验清单再决定要不要升级，下载时逐镜像回退并边下边校验摘要。
+更新链路先校验清单再决定是否升级，下载时逐镜像回退并边下边校验摘要。
 
 **结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策——可升级、已是最新、已忽略、系统版本过低。清单只接受 https 地址，http 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
 
@@ -159,16 +159,25 @@ flowchart TD
 
 ## 改完跑哪些单测
 
-改目录解析、合并顺序或刷新回调后，本地定向跑以下单测即可秒级验证：
+按改动所属的数据类别跑对应的定向单测，代表性测试类如下（完整分组、守卫覆盖面与真机回归项见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})）：
+
+| 数据类别 | 代表性定向单测 |
+|---|---|
+| 频道目录 | `CompositeCatalogCoordinatorTest`、`ChannelCatalogMergerTest`、`ChannelCatalogStoreTest`、`CctvCatalogSourceGuardTest` |
+| 直播流 | `StreamRefreshCoordinatorTest`、`HeaderHostPolicyTest`、`MgtvSourceSelectorTest`、`CctvDnStreamResolverTest` |
+| 节目单 | `CctvEpgRepositoryTest`、`CctvEpgScheduleTest`、`CctvEpgStoreTest`、`CctvEpgParserTest` |
+| 应用更新 | `AppUpdateCoordinatorTest`、`AppUpdatePolicyAndParserTest` |
+| 日志与标识 | `LogSanitizerTest` |
+
+把要验证的类别对应类名填入 `--tests` 后运行：
 
 ```bash
 ./gradlew testDebugUnitTest \
   --tests "*CompositeCatalogCoordinatorTest" \
-  --tests "*ChannelCatalogMergerTest" \
-  --tests "*ChannelCatalogStoreTest" \
-  --tests "*CctvCatalogSourceGuardTest" \
-  --tests "*MgtvJsonParserTest" \
+  --tests "*CctvEpgRepositoryTest" \
+  --tests "*AppUpdateCoordinatorTest" \
+  --tests "*LogSanitizerTest" \
   --console=plain --no-daemon
 ```
 
-其余链路的测试分组、守卫测试覆盖面与必须真机回归的项目见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，播放阶段的解码、超分与广告静音接着读[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。

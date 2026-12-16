@@ -6,4 +6,4 @@ weight: 30
 icon: fa-solid fa-compass-drafting
 ---
 
-本分区回答两个高层问题：**为什么 LiveTV 要这样设计（以及明确不做什么）**，以及**接下来往哪走**，详见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。路线图里的长期探索项曾单独产出可行性调研，例如[电子节目单（EPG）调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})；结论兑现后原调研归入[历史档案]({{< relref "/docs/archive" >}})。想看当前双端能力现状请读[功能与平台概览]({{< relref "/docs/introduction" >}})。
+本分区记录 LiveTV 的核心架构取舍、已放弃方案与演进方向，详细规划见[路线图与排期]({{< relref "/docs/design/roadmap" >}})。长期探索项的可行性调研在结论兑现后归入[历史档案]({{< relref "/docs/archive" >}})，例如[电子节目单（EPG）调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})。当前双端能力见[功能与平台概览]({{< relref "/docs/introduction" >}})。

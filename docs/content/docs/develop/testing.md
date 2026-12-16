@@ -1,7 +1,7 @@
 ---
 title: 测试体系与真机回归
 linkTitle: 测试与回归
-description: 测试为什么分成纯 JVM 单测、源码守卫与真机验证三层，各层锁住什么、如何跑，以及哪些改动必须上真机
+description: 纯 JVM 单测、源码守卫与真机验证三层的分工、跑法，以及哪些改动必须上真机回归
 weight: 70
 aliases: ["/docs/testing", "/docs/dev/testing"]
 ---

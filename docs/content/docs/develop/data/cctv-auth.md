@@ -16,14 +16,14 @@ weight: 60
 
 ## 机制定位与目标
 
-**一句话**：按频道、按时间签发一次性播放凭证，防止直链被长期固定分发。
+CCTV 鉴权按频道、按时间签发一次性播放凭证，防止直链被长期固定分发。
 
 官网直播页 `tv.cctv.com/live/{频道}/m/` 打开时，页面里的 JavaScript 会向 `vdnx.live.cntv.cn` 发一次带签名的鉴权请求，服务端验证通过后临时返回一个 HLS 播放地址。
 
 对 LiveTV 而言，核心问题是：官方网页用一段内联脚本完成签名，客户端能否在本地复现同样的计算，拿到原生播放器可直接消费的流地址。实测答案是**可以**——签名算法还原为一次标准 MD5 计算，鉴权能稳定拿到 HLS 地址。
 
 > [!WARNING]+ 鉴权成功不等于直接出画
-> 鉴权拿到的分片是明文 MPEG-TS 容器，但视频 NAL 载荷另有加密层。早期把“容器明文”误判为“整条流无需解密”，导致原生直连解出灰屏与花屏。这一加密层的取证结论见[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})，已落地的本地解密链路见 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。本篇下述鉴权机制本身保持不变。
+> 鉴权拿到的分片是明文 MPEG-TS 容器，但视频 NAL 载荷另有加密层，原生直连未解密会得到灰屏与花屏。这一加密层的取证结论见[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})，已落地的本地解密链路见 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。本篇下述鉴权机制本身保持不变。
 
 ## 鉴权协议与签名构成
 
@@ -87,7 +87,7 @@ auth-key = hbss + "-" + rand + "-" + md5(channel + hbss + rand + 固定指纹盐
 
 ## 架构结论
 
-上述事实推翻了“央视**鉴权**必须靠 WebView 运行官方脚本”的前提，鉴权链路因此收敛为：
+鉴权可由本地复现签名算法完成，不依赖 WebView 运行官方脚本；鉴权链路收敛为：
 
 ```text
 现状                                 收敛后（原生为主 + WebView 兜底）

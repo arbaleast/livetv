@@ -6,13 +6,13 @@ weight: 71
 aliases: ["/docs/develop/cctv/cctv-epg-mobile-ui"]
 ---
 
-> [!NOTE] 已落地至 `app/` 代码并完成手机真机验证
-> 本版基于真机体验反馈，彻底废弃“底栏下方再挂一排方框卡片”的叠放结构，改为 **“播放控制 + 节目时间轴”融合底栏 + 右侧竖向节目单抽屉**。无 EPG 数据时上方节目与时间轴自动隐藏，只留原有播控行；有数据时自然融进播放器底部渐变暗角，不挡视频字幕、不与锁屏按钮冲突。
+> [!NOTE] 当前形态已编码落地并完成手机真机验证
+> 手机端 EPG 采用“播放控制 + 节目时间轴”融合底栏与右侧竖向节目单抽屉：无 EPG 数据时上方节目与时间轴自动隐藏，只留原有播控行；有数据时融入播放器底部渐变暗角，不挡视频字幕、不与锁屏按钮冲突。
 > 关联[设计与路线图]({{< relref "/docs/design/roadmap" >}})，数据链路见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})，电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})。
 
-## 一句话定位
+## 界面形态与定位
 
-让 EPG 成为播放器自身的一部分，而不是额外叠在底部的列表插件：
+EPG 融入播放器底部控制区，而非叠加在底部的独立列表：
 
 ```text
   <  CCTV-1 综合  LIVE                                          选台
@@ -25,7 +25,7 @@ aliases: ["/docs/develop/cctv/cctv-epg-mobile-ui"]
 ```
 
 1. **融合底栏（轻触画面即现）**：在 `chrome_bottom_stack` 统一的底部渐变暗角（`bg_player_bottom_gradient`）内，自上而下排布三行——**当前节目与下一档入口行** → **节目时间轴行** → **原有播控按钮行**。
-2. **右侧节目单抽屉（按需展开）**：点击右上侧的“下一档：xxx ›”（或“今日节目单 ›”），自动收起顶、底播控栏，从右侧滑出与“选台”抽屉同款的深色竖向列表（`#E60B0D12`），一眼浏览当日完整后续节目且完全不透背后字幕。
+2. **右侧节目单抽屉（按需展开）**：点击右上侧的“下一档：xxx ›”（或“今日节目单 ›”），自动收起顶、底播控栏，从右侧滑出与“选台”抽屉同款的深色竖向列表（`#E60B0D12`），可完整浏览当日后续节目且不透背后字幕。
 
 ## 空间布局与无缝退化
 
@@ -74,13 +74,13 @@ stateDiagram-v2
 - **全局互斥抢占**：进入画中画（PiP）、锁屏、错误态、选台抽屉打开或切后台（`onStop`）时，立即关闭节目单抽屉并隐藏融合区，保证“重试”按钮与安全交互不受遮挡。
 - **1000 ms 局部时钟**：仅在“融合底栏可见或节目单抽屉打开”+ 应用前台 + 非 PiP 时运行，每秒更新进度条宽度与剩余分钟文案；跨过节目边界时自动刷新节目行与抽屉高亮项，跨入跨夜空档时立即隐藏融合节目行与抽屉。
 
-## 数据契约与改动边界
+## 数据契约与实现边界
 
 - **完全复用现有数据层**：复用 `CctvEpgRepository`、`CctvEpgSchedule`、`CctvEpgPresentation` 与 `EpgDataState`（`Loading` / `NoSource` / `OvernightGap` / `Ready`），不新增接口抓取、字段或运行参数；MGTV、`cctv4k` 与跨夜空档保持优雅隐藏（`GONE`）。
-- **代码改动范围**：
-  - **简化**：`view_mobile_player_chrome.xml` 移除原横向滚动容器、`chrome_epg_timeline` 与多卡片动态注入，替换为融合在 `chrome_bottom_bar` 上方的“节目行 + 时间轴行”，并新增右侧 `chrome_epg_drawer_panel` 竖向节目单抽屉；清理不再使用的 `view_mobile_epg_card.xml` 及横屏卡片布局。
-  - **改造**：`MobilePlayerChromeController` 改为直接绑定当前节目、下一档入口与时间轴进度，以及填充与关闭 `chrome_epg_drawer_panel`；`MobilePlayerChromeStateMachine` 将抽屉态与返回键仲裁纳入统一管理。
-  - **保留**：电视端 EPG 设计、双端共用仓储、1000 ms 时钟节拍、世代防闪回与安全区适配。
+- **代码落点**：
+  - **布局**：`view_mobile_player_chrome.xml` 在 `chrome_bottom_bar` 上方融合“节目行 + 时间轴行”，右侧为 `chrome_epg_drawer_panel` 竖向节目单抽屉；不使用横向滚动容器、`chrome_epg_timeline` 与多卡片动态注入，不含 `view_mobile_epg_card.xml` 及横屏卡片布局。
+  - **控制器与状态机**：`MobilePlayerChromeController` 绑定当前节目、下一档入口与时间轴进度，负责填充与关闭 `chrome_epg_drawer_panel`；`MobilePlayerChromeStateMachine` 统一管理抽屉态与返回键仲裁。
+  - **沿用的机制**：电视端 EPG 设计、双端共用仓储、1000 ms 时钟节拍、世代防闪回与安全区适配。
 
 ## 真机验证项
 

@@ -1,16 +1,16 @@
 ---
 title: 代码地图与分层架构
 linkTitle: 代码地图与架构
-description: 一页看清 LiveTV 单模块包结构、单向依赖红线、启动到出画的数据流向与全局装配方式
+description: LiveTV 单模块包结构、单向依赖红线、启动到出画的数据流向与全局装配方式
 weight: 20
 aliases: ["/docs/architecture", "/docs/dev/architecture"]
 ---
 
-LiveTV 刻意保持**极简工程形态**：整个仓库只有一个 `app` 模块，没有引入 Hilt / Dagger 依赖注入，没有引入 Room 数据库，也没有引入 Retrofit / OkHttp 或协程框架。所有全局对象的创建与组装都在 `LiveTvApplication.kt` 里手写完成，打开一个文件就能看清全部依赖关系。
+LiveTV 刻意保持**极简工程形态**：整个仓库只有一个 `app` 模块，没有引入 Hilt / Dagger 依赖注入，没有引入 Room 数据库，也没有引入 Retrofit / OkHttp 或协程框架。所有全局对象的创建与组装都在 `LiveTvApplication.kt` 里手写完成，依赖关系集中在这一处。
 
-## 一分钟走完“从启动到出画面”
+## 启动到出画链路
 
-当你点开桌面图标、再点开一个频道时，代码里只发生三步接力：
+从桌面图标点开到选定频道出画，启动链路分三步接力：
 
 ```mermaid
 flowchart TD
@@ -66,7 +66,7 @@ app/src/main/java/com/livetv/android/
 
 ## 分层单向依赖红线
 
-细化分层的核心目的只有一个：**让复杂的状态流转、重试、选源与按键策略全部脱离 Android 框架，在本地 JVM 上数秒跑完 600 多个单元测试，不用等模拟器启动。**
+分层让状态流转、重试、选源与按键策略脱离 Android 框架，因此这些逻辑可在本地 JVM 上用数秒跑完 600 多个单元测试，不必等模拟器启动。
 
 新增或修改类时，必须遵守下表的依赖边界：
 
@@ -85,7 +85,7 @@ app/src/main/java/com/livetv/android/
 
 ## 内存与磁盘边界
 
-架构上只守一条事实：**业务数据默认只活在进程内存，冷启动重拉；落盘的仅少量偏好与私有文件。** 逐类的内存态、磁盘落点、归属类与“进程重启后是否保留”见[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，纯数值阈值与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+业务数据默认只活在进程内存，冷启动重拉；落盘的仅少量偏好与私有文件。逐类的内存态、磁盘落点、归属类与“进程重启后是否保留”见[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，纯数值阈值与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ## 改动架构层时的必跑检查
 
