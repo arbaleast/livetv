@@ -35,7 +35,7 @@ features:
     - icon: "fa-solid fa-layer-group"
       title: "双源容错频道目录"
       desc: "整合 MGTV 在线目录与 CCTV 随包目录，两路独立异步加载、分槽合并，任一来源波动不会清空另一来源。"
-      url: "/docs/develop/catalog/"
+      url: "/docs/develop/data-architecture/"
     - icon: "fa-solid fa-wand-magic-sparkles"
       title: "实时超分与广告静音"
       desc: "原生播放链路集成 Anime4K 三档 OpenGL 超分辨率与端侧语音关键词检测（KWS）广告自动静音。"

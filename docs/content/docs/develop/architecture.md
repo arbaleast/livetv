@@ -77,15 +77,13 @@ app/src/main/java/com/livetv/android/
 > [!TIP] `ui/shared/` 里并非所有类都两端通用
 > `PlayerUiPreferences`、`PlayerTransitionAndPipPolicy`、`ChannelDrawerModel`、`ChannelDrawerAdapter` 是电视与手机两端共用的；而 `PlayerTransitionHelper`（跨引擎尾帧暂存与防双音轨）和 `ChannelCategoryPolicy` 仅服务于手机触控端与 `webplayer/`。
 
-## 内存与磁盘边界：哪些数据会持久化
+## 内存与磁盘边界
 
-阅读源码时请记住一条铁律：**频道目录、节目单缓存与直播流地址只活在进程内存里，从不写磁盘数据库或缓存文件。** 系统回收进程后，下次冷启动会自动重新拉取最新目录与流地址。
-
-唯一会写入设备存储的只有三小块轻量数据：`SharedPreferences` 里的用户偏好（本地收藏频道 ID、超分档位、设备匿名 UUID）、远程刷新的加载提示短文案，以及系统 WebView 自身的常规浏览器目录（注意 CCTV 核心脚本的 16 MB LRU 缓存同样是**进程内内存缓存**，详见[版本基线、运行参数与存储边界]({{< relref "/docs/reference/parameters" >}})）。
+架构上只守一条事实：**业务数据默认只活在进程内存，冷启动重拉；落盘的仅少量偏好与私有文件。** 逐类的内存态、磁盘落点、归属类与“进程重启后是否保留”见[数据架构的存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})，纯数值阈值与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ## 改动架构层时的必跑检查
 
 - 新增或移动了 `player/` 下的文件：运行 `./gradlew testDebugUnitTest --tests "*PlayerLayerPurityTest" --console=plain --no-daemon`，确认未违反零 Android 依赖契约。
 - 修改了包结构或全局装配：运行交付前全量命令 `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon`。
 
-理解全局骨架后，继续阅读数据入口：[双源频道目录与合并]({{< relref "/docs/develop/catalog" >}})。
+理解全局骨架后，继续阅读数据入口：[数据架构：结构、处理与存储]({{< relref "/docs/develop/data-architecture" >}})。

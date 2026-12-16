@@ -8,15 +8,7 @@ aliases: ["/docs/testing", "/docs/dev/testing"]
 
 ## 快速跑通测试
 
-所有命令统一附带 `--console=plain --no-daemon`：
-
-| 场景 | 命令 | 反馈 |
-|---|---|---|
-| 日常改单个模块 | `./gradlew testDebugUnitTest --tests "*RetryPolicyTest" --console=plain --no-daemon` | 秒级，`*` 可换任意类名或通配符 |
-| 全量纯 JVM 单测 | `./gradlew testDebugUnitTest --console=plain --no-daemon` | 分钟级，跑 `app/src/test/` 全部 |
-| 交付前门禁 | `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon` | 静态检查 + 全量单测 + arm64 Debug APK |
-
-失败定位：可视化报告 `app/build/reports/tests/testDebugUnitTest/index.html`，或命令行 `grep -rn "<failure" app/build/test-results/testDebugUnitTest/`。
+所有测试与构建命令统一附带 `--console=plain --no-daemon`，完整的构建、单测、Lint 命令表与报告路径见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})；本节只讲测试分层与真机门禁。失败定位可用可视化报告 `app/build/reports/tests/testDebugUnitTest/index.html`，或命令行 `grep -rn "<failure" app/build/test-results/testDebugUnitTest/`。
 
 ## 测试分层
 

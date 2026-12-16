@@ -102,4 +102,4 @@ mkdir -p .tmp && adb logcat -d -v time > .tmp/logcat.txt
 grep -E "E/|W/|FATAL|AndroidRuntime" .tmp/logcat.txt | tail -200
 ```
 
-工具链版本与运行期时间阈值请查阅姊妹篇[版本基线、运行参数与存储边界]({{< relref "/docs/reference/parameters" >}})。
+工具链版本与运行期时间阈值请查阅姊妹篇[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})；存储落点见[数据架构的存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})。

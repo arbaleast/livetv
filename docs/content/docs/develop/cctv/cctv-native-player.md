@@ -70,9 +70,7 @@ auth-key = hbss + "-" + rand + "-" + md5(channel + hbss + rand + 固定指纹盐
 
 鉴权响应的 `manifest.hls_cdrm` 给出 HLS master 地址，下面挂多档清晰度（高清到标清）。沿 master → media playlist → 分片一路拉取，分片的**容器**是标准 MPEG-TS（每 188 字节一个 `0x47` 同步字节，`Content-Type: video/MP2T`）。
 
-但“容器是明文”不等于“画面能直接播”：分片内的**视频 NAL 载荷另有加密层**，名字里的 `cdrm` 正对应这层载荷加密。直接把分片喂给 Media3 会解出灰屏与花屏。这层加密由官方 wasm 播放器按会话动态派生参数，不是固定密钥；取证细节见[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})。
-
-因此“分片容器可拉取”只是必要条件，送入播放器之前还必须完成载荷解密，具体实现见 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})。
+容器可拉取只是必要条件：分片内的视频载荷另有加密层，直接喂给 Media3 会解出灰屏与花屏。这层加密的取证与本地解密实现不在本篇职责内，见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})与[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})。
 
 ## 验证事实
 
@@ -108,17 +106,9 @@ mgtv / 静态 → 原生 Media3            mgtv / 静态 → 原生 Media3（不
 关键点在于：`PlayerManager` 只消费 `StreamResolver` 返回的 `ResolvedStream`，只要解析器交出有效 m3u8 地址并配合 `media/` 层解密数据源，播放宿主、重试状态机与 Media3 桥接全部复用。
 
 > [!NOTE]+ 载荷加密由本地解密层解决
-> 本节结论解决“能否本地拿到流地址”。原生直连出画曾遇到视频载荷加密导致的灰屏与花屏，该问题已由[央视直播流本地解密链路]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})解决并在真机验证通过，央视 1–17 已可原生清晰出画。WebView 仍保留为解析或鉴权失效时的兜底通道，见下节。
+> 本节结论解决“能否本地拿到流地址”。原生直连出画曾遇到视频载荷加密导致的灰屏与花屏，该问题已由[央视直播流本地解密链路]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})解决并在真机验证通过，央视 1–17 已可原生清晰出画。WebView 兜底通道的触发与接管见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
 
-## WebView 作为失效兜底
-
-原生直连虽是主路径，但固定盐、鉴权接口或 CDN 路径都可能随官方版本变化而失效。因此隔离 WebView 保留为手机端**兜底通道**：原生解析或起播失败时回退到它，由官方页面自己的脚本完成鉴权播放，保证频道仍可用。
-
-- **触发条件**：`CctvDnStreamResolver` 解析失败（签名被拒、鉴权接口不可用、响应无 `hls_cdrm`）或原生 ExoPlayer 起播后持续报错时，判定原生通道失效。
-- **接管流程**：手机端切回 `CctvWebPlayerActivity`，沿用跨引擎尾帧交接，避免黑屏与双音轨；电视端无 WebView 引擎，保持提示不支持。
-- **结果**：手机端形成“原生优先、WebView 兜底”的双通道，把原生方案的版本变动风险限制在可恢复范围内。
-
-沿着这条线可以继续看[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})核对各接入点，或回到[设计与路线图]({{< relref "/docs/design/roadmap" >}})理解双引擎方案的来由。
+原生直连是主路径，但固定盐、鉴权接口或 CDN 路径都可能随官方版本变化而失效，因此保留隔离 WebView 作为手机端兜底。这一通道的接管时机、槽位预热与尾帧交接细节属播放内核层职责，见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})，各接入点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，双引擎方案的来由见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
 
 ## 参考
 

@@ -1,12 +1,12 @@
 ---
-title: 版本基线、运行参数与存储边界
+title: 版本基线与运行参数
 linkTitle: 版本与参数参考
-description: 构建工具链与依赖版本基线、播放重试/预热/防抖/缓存与 CCTV 节目单抓取核心常量表，以及内存与磁盘持久化对照表
+description: 构建工具链与依赖版本基线、播放重试/预热/防抖/缓存与 CCTV 节目单抓取核心常量表
 weight: 20
 aliases: ["/docs/develop/parameters"]
 ---
 
-本页集中记录当前 `main` 分支的构建版本基线、运行期关键阈值常量与存储介质边界。调整源码中的对应常量时，请同步更新本表。
+本页集中记录当前 `main` 分支的构建版本基线与运行期关键阈值常量。调整源码中的对应常量时，请同步更新本表；内存与磁盘落点、是否跨进程存活的[存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})是另一篇的唯一权威。
 
 ## 构建工具链与核心依赖版本
 
@@ -96,12 +96,6 @@ aliases: ["/docs/develop/parameters"]
 | **分片会话策略** | 每分片重置 native 模块状态 | native 解密器 | 当前直播分片可独立解密，不依赖跨分片控制 NAL |
 {#cctv-decrypt-param-table .wide}
 
-## 运行期存储与持久化对照表
+## 存储边界
 
-| 存储介质 | 存放的具体数据 | 归属类 | 应用进程重启后是否保留 |
-|---|---|---|---|
-| **进程内存快照** | 统一频道目录（`ChannelCatalogStore`）、双源最新槽位、带过期时间的流地址缓存、CCTV 节目单按频道缓存（TTL 10 分钟） | `LiveTvApplication` / `CompositeCatalogCoordinator` / `StreamRefreshCoordinator` / `CctvEpgStore` | **不保留**（冷启动重新拉取） |
-| **进程内 LRU 内存** | 央视网页播放器核心脚本字节数组（上限 16 MB）与跨引擎单次尾帧 Bitmap | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | **不保留**（进程销毁即清空） |
-| **`SharedPreferences`** | 本地收藏频道 ID 集合、超分画质档位偏好、UI 开关、匿名设备 UUID | `PlayerUiPreferences` / `MgtvDeviceId` | **长期保留**（随应用卸载清除） |
-| **应用私有文件目录** | 切台加载过渡提示短文案配置缓存 | `LoadingCopyRepository` | **保留**（随远程更新覆盖） |
-{#storage-boundary-table .wide}
+各类数据的进程内存态、磁盘落点、归属类与“进程重启后是否保留”统一收在[数据架构的存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})，本页不再重复，只保留纯数值常量与版本基线。

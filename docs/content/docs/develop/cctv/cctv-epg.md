@@ -152,7 +152,7 @@ data/cctv：CctvEpgStore 纯内存缓存，按 epgId 存结果 + fetchedAtEpochM
 
 - `CctvEpgProgram`（`domain/epg`）：纯数据模型，字段限于实测存在的 `title` / `startInstant` / `endInstant`（Unix 秒转 `Instant`），不建模封面、分类、简介。
 - `CctvEpgParser`（`data/cctv`）：用 `org.json` 只接受已剥壳 JSON，逐字段读取；`startTime` 非数值、缺失或起止倒置时丢弃该节目；返回空列表表示业务空。
-- `CctvEpgSchedule.resolveNow(programs, now)`（`domain/epg`）：纯函数，按绝对时刻定位节目，解决两类难点：
+- `CctvEpgSchedule.resolveNow(programs, now)`（`domain/epg`）：纯函数，按绝对时刻返回领域三态 `CctvEpgResolution`（正在播放 `Playing`、跨夜空档 `Gap`、无节目单 `Empty`），与界面展示四态 `EpgDataState` 分属不同层，勿混为一谈；解决两类难点：
   - **时区分离**：Unix 秒是绝对时刻、不携带时区；节目归属与“正在播”判定完全按绝对时间比较，与设备时区无关。固定 `Asia/Shanghai` 只用于两件事——计算请求日期 `d`、把 `Instant` 格式化成界面看到的时刻。
   - **跨零点**：节目列表按绝对时刻排序，“正在播”取覆盖 `now` 的那条，下一条为“接下来播”，间隙期返回空让界面隐藏。
 
@@ -201,33 +201,15 @@ data/cctv：CctvEpgStore 纯内存缓存，按 epgId 存结果 + fetchedAtEpochM
 > [!NOTE] 缓存由双端各维护实例
 > 手机与电视端复用同一套缓存实现与数据契约，但各进程独立维护实例，不共享同一份内存对象（两端本就是不同进程）。“双端一致”指实现与契约一致，不是运行时共享缓存。
 
-## 两端接线落地
+## 界面接线索引
 
-### 原生播放页与电视切台预告位
+抓取、解析、跨日合并、时间对位四层链路与接口契约是本页 L1 权威；两端 UI 接线细节归界面层，避免本页与界面页双写：
 
-- 手机原生播放页进入加载场景时按当前频道 `epgId` 读一次 `CctvEpgStore`，命中即把标题喂给现成的 `bindProgramInfo(nowPlaying, nextProgram, generation)`，并同步绑定底部融合 EPG 信息条；切台把新世代沿调用链传入，旧台节目不闪回。四类加载场景已标记 `allowProgramInfo = true`。
-- 电视端在 `TvPlayerActivity.showZapOsd` 切台预告位增补轻量文案位，显示“正在播 / 接下来播”。沿用 `TvZapDebouncePolicy` 的 300 ms 防抖与未提交切台的世代 `pendingZapGeneration`：连按快切只推进目标、未命中干净隐藏、失败零阻塞，旧台异步回包世代不匹配即丢弃。完整节目流与时间轴见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})。
-- 浏览页卡片不在本设计范围，避免实时节目频繁重绘干扰焦点记忆。
+- 电视端切台预告位与按键仲裁见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})。
+- 手机原生播放页加载场景与网页兜底页加载期的节目文案接线，见[手机端 EPG 界面]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})；兜底容器本身的接管与引擎切换见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
 
 > [!NOTE] 双端一致性的边界
 > 信息只在能取到节目单的 CCTV 频道出现：MGTV 频道没有可用源，`epgId` 语义也不同（以 `cameraId` 充当），本设计不覆盖，避免为凑齐双端而接错误数据。CCTV 单源先行，MGTV 维持探索，待有源再按同一缓存接口扩展。
-
-### 手机网页兜底路径：切台加载期补节目文案
-
-手机端 `CctvWebPlayerActivity` 是原生失效兜底与 CCTV-4K 点播轮播的 WebView 容器，不服务电视。它复用同一个 `MobilePlayerLoadingOverlay`，因此节目文案槽位与字符串文案都已具备，缺的是接线而不是布局。
-
-成因（只读核对）：兜底页加载入口 `showOverlayVisual` 只调用 `showForCctvScene`，后者开场即 `resetProgramInfoCard` 把节目卡清空并置为隐藏，之后没有任何调用给它填值；原生播放页则由 `refreshProgramInfo` 在加载时同步读缓存、异步补抓并调用 `bindProgramInfo` 填值。两端共用同一遮罩组件，只有原生页接了 EPG，兜底页未接入，所以切台进入兜底时始终看不到“正在播 / 接下来播”。
-
-实现：在兜底页 `showOverlayVisual` 调完 `showForCctvScene` 之后，按原生页同构补一次绑定；四条约束对应的落地如下：
-
-| 约束 | 做法 |
-|---|---|
-| 触发与槽位 | 在 `showOverlayVisual` 调完 `showForCctvScene` 之后对当前频道补一次节目文案绑定；不新建布局、不改字符串，复用节目卡与 `bindProgramInfo(nowPlaying, nextProgram, generation)` |
-| 频道映射 | 从目录匹配当前频道 `epgId`（兜底取 `engine.currentChannelId`）并经 `CctvEpgEndpoints.resolveEpgId` 剥离 `cctv:` 前缀；空值或 `cctv4k`（即 `SKIP_EPG_ID`）直接跳过，界面行为与无 EPG 一致 |
-| 世代对齐 | 传入 `showForCctvScene` 写入遮罩的同一个 `generation`（兜底页由 `CctvWebSwitchGeneration` 维护，加载入口已持有），确保连按快切时旧频道异步回包经 `bindProgramInfo` 的世代校验丢弃，不闪回 |
-| 数据来源 | 走应用层 `CctvEpgRepository`，与原生页共享同一套仓储与缓存契约：先同步 `resolveNow` 显示已有缓存，未命中再 `refreshAsync` 后台补抓；不由 WebView 页面脚本取数，因为隔离容器会拦截央视网节目接口 |
-
-边界：遮罩只在加载过渡期可见、首帧起播即隐藏，所以这段文案是“切台瞬间看到正在播什么”，不是常驻节目展示位；常驻节目流与时间轴见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})。抓取失败、业务空、跨夜空档都按本文数据链路既定语义处理（整块隐藏、不阻塞播放、不编造节目）。兜底页连按快切沿用其既有代次防抖，与原生页的防抖各自独立。详见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
 
 ## 参数落点
 

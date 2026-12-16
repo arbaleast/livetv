@@ -137,7 +137,7 @@ app/src/main/java/com/livetv/android/
 |---|---|
 | [第一次构建与运行](docs/content/docs/develop/quickstart.md) | JDK 17 与 SDK 34 配置、首次编译与真机安装排障 |
 | [代码地图与分层架构](docs/content/docs/develop/architecture.md) | 包结构目录树、单向依赖红线与内存 / 存储边界 |
-| [双源频道目录与合并](docs/content/docs/develop/catalog.md) | CCTV 静态名录与 MGTV 在线目录的分槽异步容错合并 |
+| [数据架构：结构、处理与存储](docs/content/docs/develop/data-architecture.md) | 全项目数据结构、目录 / 流 / 节目单 / 更新的抓取解析与进程内存 / 磁盘存储边界 |
 | [MGTV 原生播放、超分与广告静音](docs/content/docs/develop/mgtv-player.md) | 本地 MD5 签名、白盒选源、302 逐跳清头、Anime4K 超分与端侧 KWS 静音 |
 | [CCTV 专题](docs/content/docs/develop/cctv/_index.md) | 鉴权签名、直播载荷解密、电子节目单与网页兜底 |
 | [双端界面、按键拦截与画中画](docs/content/docs/develop/ui-routing.md) | 设备分流、Leanback 焦点记忆、`dispatchKeyEvent` 拦截与画中画门禁 |

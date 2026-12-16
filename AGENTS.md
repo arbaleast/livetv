@@ -9,7 +9,7 @@
 | 新增、修改或维护任何文档 | `docs/AGENTS.md` |
 | 了解设计取舍、非目标、已放弃路线、双端能力矩阵、新功能或排期 | `docs/content/docs/design/roadmap.md` |
 | 改架构、分层依赖、包结构或数据流 | `docs/content/docs/develop/architecture.md` |
-| 改双源频道目录合并 | `docs/content/docs/develop/catalog.md` |
+| 改数据结构、频道 / 流 / 节目单 / 更新的抓取解析与存储边界 | `docs/content/docs/develop/data-architecture.md` |
 | 改 MGTV 签名选源、302 跟随、Anime4K 超分或广告静音 | `docs/content/docs/develop/mgtv-player.md` |
 | 改 CCTV 隔离 WebView、预热保活或跨引擎切换 | `docs/content/docs/develop/cctv/cctv-webplayer.md` |
 | 改 TV / 手机端分流、UI 布局、按键拦截或画中画 | `docs/content/docs/develop/ui-routing.md` |

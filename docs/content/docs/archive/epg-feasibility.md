@@ -21,7 +21,7 @@ aliases: ["/docs/design/epg"]
 
 | 能力 | 现状 | 详细出处 |
 |---|---|---|
-| 节目单标识 | 频道模型含 `epgId` 字段；CCTV 随包目录与 MGTV 目录都已填值，MGTV 以 `cameraId` 作为该标识 | [双源频道目录与合并]({{< relref "/docs/develop/catalog" >}}) |
+| 节目单标识 | 频道模型含 `epgId` 字段；CCTV 随包目录与 MGTV 目录都已填值，MGTV 以 `cameraId` 作为该标识 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data-architecture" >}}) |
 | 手机端信息卡 | 加载遮罩已能绑定“正在播 / 接下来播”文本：缓存命中时显示，未命中时整块隐藏 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui-routing" >}}) |
 | 启用开关 | 加载场景策略已为四类场景标记允许显示信息卡，并由播放页在加载期接入，命中即显示 | 同上 |
 | 网页端接口 | 隔离 WebView 主动拦截央视网的节目单与列表接口，把它们当作播放页外围资源；节目数据改由客户端仓储提供 | [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}}) |

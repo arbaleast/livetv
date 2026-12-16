@@ -114,4 +114,4 @@ weight: 70
 
 - [CCTV 直播流视频载荷解密逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})：取证过程、失败路线与参考实现比对。
 - [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})：现行鉴权与播放链路。
-- [版本基线、运行参数与存储边界]({{< relref "/docs/reference/parameters" >}})：解密器会话参数与阈值集中落点。
+- [版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})：解密器会话参数与阈值集中落点。

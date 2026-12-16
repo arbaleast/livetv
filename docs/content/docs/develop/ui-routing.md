@@ -28,7 +28,7 @@ MainActivity（唯一桌面启动入口，调用 DeviceUtils.isTvDevice 判定�
 ```
 
 > [!IMPORTANT]+ CCTV 原生优先
-> 除 4K 点播轮播天生走 WebView 外，所有央视频道一律优先原生播放；只有原生解析或起播失败才降级兜底，且在兜底选台抽屉里再选 `cctv1`–`cctv17` 会回流原生，不会长期停留在 WebView。分流与交接机制见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
+> 除 4K 点播轮播天生走 WebView 外，所有央视频道一律优先原生播放；只有原生解析或起播失败才降级兜底，且在兜底选台抽屉里再选 `cctv1`–`cctv17` 会回流原生，不会长期停留在 WebView。本页只保留入口级分流概览；WebView 的接管时机、预热保活与尾帧交接等引擎闭环见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})，全局装配与单向依赖红线见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
 
 ### 设备形态判定（`util/DeviceUtils`）
 

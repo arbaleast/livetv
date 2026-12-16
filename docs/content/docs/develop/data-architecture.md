@@ -1,0 +1,129 @@
+---
+title: 数据架构：结构、处理与存储
+linkTitle: 数据架构
+description: 全项目五类数据的领域模型、抓取解析链路与内存 / 磁盘存储边界——改任何字段、解析规则或缓存策略前先在这里定位它属于哪一层
+weight: 30
+aliases: ["/docs/develop/catalog", "/docs/catalog"]
+---
+
+应用里绝大多数看不见的东西都是数据：首页那份频道表、点台时拿到的播放地址、电视上的节目单、升级提示和诊断日志。这些数据有的来自随包静态文件，有的来自联网接口，有的只在进程内存里活一会儿，有的落进私有目录。本页是全项目的数据字典，按结构、设计、处理和存储四个维度讲清每一类数据长什么样、怎么流动、停在哪里。维护数据链路的开发者在改字段、解析规则或缓存策略前，先在这里定位它属于哪一层；终端用户行为见[产品简介]({{< relref "/docs/introduction" >}})与[使用指南]({{< relref "/docs/guide" >}})。
+
+## 数据全景与分层设计
+
+所有领域模型和处理策略集中在 `domain` 包（零 Android 依赖的纯 Kotlin），`data` 包负责抓包、签名、DTO 映射与线程切换；完整包结构、单向依赖红线与装配方式见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。五类数据各走一条独立链路，互不写对方的存储。
+
+| 数据类别 | 领域模型（`domain`） | 来源与解析（`data`） | 处理协调 | 存储归属 |
+|---|---|---|---|---|
+| 频道目录 | `Channel`、`ChannelCategory` | 随包 assets 静态名录 + MGTV 在线目录 | `CompositeCatalogCoordinator`、`ChannelCatalogMerger` | `ChannelCatalogStore` 进程内快照 |
+| 直播流 | `ResolvedStream`、`StreamResolveResult` | MGTV 本地签名选源 + CCTV DN 鉴权 | `StreamRefreshCoordinator`、`SessionGenerationGate` | 会话缓存 + 匿名设备标识 |
+| 节目单 | `CctvEpgProgram`、`CctvEpgResolution` | CCTV JSONP 接口 | `CctvEpgRepository` | `CctvEpgStore` 内存缓存 |
+| 应用更新 | `AppUpdateManifest`、决策四态 | 更新清单接口 + APK 镜像 | `AppUpdateCoordinator`、`AppUpdatePolicy` | 私有目录文件 + 偏好 |
+| 日志与标识 | `LogTag`、`LogSink`、`LogSanitizer` | 端侧采集与脱敏 | 无状态输出 | 匿名设备标识持久化 |
+
+> [!IMPORTANT]
+> 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#分层单向依赖红线" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
+
+## 频道目录数据
+
+首页那份频道表不是从一个接口拉回来的，而是随包的 CCTV 静态名录与联网获取的 MGTV 公开目录异步拼成的进程内快照。本类讲清两路快慢不一的数据如何安全合并、互不覆盖。
+
+**结构**。`Channel` 携带频道 ID、名称、分类、台标与节目单标识，`streamUrl` 恒为空字符串——目录阶段只给台名与归属，播放地址在点台时实时解析；`ChannelCategory` 持有非空频道列表。两路的频道 ID 带不同前缀：CCTV 路统一 `cctv:`，MGTV 路统一 `mgtv:`，播放阶段据此分流。
+
+**处理**。界面触发刷新后两路并发，每路返回时各自成槽，再由归并器合成一份总表：
+
+```text
+界面触发刷新（TV / 手机首页、播放页兜底）
+  └→ CompositeCatalogCoordinator.refresh(callback)
+       ├─ CCTV 路：CctvCatalogCoordinator → CctvChannelCatalog → assets/cctv_channels.json
+       └─ MGTV 路：MgtvCatalogCoordinator → MgtvCatalogFetcher → MgtvJsonParser / MgtvProvider
+            ↓ 每路回调时 applySource(isCctv, categories)
+       ChannelCatalogMerger.merge(latestCctv, latestMgtv)
+            ↓
+       ChannelCatalogStore.update(merged)
+            ↓ 两路到齐（原子计数归零）只回调一次
+       界面渲染完整列表
+```
+
+三个细节保证结果稳定：一是[分槽合并]({{< relref "/docs/appendix/glossary#term-slot-merge" >}})——某路返回空列表时视作本次无新数据，保留该槽上次的旧值，只有两槽历史都为空才输出空表，弱网抖动不会清空频道表；二是两路到齐只回调一次，界面不会先闪半截列表再跳动重排；三是排序去重固定，CCTV 段在前、MGTV 段在后，同 ID 分类合并其频道，频道按 ID 保序去重，跳过空分类。抓取与解析全程失败即返回空列表，再交给槽位机制兜底。
+
+**存储**。唯一快照是 `ChannelCatalogStore`，界面只读 `getAllCategories()`；目录不落盘，每次冷启动重新从随包 assets 组装。
+
+> [!WARNING] 严禁往静态名录填播放链接
+> 守卫测试扫描 `data/cctv/` 源码与 assets 名录文件：一旦出现 `http://`、`https://`、`streamUrl`、IP 地址或疑似凭据字段，单测立即失败。架构红线同样禁止在源码里硬编码频道或播放地址。
+
+## 直播流数据
+
+目录只给台名，真正能播的地址在点台那一刻才解析出来。播放器是这条链的唯一编排者，它把解析结果交给 Media3，并用世代号挡住快速切台时的旧结果。
+
+**结构**。`ResolvedStream` 是一次解析的快照，含播放地址、请求头、有效期、清晰度标签与是否需要解密，并提供临近到期与已到期判定；`StreamResolveResult` 用成功态加七类错误枚举表达结果，覆盖不支持的源、鉴权被拒、未找到、限流、解析失败、网络错误与凭据不可用。请求头按主机名白名单裁剪，防止 302 跳转把凭据带到别的域。
+
+**处理**。播放器切台或播放出错时按频道前缀路由、选源、世代校验后交给 Media3；MGTV 本地签名与白盒选源链路见[MGTV 选源与播放链路]({{< relref "/docs/develop/mgtv-player" >}})，CCTV 本地鉴权与直连结论见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})，载荷解密见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})。本节只固定数据结构与存储契约，不复制上述链路细节。
+
+**存储**。可复用的解析结果缓存在 `StreamRefreshCoordinator` 的会话缓存里，命中未临期的同频道结果直接复用；旋转节点轨迹与匿名设备标识各自保留，有效期快照随结果一起传递。切台、停播与刷新失败都会重置会话缓存。
+
+## 节目单数据
+
+电视端的电子节目单从 CCTV 公开接口按日拉取，经脱壳、解析、跨日合并后交给界面展示。
+
+**结构**。`CctvEpgProgram` 是单档节目，含标题与起止时刻。这里有三套互不等同的状态，分属三层，勿混为一谈：抓取层 `CctvEpgFetchResult` 的五态（成功、HTTP 错误、网络错误、超时、响应过大）描述一次请求发生了什么；领域层 `CctvEpgResolution` 的三态（正在播放 `Playing`、跨夜空档 `Gap`、无节目单 `Empty`）回答“此刻落在哪一档”；展示层的 `EpgDataState` 四态（`Loading`、`NoSource`、`OvernightGap`、`Ready`）决定界面此刻渲染什么。领域三态按绝对时刻对位，跨夜空档不会被下一档节目顶替。
+
+**处理**。仓储先判缓存与在途，再逐日抓取归一，完整的抓取、脱壳、解析、跨日合并与时间对位四层链路见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})。解析器丢弃标题缺失、时间非数值或起止倒置的坏条目并按开始时刻排序；凌晨与晚间会额外取相邻日期以覆盖跨夜；`cctv4k` 这类无节目单的频道直接跳过。四类抓取失败一律保留旧缓存，业务上的空只记一次空命中，不覆盖有效数据。
+
+**存储**。`CctvEpgStore` 是带有效期的内存缓存，过期即失效，时钟回拨同样按过期处理；同频道的在途请求合并进一张回调表，避免并发重复拉取。节目单不落盘。
+
+## 应用更新数据
+
+更新链路的核心是先校验清单再决定要不要升级，下载时逐镜像回退并边下边校验摘要。
+
+**结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策——可升级、已是最新、已忽略、系统版本过低。清单只接受 https 地址，http 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
+
+**处理**。检查与下载分两段：
+
+```text
+首页检查更新
+  └→ AppUpdateCoordinator.checkForUpdates(manual)
+       ├─ 冷却期内 / 已在途 → 跳过
+       └→ 取清单 → 解析校验 → AppUpdatePolicy.evaluate
+            → 可升级 / 已是最新 / 已忽略 / 系统版本过低
+       ↓ 用户确认
+       startDownload → 逐镜像尝试 → downloadApk（边下边校验 SHA-256）→ 待安装
+```
+
+四态按固定顺序判定：版本不高于当前即最新，系统版本低于下限即不兼容，非手动检查且命中冷却与忽略条件即忽略，其余才可升级。下载先复用已校验的旧包，否则逐个镜像尝试，成功即改名待安装，全部失败才报错；下载限制重定向跳数、禁止 https 降级到 http，且边下边算摘要。
+
+**存储**。APK 与临时文件落在应用私有更新目录，校验通过才改名保留；上次检查时间与忽略版本经偏好接口持久化。残留临时文件和旧版本包会定期清理，用户清缓存会取消下载并清空目录。
+
+## 日志与设备标识
+
+日志不是业务数据，但贯穿所有链路。九个日志标签按子系统分组，输出接口对消息做延迟求值，避免关闭日志时仍拼接字符串；脱敏器剥掉地址中的查询串与片段，请求头只输出键名不输出值。MGTV 签名需要一个匿名设备标识，它首次生成后持久化，重启保持不变，不含任何用户身份信息。
+
+## 存储边界总表
+
+判断一份数据该放哪里，看它要不要跨进程存活、是不是随包只读；这张表是全项目存储边界的唯一权威。运行阈值（缓存有效期、冷却窗口、重试上限、请求超时与体积上限）与工具链版本集中在[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本页只讲机制与符号名。
+
+| 数据类别 | 进程内存态 | 磁盘态 | 归属类 | 进程重启后 | 生命周期与清理 |
+|---|---|---|---|---|---|
+| 频道目录 | `ChannelCatalogStore` 全局快照、双源最新槽位 | 随包 assets 静态名录，只读 | `LiveTvApplication` / `CompositeCatalogCoordinator` | 不保留 | 每次冷启动重新组装，不落盘 |
+| 直播流 | 会话缓存、有效期快照、节点轨迹 | 匿名设备标识 | `StreamRefreshCoordinator` / `MgtvDeviceId` | 内存不保留，设备标识长期保留 | 切台、停播、刷新失败重置会话缓存 |
+| 节目单 | TTL 缓存、在途回调表 | 无 | `CctvEpgStore` | 不保留 | 有效期到期或时钟回拨失效 |
+| 应用更新 | 检查状态机、在途标志 | 私有目录 APK 与临时文件、偏好时间戳 | `AppUpdateCoordinator` / `AppUpdatePolicy` | 保留 | 安装或清理时结束，清缓存会取消下载 |
+| 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
+| 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
+| 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
+{#storage-boundary-table .wide}
+
+## 改完跑哪些单测
+
+改目录解析、合并顺序或刷新回调后，本地定向跑以下单测即可秒级验证：
+
+```bash
+./gradlew testDebugUnitTest \
+  --tests "*CompositeCatalogCoordinatorTest" \
+  --tests "*ChannelCatalogMergerTest" \
+  --tests "*ChannelCatalogStoreTest" \
+  --tests "*CctvCatalogSourceGuardTest" \
+  --tests "*MgtvJsonParserTest" \
+  --console=plain --no-daemon
+```
+
+其余链路的测试分组、守卫测试覆盖面与必须真机回归的项目见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，播放阶段的解码、超分与广告静音接着读[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/mgtv-player" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。

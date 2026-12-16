@@ -10,7 +10,7 @@ aliases: ["/docs/setup", "/docs/dev/setup", "/docs/development"]
 
 ## 前置准备与一个关键细节
 
-开始前只需要准备两样工具：**JDK 17** 与 **Android SDK（Platform 34 + Build-Tools 34.0.0）**；Gradle 无需手动安装，一律使用仓库自带的 `./gradlew`（自动拉取 Gradle 8.7）。
+开始前只需要准备两样工具：**JDK 17** 与 **Android SDK（Platform 34 + Build-Tools 34.0.0）**；Gradle 无需手动安装，一律使用仓库自带的 `./gradlew`（自动拉取 Gradle 8.7）。这些版本是本项目的唯一基线，数值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，日常命令见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
 > [!IMPORTANT] 必须使用 JDK 17，且产物文件名带 `arm64-v8a`
 > - **锁死 JDK 17**：工程编译目标与 Android Gradle Plugin 8.5.2 均锁定在 Java 17。若本机默认是 JDK 21 或 JDK 11，编译期会直接报 `Unsupported class file major version`。
