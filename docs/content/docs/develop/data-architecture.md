@@ -31,17 +31,22 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 **处理**。界面触发刷新后两路并发，每路返回时各自成槽，再由归并器合成一份总表：
 
-```text
-界面触发刷新（TV / 手机首页、播放页兜底）
-  └→ CompositeCatalogCoordinator.refresh(callback)
-       ├─ CCTV 路：CctvCatalogCoordinator → CctvChannelCatalog → assets/cctv_channels.json
-       └─ MGTV 路：MgtvCatalogCoordinator → MgtvCatalogFetcher → MgtvJsonParser / MgtvProvider
-            ↓ 每路回调时 applySource(isCctv, categories)
-       ChannelCatalogMerger.merge(latestCctv, latestMgtv)
-            ↓
-       ChannelCatalogStore.update(merged)
-            ↓ 两路到齐（原子计数归零）只回调一次
-       界面渲染完整列表
+```mermaid
+flowchart TD
+    Trigger["界面触发刷新<br/>TV / 手机首页 · 播放页兜底"] --> Coord["CompositeCatalogCoordinator.refresh"]
+
+    Coord --> Cctv["CCTV 路<br/>CctvCatalogCoordinator → CctvChannelCatalog<br/>(assets/cctv_channels.json)"]
+    Coord --> Mgtv["MGTV 路<br/>MgtvCatalogCoordinator → MgtvCatalogFetcher<br/>(MgtvJsonParser / MgtvProvider)"]
+
+    Cctv --> SlotC["写入 CCTV 槽位<br/>空结果保留旧值"]
+    Mgtv --> SlotM["写入 MGTV 槽位<br/>空结果保留旧值"]
+
+    SlotC --> Merge["applySource → ChannelCatalogMerger.merge<br/>CCTV 在前 · 同类合并 · 保序去重"]
+    SlotM --> Merge
+
+    Merge --> Store["ChannelCatalogStore.update<br/>更新进程内唯一快照"]
+    Store --> Gate{"两路到齐？<br/>原子计数归零"}
+    Gate -- "是（只回调一次）" --> UI["界面渲染完整列表"]
 ```
 
 三个细节保证结果稳定：一是[分槽合并]({{< relref "/docs/appendix/glossary#term-slot-merge" >}})——某路返回空列表时视作本次无新数据，保留该槽上次的旧值，只有两槽历史都为空才输出空表，弱网抖动不会清空频道表；二是两路到齐只回调一次，界面不会先闪半截列表再跳动重排；三是排序去重固定，CCTV 段在前、MGTV 段在后，同 ID 分类合并其频道，频道按 ID 保序去重，跳过空分类。抓取与解析全程失败即返回空列表，再交给槽位机制兜底。
@@ -67,6 +72,34 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 **结构**。`CctvEpgProgram` 是单档节目，含标题与起止时刻。这里有三套互不等同的状态，分属三层，勿混为一谈：抓取层 `CctvEpgFetchResult` 的五态（成功、HTTP 错误、网络错误、超时、响应过大）描述一次请求发生了什么；领域层 `CctvEpgResolution` 的三态（正在播放 `Playing`、跨夜空档 `Gap`、无节目单 `Empty`）回答“此刻落在哪一档”；展示层的 `EpgDataState` 四态（`Loading`、`NoSource`、`OvernightGap`、`Ready`）决定界面此刻渲染什么。领域三态按绝对时刻对位，跨夜空档不会被下一档节目顶替。
 
+三套状态按层分工，抓取结果经对位后决定领域状态，领域状态再决定界面渲染：
+
+```mermaid
+flowchart TD
+    subgraph S1["1. 抓取层 · CctvEpgFetchResult（回答：这次请求发生了什么）"]
+        direction LR
+        F1["成功 → 剥壳解析并写入 CctvEpgStore"]
+        F2["HTTP 错误 / 网络错误 / 超时 / 响应过大 → 保留未过期旧缓存"]
+    end
+
+    subgraph S2["2. 领域层 · CctvEpgResolution（回答：绝对时刻此刻落在哪一档）"]
+        direction LR
+        D1["Playing · 正在播放"]
+        D2["Gap · 跨夜空档（不被下一档顶替）"]
+        D3["Empty · 无节目单"]
+    end
+
+    subgraph S3["3. 展示层 · EpgDataState（回答：界面此刻怎么渲染）"]
+        direction LR
+        U1["Loading · 加载中"]
+        U2["NoSource · 无 EPG 源"]
+        U3["OvernightGap · 跨夜空档"]
+        U4["Ready · 展示节目"]
+    end
+
+    S1 --> S2 --> S3
+```
+
 **处理**。仓储先判缓存与在途，再逐日抓取归一，完整的抓取、脱壳、解析、跨日合并与时间对位四层链路见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})。解析器丢弃标题缺失、时间非数值或起止倒置的坏条目并按开始时刻排序；凌晨与晚间会额外取相邻日期以覆盖跨夜；`cctv4k` 这类无节目单的频道直接跳过。四类抓取失败一律保留旧缓存，业务上的空只记一次空命中，不覆盖有效数据。
 
 **存储**。`CctvEpgStore` 是带有效期的内存缓存，过期即失效，时钟回拨同样按过期处理；同频道的在途请求合并进一张回调表，避免并发重复拉取。节目单不落盘。
@@ -79,14 +112,26 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 **处理**。检查与下载分两段：
 
-```text
-首页检查更新
-  └→ AppUpdateCoordinator.checkForUpdates(manual)
-       ├─ 冷却期内 / 已在途 → 跳过
-       └→ 取清单 → 解析校验 → AppUpdatePolicy.evaluate
-            → 可升级 / 已是最新 / 已忽略 / 系统版本过低
-       ↓ 用户确认
-       startDownload → 逐镜像尝试 → downloadApk（边下边校验 SHA-256）→ 待安装
+```mermaid
+flowchart TD
+    Start["首页检查更新"] --> Check["AppUpdateCoordinator.checkForUpdates"]
+    Check --> Guard{"冷却期内 / 已在途？"}
+    Guard -- "是" --> Skip["跳过本次检查"]
+    Guard -- "否" --> Manifest["取清单并校验 AppUpdateManifest<br/>仅 HTTPS · 校验包大小与摘要格式"]
+
+    Manifest --> Eval["AppUpdatePolicy.evaluate<br/>按固定顺序四态判定"]
+    Eval --> EndState["已是最新 / 系统版本过低 / 已忽略"]
+    Eval --> Upgradable["可升级"]
+
+    Upgradable -- "用户确认" --> Dl["startDownload"]
+    Dl --> Reuse{"已有校验通过的旧包？"}
+    Reuse -- "是" --> Ready["待安装"]
+    Reuse -- "否" --> Mirror["逐镜像调用 downloadApk<br/>限重定向 · 禁降级 · 边下边算 SHA-256"]
+
+    Mirror -- "校验通过并改名" --> Ready
+    Mirror -- "失败" --> HasNext{"还有备用镜像？"}
+    HasNext -- "是" --> Mirror
+    HasNext -- "否" --> Fail["全部镜像失败报错"]
 ```
 
 四态按固定顺序判定：版本不高于当前即最新，系统版本低于下限即不兼容，非手动检查且命中冷却与忽略条件即忽略，其余才可升级。下载先复用已校验的旧包，否则逐个镜像尝试，成功即改名待安装，全部失败才报错；下载限制重定向跳数、禁止 https 降级到 http，且边下边算摘要。

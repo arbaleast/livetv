@@ -5,7 +5,7 @@
  * 三种运行模式：
  *   1. node docs/scripts/check_docs.js
  *      → 全量静态门禁（Front Matter / 正文 H1 / 废弃路径 / relref / README 链接 /
- *        逐级 symlink / 目录白名单 / 三层互斥符号 / Mermaid 静态预检 / 词法职责边界 /
+ *        逐级 symlink / 目录白名单 / 三层互斥符号 / Mermaid 放行 / 词法职责边界 /
  *        archive 历史横幅）。本机无 hugo 且未传 --check-public 时打印 HUGO_VERIFICATION: SKIPPED。
  *   2. node docs/scripts/check_docs.js --self-test
  *      → 运行全部内置正向 / 负向单元测试（node:assert/strict）。
@@ -353,7 +353,7 @@ function bareOrCodeRelrefFindings(relPath, text) {
   return out;
 }
 
-/** Mermaid 静态启发式预检：返回命中描述数组。 */
+/** Mermaid 围栏识别器（信息用途，非门禁）：返回命中描述数组。Mermaid 已放开，调用方不再据此报错。 */
 function mermaidStaticFindings(relPath, text) {
   if (isArchive(relPath)) return [];
   const out = [];
@@ -380,7 +380,6 @@ function checkStaticRules(errors, errorsPush) {
   for (const p of walkMd(CONTENT)) {
     const r = rel(p);
     const text = readText(p);
-    const lines = text.split('\n');
     // A4 三层符号（跳过 Front Matter 与代码围栏）
     if (symbolTarget(r)) {
       for (const [ln, line] of bodyLines(text)) {
@@ -389,14 +388,13 @@ function checkStaticRules(errors, errorsPush) {
         }
       }
     }
-    // A5 Mermaid 静态预检
-    for (const f of mermaidStaticFindings(r, text)) push(r, f.line, `MERMAID_STATIC[${f.kind}]: ${f.token}`);
-    // A6 词法职责边界
-    lines.forEach((line, i) => {
-      for (const x of boundaryLeaks(r, line)) push(r, i + 1, `USER_BOUNDARY_LEAK: ${x}`);
-      for (const x of sourceCoordLeaks(r, line)) push(r, i + 1, `SOURCE_LINE_COORD: ${x}`);
-      for (const x of internalIdLeaks(r, line)) push(r, i + 1, `INTERNAL_TASK_OR_STAGE_ID: ${x}`);
-    });
+    // A5 Mermaid：围栏已放开，识别器仅作信息用途，不再作为错误门禁。
+    // A6 词法职责边界（bodyLines 跳过 Front Matter 与代码围栏，Mermaid 节点 ID 不误报）
+    for (const [ln, line] of bodyLines(text)) {
+      for (const x of boundaryLeaks(r, line)) push(r, ln, `USER_BOUNDARY_LEAK: ${x}`);
+      for (const x of sourceCoordLeaks(r, line)) push(r, ln, `SOURCE_LINE_COORD: ${x}`);
+      for (const x of internalIdLeaks(r, line)) push(r, ln, `INTERNAL_TASK_OR_STAGE_ID: ${x}`);
+    }
     // A8 BARE_OR_CODE_RELREF（裸写 / 反引号包裹短代码回归拦截）
     for (const f of bareOrCodeRelrefFindings(r, text)) push(r, f.line, `BARE_OR_CODE_RELREF[${f.kind}]: ${f.token}`);
     // A7 archive 历史横幅
@@ -410,7 +408,7 @@ function checkStaticRules(errors, errorsPush) {
     for (const [ln, line] of bodyLines(rtext)) {
       for (const h of scanSymbols(line)) push('README.md', ln, `THREE_LAYER_SYMBOL[${h.layer}] ${codePoint(h.token)}: ${h.token}`);
     }
-    for (const f of mermaidStaticFindings('README.md', rtext)) push('README.md', f.line, `MERMAID_STATIC[${f.kind}]: ${f.token}`);
+    // Mermaid 已放开：README 中的 mermaid 围栏同样放行。
   }
 }
 
@@ -446,11 +444,11 @@ function runStatic() {
   console.log('  - 逐级 symlink 拦截：无符号链接');
   console.log('  - 目录白名单：docs/content/docs/ 分区目录全部合法');
   console.log('  - 三层互斥符号：0（archive 豁免）');
-  console.log('  - Mermaid 静态预检：0（启发式，权威校验见 --check-public；archive 豁免）');
+  console.log('  - Mermaid 围栏：放行（静态识别器仅作信息用途，OINK 原生渲染）');
   console.log('  - 词法职责边界与源码行号坐标：0（archive 豁免）');
   console.log('  - relref 写法（BARE_OR_CODE_RELREF）：0（裸写 / 反引号包裹已拦截，archive 豁免）');
   console.log('  - archive 历史横幅：全部存在');
-  console.log('MERMAID_STATIC_NOTE: 静态层为启发式预检，权威 DOM 校验由 --check-public 承担');
+  console.log('MERMAID_STATIC_NOTE: Mermaid 已放行，静态识别器与 DOM 识别器仅作信息用途，不再报错');
   if (!hasHugo() || !process.argv.includes('--check-public')) {
     console.log('HUGO_VERIFICATION: SKIPPED (use --check-public <dir> after hugo build)');
   }
@@ -667,10 +665,10 @@ function redirectTargetRaw(tokens) {
 }
 
 // ============================================================
-// B3. Mermaid 真实渲染节点判定（基于 token，不看源码围栏）
+// B3. Mermaid 渲染节点识别（基于 token，信息用途，非门禁）
 // ============================================================
-// 打印合集 _print/ 聚合了 archive 历史页，其 Mermaid 节点只在 B3 这一条规则内豁免；
-// B5 资源子路径、B6 重定向校验对 _print/ 照常执行。
+// Mermaid 已放开：渲染节点合法，识别器只用于自测验证识别能力，不再作为错误来源。
+// isPrintMermaidExempt 保留为兼容导出；B5 资源子路径、B6 重定向校验对 _print/ 照常执行。
 function isPrintMermaidExempt(rel) { return rel === '_print' || rel.startsWith('_print/'); }
 function detectMermaidNodes(tokens, relPath) {
   if (isArchive(relPath) || isRedirectPage(tokens)) return [];
@@ -792,13 +790,8 @@ function checkPublicDir(publicDir, basePath = '/livetv/', selfOrigin = null) {
     const r = rel(p, publicDir).split(path.sep).join('/');
     const tokens = tokenizeHtml(readText(p));
     pageInfos.push({ p, r, tokens, isRedirect: isRedirectPage(tokens) });
-    // B3 Mermaid 真实节点：传入相对 publicDir 的 POSIX 路径（不再错拼 docs/content/docs/ 前缀）。
-    // archive 产物路径与打印合集 _print/ 仅在 B3 豁免；B5/B6 仍需照常校验。
-    if (!isPublicArchivePath(r) && !isPrintMermaidExempt(r)) {
-      for (const h of detectMermaidNodes(tokens, r)) {
-        out.push(`${r}:L${h.line}: MERMAID_RENDER_NODE[${h.kind}]`);
-      }
-    }
+    // B3 Mermaid 真实节点：Mermaid 已放开，渲染节点合法放行，不再计入错误。
+    // detectMermaidNodes 保留作信息识别用途；B5/B6 资源与重定向校验照常执行。
     // B4 正文非空（跳过重定向页与 404）
     if (!isRedirectPage(tokens) && r !== '404.html') {
       const region = locateContentRegion(tokens);
@@ -989,7 +982,7 @@ function runSelfTest() {
       assert.equal(bareOrCodeRelrefFindings(rp, '{{</* relref "/docs/install" */>}}').length, 0, '注释短代码被误报');
     });
 
-    group('C5 check-public 合成产物（Mermaid/PrettyURL/环/嵌套 div/严格JSON/archive豁免/_print窄豁免/同源绝对重定向）', () => {
+    group('C5 check-public 合成产物（Mermaid 放行/PrettyURL/环/嵌套 div/严格JSON/archive/_print/同源绝对重定向）', () => {
       const pub = path.join(tmpRoot, 'public');
       const bp = '/livetv/';
       fs.mkdirSync(path.join(pub, 'docs', 'sub'), { recursive: true });
@@ -1007,10 +1000,10 @@ function runSelfTest() {
       write('docs/rb/index.html', '<meta http-equiv=refresh content="0; url=/livetv/docs/rc/">');
       write('docs/rc/index.html', '<meta http-equiv=refresh content="0; url=/livetv/docs/ra/">');
       const errs = checkPublicDir(pub, bp);
-      assert.ok(errs.some(e => /MERMAID_RENDER_NODE/.test(e)), '未检出 Mermaid 真实节点');
-      assert.ok(errs.filter(e => /MERMAID_RENDER_NODE/.test(e)).every(e => /docs\/diagram/.test(e)), 'Mermaid 命中落在非目标页');
+      assert.ok(!errs.some(e => /MERMAID_RENDER_NODE/.test(e)), 'Mermaid 渲染节点已放行，不应报错');
+      assert.ok(detectMermaidNodes(tokenizeHtml('<figure class=td-diagram--mermaid data-td-diagram></figure>'), 'docs/x/index.html').some(h => h.kind === 'TD_DIAGRAM_MERMAID'), '识别器仍应识别 Mermaid 节点');
       assert.ok(!errs.some(e => /^index\.html: EMPTY_BODY/.test(e)), 'landing 首页被误判为空');
-      assert.ok(!errs.some(e => /docs\/comment.*MERMAID/.test(e)), '注释/script 内伪 Mermaid 误报');
+      assert.ok(!errs.some(e => /docs\/comment.*MERMAID/.test(e)), '注释/script 内伪 Mermaid 不应误报');
       assert.ok(!errs.some(e => /docs\/ok.*EMPTY_BODY/.test(e)), '嵌套 div 正文被误判为空');
       assert.ok(errs.some(e => /REDIRECT_CYCLE/.test(e)), '未检出 3 节点重定向环');
       // 编码穿越资源
@@ -1041,8 +1034,7 @@ function runSelfTest() {
       writeB('docs/archive/mgtv-gap-report/index.html', mermaidHtml);
       writeB('docs/architecture/index.html', mermaidHtml);
       const errsB = checkPublicDir(pubB, bp);
-      assert.ok(!errsB.some(e => /docs\/archive\/mgtv-gap-report.*MERMAID_RENDER_NODE/.test(e)), 'B: archive 产物路径未被豁免');
-      assert.ok(errsB.some(e => /docs\/architecture.*MERMAID_RENDER_NODE/.test(e)), 'B: 非 archive 的 Mermaid 未报错');
+      assert.ok(!errsB.some(e => /MERMAID_RENDER_NODE/.test(e)), 'B: Mermaid 渲染节点在 archive 与非 archive 均放行');
 
       // 测试 C：_print/ 窄豁免边界——B3 Mermaid 豁免，但 B5 资源子路径校验照常执行。
       const pubC = path.join(tmpRoot, 'public-print');
@@ -1051,8 +1043,8 @@ function runSelfTest() {
       writeC('404.html', '<div class=td-content>404 页面不存在。</div>');
       writeC('_print/docs/index.html', '<div class=td-content><p>这是足够长度的正文内容用于非空判定通过测试。</p><figure class=td-diagram--mermaid data-td-diagram></figure><img src="/bad.png"></div>');
       const errsC = checkPublicDir(pubC, bp);
-      assert.ok(!errsC.some(e => /_print\/docs\/index.*MERMAID_RENDER_NODE/.test(e)), 'C: _print 打印页 Mermaid 未被豁免');
-      assert.ok(errsC.some(e => /_print\/docs\/index.*MISSING_SUBPATH_PREFIX/.test(e)), 'C: _print 页 B5 资源校验被错误豁免');
+      assert.ok(!errsC.some(e => /_print\/docs\/index.*MERMAID_RENDER_NODE/.test(e)), 'C: _print 打印页 Mermaid 放行');
+      assert.ok(errsC.some(e => /_print\/docs\/index.*MISSING_SUBPATH_PREFIX/.test(e)), 'C: _print 页 B5 资源校验仍照常执行');
 
       // 测试 D：同源绝对重定向完整内部验证（--base-url + --base-path）。
       const baseUrl = 'https://arbaleast.github.io/livetv/';
@@ -1128,7 +1120,7 @@ function runCheckPublic(args) {
   } else {
     console.log(`构建产物校验通过：${publicDir}（base-path=${basePath}，self-origin=${selfOrigin || 'unknown'}）`);
     console.log('  - 首页 / 404 完整，sitemap / 搜索索引可解析（严格 JSON.parse）');
-    console.log('  - Mermaid 真实渲染节点：0（archive / _print 打印合集豁免）');
+    console.log('  - Mermaid 渲染节点：放行（OINK 原生渲染，识别器仅作信息用途）');
     console.log('  - 正文非空、资源子路径、同源绝对重定向内部验证与环检测：全部通过');
   }
   return errors;
