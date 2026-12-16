@@ -460,4 +460,53 @@ class PlayerKeyPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `overlay state homes to hidden when both compact bar and guide are gone`() {
+        val current = PlayerKeyPolicy.EpgOverlayState.values()
+        // 两视图都不可见（自动超时、抽屉、错误卡、收起、切台重置）：任何残留态都归位 HIDDEN，
+        // 避免正常播放态的第一次返回键被误判为「收起覆层」而吞掉。
+        current.forEach { state ->
+            assertEquals(
+                PlayerKeyPolicy.EpgOverlayState.HIDDEN,
+                PlayerKeyPolicy.epgStateAfterOverlayHidden(
+                    current = state,
+                    epgBarVisible = false,
+                    guideVisible = false,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun `overlay state stays put while compact bar or guide is still visible`() {
+        // 展开态紧凑条同样 GONE，但展开面板仍可见：不能因紧凑条不可见就误归位，
+        // 否则展开态会被打回 HIDDEN，左右键移动节目焦点随即失效。
+        assertEquals(
+            PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+            PlayerKeyPolicy.epgStateAfterOverlayHidden(
+                current = PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+                epgBarVisible = false,
+                guideVisible = true,
+            ),
+        )
+        // 紧凑条可见、展开面板不可见：保留紧凑态，返回键仍按「收起覆层」消费一次。
+        assertEquals(
+            PlayerKeyPolicy.EpgOverlayState.COMPACT,
+            PlayerKeyPolicy.epgStateAfterOverlayHidden(
+                current = PlayerKeyPolicy.EpgOverlayState.COMPACT,
+                epgBarVisible = true,
+                guideVisible = false,
+            ),
+        )
+        // 两视图都可见也保持原态（防御性，正常状态机不会出现该组合）。
+        assertEquals(
+            PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+            PlayerKeyPolicy.epgStateAfterOverlayHidden(
+                current = PlayerKeyPolicy.EpgOverlayState.EXPANDED,
+                epgBarVisible = true,
+                guideVisible = true,
+            ),
+        )
+    }
 }

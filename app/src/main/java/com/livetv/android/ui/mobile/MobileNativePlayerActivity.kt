@@ -104,10 +104,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun applyInitialOrientation(intent: Intent?) {
-        requestedOrientation = PlayerTransitionHelper.resolveInitialOrientation(
-            isTvDevice = false,
-            intent = intent,
-        )
+        PlayerTransitionHelper.applyInitialOrientation(this, isTvDevice = false, intent = intent) { requestedOrientation = it }
     }
 
     override fun onContentViewReady() {
@@ -121,11 +118,9 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     override fun onIncomingIntent(intent: Intent) {
         PlayerTransitionHelper.applyIncomingNoTransitionIfNeeded(this, intent)
         PlayerTransitionHelper.registerActiveMobilePlayer(this) { dismissForOtherEngine() }
+        PlayerTransitionHelper.cancelOrientationRestore(this)
         if (intent.hasExtra(PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION)) {
-            requestedOrientation = PlayerTransitionHelper.resolveInitialOrientation(
-                isTvDevice = false,
-                intent = intent,
-            )
+            PlayerTransitionHelper.applyInitialOrientation(this, isTvDevice = false, intent = intent) { requestedOrientation = it }
         }
     }
 
@@ -175,6 +170,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun onReleaseChrome() {
+        PlayerTransitionHelper.cancelOrientationRestore(this)
         PlayerTransitionHelper.unregisterActiveMobilePlayer(this)
         mobileLoadingOverlay?.release()
         mobileLoadingOverlay = null

@@ -29,4 +29,17 @@ object FocusRestorePolicy {
         }
         return fallbackRow.takeIf { it in rowKeys.indices }
     }
+
+    /**
+     * 升级弹窗消隐后是否把焦点归还主内容（无 Android 依赖，可纯 JVM 单测）。
+     *
+     * 弹窗关闭时若宿主已销毁，或抽屉 / 错误卡仍处于打开态，立即 `requestFocus` 会与
+     * 仍存活的高优先级视图争焦，导致焦点落在不可见控件上。三者都满足才归还：
+     * 宿主存活、抽屉未打开、错误卡不可见。
+     */
+    fun shouldRestoreFocusAfterDialogDismiss(
+        hostAlive: Boolean,
+        drawerOpen: Boolean,
+        errorPanelVisible: Boolean,
+    ): Boolean = hostAlive && !drawerOpen && !errorPanelVisible
 }

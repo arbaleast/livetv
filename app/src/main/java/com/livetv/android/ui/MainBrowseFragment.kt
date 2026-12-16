@@ -385,9 +385,30 @@ class MainBrowseFragment : BrowseSupportFragment() {
             onIgnoreVersion = { ver -> app.appUpdateCoordinator.ignoreVersion(ver) },
             onReadyToInstall = { apkFile -> handleReadyToInstall(apkFile) },
             onExitApp = { activity?.finishAffinity() },
+            onDismiss = { restoreFocusAfterUpdateDialog() },
         )
         tvUpdateDialog = dlg
         dlg.show()
+    }
+
+    /**
+     * 升级弹窗消隐后把焦点还给主浏览列表。
+     *
+     * 归还前统一走 [FocusRestorePolicy] 守卫：宿主已 detach / 视图已销毁，或存在抽屉、
+     * 错误卡这类仍存活的高优先级视图时，不抢焦点，避免落在不可见控件上。
+     * 主页本身没有抽屉与错误卡，故两者固定为 false；宿主存活以 `isAdded && view != null` 判定。
+     */
+    private fun restoreFocusAfterUpdateDialog() {
+        if (!FocusRestorePolicy.shouldRestoreFocusAfterDialogDismiss(
+                hostAlive = isAdded && view != null,
+                drawerOpen = false,
+                errorPanelVisible = false,
+            )
+        ) return
+        view?.post {
+            if (!isAdded || view == null) return@post
+            getRowsSupportFragment().view?.requestFocus()
+        }
     }
 
     private fun handleReadyToInstall(apkFile: File) {

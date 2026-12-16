@@ -26,6 +26,8 @@ internal class TvUpdateDialog(
     private val onIgnoreVersion: (Int) -> Unit,
     private val onReadyToInstall: (File) -> Unit,
     private val onExitApp: () -> Unit,
+    /** 弹窗消隐回调：宿主在此归还主内容焦点，归还前须自行校验存活与无高优先级视图。 */
+    private val onDismiss: () -> Unit = {},
 ) {
 
     private var dialog: Dialog? = null
@@ -92,6 +94,9 @@ internal class TvUpdateDialog(
                 WindowManager.LayoutParams.MATCH_PARENT,
             )
             setOnCancelListener { onCancelDownload() }
+            // 所有消隐路径（按钮 / 返回键 / 主动 dismiss）统一回调宿主归还焦点，
+            // 宿主在回调内校验存活与高优先级视图后才 requestFocus。
+            setOnDismissListener { onDismiss() }
         }
         dlg.show()
         primaryBtn.requestFocus()

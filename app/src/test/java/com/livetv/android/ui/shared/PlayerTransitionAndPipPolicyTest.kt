@@ -224,4 +224,103 @@ class PlayerTransitionAndPipPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `display rotation maps to exact entry orientation to avoid a 180 degree flip`() {
+        assertEquals(
+            PlayerTransitionAndPipPolicy.ORIENTATION_PORTRAIT,
+            PlayerTransitionAndPipPolicy.orientationForEntry(
+                PlayerTransitionAndPipPolicy.DISPLAY_ROTATION_0,
+            ),
+        )
+        assertEquals(
+            PlayerTransitionAndPipPolicy.ORIENTATION_LANDSCAPE,
+            PlayerTransitionAndPipPolicy.orientationForEntry(
+                PlayerTransitionAndPipPolicy.DISPLAY_ROTATION_90,
+            ),
+        )
+        assertEquals(
+            PlayerTransitionAndPipPolicy.ORIENTATION_REVERSE_PORTRAIT,
+            PlayerTransitionAndPipPolicy.orientationForEntry(
+                PlayerTransitionAndPipPolicy.DISPLAY_ROTATION_180,
+            ),
+        )
+        assertEquals(
+            PlayerTransitionAndPipPolicy.ORIENTATION_REVERSE_LANDSCAPE,
+            PlayerTransitionAndPipPolicy.orientationForEntry(
+                PlayerTransitionAndPipPolicy.DISPLAY_ROTATION_270,
+            ),
+        )
+        assertEquals(
+            PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED,
+            PlayerTransitionAndPipPolicy.orientationForEntry(-1),
+        )
+    }
+
+    @Test
+    fun `orientation restore is deferred only on mobile with a differing exact entry orientation`() {
+        // TV 恒定横屏，绝不投递恢复任务，避免重复赋值与重入
+        assertFalse(
+            PlayerTransitionAndPipPolicy.shouldDeferOrientationRestore(
+                isTvDevice = true,
+                entryOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_PORTRAIT,
+                restoreOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_LANDSCAPE,
+            ),
+        )
+        // 无精确进场方向，无需恢复
+        assertFalse(
+            PlayerTransitionAndPipPolicy.shouldDeferOrientationRestore(
+                isTvDevice = false,
+                entryOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED,
+                restoreOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_SENSOR_LANDSCAPE,
+            ),
+        )
+        // 进场方向与恢复方向一致，无需重复赋值
+        assertFalse(
+            PlayerTransitionAndPipPolicy.shouldDeferOrientationRestore(
+                isTvDevice = false,
+                entryOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_LANDSCAPE,
+                restoreOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_LANDSCAPE,
+            ),
+        )
+        // 手机竖屏进场、恢复方向为横屏，二者不同 → 稳定后投递一次恢复
+        assertTrue(
+            PlayerTransitionAndPipPolicy.shouldDeferOrientationRestore(
+                isTvDevice = false,
+                entryOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_PORTRAIT,
+                restoreOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_SENSOR_LANDSCAPE,
+            ),
+        )
+    }
+
+    @Test
+    fun `three arg resolve initial orientation keeps portrait entry and ignores passthrough on tv`() {
+        // 手机竖屏进场精确方向优先，不被扳回横屏
+        assertEquals(
+            PlayerTransitionAndPipPolicy.ORIENTATION_PORTRAIT,
+            PlayerTransitionAndPipPolicy.resolveInitialOrientation(
+                isTvDevice = false,
+                entryOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_PORTRAIT,
+                preferredOrientation = null,
+            ),
+        )
+        // 非法进场方向回退到合法透传方向
+        assertEquals(
+            PlayerTransitionAndPipPolicy.ORIENTATION_SENSOR_PORTRAIT,
+            PlayerTransitionAndPipPolicy.resolveInitialOrientation(
+                isTvDevice = false,
+                entryOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED,
+                preferredOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_SENSOR_PORTRAIT,
+            ),
+        )
+        // TV 端忽略一切进场/透传方向，恒锁横屏
+        assertEquals(
+            PlayerOrientationPolicy.ORIENTATION_LANDSCAPE,
+            PlayerTransitionAndPipPolicy.resolveInitialOrientation(
+                isTvDevice = true,
+                entryOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_PORTRAIT,
+                preferredOrientation = PlayerTransitionAndPipPolicy.ORIENTATION_SENSOR_PORTRAIT,
+            ),
+        )
+    }
 }

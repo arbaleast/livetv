@@ -1,7 +1,9 @@
 package com.livetv.android.util
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -47,5 +49,45 @@ class FocusRestorePolicyTest {
         val newRowKeys = listOf(null, "央视")
         assertEquals(1, FocusRestorePolicy.resolveRowIndex(newRowKeys, "央视", fallbackRow = 0))
         assertEquals(0, FocusRestorePolicy.resolveRowIndex(newRowKeys, "体育", fallbackRow = 0))
+    }
+
+    @Test
+    fun `focus is restored after dialog dismiss only when host alive and no blocking view`() {
+        assertTrue(
+            FocusRestorePolicy.shouldRestoreFocusAfterDialogDismiss(
+                hostAlive = true,
+                drawerOpen = false,
+                errorPanelVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `destroyed host never gets focus back after dialog dismiss`() {
+        assertFalse(
+            FocusRestorePolicy.shouldRestoreFocusAfterDialogDismiss(
+                hostAlive = false,
+                drawerOpen = false,
+                errorPanelVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `open drawer or error card blocks focus restore after dialog dismiss`() {
+        assertFalse(
+            FocusRestorePolicy.shouldRestoreFocusAfterDialogDismiss(
+                hostAlive = true,
+                drawerOpen = true,
+                errorPanelVisible = false,
+            ),
+        )
+        assertFalse(
+            FocusRestorePolicy.shouldRestoreFocusAfterDialogDismiss(
+                hostAlive = true,
+                drawerOpen = false,
+                errorPanelVisible = true,
+            ),
+        )
     }
 }

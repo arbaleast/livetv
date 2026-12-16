@@ -147,4 +147,20 @@ object PlayerKeyPolicy {
         epgOverlayState == EpgOverlayState.COMPACT -> KeyAction.HIDE_EPG_GUIDE
         else -> KeyAction.PASS_THROUGH
     }
+
+    /**
+     * 覆层视图收起后的状态归位（无 Android 依赖，可纯 JVM 单测）。
+     *
+     * 自动超时、打开抽屉、错误卡、收起、切台重置等路径都会把紧凑条或展开面板移出视图。
+     * 只要紧凑条与展开面板都不再可见，状态必须落到 [EpgOverlayState.HIDDEN]；否则残留的
+     * COMPACT / EXPANDED 会把正常播放态的第一次返回键误判为「收起覆层」而吞掉。
+     *
+     * 注意展开态下紧凑条同样不可见，因此不能只看紧凑条，必须两个视图一起判定。
+     * 任一视图仍可见时保留当前状态，交给对应状态机继续处理。
+     */
+    fun epgStateAfterOverlayHidden(
+        current: EpgOverlayState,
+        epgBarVisible: Boolean,
+        guideVisible: Boolean,
+    ): EpgOverlayState = if (!epgBarVisible && !guideVisible) EpgOverlayState.HIDDEN else current
 }

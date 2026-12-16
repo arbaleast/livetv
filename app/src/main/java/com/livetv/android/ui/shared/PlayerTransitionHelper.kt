@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Build
 import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /**
  * 手机端跨引擎无感切台与单实例防双音轨协调门面（Android 层薄封装，仅作用于手机触控端）。
@@ -22,6 +23,7 @@ internal object PlayerTransitionHelper {
     private var activePlayerRef: WeakReference<Activity>? = null
     private var activeDismissAction: (() -> Unit)? = null
     private var stashedLastFrameBitmap: Bitmap? = null
+    private val pendingRestoreTasks = WeakHashMap<Activity, Runnable>()
 
     /**
      * 跨引擎（MGTV ↔ CCTV）切台前暂存已截取的上一台纯净尾帧 Bitmap；
@@ -60,8 +62,20 @@ internal object PlayerTransitionHelper {
     fun supportsPictureInPicture(context: Context): Boolean =
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
-    fun resolveInitialOrientation(isTvDevice: Boolean, intent: Intent?): Int {
-        val preferred = if (intent?.hasExtra(PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION) == true) {
+    /** 读取切页前锁定的精确进场方向（无 extra 时为 [PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED]）。 */
+    fun readEntryOrientation(intent: Intent?): Int =
+        if (intent?.hasExtra(PlayerTransitionAndPipPolicy.EXTRA_ENTRY_ORIENTATION) == true) {
+            intent.getIntExtra(
+                PlayerTransitionAndPipPolicy.EXTRA_ENTRY_ORIENTATION,
+                PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED,
+            )
+        } else {
+            PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED
+        }
+
+    /** 读取跨引擎透传的策略方向；无 extra 时返回 null，交给策略层回退系统默认。 */
+    fun readPreferredOrientation(intent: Intent?): Int? =
+        if (intent?.hasExtra(PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION) == true) {
             intent.getIntExtra(
                 PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION,
                 PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED,
@@ -69,10 +83,60 @@ internal object PlayerTransitionHelper {
         } else {
             null
         }
+
+    fun resolveInitialOrientation(isTvDevice: Boolean, intent: Intent?): Int {
         return PlayerTransitionAndPipPolicy.resolveInitialOrientation(
             isTvDevice = isTvDevice,
-            preferredOrientation = preferred,
+            entryOrientation = readEntryOrientation(intent),
+            preferredOrientation = readPreferredOrientation(intent),
         )
+    }
+
+    /** 窗口稳定后要恢复的策略方向（不带精确进场方向，TV 端恒横屏）。 */
+    fun resolveRestoreOrientation(isTvDevice: Boolean, intent: Intent?): Int =
+        PlayerTransitionAndPipPolicy.resolveInitialOrientation(
+            isTvDevice = isTvDevice,
+            preferredOrientation = readPreferredOrientation(intent),
+        )
+
+    /** 撤销该 Activity 尚未执行的「稳定后方向恢复」任务；进场与销毁时先调用，避免重复赋值。 */
+    @Synchronized
+    fun cancelOrientationRestore(activity: Activity) {
+        pendingRestoreTasks.remove(activity)?.let { activity.window.decorView.removeCallbacks(it) }
+    }
+
+    /**
+     * 设置进场方向，并在窗口稳定后投递一次「恢复到策略方向」的任务。
+     * 同一 Activity 的旧任务先撤销；TV 端或进场方向等于恢复方向时不投递，避免重复赋值。
+     */
+    @Synchronized
+    fun applyInitialOrientation(
+        activity: Activity,
+        isTvDevice: Boolean,
+        intent: Intent?,
+        applyOrientation: (Int) -> Unit,
+    ) {
+        activity.requestedOrientation = resolveInitialOrientation(isTvDevice, intent)
+        cancelOrientationRestore(activity)
+        val entry = readEntryOrientation(intent)
+        val restore = resolveRestoreOrientation(isTvDevice, intent)
+        if (!PlayerTransitionAndPipPolicy.shouldDeferOrientationRestore(isTvDevice, entry, restore)) return
+        val task = Runnable {
+            if (!activity.isFinishing && !activity.isDestroyed) applyOrientation(restore)
+        }
+        activity.window.decorView.post(task)
+        pendingRestoreTasks[activity] = task
+    }
+
+    /** 读取源 Activity 当前显示旋转角并映射为精确进场方向；读不到时回退 UNSPECIFIED。 */
+    private fun resolveEntryOrientationFromDisplay(from: Activity): Int {
+        val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            from.display?.rotation
+        } else {
+            @Suppress("DEPRECATION")
+            from.windowManager?.defaultDisplay?.rotation
+        } ?: return PlayerTransitionAndPipPolicy.ORIENTATION_UNSPECIFIED
+        return PlayerTransitionAndPipPolicy.orientationForEntry(rotation)
     }
 
     fun startSeamlessCrossEngineSwitch(
@@ -82,6 +146,10 @@ internal object PlayerTransitionHelper {
     ) {
         unregisterActiveMobilePlayer(from)
         targetIntent.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        targetIntent.putExtra(
+            PlayerTransitionAndPipPolicy.EXTRA_ENTRY_ORIENTATION,
+            resolveEntryOrientationFromDisplay(from),
+        )
         targetIntent.putExtra(
             PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION,
             PlayerTransitionAndPipPolicy.orientationForCrossSwitch(currentRequestedOrientation),

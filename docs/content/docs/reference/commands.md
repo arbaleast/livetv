@@ -64,7 +64,8 @@ adb shell input keyevent KEYCODE_BACK
 | `STATE_CURRENT_CHANNEL_ID` | `current_channel_id` | 屏幕旋转或后台进程重建时保存的当前频道 ID，**恢复优先级高于初始 Intent** |
 | `CctvWebPlayerActivity.EXTRA_CHANNEL_ID` | `com.livetv.android.extra.CCTV_CHANNEL_ID` | 手机端央视网页播放页目标频道 ID |
 | `CctvWebPlayerActivity.EXTRA_CHANNEL_NAME` | `com.livetv.android.extra.CCTV_CHANNEL_NAME` | 手机端央视网页播放页频道名称 |
-| `PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION` | `com.livetv.android.extra.PREFERRED_ORIENTATION` | 手机端跨引擎切台时透传的当前屏幕锁定方向 |
+| `PlayerTransitionAndPipPolicy.EXTRA_ENTRY_ORIENTATION` | `com.livetv.android.extra.ENTRY_ORIENTATION` | 手机端跨引擎切台的精确进场方向（对应 `ROTATION_0/90/180/270` 映射出的 `PORTRAIT/LANDSCAPE/REVERSE_PORTRAIT/REVERSE_LANDSCAPE`），目标页 `setContentView` 前应用以防 180° 翻转 |
+| `PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION` | `com.livetv.android.extra.PREFERRED_ORIENTATION` | 手机端跨引擎切台窗口稳定后恢复的连续旋转策略方向（如 `SENSOR_LANDSCAPE` 或用户在原页锁定的方向） |
 | `PlayerTransitionAndPipPolicy.EXTRA_FROM_CROSS_SWITCH` | `com.livetv.android.extra.FROM_CROSS_SWITCH` | 标记本次启动来自跨引擎无缝切台，触发消费暂存尾帧 Bitmap |
 {#intent-extra-contract-table .wide}
 

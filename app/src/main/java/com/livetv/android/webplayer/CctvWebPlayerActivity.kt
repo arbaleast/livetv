@@ -123,7 +123,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         supportsPip = PlayerTransitionHelper.supportsPictureInPicture(this)
         PlayerTransitionHelper.applyIncomingNoTransitionIfNeeded(this, intent)
         PlayerTransitionHelper.registerActiveMobilePlayer(this) { dismissForOtherEngine() }
-        requestedOrientation = PlayerTransitionHelper.resolveInitialOrientation(isTvDevice = false, intent = intent)
+        PlayerTransitionHelper.applyInitialOrientation(this, isTvDevice = false, intent = intent) { requestedOrientation = it }
         val density = resources.displayMetrics.density
         nativeControlsVisible = PlayerUiPreferences.isCctvWebControlsVisible(this)
         gestureController = CctvWebGestureController(
@@ -245,6 +245,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
     }
 
     override fun onDestroy() {
+        PlayerTransitionHelper.cancelOrientationRestore(this)
         PlayerTransitionHelper.unregisterActiveMobilePlayer(this)
         coordinator.cancelPendingCapture()
         engine.onHostDestroyStart()
@@ -263,11 +264,9 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         switchingEngine = false
         PlayerTransitionHelper.applyIncomingNoTransitionIfNeeded(this, intent)
         PlayerTransitionHelper.registerActiveMobilePlayer(this) { dismissForOtherEngine() }
+        PlayerTransitionHelper.cancelOrientationRestore(this)
         if (intent.hasExtra(PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION)) {
-            requestedOrientation = PlayerTransitionHelper.resolveInitialOrientation(
-                isTvDevice = false,
-                intent = intent,
-            )
+            PlayerTransitionHelper.applyInitialOrientation(this, isTvDevice = false, intent = intent) { requestedOrientation = it }
         }
         val latestStore = runCatching { app.catalogStore.getAllCategories() }.getOrDefault(emptyList())
         if (latestStore.isNotEmpty()) {

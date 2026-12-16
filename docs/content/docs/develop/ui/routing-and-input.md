@@ -104,7 +104,14 @@ flowchart TD
 三个播放页在 `AndroidManifest.xml` 中均声明自行处理 `orientation|screenSize|screenLayout|smallestScreenSize` 配置变更，旋转屏幕时只重算安全区与挖孔屏内边距（`WindowInsets`），**不重建 Activity、不销毁 ExoPlayer 或 WebView**：
 
 - **电视端**：`TvPlayerActivity` 经 `PlayerTransitionAndPipPolicy.resolveInitialOrientation` 恒定锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`）。
-- **手机与平板端**：`MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 经 `PlayerTransitionHelper.resolveInitialOrientation` 默认以正/反重力横屏（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`）起播，支持用户点击底栏按钮手动切为竖屏；跨引擎切台时通过 Intent Extra 透传当前锁定方向，避免切台瞬间屏幕来回翻转。
+- **手机与平板端**：`MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 经 `PlayerTransitionHelper.resolveInitialOrientation` 默认以正/反重力横屏（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`）起播，支持用户点击底栏按钮手动切为竖屏；跨引擎切台时透传精确进场方向与稳定后的策略方向，既不翻转也不丢失后续旋转能力。
+
+跨引擎切台的方向恢复分**进场**与**稳定后**两步，避免反向横屏切页时先翻转 180° 再转回：
+
+1. **精确进场方向**：发起切台的播放页先读当前显示旋转角（API 30+ 用 `display?.rotation`，低版本回退 `windowManager.defaultDisplay?.rotation`），`PlayerTransitionAndPipPolicy.orientationForEntry` 把 `ROTATION_0/90/180/270` 分别映射为 `PORTRAIT/LANDSCAPE/REVERSE_PORTRAIT/REVERSE_LANDSCAPE`，经新增的 `EXTRA_ENTRY_ORIENTATION` 透传；目标页在 `setContentView` 之前以及 `onNewIntent`/`onIncomingIntent` 收到该 extra 时优先应用精确方向。缺少 extra 时用 `resolveRequestedOrientation(isTvDevice)` 兜底，保证普通同页换台也有确定方向。
+2. **稳定后恢复连续旋转**：目标页窗口挂载稳定后（`decorView.post`）把方向切回 `EXTRA_PREFERRED_ORIENTATION` 透传的策略方向（如 `SENSOR_LANDSCAPE` 或用户在原页锁定的方向），此后翻转手机仍可自由旋转。
+
+旋转角到精确方向的纯映射与兜底判定留在 `PlayerTransitionAndPipPolicy`（可纯 JVM 单测，新增 `ORIENTATION_REVERSE_LANDSCAPE`/`ORIENTATION_REVERSE_PORTRAIT` 常量对齐 `ActivityInfo`），两个播放页只保留读取框架旋转角与调用 `requestedOrientation` 的薄层。
 
 ### 画中画（PiP）六项准入门禁与比例钳制（`PlayerTransitionAndPipPolicy`）
 

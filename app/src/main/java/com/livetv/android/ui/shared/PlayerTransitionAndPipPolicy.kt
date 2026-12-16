@@ -23,6 +23,7 @@ enum class CrossEngineCctvPrecheck {
  */
 object PlayerTransitionAndPipPolicy {
 
+    const val EXTRA_ENTRY_ORIENTATION = "com.livetv.android.extra.ENTRY_ORIENTATION"
     const val EXTRA_PREFERRED_ORIENTATION = "com.livetv.android.extra.PREFERRED_ORIENTATION"
     const val EXTRA_FROM_CROSS_SWITCH = "com.livetv.android.extra.FROM_CROSS_SWITCH"
 
@@ -41,6 +42,24 @@ object PlayerTransitionAndPipPolicy {
     /** 对应 `ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT`。 */
     const val ORIENTATION_SENSOR_PORTRAIT = 7
 
+    /** 对应 `ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE`，反向横屏进场精确方向。 */
+    const val ORIENTATION_REVERSE_LANDSCAPE = 8
+
+    /** 对应 `ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT`，反向竖屏进场精确方向。 */
+    const val ORIENTATION_REVERSE_PORTRAIT = 9
+
+    /** 对应 `Surface.ROTATION_0`（设备自然方向，纯值为避免 Android 依赖而内联）。 */
+    const val DISPLAY_ROTATION_0 = 0
+
+    /** 对应 `Surface.ROTATION_90`。 */
+    const val DISPLAY_ROTATION_90 = 1
+
+    /** 对应 `Surface.ROTATION_180`。 */
+    const val DISPLAY_ROTATION_180 = 2
+
+    /** 对应 `Surface.ROTATION_270`（反向横屏）。 */
+    const val DISPLAY_ROTATION_270 = 3
+
     private const val CCTV_PREFIX = "cctv:"
     private const val DEFAULT_ASPECT_W = 16
     private const val DEFAULT_ASPECT_H = 9
@@ -56,21 +75,76 @@ object PlayerTransitionAndPipPolicy {
         ORIENTATION_PORTRAIT,
         ORIENTATION_SENSOR_LANDSCAPE,
         ORIENTATION_SENSOR_PORTRAIT,
+        ORIENTATION_REVERSE_LANDSCAPE,
+        ORIENTATION_REVERSE_PORTRAIT,
         PlayerOrientationPolicy.ORIENTATION_USER_LANDSCAPE,
         PlayerOrientationPolicy.ORIENTATION_FULL_USER,
     )
 
+    /** 只允许四种精确方向作为进场方向，传感器/跟随类策略方向不得当作进场精确方向。 */
+    private val ALLOWED_ENTRY_ORIENTATIONS = setOf(
+        ORIENTATION_PORTRAIT,
+        ORIENTATION_LANDSCAPE,
+        ORIENTATION_REVERSE_PORTRAIT,
+        ORIENTATION_REVERSE_LANDSCAPE,
+    )
+
+    /**
+     * 把当前显示旋转角（取自 `Surface.ROTATION_*`，以 [DISPLAY_ROTATION_0] 等常量表示）映射为
+     * 进场精确方向，避免跨引擎切页时先翻转 180° 再转回：
+     * - `ROTATION_0` → [ORIENTATION_PORTRAIT]
+     * - `ROTATION_90` → [ORIENTATION_LANDSCAPE]
+     * - `ROTATION_180` → [ORIENTATION_REVERSE_PORTRAIT]
+     * - `ROTATION_270` → [ORIENTATION_REVERSE_LANDSCAPE]
+     * 非法值返回 [ORIENTATION_UNSPECIFIED]，调用方按普通策略方向兜底。
+     */
+    fun orientationForEntry(displayRotation: Int): Int = when (displayRotation) {
+        DISPLAY_ROTATION_0 -> ORIENTATION_PORTRAIT
+        DISPLAY_ROTATION_90 -> ORIENTATION_LANDSCAPE
+        DISPLAY_ROTATION_180 -> ORIENTATION_REVERSE_PORTRAIT
+        DISPLAY_ROTATION_270 -> ORIENTATION_REVERSE_LANDSCAPE
+        else -> ORIENTATION_UNSPECIFIED
+    }
+
+    /**
+     * 是否需要在窗口稳定后投递一次「恢复到策略方向」的任务。
+     * TV 端恒定横屏、没有精确进场方向、或进场方向与恢复方向一致时都无需重复赋值。
+     */
+    fun shouldDeferOrientationRestore(
+        isTvDevice: Boolean,
+        entryOrientation: Int,
+        restoreOrientation: Int,
+    ): Boolean = !isTvDevice &&
+        entryOrientation != ORIENTATION_UNSPECIFIED &&
+        entryOrientation != restoreOrientation
+
     /**
      * 解析播放页初始化屏幕方向：
      * - TV 端恒定锁横屏，忽略手机端透传参数；
-     * - 手机端若收到合法透传方向（例如跨源切台前锁定的横/竖屏），优先沿用，否则回退 `FULL_USER`。
+     * - 手机端若收到合法透传方向（例如跨源切台前锁定的横/竖屏），优先沿用，
+     *   否则回退 [PlayerOrientationPolicy.resolveRequestedOrientation]（`SENSOR_LANDSCAPE`）。
      */
     fun resolveInitialOrientation(
         isTvDevice: Boolean,
         preferredOrientation: Int?,
     ): Int {
+        return resolveInitialOrientation(isTvDevice, ORIENTATION_UNSPECIFIED, preferredOrientation)
+    }
+
+    /**
+     * 带精确进场方向的初始化方向解析：手机端进场方向合法时优先应用（防 180° 翻转），
+     * 否则退回策略方向，最后才回退系统默认。TV 端恒定横屏，忽略一切透传。
+     */
+    fun resolveInitialOrientation(
+        isTvDevice: Boolean,
+        entryOrientation: Int,
+        preferredOrientation: Int?,
+    ): Int {
         if (isTvDevice) {
             return PlayerOrientationPolicy.resolveRequestedOrientation(isTvDevice = true)
+        }
+        if (entryOrientation in ALLOWED_ENTRY_ORIENTATIONS) {
+            return entryOrientation
         }
         if (preferredOrientation != null && preferredOrientation in ALLOWED_MOBILE_ORIENTATIONS) {
             return preferredOrientation

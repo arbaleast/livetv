@@ -114,6 +114,9 @@ class TvPlayerActivity : NativePlayerHostActivity() {
             binding.tvEpgBar.visibility = View.GONE
             binding.tvEpgProgram.visibility = View.GONE
             binding.tvEpgNext.visibility = View.GONE
+            // 自动超时隐藏紧凑条：两视图都不可见时归位 HIDDEN，
+            // 避免残留覆层态把正常播放态的第一次返回键吞成「收起覆层」。
+            reconcileEpgOverlayState()
         }
     }
 
@@ -265,6 +268,19 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     }
 
     // ---------------- 完整 EPG 覆层：状态机与视图（仅电视端） ----------------
+
+    /**
+     * 任一「隐藏紧凑条 / 收起覆层」路径执行后调用：只要紧凑条与展开面板都不再可见，
+     * 就把状态归位到 HIDDEN。统一走策略层纯函数，杜绝某条分支遗漏归位导致残留态
+     * 误吞正常播放态的第一次返回键。
+     */
+    private fun reconcileEpgOverlayState() {
+        epgOverlayState = PlayerKeyPolicy.epgStateAfterOverlayHidden(
+            current = epgOverlayState,
+            epgBarVisible = binding.tvEpgBar.visibility == View.VISIBLE,
+            guideVisible = binding.tvEpgGuide.visibility == View.VISIBLE,
+        )
+    }
 
     /** 切台 / 离页时把覆层整体复位到纯播放态，清掉窗口、焦点、时钟与卡片。 */
     private fun resetEpgOverlay() {
@@ -715,6 +731,9 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     private fun showErrorCard(error: PlaybackError) {
         cancelPendingZap()
         hideZapOsd()
+        // 错误卡是全屏态：收起所有 EPG 覆层视图并归位 HIDDEN，
+        // 否则残留 COMPACT / EXPANDED 会在错误态误吞返回键。
+        hidePersistentEpgBar()
         binding.tvErrorMessage.text = buildErrorDescription(error)
         binding.tvErrorHint.text = getString(R.string.player_error_card_hint)
         binding.tvErrorCard.visibility = View.VISIBLE
@@ -931,6 +950,9 @@ class TvPlayerActivity : NativePlayerHostActivity() {
 
     override fun openDrawer() {
         cancelPendingZap()
+        // 抽屉是全屏态：收起所有 EPG 覆层视图并归位 HIDDEN，
+        // 否则残留 COMPACT / EXPANDED 会在抽屉态误吞返回键或左右键。
+        hidePersistentEpgBar()
         isControllerOpenedByUser = false
         binding.playerView.hideController()
         binding.channelName.visibility = View.GONE
