@@ -52,4 +52,4 @@ weight: 25
 
 ## 5. 已移除的历史管线
 
-> M3U 解析 / 内置与远程订阅及其 UI 曾于阶段四~八实现，后随代码一并移除；留痕见[技术债清单]({{< relref "/docs/archive/audit/tech-debt" >}})与[项目审计]({{< relref "/docs/archive/audit/project-audit" >}})。现行目录仅 CCTV 静态元数据 + MGTV 公开目录两源，见[媒体管线]({{< relref "/docs/develop/mgtv-player" >}})。
+> M3U 解析 / 内置与远程订阅及其 UI 曾于阶段四~八实现，后随代码一并移除；留痕见[技术债清单]({{< relref "/docs/archive/audit/tech-debt" >}})与[项目审计]({{< relref "/docs/archive/audit/project-audit" >}})。现行目录仅 CCTV 静态元数据 + MGTV 公开目录两源，见[媒体管线]({{< relref "/docs/develop/player/media3-pipeline" >}})。

@@ -9,10 +9,11 @@
 | 新增、修改或维护任何文档 | `docs/AGENTS.md` |
 | 了解设计取舍、非目标、已放弃路线、双端能力矩阵、新功能或排期 | `docs/content/docs/design/roadmap.md` |
 | 改架构、分层依赖、包结构或数据流 | `docs/content/docs/develop/architecture.md` |
-| 改数据结构、频道 / 流 / 节目单 / 更新的抓取解析与存储边界 | `docs/content/docs/develop/data-architecture.md` |
-| 改 MGTV 签名选源、302 跟随、Anime4K 超分或广告静音 | `docs/content/docs/develop/mgtv-player.md` |
-| 改 CCTV 隔离 WebView、预热保活或跨引擎切换 | `docs/content/docs/develop/cctv/cctv-webplayer.md` |
-| 改 TV / 手机端分流、UI 布局、按键拦截或画中画 | `docs/content/docs/develop/ui-routing.md` |
+| 改数据结构、频道 / 流 / 节目单 / 更新的抓取解析与存储边界 | `docs/content/docs/develop/data/_index.md` |
+| 改 MGTV 签名选源 | `docs/content/docs/develop/data/mgtv-source.md` |
+| 改 302 跟随、Anime4K 超分或广告静音 | `docs/content/docs/develop/player/media3-pipeline.md` |
+| 改 CCTV 隔离 WebView、预热保活或跨引擎切换 | `docs/content/docs/develop/player/webview-fallback.md` |
+| 改 TV / 手机端分流、UI 布局、按键拦截或画中画 | `docs/content/docs/develop/ui/routing-and-input.md` |
 | 从零配环境、编译第一个 APK（新手向） | `docs/content/docs/develop/quickstart.md` |
 | 查日常构建命令、Intent Extra 契约、ADB 调试与抓日志 | `docs/content/docs/reference/commands.md` |
 | 查工具链版本基线、运行期阈值常量与存储边界 | `docs/content/docs/reference/parameters.md` |

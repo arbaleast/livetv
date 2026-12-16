@@ -62,7 +62,7 @@ flowchart TD
 
 **结构**。`ResolvedStream` 是一次解析的快照，含播放地址、请求头、有效期、清晰度标签与是否需要解密，并提供临近到期与已到期判定；`StreamResolveResult` 用成功态加七类错误枚举表达结果，覆盖不支持的源、鉴权被拒、未找到、限流、解析失败、网络错误与凭据不可用。请求头按主机名白名单裁剪，防止 302 跳转把凭据带到别的域。
 
-**处理**。播放器切台或播放出错时按频道前缀路由、选源、世代校验后交给 Media3；MGTV 本地签名与白盒选源链路见[MGTV 选源与播放链路]({{< relref "/docs/develop/mgtv-player" >}})，CCTV 本地鉴权与直连结论见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})，载荷解密见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})。本节只固定数据结构与存储契约，不复制上述链路细节。
+**处理**。播放器切台或播放出错时按频道前缀路由、选源、世代校验后交给 Media3；MGTV 本地签名与白盒选源链路见[MGTV 选源与播放链路]({{< relref "/docs/develop/data/mgtv-source" >}})，CCTV 本地鉴权与直连结论见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})，载荷解密见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。本节只固定数据结构与存储契约，不复制上述链路细节。
 
 **存储**。可复用的解析结果缓存在 `StreamRefreshCoordinator` 的会话缓存里，命中未临期的同频道结果直接复用；旋转节点轨迹与匿名设备标识各自保留，有效期快照随结果一起传递。切台、停播与刷新失败都会重置会话缓存。
 
@@ -100,7 +100,7 @@ flowchart TD
     S1 --> S2 --> S3
 ```
 
-**处理**。仓储先判缓存与在途，再逐日抓取归一，完整的抓取、脱壳、解析、跨日合并与时间对位四层链路见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})。解析器丢弃标题缺失、时间非数值或起止倒置的坏条目并按开始时刻排序；凌晨与晚间会额外取相邻日期以覆盖跨夜；`cctv4k` 这类无节目单的频道直接跳过。四类抓取失败一律保留旧缓存，业务上的空只记一次空命中，不覆盖有效数据。
+**处理**。仓储先判缓存与在途，再逐日抓取归一，完整的抓取、脱壳、解析、跨日合并与时间对位四层链路见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})。解析器丢弃标题缺失、时间非数值或起止倒置的坏条目并按开始时刻排序；凌晨与晚间会额外取相邻日期以覆盖跨夜；`cctv4k` 这类无节目单的频道直接跳过。四类抓取失败一律保留旧缓存，业务上的空只记一次空命中，不覆盖有效数据。
 
 **存储**。`CctvEpgStore` 是带有效期的内存缓存，过期即失效，时钟回拨同样按过期处理；同频道的在途请求合并进一张回调表，避免并发重复拉取。节目单不落盘。
 
@@ -171,4 +171,4 @@ flowchart TD
   --console=plain --no-daemon
 ```
 
-其余链路的测试分组、守卫测试覆盖面与必须真机回归的项目见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，播放阶段的解码、超分与广告静音接着读[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/mgtv-player" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
+其余链路的测试分组、守卫测试覆盖面与必须真机回归的项目见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，播放阶段的解码、超分与广告静音接着读[MGTV 原生播放、超分与广告静音]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。

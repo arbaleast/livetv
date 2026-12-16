@@ -136,11 +136,15 @@ app/src/main/java/com/livetv/android/
 | 文档 | 内容 |
 |---|---|
 | [第一次构建与运行](docs/content/docs/develop/quickstart.md) | JDK 17 与 SDK 34 配置、首次编译与真机安装排障 |
-| [代码地图与分层架构](docs/content/docs/develop/architecture.md) | 包结构目录树、单向依赖红线与内存 / 存储边界 |
-| [数据架构：结构、处理与存储](docs/content/docs/develop/data-architecture.md) | 全项目数据结构、目录 / 流 / 节目单 / 更新的抓取解析与进程内存 / 磁盘存储边界 |
-| [MGTV 原生播放、超分与广告静音](docs/content/docs/develop/mgtv-player.md) | 本地 MD5 签名、白盒选源、302 逐跳清头、Anime4K 超分与端侧 KWS 静音 |
-| [CCTV 专题](docs/content/docs/develop/cctv/_index.md) | 鉴权签名、直播载荷解密、电子节目单与网页兜底 |
-| [双端界面、按键拦截与画中画](docs/content/docs/develop/ui-routing.md) | 设备分流、Leanback 焦点记忆、`dispatchKeyEvent` 拦截与画中画门禁 |
+| [代码地图与分层架构](docs/content/docs/develop/architecture.md) | 包结构目录树、单向依赖红线与跨层装配 |
+| [数据架构：结构、处理与存储](docs/content/docs/develop/data/_index.md) | 全项目数据结构、抓取解析与进程内存 / 磁盘存储边界总表 |
+| [MGTV 签名选源与会话刷新](docs/content/docs/develop/data/mgtv-source.md) | 本地 MD5 签名、白盒选源与会话缓存刷新 |
+| [央视鉴权与直连](docs/content/docs/develop/data/cctv-auth.md) | CCTV DN 鉴权协议与直连结论 |
+| [央视节目单数据链路](docs/content/docs/develop/data/cctv-epg.md) | EPG 抓取、解析、时区与缓存链路 |
+| [Media3 播控管线](docs/content/docs/develop/player/media3-pipeline.md) | 302 逐跳清头、Anime4K 超分与端侧 KWS 广告静音 |
+| [央视流本地解密](docs/content/docs/develop/player/stream-decrypt.md) | 直播分片载荷解密方案与参数索引 |
+| [央视网页兜底与跨引擎切换](docs/content/docs/develop/player/webview-fallback.md) | 隔离 WebView 引擎闭环与预热保活 |
+| [双端界面、按键拦截与画中画](docs/content/docs/develop/ui/routing-and-input.md) | 设备分流、Leanback 焦点记忆、`dispatchKeyEvent` 拦截与画中画门禁 |
 | [测试体系与真机回归](docs/content/docs/develop/testing.md) | 纯 JVM 单测全景、6 组源码守卫测试与强制真机回归清单 |
 | [构建、调试与日志命令速查](docs/content/docs/reference/commands.md) | Gradle 任务、Intent Extra 契约与 `LTV.*` 分模块日志抓取命令 |
 | [版本基线、运行参数与存储边界](docs/content/docs/reference/parameters.md) | 工具链版本、重试 / 预热 / 防抖 / 缓存时间阈值与持久化对照表 |

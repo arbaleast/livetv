@@ -11,4 +11,4 @@ section_index: cards
 
 - 查 Gradle 构建任务、ADB 调试、播放页 Intent 契约与 `LTV.*` 日志过滤：见[构建、调试与日志命令速查]({{< relref "/docs/reference/commands" >}})。
 - 查工具链依赖版本与重试 / 预热 / 防抖 / 缓存时间阈值：见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
-- 查数据落盘位置、是否跨进程存活与清理时机：见[数据架构的存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})。
+- 查数据落盘位置、是否跨进程存活与清理时机：见[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})。

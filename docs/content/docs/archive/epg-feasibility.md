@@ -7,7 +7,7 @@ aliases: ["/docs/design/epg"]
 ---
 
 > [!WARNING]+ 历史档案
-> 本文为可行性调研档案，记录当时的判断与结论，不作为现行实现说明。现行能力请以[功能与平台概览]({{< relref "/docs/introduction" >}})为准，落地实现见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})。
+> 本文为可行性调研档案，记录当时的判断与结论，不作为现行实现说明。现行能力请以[功能与平台概览]({{< relref "/docs/introduction" >}})为准，落地实现见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})。
 
 > [!NOTE]+ 结论时效性
 > 调研结论已按场景分层兑现：CCTV（`cctv1`–`cctv17`）已编码落地并完成真机验证，授权仍是产品化前的评估项；MGTV 无稳定可对齐的公开源，维持长期探索。进度以 [Issue #8](https://github.com/arbaleast/livetv/issues/8)为准，本篇只保留当时的可行性与难点判断。
@@ -15,16 +15,16 @@ aliases: ["/docs/design/epg"]
 本篇评估“选台时看到正在播什么”这一诉求，能否用合规稳定、无需自建服务端的方式落地，并按数据源把结论分成两层：**CCTV 场景已选定央视网源、数据链路与两端界面已编码落地并完成真机验证；MGTV 场景维持长期探索**。面向评估者与规划审阅者，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)，进度以 Issue 为准。现状能力见[功能与平台概览]({{< relref "/docs/introduction" >}})，方向索引见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
 
 > [!NOTE] 结论速览
-> 代码里原本铺好节目单标识与信息卡脚手架，缺的曾是数据源：公开源普遍没有授权承诺、没有稳定性保障，还要额外处理时区对齐与频道映射。央视网源与 CCTV 的 `epgId` 天然对齐，一次解决映射难点，据此已完成 [CCTV 节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})及两端界面的编码，进入真机验证。合规风险仍是产品化前的评估项，不以技术落地视为可正式交付。MGTV 没有可用源，维持探索、不承诺交付时间。
+> 代码里原本铺好节目单标识与信息卡脚手架，缺的曾是数据源：公开源普遍没有授权承诺、没有稳定性保障，还要额外处理时区对齐与频道映射。央视网源与 CCTV 的 `epgId` 天然对齐，一次解决映射难点，据此已完成 [CCTV 节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})及两端界面的编码，进入真机验证。合规风险仍是产品化前的评估项，不以技术落地视为可正式交付。MGTV 没有可用源，维持探索、不承诺交付时间。
 
 ## 现状：数据链路与界面已就位哪些
 
 | 能力 | 现状 | 详细出处 |
 |---|---|---|
-| 节目单标识 | 频道模型含 `epgId` 字段；CCTV 随包目录与 MGTV 目录都已填值，MGTV 以 `cameraId` 作为该标识 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data-architecture" >}}) |
-| 手机端信息卡 | 加载遮罩已能绑定“正在播 / 接下来播”文本：缓存命中时显示，未命中时整块隐藏 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui-routing" >}}) |
+| 节目单标识 | 频道模型含 `epgId` 字段；CCTV 随包目录与 MGTV 目录都已填值，MGTV 以 `cameraId` 作为该标识 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}}) |
+| 手机端信息卡 | 加载遮罩已能绑定“正在播 / 接下来播”文本：缓存命中时显示，未命中时整块隐藏 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) |
 | 启用开关 | 加载场景策略已为四类场景标记允许显示信息卡，并由播放页在加载期接入，命中即显示 | 同上 |
-| 网页端接口 | 隔离 WebView 主动拦截央视网的节目单与列表接口，把它们当作播放页外围资源；节目数据改由客户端仓储提供 | [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}}) |
+| 网页端接口 | 隔离 WebView 主动拦截央视网的节目单与列表接口，把它们当作播放页外围资源；节目数据改由客户端仓储提供 | [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}}) |
 
 CCTV 场景已把脚手架补齐为可用功能：仓储与缓存给信息卡喂真实数据，两端界面也已接入。原先“无人调用且接口被拦”的技术债结论是落地前的历史判断，详见[技术债历史档案]({{< relref "/docs/archive/audit/tech-debt" >}})。
 
@@ -66,7 +66,7 @@ CCTV 场景已把脚手架补齐为可用功能：仓储与缓存给信息卡喂
 
 | 场景 | 数据源 | 映射难点 | 结论 |
 |---|---|---|---|
-| CCTV（`cctv1`–`cctv17`） | 央视网公开节目接口（仅 `cctv9` → `cctvjilu`、`cctv14` → `cctvchild` 沿用官网特殊 slug） | 规则固定，极易维护 | [数据链路与两端界面]({{< relref "/docs/develop/cctv/cctv-epg" >}})已编码落地并通过真机验证；授权仍是产品化前的评估项 |
+| CCTV（`cctv1`–`cctv17`） | 央视网公开节目接口（仅 `cctv9` → `cctvjilu`、`cctv14` → `cctvchild` 沿用官网特殊 slug） | 规则固定，极易维护 | [数据链路与两端界面]({{< relref "/docs/develop/data/cctv-epg" >}})已编码落地并通过真机验证；授权仍是产品化前的评估项 |
 | MGTV | 无稳定且可对齐的公开源 | 目录以 `cameraId` 充当标识，与任一源无对应 | 维持长期探索，不承诺交付时间 |
 
 进入实现的三个门槛逐项对照 CCTV：
@@ -77,10 +77,10 @@ CCTV 场景已把脚手架补齐为可用功能：仓储与缓存给信息卡喂
 | 频道映射稳定可维护 | 除 `cctv9` / `cctv14` 复用官网直播页固定 slug 外，其余 `epgId` 与接口频道代码逐字相同 |
 | 时区规则可单测对齐 | 采用固定节目时区、当日加次日滚动窗口，已用纯 JVM 单测覆盖跨零点与境外时区 |
 
-唯一未闭合的是授权：该接口无授权承诺，技术侧只覆盖“直连、零服务端、不冒用会话”的可行性。CCTV 的[数据链路与两端界面]({{< relref "/docs/develop/cctv/cctv-epg" >}})已完成编码、编译、JVM 单测与真机验证；这属于技术落地，不等于正式商用交付，授权仍需在产品化前单独评估。
+唯一未闭合的是授权：该接口无授权承诺，技术侧只覆盖“直连、零服务端、不冒用会话”的可行性。CCTV 的[数据链路与两端界面]({{< relref "/docs/develop/data/cctv-epg" >}})已完成编码、编译、JVM 单测与真机验证；这属于技术落地，不等于正式商用交付，授权仍需在产品化前单独评估。
 
 ## 边界与追溯
 
-- 本篇只做可行性判断与场景分层，具体接口实现、参数与代码以开发文档为准；CCTV 的落地实现见[数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})、[电视端界面]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})与[手机端界面]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})。
+- 本篇只做可行性判断与场景分层，具体接口实现、参数与代码以开发文档为准；CCTV 的落地实现见[数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})、[电视端界面]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
 - 现状事实以现行源码为准；历史判断见[技术债历史档案]({{< relref "/docs/archive/audit/tech-debt" >}})与[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})。
 - 进度与状态以 Issue 为准，本篇只记录场景分层结论，不单独维护进度；交付状态变化后只更新关联 Issue。

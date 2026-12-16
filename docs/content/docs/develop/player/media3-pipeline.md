@@ -1,12 +1,12 @@
 ---
-title: MGTV 原生播放、超分与广告静音
-linkTitle: MGTV 原生播放
-description: MGTV 频道从本地签名、白盒选源、302 逐跳清头与明文回源，到 Media3 解码、Anime4K 超分与端侧广告静音的完整链路
-weight: 40
-aliases: ["/docs/media-pipeline", "/docs/dev/media-pipeline"]
+title: MGTV Media3 播控、超分与广告静音
+linkTitle: MGTV 播控与增强
+description: 合规 HLS 流如何经 Media3 解码出画、302 逐跳清头与明文回源、Anime4K 实时超分与端侧广告静音状态机的完整播控管线
+weight: 41
+aliases: ["/docs/develop/mgtv-player", "/docs/media-pipeline", "/docs/dev/media-pipeline"]
 ---
 
-当用户在电视或手机上点开一个 `mgtv:` 前缀的频道时，它手里只有频道标识（如机位 ID），还没有真正能播的 `.m3u8` 地址。本页顺着一次点击的时间顺序，讲清应用怎样在本地算出签名、选出合规的 HLS 流、安全跟随 CDN 跳转，并在 Media3 ExoPlayer 上挂载实时超分与离线广告静音。
+拿到合规的 `.m3u8` 流地址后（签名选源与会话刷新见[MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}})），本页顺着一次点击的时间顺序，讲清应用如何在 Media3 ExoPlayer 上安全跟随 CDN 跳转，并挂载实时超分与离线广告静音。
 
 ## 一条流从点击到出画的全过程
 
@@ -23,29 +23,6 @@ flowchart TD
     Post --> Video["视频帧：Anime4kCnnGlEffect 实时超分"]
     Post --> Audio["音频流：旁路采样 → 离线检出 → AdMuteStateMachine 静音"]
 ```
-
-## 本地计算签名与白盒选源（`data/mgtv/`）
-
-所有鉴权计算均在纯 Kotlin 层动态完成，源码里不存放任何抓包 Cookie、Token 或写死的签名串（由 `MgtvEndpointsTest` 源码扫描守卫强制检查）：
-
-1. **动态参数签名（`MgtvSigner`）**：将请求参数按参数名升序拼接，首尾加上固定盐值后做 MD5，输出 32 位大写十六进制 `sign`；`HttpMgtvSourceFetcher` 附上该签名与匿名设备 ID 请求播放源接口。
-2. **白盒合规选源（`MgtvSourceSelector`）**：上游接口返回的候选流质量参差不齐，选源器只放行**同时满足以下四条**的流：
-   - 非 DRM 加密流（`!isDrm`）；
-   - 格式为 `.m3u8`（HLS 直播流）；
-   - HDCP 硬件保护位严格等于 `0`（缺失或非零一律拒绝，遵循 fail-closed 原则）；
-   - 初始地址为合法的 `https://` 且包含有效主机名。
-
-> [!NOTE] 选源不过滤 `isp2p` 字段的原因
-> 上游返回的 `isp2p=1` 仅代表“官方客户端另外支持 P2P 加速”，并不影响该 `.m3u8` 地址作为标准 HTTPS HLS 流直接拉取（典型如湖南经视机位返回 `isp2p=1`，实测其分片完全是标准 MPEG-TS）。如果按 `isp2p==0` 误杀，这类频道就会永远提示无可用源。
-
-在所有合规流中，`MgtvSourceSelector` 优先匹配期望清晰度，未命中时按分辨率数值（如 `1080P` > `720P`）确定性降序回退，选出唯一最佳源交给 `MgtvStreamResolver`。
-
-## 临期刷新与错误快速失败（`domain/stream/` & `player/`）
-
-直播流地址带有时效签名，播久了或切后台再回来可能会过期返回 `HTTP 403`。这里由两层策略配合处理，既保证自动续期，又防止弱网或受限流时死循环重试：
-
-- **会话缓存与单次 403 续期（`StreamRefreshCoordinator`）**：流地址在内存中附带过期时间缓存；距离过期不足 60 秒时主动重解析。播放中途若收到 `403`，协调器允许**重解析一次**拿新签名重试；若新地址紧接着第二次仍返回 `403`，或遇到 `429`（请求过频），立即快速失败，绝不无限刷接口。
-- **退避重试与切备用源（`RetryPolicy`）**：对于常规网络超时或 `500` / `503` 服务端抖动，状态机在当前源上按 `1500 ms`、`3000 ms` 退避重试两次；耗尽后若有备用源则自动切换，全部耗尽才进入错误态提示用户按确认键重置。
 
 ## 302 逐跳清头与明文回源（`media/ScopedHeaderDataSourceFactory`）
 
@@ -82,6 +59,10 @@ stateDiagram-v2
     USER_OVERRIDDEN_COOLDOWN --> MONITORING: 冷却 30 秒结束 / 切台重置
 ```
 
+## 退避重试与切备用源（`player/RetryPolicy`）
+
+对于常规网络超时或 `500` / `503` 服务端抖动，状态机在当前源上按 `1500 ms`、`3000 ms` 退避重试两次；耗尽后若有备用源则自动切换，全部耗尽才进入错误态提示用户按确认键重置。
+
 ## 改代码前须知与必跑测试
 
 改动签名、选源、跳转过滤、重试或广告静音状态机后，先跑对应纯 JVM 单测套件：
@@ -101,4 +82,4 @@ stateDiagram-v2
 > [!IMPORTANT] 必须上真机验证的改动
 > 修改 `ScopedHeaderDataSourceFactory` 的 302 跟随、`Anime4kCnnGlEffect` 着色器或 `SherpaOnnxAdAudioDetector` 音频旁路时，纯 JVM 单测无法模拟真实 CDN 重定向与 OpenGL / 音频硬件时序，交付前必须在 64 位真机上实测出画、超分切换与音频恢复。
 
-了解 MGTV 原生播放管线后，下一篇进入央视播放链路：[CCTV 专题]({{< relref "/docs/develop/cctv" >}})。
+了解 MGTV 原生播控管线后，下一篇进入央视播放链路：[央视直播鉴权与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})。

@@ -8,7 +8,7 @@ aliases: ["/docs/develop/cctv/cctv-epg-mobile-ui"]
 
 > [!NOTE] 已落地至 `app/` 代码并完成手机真机验证
 > 本版基于真机体验反馈，彻底废弃“底栏下方再挂一排方框卡片”的叠放结构，改为 **“播放控制 + 节目时间轴”融合底栏 + 右侧竖向节目单抽屉**。无 EPG 数据时上方节目与时间轴自动隐藏，只留原有播控行；有数据时自然融进播放器底部渐变暗角，不挡视频字幕、不与锁屏按钮冲突。
-> 关联[设计与路线图]({{< relref "/docs/design/roadmap" >}})，数据链路见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})，电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})。
+> 关联[设计与路线图]({{< relref "/docs/design/roadmap" >}})，数据链路见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})，电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})。
 
 ## 一句话定位
 
@@ -94,5 +94,5 @@ stateDiagram-v2
 
 ## 边界与追溯
 
-- 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})；电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/cctv/cctv-epg-ui" >}})；触控控制条、旋转与画中画机制见[双端界面与按键]({{< relref "/docs/develop/ui-routing" >}})。
+- 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})；电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})；触控控制条、旋转与画中画机制见[双端界面与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})。
 - 常量与尺寸收敛记录见[开发参数参考]({{< relref "/docs/reference/parameters" >}})。

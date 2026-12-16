@@ -24,7 +24,7 @@ weight: 50
 
 ## 隔离容器的定位与接管时机
 
-央视频道的 CCTV 1–17 直播（`cctv:` 前缀）双端默认走原生 Media3 播放，`data/cctv/` 在本地复现鉴权、拿到流地址，并经本地解密把画面还原为清晰画面（机制见 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})与 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})）。原生是**首选通道**，隔离 WebView 容器只在两类情况接管：
+央视频道的 CCTV 1–17 直播（`cctv:` 前缀）双端默认走原生 Media3 播放，`data/cctv/` 在本地复现鉴权、拿到流地址，并经本地解密把画面还原为清晰画面（机制见 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})与 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})）。原生是**首选通道**，隔离 WebView 容器只在两类情况接管：
 
 - **原生失败时兜底**：官方鉴权规则变动、原生解析或起播持续失败时，手机端切到该容器，用官方网页自己的脚本把这一路播出来；待下次切台或重试仍会再次优先尝试原生。
 - **CCTV-4K 常驻通道**：4K 是点播轮播、VDN 鉴权与本地解密都不支持，手机端直接由该容器按官方点播列表轮播，这是唯一“天生不走原生”的频道。
@@ -145,4 +145,4 @@ flowchart TD
 > [!WARNING] 网页销毁与尾帧交接必须真机实测
 > 凡触及 `CctvWebEngine` 槽位生命周期或 `CrossEngineSwitchCoordinator` 抓帧时序的修改，都必须在手机真机上连续执行“CCTV 内连切 → 2 秒内回切 → 切到 MGTV → 切回 CCTV → 按小窗后再从首页点另一引擎频道”，确认无黑屏闪烁、无双音轨叠音、退出后无残留 WebView 音频。
 
-理清这条兜底链路后，可继续看[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui-routing" >}})，了解电视遥控器与手机触控如何在界面层分流与共享宿主。
+理清这条兜底链路后，可继续看[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，了解电视遥控器与手机触控如何在界面层分流与共享宿主。

@@ -85,11 +85,11 @@ app/src/main/java/com/livetv/android/
 
 ## 内存与磁盘边界
 
-架构上只守一条事实：**业务数据默认只活在进程内存，冷启动重拉；落盘的仅少量偏好与私有文件。** 逐类的内存态、磁盘落点、归属类与“进程重启后是否保留”见[数据架构的存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})，纯数值阈值与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+架构上只守一条事实：**业务数据默认只活在进程内存，冷启动重拉；落盘的仅少量偏好与私有文件。** 逐类的内存态、磁盘落点、归属类与“进程重启后是否保留”见[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，纯数值阈值与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ## 改动架构层时的必跑检查
 
 - 新增或移动了 `player/` 下的文件：运行 `./gradlew testDebugUnitTest --tests "*PlayerLayerPurityTest" --console=plain --no-daemon`，确认未违反零 Android 依赖契约。
 - 修改了包结构或全局装配：运行交付前全量命令 `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon`。
 
-理解全局骨架后，继续阅读数据入口：[数据架构：结构、处理与存储]({{< relref "/docs/develop/data-architecture" >}})。
+理解全局骨架后，继续阅读数据入口：[数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}})。

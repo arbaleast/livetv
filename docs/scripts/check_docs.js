@@ -29,8 +29,9 @@ const CONTENT = path.join(ROOT, 'docs', 'content');
 const DOCROOT = path.join(CONTENT, 'docs');
 const README = path.join(ROOT, 'README.md');
 const ROOT_AGENTS = path.join(ROOT, 'AGENTS.md');
-const DEPRECATED = ['docs/content/docs/dev/'];
+const DEPRECATED = ['docs/content/docs/dev/', 'docs/content/docs/develop/cctv/'];
 const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'reference', 'design', 'appendix', 'archive']);
+const ALLOWED_DEVELOP_SUBDIRS = new Set(['data', 'player', 'ui']);
 
 // ============================================================
 // 三层互斥符号定义（与 Phase 0b 同口径；☑ U+2611 仅归层 1）
@@ -282,6 +283,18 @@ function checkDirWhitelist(errors, errorsPush) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
   for (const d of findUnexpectedDocsSubdirs()) push(d, 1, 'UNEXPECTED_DOCS_SUBDIR: 不在允许的分区白名单内');
 }
+function findUnexpectedDevelopSubdirs(developRoot = path.join(DOCROOT, 'develop')) {
+  const bad = [];
+  if (!fs.existsSync(developRoot)) return bad;
+  for (const e of fs.readdirSync(developRoot, { withFileTypes: true })) {
+    if (e.isDirectory() && !ALLOWED_DEVELOP_SUBDIRS.has(e.name)) bad.push(rel(path.join(developRoot, e.name)));
+  }
+  return bad;
+}
+function checkDevelopDirWhitelist(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const d of findUnexpectedDevelopSubdirs()) push(d, 1, 'UNEXPECTED_DEVELOP_SUBDIR: develop/ 下仅允许 data / player / ui');
+}
 
 // ============================================================
 // A4 / A5 / A6 / A7 的规则判定（纯函数，供 self-test 复用）
@@ -425,6 +438,7 @@ function runStatic() {
   checkReadmeLinks(errors);
   checkSymlinks(errors);
   checkDirWhitelist(errors);
+  checkDevelopDirWhitelist(errors);
   checkStaticRules(errors);
   if (errors.length) {
     console.log(`文档检查失败，共 ${errors.length} 处问题：`);
@@ -439,10 +453,10 @@ function runStatic() {
   console.log(`  - ${nDocs} 篇文档 Front Matter 合规（含 title / weight）`);
   console.log('  - OINK 根首页数据文件（docs/data/home.yaml）存在且包含 sections');
   console.log('  - 正文无一级 # 标题（已跳过代码围栏）');
-  console.log('  - 无废弃 dev/ 路径残留');
+  console.log('  - 无废弃 dev/ 与 develop/cctv/ 路径残留');
   console.log(`  - ${nRelref} 处 relref 目标全部存在；README 相对链接/图片全部存在`);
   console.log('  - 逐级 symlink 拦截：无符号链接');
-  console.log('  - 目录白名单：docs/content/docs/ 分区目录全部合法');
+  console.log('  - 目录白名单：docs/content/docs/ 分区目录、develop/ 子目录全部合法');
   console.log('  - 三层互斥符号：0（archive 豁免）');
   console.log('  - Mermaid 围栏：放行（静态识别器仅作信息用途，OINK 原生渲染）');
   console.log('  - 词法职责边界与源码行号坐标：0（archive 豁免）');
@@ -464,7 +478,7 @@ module.exports = {
   ALLOW_TEXT_PRESENTATION_EP, BLOCK_UNICODE_EMOJI_RE, BLOCK_STATUS_GLYPH_RE, BLOCK_DECORATIVE_SYMBOL_RE,
   scanSymbols, codePoint, fmBlock, walkMd, walkAll, bodyLines, hugoPath, collectResolvable, isUnder, stripInlineCode,
   checkFrontMatter, checkDuplicateH1, checkDeprecatedPaths, checkRelrefs, checkReadmeLinks,
-  checkSymlinks, findUnexpectedDocsSubdirs, checkDirWhitelist,
+  checkSymlinks, findUnexpectedDocsSubdirs, checkDirWhitelist, findUnexpectedDevelopSubdirs, checkDevelopDirWhitelist,
   isArchive, symbolTarget, USER_LIKE, boundaryLeaks, sourceCoordLeaks, internalIdLeaks,
   relrefTarget, inlineCodeSpans, bareOrCodeRelrefFindings,
   archiveBannerPresent, mermaidStaticFindings, checkStaticRules, hasHugo
@@ -960,6 +974,17 @@ function runSelfTest() {
 
     group('C4 静态规则矩阵（目录白名单/职责边界/横幅/内部编号）', () => {
       assert.deepEqual(findUnexpectedDocsSubdirs(DOCROOT), []);
+      // develop/ 子目录白名单：真实仓库仅 data / player / ui；合成目录下多余子目录被检出。
+      assert.deepEqual(findUnexpectedDevelopSubdirs(), [], '真实 develop/ 含越界子目录');
+      const synthDev = path.join(tmpRoot, 'develop-wl');
+      fs.mkdirSync(path.join(synthDev, 'data'), { recursive: true });
+      fs.mkdirSync(path.join(synthDev, 'bogus'), { recursive: true });
+      const synthBad = findUnexpectedDevelopSubdirs(synthDev);
+      assert.equal(synthBad.length, 1, '越界 develop 子目录未检出');
+      assert.ok(synthBad[0].endsWith('develop-wl/bogus'), '检出的不是越界子目录');
+      // 废弃路径清单必须同时含 dev/ 与 develop/cctv/。
+      assert.ok(DEPRECATED.includes('docs/content/docs/dev/'));
+      assert.ok(DEPRECATED.includes('docs/content/docs/develop/cctv/'));
       assert.ok(boundaryLeaks('docs/content/docs/introduction.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
       assert.equal(boundaryLeaks('docs/content/docs/archive/old.md', 'TvPlayerActivity.kt').length, 0);
       assert.ok(sourceCoordLeaks('docs/content/docs/develop/architecture.md', '见 Foo.kt:12 与 Bar.kt:20-25').length >= 2);

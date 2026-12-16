@@ -23,7 +23,7 @@ weight: 60
 对 LiveTV 而言，核心问题是：官方网页用一段内联脚本完成签名，客户端能否在本地复现同样的计算，拿到原生播放器可直接消费的流地址。实测答案是**可以**——签名算法还原为一次标准 MD5 计算，鉴权能稳定拿到 HLS 地址。
 
 > [!WARNING]+ 鉴权成功不等于直接出画
-> 鉴权拿到的分片是明文 MPEG-TS 容器，但视频 NAL 载荷另有加密层。早期把“容器明文”误判为“整条流无需解密”，导致原生直连解出灰屏与花屏。这一加密层的取证结论见[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})，已落地的本地解密链路见 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})。本篇下述鉴权机制本身保持不变。
+> 鉴权拿到的分片是明文 MPEG-TS 容器，但视频 NAL 载荷另有加密层。早期把“容器明文”误判为“整条流无需解密”，导致原生直连解出灰屏与花屏。这一加密层的取证结论见[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})，已落地的本地解密链路见 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。本篇下述鉴权机制本身保持不变。
 
 ## 鉴权协议与签名构成
 
@@ -70,7 +70,7 @@ auth-key = hbss + "-" + rand + "-" + md5(channel + hbss + rand + 固定指纹盐
 
 鉴权响应的 `manifest.hls_cdrm` 给出 HLS master 地址，下面挂多档清晰度（高清到标清）。沿 master → media playlist → 分片一路拉取，分片的**容器**是标准 MPEG-TS（每 188 字节一个 `0x47` 同步字节，`Content-Type: video/MP2T`）。
 
-容器可拉取只是必要条件：分片内的视频载荷另有加密层，直接喂给 Media3 会解出灰屏与花屏。这层加密的取证与本地解密实现不在本篇职责内，见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})与[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})。
+容器可拉取只是必要条件：分片内的视频载荷另有加密层，直接喂给 Media3 会解出灰屏与花屏。这层加密的取证与本地解密实现不在本篇职责内，见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})与[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})。
 
 ## 验证事实
 
@@ -106,9 +106,9 @@ mgtv / 静态 → 原生 Media3            mgtv / 静态 → 原生 Media3（不
 关键点在于：`PlayerManager` 只消费 `StreamResolver` 返回的 `ResolvedStream`，只要解析器交出有效 m3u8 地址并配合 `media/` 层解密数据源，播放宿主、重试状态机与 Media3 桥接全部复用。
 
 > [!NOTE]+ 载荷加密由本地解密层解决
-> 本节结论解决“能否本地拿到流地址”。原生直连出画曾遇到视频载荷加密导致的灰屏与花屏，该问题已由[央视直播流本地解密链路]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})解决并在真机验证通过，央视 1–17 已可原生清晰出画。WebView 兜底通道的触发与接管见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
+> 本节结论解决“能否本地拿到流地址”。原生直连出画曾遇到视频载荷加密导致的灰屏与花屏，该问题已由[央视直播流本地解密链路]({{< relref "/docs/develop/player/stream-decrypt" >}})解决并在真机验证通过，央视 1–17 已可原生清晰出画。WebView 兜底通道的触发与接管见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
-原生直连是主路径，但固定盐、鉴权接口或 CDN 路径都可能随官方版本变化而失效，因此保留隔离 WebView 作为手机端兜底。这一通道的接管时机、槽位预热与尾帧交接细节属播放内核层职责，见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})，各接入点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，双引擎方案的来由见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
+原生直连是主路径，但固定盐、鉴权接口或 CDN 路径都可能随官方版本变化而失效，因此保留隔离 WebView 作为手机端兜底。这一通道的接管时机、槽位预热与尾帧交接细节属播放内核层职责，见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，各接入点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，双引擎方案的来由见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
 
 ## 参考
 

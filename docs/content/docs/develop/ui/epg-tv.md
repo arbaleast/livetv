@@ -7,7 +7,7 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 ---
 
 > [!NOTE] 本设计已按修订边界编码落地：编译与 JVM 单测通过，待电视端真机验证
-> 本版基于 EPG UI 审查结论收敛电视端交互：**切台信息条（`tv_epg_bar`）默认 4 秒后自动收起回到纯播放态，不再永久常驻并劫持左键与确认键**；改用纯播放态原本闲置的 **右键（`DPAD_RIGHT`）** 作为呼出完整节目流的唯一入口。关联[设计与路线图]({{< relref "/docs/design/roadmap" >}})，数据链路见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})。
+> 本版基于 EPG UI 审查结论收敛电视端交互：**切台信息条（`tv_epg_bar`）默认 4 秒后自动收起回到纯播放态，不再永久常驻并劫持左键与确认键**；改用纯播放态原本闲置的 **右键（`DPAD_RIGHT`）** 作为呼出完整节目流的唯一入口。关联[设计与路线图]({{< relref "/docs/design/roadmap" >}})，数据链路见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})。
 
 一句话定位：把电视端从轻量信息条升级为按需呼出的底部悬浮节目指南——切台时仅在角落轻提示 4 秒后自动退场，用户主动按 <kbd>右</kbd> 键才展开完整节目流，不破坏既有的“左键开抽屉、确认键开控制条、上下键切台”遥控器肌肉记忆。
 
@@ -127,7 +127,7 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 
 ## 双端分工：各自适配输入形态
 
-本文聚焦电视端。手机端已按触屏交互收敛为融合底栏时间轴与右侧竖向节目单抽屉，独立成[手机端 EPG 界面设计]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})。两端共用仓储与领域纯函数，只按输入形态各自实现交互：
+本文聚焦电视端。手机端已按触屏交互收敛为融合底栏时间轴与右侧竖向节目单抽屉，独立成[手机端 EPG 界面设计]({{< relref "/docs/develop/ui/epg-mobile" >}})。两端共用仓储与领域纯函数，只按输入形态各自实现交互：
 
 | 维度 | 电视端（本文） | 手机与平板（见手机端文档） |
 |---|---|---|
@@ -154,5 +154,5 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 ## 边界与追溯
 
 - 本文数据能力、按键冲突与降级结论均来自 `app/` 源码核对，已按上述修订边界落地 `TvPlayerActivity` 与 `PlayerKeyPolicy`，纯逻辑单测与编译均通过，待电视真机验证。
-- 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})；可行性与原始难点见[EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})；方向与排期见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
-- 双端按键的真机门禁见[双端界面与按键]({{< relref "/docs/develop/ui-routing" >}})。
+- 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})；可行性与原始难点见[EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})；方向与排期见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
+- 双端按键的真机门禁见[双端界面与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})。

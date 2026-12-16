@@ -6,7 +6,7 @@ weight: 70
 ---
 
 > [!IMPORTANT]+ 已落地并验证
-> 本页解密链路已完成实现并在真机验证通过：央视 1–17 原生播放清晰出画，逐分片解密日志与抽帧证据齐全（见[验证结论](#验证结论)）。鉴权与地址解析链路仍沿用 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})，本页只描述新增的解密环节。
+> 本页解密链路已完成实现并在真机验证通过：央视 1–17 原生播放清晰出画，逐分片解密日志与抽帧证据齐全（见[验证结论](#验证结论)）。鉴权与地址解析链路仍沿用 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})，本页只描述新增的解密环节。
 
 > [!WARNING]+ 问题背景
 > 现行原生直连能正确复现鉴权签名并拿到 HLS 分片，但央视 1–17 直播在 Media3 下出现灰屏与花屏：MPEG-TS 容器是明文，视频 NAL 载荷却另有加密层。这条加密并非固定密钥的静态 TEA，而是由官方 wasm 播放器按会话动态派生参数；完整取证见[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})。
@@ -113,5 +113,5 @@ flowchart TD
 ## 参考
 
 - [CCTV 直播流视频载荷解密逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})：取证过程、失败路线与参考实现比对。
-- [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})：现行鉴权与播放链路。
+- [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})：现行鉴权与播放链路。
 - [版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})：解密器会话参数与阈值集中落点。

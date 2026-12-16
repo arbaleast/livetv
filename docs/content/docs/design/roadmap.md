@@ -25,13 +25,13 @@ aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
 
 ### 双源分槽异步合并
 
-按来源设立两个独立内存槽位，任一侧返回新数据时与另一侧合并写入全局快照；某一侧本次返回空列表时保留该侧上一次的有效槽位，绝不白屏。代价是随包的 CCTV 频道清单要跟随版本更新，频道目录不落盘，每次冷启动重新在内存组装（详见[数据架构：结构、处理与存储]({{< relref "/docs/develop/data-architecture" >}})）。
+按来源设立两个独立内存槽位，任一侧返回新数据时与另一侧合并写入全局快照；某一侧本次返回空列表时保留该侧上一次的有效槽位，绝不白屏。代价是随包的 CCTV 频道清单要跟随版本更新，频道目录不落盘，每次冷启动重新在内存组装（详见[数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}})）。
 
 ### 双端原生播放为主、WebView 仅作失效兜底
 
-两路频道统一走原生 Media3 ExoPlayer。CCTV 鉴权还原为一次本地可复现的 MD5 签名，鉴权链路因此可原生化；隔离 WebView 退为手机端专用的失效兜底，仅在上游规则变动导致原生失效时接管。这样 CCTV 与 MGTV 共用播放宿主与硬解链路，电视端不再受 WebView 引擎缺失所限。代价是要维护本地鉴权实现，手机端仍保留一套隔离 WebView 及尾帧交接逻辑。机制细节见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/cctv/cctv-native-player" >}})。
+两路频道统一走原生 Media3 ExoPlayer。CCTV 鉴权还原为一次本地可复现的 MD5 签名，鉴权链路因此可原生化；隔离 WebView 退为手机端专用的失效兜底，仅在上游规则变动导致原生失效时接管。这样 CCTV 与 MGTV 共用播放宿主与硬解链路，电视端不再受 WebView 引擎缺失所限。代价是要维护本地鉴权实现，手机端仍保留一套隔离 WebView 及尾帧交接逻辑。机制细节见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})。
 
-CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰出画，原生优先成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先走原生；只有原生失败（鉴权或起播异常）才降级到 WebView，4K 点播轮播是唯一天生走 WebView 的常驻频道。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期留在 WebView。详见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/cctv/cctv-webplayer" >}})。
+CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰出画，原生优先成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先走原生；只有原生失败（鉴权或起播异常）才降级到 WebView，4K 点播轮播是唯一天生走 WebView 的常驻频道。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期留在 WebView。详见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
 ### 单模块 + 手写装配 + 纯 Kotlin 策略层
 

@@ -6,7 +6,7 @@ weight: 20
 aliases: ["/docs/develop/parameters"]
 ---
 
-本页集中记录当前 `main` 分支的构建版本基线与运行期关键阈值常量。调整源码中的对应常量时，请同步更新本表；内存与磁盘落点、是否跨进程存活的[存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})是另一篇的唯一权威。
+本页集中记录当前 `main` 分支的构建版本基线与运行期关键阈值常量。调整源码中的对应常量时，请同步更新本表；内存与磁盘落点、是否跨进程存活的[存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})是另一篇的唯一权威。
 
 ## 构建工具链与核心依赖版本
 
@@ -58,7 +58,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### CCTV 节目单（EPG）抓取与缓存
 
-> 本表参数来自[央视节目单数据链路]({{< relref "/docs/develop/cctv/cctv-epg" >}})的编码落地，与 `data/cctv` 的 `CctvEpgHttpClient` / `CctvEpgStore` / `CctvEpgRepository` 实现一致；常量调整时请同步更新本表。
+> 本表参数来自[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})的编码落地，与 `data/cctv` 的 `CctvEpgHttpClient` / `CctvEpgStore` / `CctvEpgRepository` 实现一致；常量调整时请同步更新本表。
 
 | 参数常量 | 当前设定值 | 归属类 | 作用说明 |
 |---|---|---|---|
@@ -74,7 +74,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### 手机端 EPG 融合底栏与节目单抽屉
 
-> 本表对应[手机端 EPG 界面设计]({{< relref "/docs/develop/cctv/cctv-epg-mobile-ui" >}})的“融合底栏 + 右侧竖向抽屉”实现参数。播放器统一自动隐藏时长沿用上表 `CHROME_AUTO_HIDE_MS`（3.5 秒），不在此重复。
+> 本表对应[手机端 EPG 界面设计]({{< relref "/docs/develop/ui/epg-mobile" >}})的“融合底栏 + 右侧竖向抽屉”实现参数。播放器统一自动隐藏时长沿用上表 `CHROME_AUTO_HIDE_MS`（3.5 秒），不在此重复。
 
 | 参数常量 | 当前值 | 归属类 / 资源 | 作用说明 |
 |---|---|---|---|
@@ -85,7 +85,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### 央视流本地解密（已落地，参数经真机验证）
 
-> 本表参数来自[本地解密方案]({{< relref "/docs/develop/cctv/cctv-stream-decrypt" >}})的真机验证，已与 native 实现保持一致；官方 wasm 版本变动后需重新标定。
+> 本表参数来自[本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})的真机验证，已与 native 实现保持一致；官方 wasm 版本变动后需重新标定。
 
 | 参数 / 常量 | 当前标定值 | 归属层 | 作用说明 |
 |---|---|---|---|
@@ -98,4 +98,4 @@ aliases: ["/docs/develop/parameters"]
 
 ## 存储边界
 
-各类数据的进程内存态、磁盘落点、归属类与“进程重启后是否保留”统一收在[数据架构的存储边界总表]({{< relref "/docs/develop/data-architecture#storage-boundary-table" >}})，本页不再重复，只保留纯数值常量与版本基线。
+各类数据的进程内存态、磁盘落点、归属类与“进程重启后是否保留”统一收在[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，本页不再重复，只保留纯数值常量与版本基线。
