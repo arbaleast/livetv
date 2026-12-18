@@ -78,7 +78,7 @@ aliases: ["/docs/develop/parameters"]
 
 | 参数常量 | 当前值 | 归属类 / 资源 | 作用说明 |
 |---|---|---|---|
-| `EPG_GUIDE_CLOCK_INTERVAL_MS` | `1000 ms`（1 秒） | `util/TvEpgGuidePolicy` | 融合时间轴与节目单抽屉的进度刷新周期 |
+| `EPG_CLOCK_INTERVAL_MS` | `1000 ms`（1 秒） | `ui/mobile/MobilePlayerChromePolicy` | 融合时间轴与节目单抽屉的进度刷新周期；电视端时钟由 `util/TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS` 管理 |
 | 时间轴进度条高度 | `3 dp` | `res/layout/view_mobile_player_chrome.xml` | `chrome_epg_progress_track` 细进度条高度 |
 | 节目单抽屉宽度 | `280 dp` | `res/layout/view_mobile_player_chrome.xml` | 与右侧选台抽屉保持一致，深黑底 `#E60B0D12` |
 {#mobile-epg-present-param-table .wide}

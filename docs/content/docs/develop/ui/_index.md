@@ -17,7 +17,7 @@ LLMS 索引： [llms.txt](/livetv/llms.txt)
 
 | 文档 | 层级 | 职责与当前状态 |
 |---|---|---|
-| [视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}}) | 基线层 | 主题继承、两层语义色板、材质与安全区、排版、焦点四态与共用边界；Stage 1–2 已落地，Stage 3 待推进 |
+| [视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}}) | 基线层 | 主题继承、三层语义色板、材质与安全区、字阶与圆角、焦点四态与共用边界 |
 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) | 跨端机制层 | 入口分流、`dispatchKeyEvent` 按键仲裁、连按防抖、旋转与画中画 |
 | [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 单功能面 | 切台轻提示自动收起、右键呼出节目流面板 |
 | [手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}}) | 单功能面 | 融合底栏时间轴与右侧竖向节目单抽屉 |
