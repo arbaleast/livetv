@@ -31,7 +31,7 @@
         android:fontFeatureSettings="tnum"
         android:maxLines="1"
         android:textColor="@color/tv_text_secondary"
-        android:textSize="13sp" />
+        android:textSize="@dimen/stage_text_body" />
 
     <TextView
         android:id="@+id/tv_epg_card_title"
@@ -41,7 +41,7 @@
         android:ellipsize="end"
         android:maxLines="2"
         android:textColor="@color/tv_text_primary"
-        android:textSize="16sp"
+        android:textSize="@dimen/stage_text_title"
         android:textStyle="bold" />
 
     <TextView
@@ -51,5 +51,5 @@
         android:layout_marginTop="6dp"
         android:fontFeatureSettings="tnum"
         android:textColor="@color/tv_text_tertiary"
-        android:textSize="12sp" />
+        android:textSize="@dimen/stage_text_caption" />
 </LinearLayout>

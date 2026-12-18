@@ -25,7 +25,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/mobile_drawer_item_text"
-        android:textSize="14sp" />
+        android:textSize="@dimen/stage_text_subtitle" />
 
     <LinearLayout
         android:id="@+id/drawer_channel_playing"
@@ -47,7 +47,7 @@
             android:layout_height="wrap_content"
             android:text="@string/player_drawer_playing"
             android:textColor="@color/stage_drawer_playing_accent"
-            android:textSize="11sp"
+            android:textSize="@dimen/stage_text_micro"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

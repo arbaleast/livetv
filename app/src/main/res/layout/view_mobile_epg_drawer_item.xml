@@ -27,7 +27,7 @@
             android:fontFamily="monospace"
             android:maxLines="1"
             android:textColor="@color/mobile_text_secondary"
-            android:textSize="11sp" />
+            android:textSize="@dimen/stage_text_micro" />
 
         <TextView
             android:id="@+id/epg_drawer_item_badge"
@@ -36,7 +36,7 @@
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
             android:textColor="@color/stage_drawer_playing_accent"
-            android:textSize="11sp"
+            android:textSize="@dimen/stage_text_micro"
             android:visibility="gone" />
     </LinearLayout>
 
@@ -49,5 +49,5 @@
         android:fontFamily="sans-serif-medium"
         android:maxLines="2"
         android:textColor="@color/mobile_drawer_item_text"
-        android:textSize="13sp" />
+        android:textSize="@dimen/stage_text_body" />
 </LinearLayout>

@@ -22,7 +22,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="@color/tv_text_primary"
-            android:textSize="22sp"
+            android:textSize="@dimen/stage_text_headline"
             android:textStyle="bold" />
 
         <TextView
@@ -31,7 +31,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="13sp" />
+            android:textSize="@dimen/stage_text_body" />
 
         <ScrollView
             android:layout_width="match_parent"
@@ -45,7 +45,7 @@
                 android:layout_height="wrap_content"
                 android:lineSpacingExtra="4dp"
                 android:textColor="@color/tv_text_primary"
-                android:textSize="15sp" />
+                android:textSize="@dimen/stage_text_title" />
         </ScrollView>
 
         <ProgressBar
@@ -63,7 +63,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:textColor="@color/tv_text_secondary"
-            android:textSize="13sp"
+            android:textSize="@dimen/stage_text_body"
             android:visibility="gone" />
 
         <LinearLayout
@@ -87,7 +87,7 @@
                 android:paddingEnd="16dp"
                 android:text="@string/update_action_ignore"
                 android:textColor="@color/tv_action_button_text"
-                android:textSize="15sp" />
+                android:textSize="@dimen/stage_text_title" />
 
             <TextView
                 android:id="@+id/tv_update_later_btn"
@@ -105,7 +105,7 @@
                 android:paddingEnd="16dp"
                 android:text="@string/update_action_later"
                 android:textColor="@color/tv_action_button_text"
-                android:textSize="15sp" />
+                android:textSize="@dimen/stage_text_title" />
 
             <TextView
                 android:id="@+id/tv_update_primary_btn"
@@ -122,7 +122,7 @@
                 android:paddingEnd="20dp"
                 android:text="@string/update_action_now"
                 android:textColor="@color/tv_action_button_text"
-                android:textSize="15sp"
+                android:textSize="@dimen/stage_text_title"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>

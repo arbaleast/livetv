@@ -21,6 +21,7 @@
     <color name="palette_text_white_cc">#CCFFFFFF</color>
     <color name="palette_text_white_b3">#B3FFFFFF</color>
     <color name="palette_text_white_e6">#E6FFFFFF</color>
+    <color name="palette_text_dark">#0B0E14</color>
     <color name="palette_white_0d">#0DFFFFFF</color>
     <color name="palette_white_0e">#0EFFFFFF</color>
     <color name="palette_white_0f">#0FFFFFFF</color>
@@ -55,6 +56,7 @@
     <color name="stage_text_primary">@color/palette_text_primary</color>
     <color name="stage_text_secondary">@color/palette_text_secondary</color>
     <color name="stage_text_tertiary">@color/palette_text_tertiary</color>
+    <color name="stage_text_on_light">@color/palette_text_dark</color>
     <color name="stage_drawer_bg">@color/palette_panel_e60b0d12</color>
     <color name="stage_drawer_edge">@color/palette_white_1f</color>
     <color name="stage_drawer_scrim">@color/palette_black_99</color>

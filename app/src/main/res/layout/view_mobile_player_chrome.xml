@@ -23,8 +23,8 @@
         android:paddingTop="6dp"
         android:paddingEnd="10dp"
         android:paddingBottom="6dp"
-        android:textColor="#E6FFFFFF"
-        android:textSize="11sp"
+        android:textColor="@color/palette_text_white_e6"
+        android:textSize="@dimen/stage_text_micro"
         android:visibility="gone" />
 
     <!-- 右上角轻量广告自动静音徽章（仅 MUTED_BY_AD 且非 PiP 时显示，零持续动画） -->
@@ -45,7 +45,7 @@
         android:paddingBottom="5dp"
         android:text="@string/player_ad_muted_badge"
         android:textColor="@color/stage_accent_gold"
-        android:textSize="11sp"
+        android:textSize="@dimen/stage_text_micro"
         android:visibility="gone" />
 
     <!-- 顶栏：渐变暗角 + 返回 / 频道名 / 静态 LIVE 胶囊 / 收藏 / 原控(CCTV) / 选台 -->
@@ -91,7 +91,7 @@
                 android:maxLines="1"
                 android:maxWidth="220dp"
                 android:textColor="@color/mobile_text_primary"
-                android:textSize="15sp" />
+                android:textSize="@dimen/stage_text_title" />
 
             <!-- 静态 LIVE 徽标（小红点静态圆 + LIVE，零动画） -->
             <LinearLayout
@@ -121,7 +121,7 @@
                     android:letterSpacing="0.06"
                     android:text="@string/player_live_badge"
                     android:textColor="@android:color/white"
-                    android:textSize="10sp" />
+                    android:textSize="@dimen/stage_text_micro" />
             </LinearLayout>
         </LinearLayout>
 
@@ -140,7 +140,7 @@
             android:paddingEnd="12dp"
             android:text="@string/cctv_web_control_native"
             android:textColor="@android:color/white"
-            android:textSize="12sp"
+            android:textSize="@dimen/stage_text_caption"
             android:visibility="gone" />
 
         <ImageButton
@@ -181,7 +181,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:text="@string/player_touch_channels"
                 android:textColor="@android:color/white"
-                android:textSize="12sp" />
+                android:textSize="@dimen/stage_text_caption" />
         </LinearLayout>
     </LinearLayout>
 
@@ -245,7 +245,7 @@
                 android:fontFamily="monospace"
                 android:gravity="end"
                 android:textColor="@android:color/white"
-                android:textSize="12sp" />
+                android:textSize="@dimen/stage_text_caption" />
         </LinearLayout>
 
         <TextView
@@ -257,7 +257,7 @@
             android:gravity="center"
             android:maxLines="1"
             android:textColor="@android:color/white"
-            android:textSize="13sp"
+            android:textSize="@dimen/stage_text_body"
             android:visibility="gone" />
     </FrameLayout>
 
@@ -288,7 +288,7 @@
             android:gravity="center"
             android:lineSpacingExtra="3dp"
             android:textColor="@color/mobile_text_primary"
-            android:textSize="14sp" />
+            android:textSize="@dimen/stage_text_subtitle" />
 
         <LinearLayout
             android:layout_width="wrap_content"
@@ -310,8 +310,8 @@
                 android:paddingStart="20dp"
                 android:paddingEnd="20dp"
                 android:text="@string/player_touch_retry"
-                android:textColor="#0B0E14"
-                android:textSize="13sp" />
+                android:textColor="@color/stage_text_on_light"
+                android:textSize="@dimen/stage_text_body" />
 
             <TextView
                 android:id="@+id/chrome_error_channels"
@@ -328,7 +328,7 @@
                 android:paddingEnd="20dp"
                 android:text="@string/player_touch_channels"
                 android:textColor="@android:color/white"
-                android:textSize="13sp" />
+                android:textSize="@dimen/stage_text_body" />
         </LinearLayout>
     </LinearLayout>
 
@@ -372,7 +372,7 @@
                 android:paddingBottom="8dp"
                 android:text="@string/player_drawer_title"
                 android:textColor="@color/mobile_text_tertiary"
-                android:textSize="12sp" />
+                android:textSize="@dimen/stage_text_caption" />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/chrome_drawer_filters"
@@ -402,7 +402,7 @@
                 android:paddingBottom="28dp"
                 android:text="@string/player_drawer_empty"
                 android:textColor="@color/mobile_text_tertiary"
-                android:textSize="13sp"
+                android:textSize="@dimen/stage_text_body"
                 android:visibility="gone" />
         </LinearLayout>
     </FrameLayout>
@@ -452,7 +452,7 @@
                 android:paddingEnd="16dp"
                 android:paddingBottom="10dp"
                 android:textColor="@color/mobile_text_secondary"
-                android:textSize="13sp" />
+                android:textSize="@dimen/stage_text_body" />
 
             <ScrollView
                 android:id="@+id/chrome_epg_drawer_scroll"
@@ -511,7 +511,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
                     android:textColor="@android:color/white"
-                    android:textSize="14sp"
+                    android:textSize="@dimen/stage_text_subtitle"
                     android:textStyle="bold" />
 
                 <TextView
@@ -530,8 +530,8 @@
                     android:paddingTop="4dp"
                     android:paddingEnd="10dp"
                     android:paddingBottom="4dp"
-                    android:textColor="#E6FFFFFF"
-                    android:textSize="11sp" />
+                    android:textColor="@color/palette_text_white_e6"
+                    android:textSize="@dimen/stage_text_micro" />
             </LinearLayout>
 
             <!-- 第二行：开始时刻 + 通栏细进度条 + 结束时刻与剩余分钟 -->
@@ -548,8 +548,8 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:maxLines="1"
-                    android:textColor="#B3FFFFFF"
-                    android:textSize="11sp" />
+                    android:textColor="@color/palette_text_white_b3"
+                    android:textSize="@dimen/stage_text_micro" />
 
                 <FrameLayout
                     android:id="@+id/chrome_epg_progress_track"
@@ -573,8 +573,8 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="monospace"
                     android:maxLines="1"
-                    android:textColor="#CCFFFFFF"
-                    android:textSize="11sp" />
+                    android:textColor="@color/palette_text_white_cc"
+                    android:textSize="@dimen/stage_text_micro" />
             </LinearLayout>
         </LinearLayout>
 
@@ -667,7 +667,7 @@
                     android:paddingEnd="9dp"
                     android:text="@string/player_ad_mute_button"
                     android:textColor="@android:color/white"
-                    android:textSize="12sp"
+                    android:textSize="@dimen/stage_text_caption"
                     android:visibility="gone" />
 
                 <TextView
@@ -685,7 +685,7 @@
                     android:paddingEnd="9dp"
                     android:text="@string/player_video_info_button"
                     android:textColor="@android:color/white"
-                    android:textSize="12sp"
+                    android:textSize="@dimen/stage_text_caption"
                     android:visibility="gone" />
 
                 <LinearLayout
@@ -717,7 +717,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:text="@string/player_enhance_off"
                         android:textColor="@android:color/white"
-                        android:textSize="12sp" />
+                        android:textSize="@dimen/stage_text_caption" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -748,7 +748,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:text="@string/player_touch_aspect_fit"
                         android:textColor="@android:color/white"
-                        android:textSize="12sp" />
+                        android:textSize="@dimen/stage_text_caption" />
                 </LinearLayout>
 
                 <ImageButton
