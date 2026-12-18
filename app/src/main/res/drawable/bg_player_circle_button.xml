@@ -7,7 +7,7 @@
                 <shape android:shape="oval">
                     <solid android:color="#4D3B82F6" />
                     <stroke
-                        android:width="1dp"
+                        android:width="@dimen/stage_stroke_thin"
                         android:color="@color/mobile_accent" />
                 </shape>
             </item>
@@ -15,7 +15,7 @@
                 <shape android:shape="oval">
                     <solid android:color="#99000000" />
                     <stroke
-                        android:width="1px"
+                        android:width="@dimen/stage_stroke_thin"
                         android:color="#4DFFFFFF" />
                 </shape>
             </item>
@@ -23,8 +23,8 @@
                 <shape android:shape="oval">
                     <solid android:color="#66000000" />
                     <stroke
-                        android:width="1px"
-                        android:color="#26FFFFFF" />
+                        android:width="@dimen/stage_stroke_thin"
+                        android:color="@color/stage_hairline_subtle" />
                 </shape>
             </item>
         </selector>

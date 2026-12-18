@@ -6,7 +6,7 @@
             <item android:state_focused="true">
                 <shape android:shape="rectangle">
                     <solid android:color="#FFFFFF" />
-                    <corners android:radius="18dp" />
+                    <corners android:radius="@dimen/stage_radius_pill" />
                     <stroke
                         android:width="@dimen/stage_focus_stroke_width"
                         android:color="@color/stage_accent" />
@@ -15,13 +15,13 @@
             <item android:state_pressed="true">
                 <shape android:shape="rectangle">
                     <solid android:color="@color/palette_text_white_e6" />
-                    <corners android:radius="18dp" />
+                    <corners android:radius="@dimen/stage_radius_pill" />
                 </shape>
             </item>
             <item>
                 <shape android:shape="rectangle">
                     <solid android:color="#FFFFFF" />
-                    <corners android:radius="18dp" />
+                    <corners android:radius="@dimen/stage_radius_pill" />
                 </shape>
             </item>
         </selector>

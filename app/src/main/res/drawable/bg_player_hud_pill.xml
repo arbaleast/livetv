@@ -4,6 +4,6 @@
     <solid android:color="@color/stage_overlay_panel_bg" />
     <corners android:radius="22dp" />
     <stroke
-        android:width="1px"
-        android:color="@color/stage_hairline" />
+        android:width="@dimen/stage_stroke_thin"
+        android:color="@color/stage_hairline_subtle" />
 </shape>

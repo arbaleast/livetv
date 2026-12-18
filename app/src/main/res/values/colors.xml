@@ -64,6 +64,7 @@
     <color name="stage_accent_outline">@color/palette_accent_59</color>
     <color name="stage_focus_stroke">@color/palette_text_white</color>
     <color name="stage_hairline">@color/palette_white_26</color>
+    <color name="stage_hairline_subtle">@color/palette_white_1f</color>
     <color name="stage_overlay_panel_bg">@color/palette_panel_cc181818</color>
     <color name="stage_drawer_item_selected">@color/palette_accent_1f</color>
     <color name="stage_drawer_item_selected_stroke">@color/palette_accent_59</color>

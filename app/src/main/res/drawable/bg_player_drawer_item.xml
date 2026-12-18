@@ -6,7 +6,7 @@
             <item android:state_focused="true" android:state_selected="true">
                 <shape android:shape="rectangle">
                     <solid android:color="@color/stage_drawer_item_selected" />
-                    <corners android:radius="10dp" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
                     <stroke
                         android:width="@dimen/stage_focus_stroke_width"
                         android:color="@color/stage_focus_stroke" />
@@ -15,7 +15,7 @@
             <item android:state_focused="true">
                 <shape android:shape="rectangle">
                     <solid android:color="@color/stage_action_normal" />
-                    <corners android:radius="10dp" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
                     <stroke
                         android:width="@dimen/stage_focus_stroke_width"
                         android:color="@color/stage_focus_stroke" />
@@ -24,16 +24,16 @@
             <item android:state_selected="true">
                 <shape android:shape="rectangle">
                     <solid android:color="@color/stage_drawer_item_selected" />
-                    <corners android:radius="10dp" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
                     <stroke
-                        android:width="1dp"
+                        android:width="@dimen/stage_stroke_thin"
                         android:color="@color/stage_drawer_item_selected_stroke" />
                 </shape>
             </item>
             <item>
                 <shape android:shape="rectangle">
                     <solid android:color="@color/stage_drawer_item_normal" />
-                    <corners android:radius="10dp" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
                 </shape>
             </item>
         </selector>
