@@ -6,7 +6,7 @@ import com.livetv.android.domain.model.Channel
  * Android TV 端点击/选择频道的路由判定策略（纯 Kotlin，不引入 WebView）。
  *
  * - `cctv:` 且为 cctv1–cctv17 直播 → [TvChannelRouteAction.PlayNative]（本地 VDN 鉴权后原生播放）；
- * - `cctv:cctv4k` 点播轮播 → [TvChannelRouteAction.PlayNative]（原生 ExoPlayer 解析官方换流，TV 端已解锁）；
+ * - `cctv:cctv4k` 点播轮播 → [TvChannelRouteAction.UnsupportedCctv]（原生 wasm 解密 trap 未闭合，临时回退提示；TV 无 WebView 容器）；
  * - `cctv8k` 等其余点播轮播 → [TvChannelRouteAction.UnsupportedCctv]（无原生解析、TV 端无 WebView 兜底，友好提示）；
  * - `mgtv:` 动态源或具备非空 `streamUrl` 的普通 IPTV → [TvChannelRouteAction.PlayNative]；
  * - 其余空地址频道 → [TvChannelRouteAction.NoStreamUrl]。
@@ -35,7 +35,8 @@ object TvChannelRoutePolicy {
 
     fun decide(channel: Channel): TvChannelRouteAction = when {
         isNativeCctvLive(channel.id) -> TvChannelRouteAction.PlayNative
-        channel.id.trim().equals(CCTV_4K_CHANNEL_ID, ignoreCase = true) -> TvChannelRouteAction.PlayNative
+        // cctv4k 当前回退 WebView（Mobile 由 CctvWebPlayerActivity 承接；TV 无 WebView 容器，给不支持提示）。
+        channel.id.trim().equals(CCTV_4K_CHANNEL_ID, ignoreCase = true) -> TvChannelRouteAction.UnsupportedCctv
         isCctvChannel(channel.id) -> TvChannelRouteAction.UnsupportedCctv
         channel.streamUrl.isNotBlank() ||
             channel.id.trim().lowercase().startsWith(MGTV_PREFIX) -> TvChannelRouteAction.PlayNative

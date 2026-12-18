@@ -243,12 +243,11 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     /**
-     * cctv1–cctv17 直播与 cctv4k 点播轮播都走原生；仅 cctv8k 等不支持原生的频道走 WebView 兜底。
-     * cctv4k 原生失败时由下方的 fatal 分支统一回落 WebView。
+     * cctv1–cctv17 直播走原生；cctv4k 当前因原生 wasm 解密 trap 临时回退 WebView，
+     * cctv8k 等不支持原生的频道同样走 WebView 兜底。
      */
     private fun shouldUseCctvWebView(channel: Channel): Boolean =
-        channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
-            !RoutingStreamResolver.isCctvNativePlayable(channel.id)
+        RoutingStreamResolver.isCctvWebViewFallback(channel.id)
 
     override fun onChannelChosen(channel: Channel) {
         if (shouldUseCctvWebView(channel)) {

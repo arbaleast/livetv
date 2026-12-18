@@ -1045,10 +1045,8 @@ class MobileMainActivity : AppCompatActivity() {
         // 若当前频道不是 cctv，标记留给下一次切台，避免被无效消费。
         val forcedWebView = CctvWebChannel.isSupported(channel.id) &&
             (application as? LiveTvApplication)?.perfDebugBridge?.consumeForceWebView() == true
-        if (forcedWebView || (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
-                !RoutingStreamResolver.isCctvNativePlayable(channel.id))
-        ) {
-            // cctv8k 等无原生解析能力的 cctv 频道走 WebView 兜底；
+        if (forcedWebView || RoutingStreamResolver.isCctvWebViewFallback(channel.id)) {
+            // cctv4k 当前因原生 wasm 解密 trap 回退 WebView；cctv8k 等无原生解析能力的 cctv 频道同样走兜底；
             // Debug 强制标记下，原生可播的 cctv 频道本次也走 WebView。
             PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(CctvWebPlayerActivity::class.java)
             startActivity(

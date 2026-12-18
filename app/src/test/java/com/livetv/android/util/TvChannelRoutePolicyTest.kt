@@ -9,7 +9,7 @@ import java.io.File
 
 /**
  * [TvChannelRoutePolicy] 纯 JVM 单元测试：
- * 覆盖 TV 端 cctv1–cctv17 直播走原生播放、cctv4k 点播轮播放行原生、cctv8k 等其他点播轮播拦截，
+ * 覆盖 TV 端 cctv1–cctv17 直播走原生播放、cctv4k 当前暂停原生走不支持提示（TV 无 WebView）、cctv8k 等其他点播轮播拦截，
  * 保留 MGTV 与普通 IPTV 原生播放路由，以及 TV 端零 WebView 守卫。
  */
 class TvChannelRoutePolicyTest {
@@ -32,14 +32,14 @@ class TvChannelRoutePolicyTest {
     }
 
     @Test
-    fun `tv mode routes cctv4k vod native and intercepts other cctv vod as unsupported`() {
+    fun `tv mode intercepts cctv4k and other cctv vod as unsupported`() {
         val cctv4k = Channel(id = "cctv:cctv4k", name = "CCTV-4K 超高清", description = "", streamUrl = "")
         val cctv8k = Channel(id = "cctv:cctv8k", name = "CCTV-8K 超高清", description = "", streamUrl = "")
 
         assertTrue("应识别为 CCTV 频道: ${cctv4k.id}", TvChannelRoutePolicy.isCctvChannel(cctv4k.id))
         assertEquals(
-            "TV 端 cctv4k 点播轮播应放行原生: ${cctv4k.id}",
-            TvChannelRouteAction.PlayNative,
+            "TV 端 cctv4k 原生解密暂停，应回退不支持提示: ${cctv4k.id}",
+            TvChannelRouteAction.UnsupportedCctv,
             TvChannelRoutePolicy.decide(cctv4k),
         )
 

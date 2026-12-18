@@ -5,6 +5,13 @@ description: 对评审提出的六个阻塞点做只读取证的报告：NAL 结
 weight: 28
 ---
 
+> [!WARNING] [存疑 / 待修订]
+> 本页结论暂不得作为上线准入依据：
+> - `cctv:cctv4k` 已临时回退 WebView 兜底，暂停原生 Media3 解密链路。
+> - 本页按官方 wasm（sha256 前缀 `f94a1562`，导出 `ca/da/ea`、VOD 家族 `oa..wa`）记录；仓库 `app/src/main/cpp/generated/cctv_h5e_wasm.h` / `.c` 与 `cctv_decryptor.c` 实际对应旧版 `b645471c`，导出 `aa/ba/ca`、VOD 家族 `ma..ua`，需核对版本与生成来源。
+> - 真机与主机在 `/tmp/seg4000_4.ts`（约第 54 个目标 NAL，`nalLen=23288`）触发 `wasm trap during vod-output: Out-of-bounds access in linear memory`；旧 b645 JS worker 同分片可完整跑通（ok 480）。
+> - 恢复原生路径前须查清 b645 C 侧 trap 根因并对齐 wasm 版本，用可复核 sha256 在 2000/4000 两档样本逐 NAL 重做对拍，并重写本页审计结论。
+
 > [!NOTE] 状态：只读审计完成；后续实现已落地并通过 JVM 单测与离线整片对拍，真机回归待验证
 > 本页回应[CCTV-4K 点播流本地解密设计]({{< relref "/docs/design/cctv4k-vod-decrypt" >}})的评审结论。结论来自官方 worker、wasm2c 导出实现、真实分片样本和参考实现的取证。首轮对拍用错通道（enc），未通过；改用 h5e 通道后，浏览器侧与 Native 侧在同一真实分片上得到逐 NAL 一致、可复现的合法解密结果。
 

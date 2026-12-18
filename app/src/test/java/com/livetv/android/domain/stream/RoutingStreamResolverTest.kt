@@ -7,8 +7,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [RoutingStreamResolver] 的路由测试：`mgtv:` 前缀走 MGTV，`cctv:cctv4k` 走 4K 点播解析器，
- * `cctv1–17` 走 CCTV 直播解析器，其余走静态解析器。
+ * [RoutingStreamResolver] 的路由测试：`mgtv:` 前缀走 MGTV，`cctv1–17` 走 CCTV 直播解析器，
+ * `cctv:cctv4k` 当前回退 WebView（不进入任何原生解析器），其余走静态解析器。
  */
 class RoutingStreamResolverTest {
 
@@ -105,15 +105,16 @@ class RoutingStreamResolverTest {
     }
 
     @Test
-    fun `routes cctv4k vod channel to dedicated resolver before cctv live resolver`() {
+    fun `cctv4k falls back to WebView without native resolver calls`() {
         val channel = Channel("cctv:cctv4k", "CCTV-4K", "", "")
 
         val result = router.resolve(channel, null)
 
-        assertEquals(1, cctv4kVodResolverCalls.size)
+        assertTrue(RoutingStreamResolver.isCctvWebViewFallback(channel.id))
+        assertTrue(cctv4kVodResolverCalls.isEmpty())
         assertTrue(cctvResolverCalls.isEmpty())
-        assertTrue(fallbackResolverCalls.isEmpty())
-        assertEquals("https://cdn.example.invalid/cctv4k/index.m3u8", (result as StreamResolveResult.Success).stream.url)
+        assertEquals(1, fallbackResolverCalls.size)
+        assertTrue(result is StreamResolveResult.Failure)
     }
 
     @Test
@@ -127,16 +128,16 @@ class RoutingStreamResolverTest {
     fun `identifies native cctv channels by prefix and playability`() {
         assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv1", "x", "")))
         assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv17", "x", "")))
-        assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv4k", "x", "")))
+        assertFalse(router.isCctvNativeChannel(Channel("cctv:cctv4k", "x", "")))
         assertFalse(router.isCctvNativeChannel(Channel("mgtv:287", "x", "")))
     }
 
     @Test
-    fun `isCctvNativePlayable covers live range and 4k only`() {
+    fun `isCctvNativePlayable covers live range only`() {
         assertTrue(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv1"))
         assertTrue(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv17"))
-        assertTrue(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv4k"))
-        assertTrue(RoutingStreamResolver.isCctvNativePlayable("  CCTV:CCTV4K  "))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv4k"))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable("  CCTV:CCTV4K  "))
         assertFalse(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv8k"))
         assertFalse(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv0"))
         assertFalse(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv18"))
@@ -149,10 +150,18 @@ class RoutingStreamResolverTest {
     fun `isDynamicChannel covers mgtv prefix and native cctv only`() {
         assertTrue(RoutingStreamResolver.isDynamicChannel("mgtv:abc"))
         assertTrue(RoutingStreamResolver.isDynamicChannel("cctv:cctv1"))
-        assertTrue(RoutingStreamResolver.isDynamicChannel("cctv:cctv4k"))
+        assertFalse(RoutingStreamResolver.isDynamicChannel("cctv:cctv4k"))
         assertFalse(RoutingStreamResolver.isDynamicChannel("cctv:cctv8k"))
         assertFalse(RoutingStreamResolver.isDynamicChannel("news"))
         assertFalse(RoutingStreamResolver.isDynamicChannel(""))
         assertFalse(RoutingStreamResolver.isDynamicChannel(null))
+    }
+
+    @Test
+    fun `cctv4k is classified as WebView fallback`() {
+        assertTrue(RoutingStreamResolver.isCctvWebViewFallback("cctv:cctv4k"))
+        assertTrue(RoutingStreamResolver.isCctvWebViewFallback("  CCTV:CCTV4K  "))
+        assertFalse(RoutingStreamResolver.isCctvWebViewFallback("cctv:cctv1"))
+        assertFalse(RoutingStreamResolver.isCctvWebViewFallback("mgtv:287"))
     }
 }
