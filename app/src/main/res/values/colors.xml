@@ -11,6 +11,7 @@
     <color name="palette_surface_elevated">#1E2533</color>
     <color name="palette_stroke">#232B3A</color>
     <color name="palette_accent">#3B82F6</color>
+    <color name="palette_accent_light">#60A5FA</color>
     <color name="palette_accent_gold">#FBBF24</color>
     <color name="palette_text_primary">#F3F6FA</color>
     <color name="palette_text_secondary">#B0BACB</color>
@@ -36,10 +37,9 @@
     <color name="palette_black_99">#99000000</color>
     <color name="palette_panel_e60b0d12">#E60B0D12</color>
     <color name="palette_panel_cc0b0d12">#CC0B0D12</color>
-    <color name="palette_drawer_selected">#1F4DA3FF</color>
-    <color name="palette_drawer_selected_stroke">#594DA3FF</color>
-    <color name="palette_drawer_playing">#7CC0FF</color>
-    <color name="palette_focus_stroke">#803B82F6</color>
+    <color name="palette_accent_1f">#1F3B82F6</color>
+    <color name="palette_accent_59">#593B82F6</color>
+    <color name="palette_panel_cc181818">#CC181818</color>
     <color name="palette_badge_2">#0EA5E9</color>
     <color name="palette_badge_3">#8B5CF6</color>
     <color name="palette_badge_4">#10B981</color>
@@ -60,10 +60,15 @@
     <color name="stage_drawer_scrim">@color/palette_black_99</color>
     <color name="stage_action_normal">@color/palette_white_1a</color>
     <color name="stage_drawer_item_normal">@color/palette_white_0d</color>
-    <color name="stage_drawer_item_selected">@color/palette_drawer_selected</color>
-    <color name="stage_drawer_item_selected_stroke">@color/palette_drawer_selected_stroke</color>
+    <color name="stage_accent_soft">@color/palette_accent_1f</color>
+    <color name="stage_accent_outline">@color/palette_accent_59</color>
+    <color name="stage_focus_stroke">@color/palette_text_white</color>
+    <color name="stage_hairline">@color/palette_white_26</color>
+    <color name="stage_overlay_panel_bg">@color/palette_panel_cc181818</color>
+    <color name="stage_drawer_item_selected">@color/palette_accent_1f</color>
+    <color name="stage_drawer_item_selected_stroke">@color/palette_accent_59</color>
     <color name="stage_drawer_item_text">@color/palette_text_white_e6</color>
-    <color name="stage_drawer_playing_accent">@color/palette_drawer_playing</color>
+    <color name="stage_drawer_playing_accent">@color/palette_accent_light</color>
 
     <!-- 仅图标与 Banner 使用的品牌色，不作 UI 语义色 -->
     <color name="accent">@color/palette_accent_orange</color>
@@ -94,8 +99,6 @@
     <color name="mobile_drawer_item_selected">@color/stage_drawer_item_selected</color>
     <color name="mobile_drawer_item_selected_stroke">@color/stage_drawer_item_selected_stroke</color>
     <color name="mobile_drawer_item_text">@color/stage_drawer_item_text</color>
-    <color name="mobile_drawer_playing_accent">@color/stage_drawer_playing_accent</color>
-
     <!-- 分类徽章的低饱和强调色（按分类稳定选取） -->
     <color name="mobile_badge_accent_1">@color/stage_accent</color>
     <color name="mobile_badge_accent_2">@color/palette_badge_2</color>
@@ -122,7 +125,6 @@
     <color name="tv_card_surface">@color/stage_surface</color>
     <color name="tv_card_surface_focused">@color/stage_surface_elevated</color>
     <color name="tv_card_stroke">@color/palette_white_26</color>
-    <color name="tv_card_focused_stroke">@color/palette_focus_stroke</color>
     <color name="tv_panel_scrim">@color/palette_panel_cc0b0d12</color>
     <color name="tv_action_normal">@color/stage_action_normal</color>
     <color name="tv_action_focused">@color/stage_accent</color>

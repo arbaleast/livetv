@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV 频道卡上次播放且聚焦态：提亮表面叠主蓝半透层，最上层为 2dp 白色焦点外框 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/tv_card_surface_focused" />
+            <corners android:radius="@dimen/tv_card_corner_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/stage_accent_soft" />
+            <corners android:radius="@dimen/tv_card_corner_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="@dimen/tv_card_corner_radius" />
+            <stroke android:width="@dimen/tv_focus_stroke_width" android:color="@color/stage_focus_stroke" />
+        </shape>
+    </item>
+</layer-list>

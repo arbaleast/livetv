@@ -11,6 +11,8 @@ import android.widget.TextView
 import com.livetv.android.R
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
+import com.livetv.android.util.TvUpdateButton
+import com.livetv.android.util.TvUpdateFocusPolicy
 import java.io.File
 import java.util.Locale
 
@@ -67,7 +69,6 @@ internal class TvUpdateDialog(
         if (manifest.forceUpdate) {
             ignoreBtn.visibility = View.GONE
             laterBtn.text = context.getString(R.string.update_action_exit_app)
-            laterBtn.nextFocusLeftId = R.id.tv_update_later_btn
             laterBtn.setOnClickListener {
                 onCancelDownload()
                 onExitApp()
@@ -83,6 +84,7 @@ internal class TvUpdateDialog(
                 dismiss()
             }
         }
+        updateButtonFocusLinks()
 
         val dlg = Dialog(context, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -120,10 +122,9 @@ internal class TvUpdateDialog(
                 primaryBtn.isEnabled = false
                 primaryBtn.isFocusable = false
                 ignoreBtn.visibility = View.GONE
+                updateButtonFocusLinks()
                 if (!manifest.forceUpdate) {
                     laterBtn.text = context.getString(R.string.update_action_cancel_download)
-                    laterBtn.nextFocusLeftId = R.id.tv_update_later_btn
-                    laterBtn.nextFocusRightId = R.id.tv_update_later_btn
                     laterBtn.requestFocus()
                 }
             }
@@ -144,6 +145,7 @@ internal class TvUpdateDialog(
                 primaryBtn.isEnabled = true
                 primaryBtn.isFocusable = true
                 primaryBtn.text = context.getString(R.string.update_action_retry)
+                updateButtonFocusLinks()
                 primaryBtn.requestFocus()
             }
 
@@ -153,6 +155,7 @@ internal class TvUpdateDialog(
                 primaryBtn.isEnabled = true
                 primaryBtn.isFocusable = true
                 primaryBtn.text = context.getString(R.string.update_action_now)
+                updateButtonFocusLinks()
                 primaryBtn.requestFocus()
             }
 
@@ -163,5 +166,38 @@ internal class TvUpdateDialog(
     fun dismiss() {
         runCatching { dialog?.dismiss() }
         dialog = null
+    }
+
+    private fun updateButtonFocusLinks() {
+        val order = TvUpdateFocusPolicy.focusOrder(
+            ignoreFocusable = ignoreBtn.visibility == View.VISIBLE && ignoreBtn.isFocusable,
+            primaryFocusable = primaryBtn.visibility == View.VISIBLE && primaryBtn.isFocusable,
+            laterFocusable = laterBtn.visibility == View.VISIBLE && laterBtn.isFocusable,
+        )
+        val neighbors = TvUpdateFocusPolicy.horizontalNeighbors(order)
+        applyFocusNeighbors(ignoreBtn, TvUpdateButton.IGNORE, neighbors)
+        applyFocusNeighbors(laterBtn, TvUpdateButton.LATER, neighbors)
+        applyFocusNeighbors(primaryBtn, TvUpdateButton.PRIMARY, neighbors)
+    }
+
+    private fun applyFocusNeighbors(
+        view: TextView,
+        button: TvUpdateButton,
+        neighbors: Map<TvUpdateButton, TvUpdateFocusPolicy.Neighbors>,
+    ) {
+        val pair = neighbors[button]
+        if (pair == null) {
+            view.nextFocusLeftId = View.NO_ID
+            view.nextFocusRightId = View.NO_ID
+        } else {
+            view.nextFocusLeftId = buttonId(pair.left)
+            view.nextFocusRightId = buttonId(pair.right)
+        }
+    }
+
+    private fun buttonId(button: TvUpdateButton): Int = when (button) {
+        TvUpdateButton.IGNORE -> R.id.tv_update_ignore_btn
+        TvUpdateButton.LATER -> R.id.tv_update_later_btn
+        TvUpdateButton.PRIMARY -> R.id.tv_update_primary_btn
     }
 }

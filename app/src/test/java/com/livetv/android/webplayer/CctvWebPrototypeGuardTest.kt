@@ -416,9 +416,19 @@ class CctvWebPrototypeGuardTest {
         assertTrue("抽屉底板应为 #E60B0D12", colorsXml.contains("#E60B0D12", ignoreCase = true))
         assertTrue("抽屉左侧细边应为 #1FFFFFFF", colorsXml.contains("#1FFFFFFF", ignoreCase = true))
         assertTrue("抽屉普通卡片底色应为 #0DFFFFFF", colorsXml.contains("#0DFFFFFF", ignoreCase = true))
-        assertTrue("抽屉播放中卡片底色应为 #1F4DA3FF", colorsXml.contains("#1F4DA3FF", ignoreCase = true))
-        assertTrue("抽屉播放中卡片细边应为 #594DA3FF", colorsXml.contains("#594DA3FF", ignoreCase = true))
-        assertTrue("抽屉播放中柔和点缀应为 #7CC0FF", colorsXml.contains("#7CC0FF", ignoreCase = true))
+        assertTrue("抽屉播放中卡片底色应使用主蓝半透 #1F3B82F6", colorsXml.contains("#1F3B82F6", ignoreCase = true))
+        assertTrue("抽屉播放中卡片细边应使用主蓝半透 #593B82F6", colorsXml.contains("#593B82F6", ignoreCase = true))
+        assertTrue("抽屉播放中文字/播放点应使用高明度主蓝 #60A5FA", colorsXml.contains("#60A5FA", ignoreCase = true))
+        assertTrue(
+            "抽屉播放中标注应直接引用中立语义名 stage_drawer_playing_accent",
+            colorsXml.contains("stage_drawer_playing_accent"),
+        )
+        assertFalse("旧漂移天蓝 #4DA3FF 应已清理", colorsXml.contains("4DA3FF", ignoreCase = true))
+        assertFalse("旧漂移天蓝 #7CC0FF 应已清理", colorsXml.contains("#7CC0FF", ignoreCase = true))
+        assertFalse(
+            "旧手机前缀别名 mobile_drawer_playing_accent 应已清理",
+            colorsXml.contains("mobile_drawer_playing_accent"),
+        )
 
         val chipXml = File("src/main/res/drawable/bg_player_filter_chip.xml").readText(Charsets.UTF_8)
         assertFalse("顶部分类胶囊选中态不得使用刺眼纯白 #FFFFFF 底", chipXml.contains("\"#FFFFFF\"", ignoreCase = true))

@@ -19,7 +19,7 @@ flowchart TD
     Entry -->|手机 / 平板触控| Mobile["启动 MobileMainActivity 后 finish 自身"]
 
     Tv -->|mgtv:| TvMgtv["TvPlayerActivity（继承 NativePlayerHostActivity）"]
-    Tv -->|cctv:| TvCctv["TvPlayerActivity（同样原生播放，不再拦截）"]
+    Tv -->|cctv:| TvCctv["TvPlayerActivity（同样原生播放）"]
 
     Mobile -->|mgtv:| MobMgtv["MobileNativePlayerActivity（继承 NativePlayerHostActivity）"]
     Mobile -->|cctv:| MobCctv["MobileNativePlayerActivity（原生优先，含本地解密）"]
@@ -42,6 +42,7 @@ flowchart TD
 
 - **宿主只管共性**：屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、沉浸式边到边全屏、`PlayerManager` 的创建与释放、目录兜底加载（`ensureCatalogLoaded`），以及从 Intent / 实例状态中定位初始频道（优先恢复旋转前保存的 `current_channel_id`，其次按 `channel_id` 查表，再其次按非空 `stream_url` 匹配，防止空地址串台；完整键值表见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})）。
 - **宿主严禁判设备形态**：遥控器按键、选台抽屉焦点或触控亮度手势全部下沉到两个子类各自实现，保证改手机浮层不会把电视遥控器焦点改坏。
+- **双端共用播放布局**：宿主通过 `ActivityPlayerBinding` 加载 `activity_player.xml`；布局中的 `mobile_chrome` 与 `view_tap_catcher` 由子类按端显隐。TV 端保持默认 `GONE`，手机端 `MobileNativePlayerActivity` 在触控初始化时将 `viewTapCatcher` 与 `mobileChrome.chromeRoot` 置为 `VISIBLE`，避免 TV 遥控器焦点落入触控外框。
 
 ## 电视端（Android TV）的三个关键机制
 
@@ -51,6 +52,7 @@ flowchart TD
 
 - **从播放页返回**：点击卡片打开播放页时绝不重建列表 Adapter，直接利用 Fragment 视图状态让焦点原位保留。
 - **后台目录刷新后恢复焦点（`FocusRestorePolicy`）**：刷新前先记下当前所在行的**分类标识**与行内**频道 ID**；新目录合并回来后优先按标识找回对应行与卡片（即使上面新增或删减了分类行也不会错位），找不到标识时才退回有界行号或首行。
+- **升级弹窗关闭后的焦点归还**：`MainBrowseFragment.restoreFocusAfterUpdateDialog` 先经 `FocusRestorePolicy.shouldRestoreFocusAfterDialogDismiss(hostAlive, drawerOpen, errorPanelVisible)` 守卫，仅在宿主存活、抽屉未打开且错误卡不可见时，于 `view.post` 中把焦点归还主浏览列表；`TvUpdateDialog` 的 `onDismiss` 回调触发该归还。
 - **卡片解绑防泄漏（`ChannelCardPresenter`）**：每个 `ListRow` 持有独立的 Presenter 实例；`onCreateViewHolder` 只从 `parent.context` 取上下文、不缓存 Activity 引用；`onUnbindViewHolder` 清空图片引用，防止已滑出屏幕的视图长期滞留内存。
 
 ### 按键拦截必须写在 `dispatchKeyEvent` 而非 `onKeyDown` 的原因
@@ -68,17 +70,47 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Key["遥控器方向 / 确认键"] --> Dispatch["Activity.dispatchKeyEvent 向下分发"]
-    Dispatch --> PV{"PlayerView.dispatchKeyEvent<br/>控制条尚未完全显示且收到方向 / 确认键？"}
-    PV -->|是| Swallow["maybeShowController 并 return true<br/>按键被吞，只弹控制条"]
-    PV -->|否| Tree["视图树继续分发"]
-    Tree --> Consumed{"视图树有人消费？"}
-    Consumed -->|否| OnDown["回到 Activity.onKeyDown"]
-    Consumed -->|是| Handled["交由该视图处理"]
-    Dispatch --> Policy["入口即调 PlayerKeyPolicy.resolveDispatchKeyDown"]
-    Policy --> Judge{"isControllerOpenedByUser？"}
-    Judge -->|是| Focus["方向键交还界面移动焦点"]
-    Judge -->|否| Zap["上下键执行切台"]
+    Key["遥控器方向 / 确认键（ACTION_DOWN）"] --> Dispatch["Activity.dispatchKeyEvent<br/>（TV / 外接键盘手机播放页）"]
+
+    subgraph LiveTV["LiveTV 入口拦截（Activity.dispatchKeyEvent 优先调用）"]
+        Policy["PlayerKeyPolicy.resolveDispatchKeyDown<br/>读取锁屏/错误卡/抽屉/控制条/EPG 覆层状态"]
+        Guard{"锁屏或错误卡可见？"}
+        Drawer{"抽屉打开？"}
+        CloseDrawer["非触控端按右键：关闭抽屉"]
+        Ctrl{"控制条由用户打开？"}
+        EPG{"非触控端 EPG 展开态？"}
+        EpiActions["上下键切台；左右键移动 EPG 焦点；<br/>确认键收起节目流面板"]
+        Play["纯播放态动作键：上下键切台；左键/菜单开抽屉；<br/>右键展开 EPG；确认键开控制条或错误侧重试"]
+        Pass["PASS_THROUGH：不消费，交还框架"]
+        ConsumedByActivity["Activity 消费并返回 true，事件结束"]
+        Policy --> Guard
+        Guard -->|是| Pass
+        Guard -->|否| Drawer
+        Drawer -->|是，非触控端右键| CloseDrawer --> ConsumedByActivity
+        Drawer -->|是，其他键| Pass
+        Drawer -->|否| Ctrl
+        Ctrl -->|是| Pass
+        Ctrl -->|否| EPG
+        EPG -->|是| EpiActions --> ConsumedByActivity
+        EPG -->|否| Play --> ConsumedByActivity
+    end
+
+    Dispatch --> Policy
+    Pass --> ViewTree
+
+    subgraph Default["未拦截时的默认分发路径"]
+        PV{"PlayerView.dispatchKeyEvent<br/>控制条尚未完全显示且收到方向 / 确认键？"}
+        Swallow["maybeShowController 并 return true<br/>按键被吞，只弹控制条"]
+        ViewTree["视图树继续分发"]
+        TreeConsumed{"视图树有人消费？"}
+        Handled["交由该视图处理"]
+        OnDown["回到 Activity.onKeyDown"]
+        PV -->|是| Swallow
+        PV -->|否| ViewTree
+        ViewTree --> TreeConsumed
+        TreeConsumed -->|是| Handled
+        TreeConsumed -->|否| OnDown
+    end
 ```
 
 ### 遥控器连按 300 ms 防抖与跳过不可播台（`TvZapDebouncePolicy`）
@@ -87,7 +119,7 @@ flowchart TD
 
 `TvZapDebouncePolicy` 把“画面提示”和“真正拉流”拆成两步：
 
-1. 每次按下方向键，本地立刻在频道环上向前推演一格（`isPlayable` 回调过滤掉当前不可播的频道），并立即刷新左上角的台名预告；
+1. 每次按下方向键，本地立刻在频道环上向前推演一格（`isPlayable` 回调过滤掉当前不可播的频道），并立即刷新左下角切台 OSD（`tv_zap_osd`，含台名、位次/分类与节目位）的台名与位次预告；
 2. 同时重置 **300 ms**（`DEBOUNCE_MS`）计时器；只有用户停手满 300 ms 后，才真正调用 `switchToChannel` 发起一次拉流，同时清空旧频道残留的重试队列。
 
 ## 手机与平板端的触控、旋转与画中画
@@ -99,19 +131,20 @@ flowchart TD
 - 轻触画面显隐控制面板，面板展开后无操作满 **3.5 秒**（`CHROME_AUTO_HIDE_MS`）自动隐藏；锁屏图标满 **2 秒**隐藏，亮度 / 音量数值浮层满 **0.8 秒**隐藏。
 - **错误态不自动隐藏浮层**：一旦播放进入报错状态，自动隐藏计时器立即暂停，确保“重试”按钮和切台入口一直留在屏幕上供用户点击；一旦恢复播放或切台离开错误态，立即收起错误卡片。
 
-### 按端屏幕方向与旋转处理（`PlayerOrientationPolicy`）
+### 按端屏幕方向与旋转处理（`PlayerOrientationPolicy` / `PlayerTransitionHelper` / `PlayerTransitionAndPipPolicy`）
 
 三个播放页在 `AndroidManifest.xml` 中均声明自行处理 `orientation|screenSize|screenLayout|smallestScreenSize` 配置变更，旋转屏幕时只重算安全区与挖孔屏内边距（`WindowInsets`），**不重建 Activity、不销毁 ExoPlayer 或 WebView**：
 
-- **电视端**：`TvPlayerActivity` 经 `PlayerTransitionAndPipPolicy.resolveInitialOrientation` 恒定锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`）。
-- **手机与平板端**：`MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 经 `PlayerTransitionHelper.resolveInitialOrientation` 默认以正/反重力横屏（`SCREEN_ORIENTATION_SENSOR_LANDSCAPE`）起播，支持用户点击底栏按钮手动切为竖屏；跨引擎切台时透传精确进场方向与稳定后的策略方向，既不翻转也不丢失后续旋转能力。
+- **方向默认值来源**：`PlayerOrientationPolicy.resolveRequestedOrientation` 定义按端默认方向——TV 恒为 `SCREEN_ORIENTATION_LANDSCAPE`，触控设备默认 `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`；`PlayerOrientationPolicy.resolveChannelIdToRestore` 负责重建时优先恢复已保存频道 ID，再由宿主在 Intent 中兜底匹配。
+- **电视端**：`TvPlayerActivity` 直接调用 `PlayerTransitionAndPipPolicy.resolveInitialOrientation(isTvDevice = true, preferredOrientation = null)` 恒定锁定横屏（`SCREEN_ORIENTATION_LANDSCAPE`）。
+- **手机与平板端**：`MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 经 `PlayerTransitionHelper.applyInitialOrientation` 起播；该薄层读取 Intent 中的 `EXTRA_ENTRY_ORIENTATION` / `EXTRA_PREFERRED_ORIENTATION` 并委托 `PlayerTransitionAndPipPolicy.resolveInitialOrientation`，无方向信息时回退 `PlayerOrientationPolicy.resolveRequestedOrientation(isTvDevice = false)`（`SENSOR_LANDSCAPE`）。用户可点击底栏按钮手动切为竖屏；跨引擎切台时透传精确进场方向与稳定后的策略方向，既不翻转也不丢失后续旋转能力。
 
 跨引擎切台的方向恢复分**进场**与**稳定后**两步，避免反向横屏切页时先翻转 180° 再转回：
 
-1. **精确进场方向**：发起切台的播放页先读当前显示旋转角（API 30+ 用 `display?.rotation`，低版本回退 `windowManager.defaultDisplay?.rotation`），`PlayerTransitionAndPipPolicy.orientationForEntry` 把 `ROTATION_0/90/180/270` 分别映射为 `PORTRAIT/LANDSCAPE/REVERSE_PORTRAIT/REVERSE_LANDSCAPE`，经新增的 `EXTRA_ENTRY_ORIENTATION` 透传；目标页在 `setContentView` 之前以及 `onNewIntent`/`onIncomingIntent` 收到该 extra 时优先应用精确方向。缺少 extra 时用 `resolveRequestedOrientation(isTvDevice)` 兜底，保证普通同页换台也有确定方向。
+1. **精确进场方向**：发起切台的播放页先读当前显示旋转角（API 30+ 用 `display?.rotation`，低版本回退 `windowManager.defaultDisplay?.rotation`），`PlayerTransitionAndPipPolicy.orientationForEntry` 把 `ROTATION_0/90/180/270` 分别映射为 `PORTRAIT/LANDSCAPE/REVERSE_PORTRAIT/REVERSE_LANDSCAPE`，经 `PlayerTransitionAndPipPolicy.EXTRA_ENTRY_ORIENTATION` 透传；目标页在 `setContentView` 之前以及 `onNewIntent`/`onIncomingIntent` 收到该 extra 时优先应用精确方向。缺少 extra 时用 `PlayerOrientationPolicy.resolveRequestedOrientation(isTvDevice)` 兜底，保证普通同页换台也有确定方向。
 2. **稳定后恢复连续旋转**：目标页窗口挂载稳定后（`decorView.post`）把方向切回 `EXTRA_PREFERRED_ORIENTATION` 透传的策略方向（如 `SENSOR_LANDSCAPE` 或用户在原页锁定的方向），此后翻转手机仍可自由旋转。
 
-旋转角到精确方向的纯映射与兜底判定留在 `PlayerTransitionAndPipPolicy`（可纯 JVM 单测，新增 `ORIENTATION_REVERSE_LANDSCAPE`/`ORIENTATION_REVERSE_PORTRAIT` 常量对齐 `ActivityInfo`），两个播放页只保留读取框架旋转角与调用 `requestedOrientation` 的薄层。
+旋转角到精确方向的纯映射与兜底判定留在 `PlayerTransitionAndPipPolicy`（可纯 JVM 单测；`ORIENTATION_REVERSE_LANDSCAPE` / `ORIENTATION_REVERSE_PORTRAIT` 常量对齐 `ActivityInfo`），`PlayerTransitionHelper` 只保留读取 Intent / 窗口旋转角、投递稳定后恢复任务与调用 `requestedOrientation` 的薄层；`PlayerOrientationPolicy` 负责默认方向与频道恢复兜底。
 
 ### 画中画（PiP）六项准入门禁与比例钳制（`PlayerTransitionAndPipPolicy`）
 
@@ -137,7 +170,11 @@ flowchart TD
   --console=plain --no-daemon
 ```
 
+`PlayerTransitionHelper` 是 Android 薄层，不承载纯策略，也没有独立 JVM 测试类；它委托的 `PlayerOrientationPolicy` 与 `PlayerTransitionAndPipPolicy` 分别由上述两个测试类覆盖。
+
 > [!WARNING] 界面与按键改动必须双端真机回归
 > `dispatchKeyEvent` 与 Media3 控件的按键争夺、Leanback 焦点记忆以及挖孔屏安全区避让在纯 JVM 单测中不可见。凡改动本页涉及的 Activity 或布局文件，交付说明中必须标注并在真机（或对应形态模拟器）上实测遥控器按键与触控旋转。
 
 整套工程如何用离线单测与真机清单守住质量底线，见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。
+
+视觉基线、焦点分级与跨端设计边界见[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})。

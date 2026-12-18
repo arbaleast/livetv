@@ -58,7 +58,9 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
     /** 本轮列表里所有承载「刷新」动作卡片的分组，用于刷新期间更新副标题。 */
     private val refreshActionAdapters = mutableListOf<ArrayObjectAdapter>()
+    private val channelCardPresenters = mutableListOf<ChannelCardPresenter>()
     private var lastKnownFavorites: Set<String> = emptySet()
+    private var lastKnownLastPlayedChannelId: String? = null
     private var hasCheckedAutoUpdate = false
     private var tvUpdateDialog: TvUpdateDialog? = null
     private var pendingInstallApk: File? = null
@@ -107,8 +109,11 @@ class MainBrowseFragment : BrowseSupportFragment() {
     override fun onResume() {
         super.onResume()
         val currentFavorites = context?.let { PlayerUiPreferences.getFavoriteChannelIds(it) }.orEmpty()
+        val currentLastPlayed = context?.let { PlayerUiPreferences.getLastPlayedChannelId(it) }
         if (currentFavorites != lastKnownFavorites) {
             loadRows(preserveFocus = true)
+        } else if (currentLastPlayed != lastKnownLastPlayedChannelId) {
+            refreshLastPlayedCards(currentLastPlayed)
         }
     }
 
@@ -124,11 +129,14 @@ class MainBrowseFragment : BrowseSupportFragment() {
         val previousRowKey = if (preserveFocus) selectedRowKey else null
         val previousItemKey = if (preserveFocus) selectedItemKey else null
         refreshActionAdapters.clear()
+        channelCardPresenters.clear()
 
         val rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
         val baseCategories = app.catalogStore.getAllCategories().filter { it.channels.isNotEmpty() }
         val favoriteIds = context?.let { PlayerUiPreferences.getFavoriteChannelIds(it) }.orEmpty()
         lastKnownFavorites = favoriteIds
+        val lastPlayedChannelId = context?.let { PlayerUiPreferences.getLastPlayedChannelId(it) }
+        lastKnownLastPlayedChannelId = lastPlayedChannelId
         val categories = MobileChannelList.prependFavoritesCategory(baseCategories, favoriteIds)
 
         if (categories.isEmpty()) {
@@ -147,7 +155,9 @@ class MainBrowseFragment : BrowseSupportFragment() {
             rowsAdapter.add(ListRow(HeaderItem(getString(R.string.browse_title)), emptyAdapter))
         } else {
             categories.forEach { category ->
-                val channelAdapter = ArrayObjectAdapter(ChannelCardPresenter(category.name)).apply {
+                val presenter = ChannelCardPresenter(category.name, lastPlayedChannelId)
+                channelCardPresenters += presenter
+                val channelAdapter = ArrayObjectAdapter(presenter).apply {
                     addAll(0, category.channels)
                 }
                 rowsAdapter.add(ListRow(HeaderItem(category.name), channelAdapter))
@@ -190,6 +200,29 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private fun refreshActionSubtitle(): String = getString(
         if (catalogLoading) R.string.tv_action_refreshing else R.string.tv_action_refresh_desc,
     )
+
+    /**
+     * 上次播放频道变化时只更新受影响卡片，不重建整棵 rowsAdapter。
+     *
+     * 收藏行与普通分类行可能同时出现同一频道，遍历全部已有行覆盖重复项；
+     * 仅对旧/新频道所在位置触发重绑，已获焦卡片在 onBind 中按 card.isFocused 恢复白框与缩放。
+     */
+    private fun refreshLastPlayedCards(newLastPlayedId: String?) {
+        val oldLastPlayedId = lastKnownLastPlayedChannelId
+        if (oldLastPlayedId == newLastPlayedId) return
+        lastKnownLastPlayedChannelId = newLastPlayedId
+        channelCardPresenters.forEach { it.updateLastPlayedChannelId(newLastPlayedId) }
+        val rowsAdapter = adapter as? ArrayObjectAdapter ?: return
+        for (rowIndex in 0 until rowsAdapter.size()) {
+            val rowAdapter = (rowsAdapter.get(rowIndex) as? ListRow)?.adapter as? ArrayObjectAdapter ?: continue
+            for (itemIndex in 0 until rowAdapter.size()) {
+                val channel = rowAdapter.get(itemIndex) as? Channel ?: continue
+                if (channel.id == oldLastPlayedId || channel.id == newLastPlayedId) {
+                    rowAdapter.notifyArrayItemRangeChanged(itemIndex, 1)
+                }
+            }
+        }
+    }
 
     private fun updateRefreshActionCards() {
         val busySubtitle = getString(R.string.tv_action_refreshing)
@@ -433,6 +466,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     override fun onDestroyView() {
         tvUpdateDialog?.dismiss()
         tvUpdateDialog = null
+        channelCardPresenters.clear()
         super.onDestroyView()
     }
 
@@ -461,6 +495,10 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 isFocusable = true
                 isFocusableInTouchMode = true
                 setMainImageDimensions((240 * density).roundToInt(), (120 * density).roundToInt())
+                background = ContextCompat.getDrawable(context, R.drawable.bg_tv_card_normal)
+                setOnFocusChangeListener { view, hasFocus ->
+                    applyFocusState(view as ImageCardView, hasFocus)
+                }
             }
             return ViewHolder(card)
         }
@@ -468,6 +506,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         override fun onBindViewHolder(viewHolder: ViewHolder, item: Any?) {
             val actionItem = item as TvActionItem
             val card = viewHolder.view as ImageCardView
+            applyFocusState(card, card.isFocused)
             card.titleText = actionItem.title
             card.contentText = actionItem.subtitle
             card.mainImage = TvActionCardDrawable(
@@ -482,6 +521,13 @@ class MainBrowseFragment : BrowseSupportFragment() {
             val card = viewHolder.view as ImageCardView
             card.badgeImage = null
             card.mainImage = null
+        }
+
+        private fun applyFocusState(card: ImageCardView, focused: Boolean) {
+            card.background = ContextCompat.getDrawable(
+                card.context,
+                if (focused) R.drawable.bg_tv_card_focused else R.drawable.bg_tv_card_normal,
+            )
         }
     }
 

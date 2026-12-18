@@ -29,7 +29,8 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
-        android:layout_margin="24dp"
+        android:layout_marginStart="@dimen/tv_overscan_horizontal"
+        android:layout_marginTop="@dimen/tv_overscan_vertical"
         android:background="@drawable/bg_player_badge"
         android:paddingStart="16dp"
         android:paddingTop="8dp"
@@ -45,7 +46,8 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_margin="24dp"
+        android:layout_marginTop="@dimen/tv_overscan_vertical"
+        android:layout_marginEnd="@dimen/tv_overscan_horizontal"
         android:background="@drawable/bg_player_badge"
         android:paddingStart="14dp"
         android:paddingTop="8dp"
@@ -62,8 +64,8 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:layout_marginStart="24dp"
-        android:layout_marginEnd="24dp"
+        android:layout_marginStart="@dimen/tv_overscan_horizontal"
+        android:layout_marginEnd="@dimen/tv_overscan_horizontal"
         android:background="@drawable/bg_player_badge"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -282,6 +284,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="12dp"
+                android:fontFeatureSettings="tnum"
                 android:textColor="@color/tv_text_secondary"
                 android:textSize="13sp" />
         </LinearLayout>
@@ -303,6 +306,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:fontFeatureSettings="tnum"
             android:textColor="@color/tv_text_secondary"
             android:textSize="13sp" />
 
@@ -325,6 +329,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
+            android:fontFeatureSettings="tnum"
             android:textColor="@color/tv_text_secondary"
             android:textSize="12sp" />
 

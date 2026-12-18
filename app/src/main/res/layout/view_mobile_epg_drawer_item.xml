@@ -35,7 +35,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:textColor="@color/mobile_drawer_playing_accent"
+            android:textColor="@color/stage_drawer_playing_accent"
             android:textSize="11sp"
             android:visibility="gone" />
     </LinearLayout>

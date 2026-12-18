@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.view.ViewGroup
+import android.view.animation.AccelerateDecelerateInterpolator
 import androidx.core.content.ContextCompat
 import androidx.leanback.widget.ImageCardView
 import androidx.leanback.widget.Presenter
@@ -27,7 +28,17 @@ import kotlin.math.roundToInt
  */
 class ChannelCardPresenter(
     private val categoryName: String = "",
+    private var lastPlayedChannelId: String? = null,
 ) : Presenter() {
+
+    /** 上次播放频道变化时原地更新，供宿主只重绑受影响卡片。 */
+    fun updateLastPlayedChannelId(channelId: String?) {
+        lastPlayedChannelId = channelId
+    }
+
+    private class TvChannelViewHolder(view: android.view.View) : Presenter.ViewHolder(view) {
+        var isLastPlayed: Boolean = false
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup): ViewHolder {
         val density = parent.resources.displayMetrics.density
@@ -39,18 +50,22 @@ class ChannelCardPresenter(
             setMainImageDimensions(width, height)
             // 深色表面 + 焦点描边由自绘 drawable 提供，替换 Leanback 默认浅色卡片底
             background = ContextCompat.getDrawable(context, R.drawable.bg_tv_card_normal)
-            setOnFocusChangeListener { view, hasFocus ->
-                applyFocusState(view as ImageCardView, hasFocus)
-            }
         }
-        return ViewHolder(card)
+        val holder = TvChannelViewHolder(card)
+        card.setOnFocusChangeListener { view, hasFocus ->
+            applyFocusState(view as ImageCardView, hasFocus, holder.isLastPlayed)
+        }
+        return holder
     }
 
     override fun onBindViewHolder(viewHolder: ViewHolder, item: Any?) {
+        val holder = viewHolder as TvChannelViewHolder
         val channel = item as Channel
-        val card = viewHolder.view as ImageCardView
+        val card = holder.view as ImageCardView
+        val isLastPlayed = channel.id == lastPlayedChannelId
+        holder.isLastPlayed = isLastPlayed
         // ViewHolder 复用：先归位焦点态，避免上一屏的放大/描边残留到新频道
-        applyFocusState(card, card.isFocused)
+        applyFocusState(card, card.isFocused, isLastPlayed)
         card.titleText = channel.name
         card.contentText = MobileChannelList.sanitizeSubtitle(channel).orEmpty()
 
@@ -62,6 +77,8 @@ class ChannelCardPresenter(
             accentColor = accent,
             backgroundColor = ContextCompat.getColor(card.context, R.color.stage_surface),
             subtitleColor = ContextCompat.getColor(card.context, R.color.stage_text_secondary),
+            playingColor = ContextCompat.getColor(card.context, R.color.stage_accent),
+            isLastPlayed = isLastPlayed,
             density = card.resources.displayMetrics.density,
         )
     }
@@ -76,21 +93,23 @@ class ChannelCardPresenter(
     }
 
     /**
-     * 焦点态：2dp 强调色描边 + 1.05 轻微放大，失焦平滑回位。
-     *
-     * 用动画而非 Leanback 默认的卡片"翻起"效果，是为了在深色底上给出明确的
-     * "当前焦点在哪"信号（3m 观看距离 + 老电视对比度衰减场景）。
+     * 焦点与上次播放态：白色 2dp 外框表示当前焦点，主蓝半透底与蓝点表示上次播放。
+     * 焦点放大与回位使用 AccelerateDecelerateInterpolator，保持 120ms 时长不变。
      */
-    private fun applyFocusState(card: ImageCardView, focused: Boolean) {
-        card.background = ContextCompat.getDrawable(
-            card.context,
-            if (focused) R.drawable.bg_tv_card_focused else R.drawable.bg_tv_card_normal,
-        )
+    private fun applyFocusState(card: ImageCardView, focused: Boolean, isLastPlayed: Boolean) {
+        val backgroundRes = when {
+            focused && isLastPlayed -> R.drawable.bg_tv_card_playing_focused
+            focused -> R.drawable.bg_tv_card_focused
+            isLastPlayed -> R.drawable.bg_tv_card_playing
+            else -> R.drawable.bg_tv_card_normal
+        }
+        card.background = ContextCompat.getDrawable(card.context, backgroundRes)
         val scale = if (focused) focusScale(card.resources) else 1f
         card.animate()
             .scaleX(scale)
             .scaleY(scale)
             .setDuration(FOCUS_ANIM_MS)
+            .setInterpolator(AccelerateDecelerateInterpolator())
             .start()
     }
 
@@ -128,6 +147,8 @@ class ChannelCardPresenter(
         private val accentColor: Int,
         private val backgroundColor: Int,
         private val subtitleColor: Int,
+        private val playingColor: Int,
+        private val isLastPlayed: Boolean,
         private val density: Float,
     ) : Drawable() {
 
@@ -155,6 +176,10 @@ class ChannelCardPresenter(
             textSize = 11f * density
             textAlign = Paint.Align.LEFT
         }
+        private val playingDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = playingColor
+            style = Paint.Style.FILL
+        }
         private val badgeRect = RectF()
 
         override fun draw(canvas: Canvas) {
@@ -176,6 +201,11 @@ class ChannelCardPresenter(
 
             if (categoryLabel.isNotBlank()) {
                 canvas.drawText(categoryLabel, b.left + 14f * density, b.top + 22f * density, categoryTextPaint)
+            }
+            if (isLastPlayed) {
+                val dotRadius = 4f * density
+                val dotInset = 14f * density
+                canvas.drawCircle(b.right - dotInset, b.top + dotInset, dotRadius, playingDotPaint)
             }
         }
 
