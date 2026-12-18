@@ -27,7 +27,7 @@ EPG 融入播放器底部控制区，而非叠加在底部的独立列表：
 1. **融合底栏（轻触画面即现）**：在 `chrome_bottom_stack` 统一的底部渐变暗角（`bg_player_bottom_gradient`）内，自上而下排布三行——**当前节目与下一档入口行** → **节目时间轴行** → **原有播控按钮行**。
 2. **右侧节目单抽屉（按需展开）**：点击右上侧的“下一档：xxx ›”（或“今日节目单 ›”），自动收起顶、底播控栏，从右侧滑出与“选台”抽屉同款的深色竖向列表（`#E60B0D12`），可完整浏览当日后续节目且不透背后字幕。
 
-## 空间布局与无缝退化
+## 空间布局与降级表现
 
 ### 融合底栏结构
 
@@ -76,7 +76,7 @@ stateDiagram-v2
 
 ## 数据契约与实现边界
 
-- **完全复用现有数据层**：复用 `CctvEpgRepository`、`CctvEpgSchedule`、`CctvEpgPresentation` 与 `EpgDataState`（`Loading` / `NoSource` / `OvernightGap` / `Ready`），不新增接口抓取、字段或运行参数；MGTV、`cctv4k` 与跨夜空档保持优雅隐藏（`GONE`）。
+- **完全复用现有数据层**：复用 `CctvEpgRepository`、`CctvEpgSchedule`、`CctvEpgPresentation` 与 `EpgDataState`（`Loading` / `NoSource` / `OvernightGap` / `Ready`），不新增接口抓取、字段或运行参数；MGTV、`cctv4k` 与跨夜空档保持隐藏（`GONE`）。
 - **代码落点**：
   - **布局**：`view_mobile_player_chrome.xml` 在 `chrome_bottom_bar` 上方融合“节目行 + 时间轴行”，右侧为 `chrome_epg_drawer_panel` 竖向节目单抽屉；不使用横向滚动容器、`chrome_epg_timeline` 与多卡片动态注入，不含 `view_mobile_epg_card.xml` 及横屏卡片布局。
   - **控制器与状态机**：`MobilePlayerChromeController` 绑定当前节目、下一档入口与时间轴进度，负责填充与关闭 `chrome_epg_drawer_panel`；`MobilePlayerChromeStateMachine` 统一管理抽屉态与返回键仲裁。

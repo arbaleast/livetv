@@ -112,7 +112,7 @@ L3 真机验收：手机与 TV 分别在开 / 关 HUD 两态下对比掉帧与�
 
 ## 落地后文档拆分去向
 
-| 本节内容 | 沉淀去向 |
+| 本节内容 | 归档去向 |
 |---|---|
 | 目标、范围与状态横幅 | [历史档案]({{< relref "/docs/archive" >}})，[路线图]({{< relref "/docs/design/roadmap" >}})留一行索引 |
 | 架构隔离与双引擎指标口径 | [Media3 播控管线]({{< relref "/docs/develop/player/media3-pipeline" >}})与 [WebView 兜底引擎]({{< relref "/docs/develop/player/webview-fallback" >}}) |

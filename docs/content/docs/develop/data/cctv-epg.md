@@ -114,7 +114,7 @@ epgCallback({"data":{"cctv1":{"isLive":"...","liveSt":1797250020,
 | 字符串资源 | `strings.xml` 的 `info_now_playing`（正在播出：%1$s）、`info_next_program`（下档 %1$s） | 展示文案已就位，数据层只填值不改文案 |
 | 电视切台预告 | `TvPlayerActivity.showZapOsd`：台名 `tvZapOsdName` 与位置 / 分类 `tvZapOsdMeta` 之外，已通过 `bindZapProgramInfo` 绑定当前 / 下一节目文案 | 电视切台预告位已接入 EPG 文案，世代校验防旧台闪回；完整节目流见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}}) |
 | 电视切台防抖 | `TvZapDebouncePolicy.DEBOUNCE_MS = 300L`，`shouldCommit` / `remainingDelay` | 沿用现有 300 ms，不另立阈值 |
-| 抓取结果范式 | `CctvDnFetchResult`：`RawJson` / `HttpError` / `NetworkError` 三态；`HttpCctvDnFetcher` 把 `TooLarge` 与 `InvalidUrl` 都并入 `NetworkError` | EPG 结果类型同构，并将 `Success` / `Timeout` / `ResponseTooLarge` 拆为独立态，不再混并 |
+| 抓取结果类型 | `CctvDnFetchResult`：`RawJson` / `HttpError` / `NetworkError` 三态；`HttpCctvDnFetcher` 把 `TooLarge` 与 `InvalidUrl` 都并入 `NetworkError` | EPG 结果类型同构，并将 `Success` / `Timeout` / `ResponseTooLarge` 拆为独立态，不再混并 |
 | HTTP 超时与字节上限 | `CctvDnHttpClient` 的超时与字节上限常量，`readCapped` 超限返回 null；具体数值见[参数速查表]({{< relref "/docs/reference/parameters" >}}) | EPG 复用同量级超时与上限，数值只在参数速查表登记，不在本页重复 |
 | 播放页顶层容器 | 原生 `activity_player.xml` 根 `FrameLayout`，`PlayerView`（Media3，SurfaceView）铺满；`CctvWebPlayerActivity` 根 `FrameLayout` + `WebView` | 两端 EPG 界面分别适配 SurfaceView 与 WebView 底层，不绑死单一引擎 |
 
@@ -135,7 +135,7 @@ flowchart TD
 
 ### 抓取层（`data/cctv`）
 
-沿用 [CCTV 鉴权]({{< relref "/docs/develop/data/cctv-auth" >}})已验证的“sealed 结果 + 可注入客户端”范式，并补齐失败语义：
+沿用 [CCTV 鉴权]({{< relref "/docs/develop/data/cctv-auth" >}})已验证的“sealed 结果 + 可注入客户端”方式，并补齐失败语义：
 
 - `CctvEpgFetchResult` 五态：`Success(body)` / `HttpError(code, message)` / `NetworkError(message)` / `Timeout` / `ResponseTooLarge`。`Timeout` 与 `ResponseTooLarge` 独立，不再像 `CctvDnFetchResult` 那样并入 `NetworkError`，让界面能区分“超时隐藏”与“响应异常告警”。
 - `stripJsonp(raw)` 独立纯函数：仅识别 `callback(...)` 外壳，剥壳失败返回 `null` 交由解析层记为未命中；普通 JSON 原样返回。单测覆盖包裹、非包裹与损坏三类。

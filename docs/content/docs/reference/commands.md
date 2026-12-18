@@ -66,7 +66,7 @@ adb shell input keyevent KEYCODE_BACK
 | `CctvWebPlayerActivity.EXTRA_CHANNEL_NAME` | `com.livetv.android.extra.CCTV_CHANNEL_NAME` | 手机端央视网页播放页频道名称 |
 | `PlayerTransitionAndPipPolicy.EXTRA_ENTRY_ORIENTATION` | `com.livetv.android.extra.ENTRY_ORIENTATION` | 手机端跨引擎切台的精确进场方向（对应 `ROTATION_0/90/180/270` 映射出的 `PORTRAIT/LANDSCAPE/REVERSE_PORTRAIT/REVERSE_LANDSCAPE`），目标页 `setContentView` 前应用以防 180° 翻转 |
 | `PlayerTransitionAndPipPolicy.EXTRA_PREFERRED_ORIENTATION` | `com.livetv.android.extra.PREFERRED_ORIENTATION` | 手机端跨引擎切台窗口稳定后恢复的连续旋转策略方向（如 `SENSOR_LANDSCAPE` 或用户在原页锁定的方向） |
-| `PlayerTransitionAndPipPolicy.EXTRA_FROM_CROSS_SWITCH` | `com.livetv.android.extra.FROM_CROSS_SWITCH` | 标记本次启动来自跨引擎无缝切台，触发消费暂存尾帧 Bitmap |
+| `PlayerTransitionAndPipPolicy.EXTRA_FROM_CROSS_SWITCH` | `com.livetv.android.extra.FROM_CROSS_SWITCH` | 标记本次启动来自跨引擎切台，触发消费暂存尾帧 Bitmap |
 {#intent-extra-contract-table .wide}
 
 ## `LTV.*` 分模块结构化日志抓取

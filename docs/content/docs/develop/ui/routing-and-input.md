@@ -99,7 +99,7 @@ flowchart TD
 - 轻触画面显隐控制面板，面板展开后无操作满 **3.5 秒**（`CHROME_AUTO_HIDE_MS`）自动隐藏；锁屏图标满 **2 秒**隐藏，亮度 / 音量数值浮层满 **0.8 秒**隐藏。
 - **错误态不自动隐藏浮层**：一旦播放进入报错状态，自动隐藏计时器立即暂停，确保“重试”按钮和切台入口一直留在屏幕上供用户点击；一旦恢复播放或切台离开错误态，立即收起错误卡片。
 
-### 按端屏幕方向与无缝旋转（`PlayerOrientationPolicy`）
+### 按端屏幕方向与旋转处理（`PlayerOrientationPolicy`）
 
 三个播放页在 `AndroidManifest.xml` 中均声明自行处理 `orientation|screenSize|screenLayout|smallestScreenSize` 配置变更，旋转屏幕时只重算安全区与挖孔屏内边距（`WindowInsets`），**不重建 Activity、不销毁 ExoPlayer 或 WebView**：
 
