@@ -36,6 +36,7 @@ import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.databinding.ActivityMobileMainBinding
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
+import com.livetv.android.domain.perf.PerfFaultPlan
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.shared.ChannelCategoryPolicy
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
@@ -315,6 +316,10 @@ class MobileMainActivity : AppCompatActivity() {
             "设置 / 清除 update.json 测试 URL",
             "立即强制检查应用更新",
             "清空更新缓存与忽略记录",
+            "性能 HUD：开 / 关",
+            "下一次切台强制 WebView",
+            "故障注入（仅当前会话）",
+            "导出会话性能日志",
         )
         AlertDialog.Builder(this)
             .setTitle("Debug 工具")
@@ -347,9 +352,46 @@ class MobileMainActivity : AppCompatActivity() {
                         app.appUpdateCoordinator.clearCache()
                         toast("已清空更新缓存与忽略记录")
                     }
+                    8 -> {
+                        val bridge = app.perfDebugBridge
+                        val next = !bridge.isHudEnabled()
+                        bridge.setHudEnabled(next)
+                        toast(if (next) "性能 HUD 已开启" else "性能 HUD 已关闭")
+                    }
+                    9 -> {
+                        app.perfDebugBridge.requestForceWebView()
+                        toast("下一次切台将强制走 WebView")
+                    }
+                    10 -> showFaultInjectMenu()
+                    11 -> exportPerfLog()
                 }
             }
             .show()
+    }
+
+    /** 故障注入子菜单：选择仅当前会话有效的故障计划。 */
+    private fun showFaultInjectMenu() {
+        val plans = PerfFaultPlan.entries
+        val labels = arrayOf("无注入", "HTTP 403", "HTTP 429", "超时", "空 EPG")
+        AlertDialog.Builder(this)
+            .setTitle("故障注入（仅当前会话）")
+            .setItems(labels) { _, idx ->
+                app.perfDebugBridge.setFaultPlan(plans[idx])
+                toast("故障注入：${labels[idx]}")
+            }
+            .show()
+    }
+
+    /** 导出最近的结构化性能日志到应用私有文件（显式点击才写）。 */
+    private fun exportPerfLog() {
+        val lines = app.perfDebugBridge.recentLogLines()
+        if (lines.isEmpty()) {
+            toast("暂无可导出的性能日志")
+            return
+        }
+        val file = File(filesDir, "perf_session_log.txt")
+        file.writeText(lines.joinToString("\n"))
+        toast("已导出 ${lines.size} 条日志到应用私有目录")
     }
 
     private fun showDebugLoadingCopyUrlDialog() {
@@ -1000,10 +1042,15 @@ class MobileMainActivity : AppCompatActivity() {
         val nowMs = android.os.SystemClock.elapsedRealtime()
         if (nowMs - lastOpenChannelElapsedMs < 500L) return
         lastOpenChannelElapsedMs = nowMs
-        if (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
-            !CctvDnStreamResolver.isNativePlayable(channel.id)
+        // Debug 单次强制 WebView：仅对受支持的 cctv 频道消费一次性标记；
+        // 若当前频道不是 cctv，标记留给下一次切台，避免被无效消费。
+        val forcedWebView = CctvWebChannel.isSupported(channel.id) &&
+            (application as? LiveTvApplication)?.perfDebugBridge?.consumeForceWebView() == true
+        if (forcedWebView || (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
+                !CctvDnStreamResolver.isNativePlayable(channel.id))
         ) {
-            // cctv4k / cctv8k 是点播轮播，VDN 不支持，手机端走 WebView 兜底。
+            // cctv4k / cctv8k 是点播轮播，VDN 不支持，走 WebView 兜底；
+            // Debug 强制标记下，原生可播的 cctv 频道本次也走 WebView。
             PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(CctvWebPlayerActivity::class.java)
             startActivity(
                 Intent(this, CctvWebPlayerActivity::class.java)

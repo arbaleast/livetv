@@ -157,6 +157,13 @@ internal class CctvWebEngine(
     private val logSink: LogSink
         get() = (applicationContext as? LiveTvApplication)?.logSink ?: NoOpLogSink
 
+    /** 播放性能打点协作者：复用页面加载世代与首帧回执，壳层 Activity 零增行。 */
+    private val perfMonitor: CctvWebPerformanceMonitor by lazy {
+        CctvWebPerformanceMonitor(logSink) { snapshot ->
+            (applicationContext as? LiveTvApplication)?.perfDebugBridge?.onPerfSnapshot(snapshot)
+        }
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var webView: WebView? = null
@@ -523,6 +530,7 @@ internal class CctvWebEngine(
                 if (view !== webView) return slotError(view)
                 if (switchGeneration.isCurrent(webViewNavigationGeneration)) {
                     awaitingPageCommit = false
+                    perfMonitor.onHttpError(webViewNavigationGeneration, errorResponse.statusCode)
                     logSink.w(LogTag.CCTV_WEB) {
                         "main frame http: ${errorResponse.statusCode} gen=$webViewNavigationGeneration"
                     }
@@ -633,6 +641,7 @@ internal class CctvWebEngine(
         reuseExistingView: Boolean = false,
     ) {
         if (!switchGeneration.isCurrent(generation) || host.isHostFinishingOrDestroyed()) return
+        perfMonitor.onLoadStart(generation, channelId, url)
         webViewNavigationGeneration = generation
         activeTimeoutGeneration = generation
         startedAt = System.currentTimeMillis()
@@ -1027,6 +1036,11 @@ internal class CctvWebEngine(
     private fun logTtffIfNeeded(generation: Long, timeoutFallback: Boolean) {
         if (ttffLoggedGeneration == generation) return
         ttffLoggedGeneration = generation
+        if (timeoutFallback) {
+            perfMonitor.onLoadTimeout(generation)
+        } else {
+            perfMonitor.onFirstFrame(generation)
+        }
         val now = System.currentTimeMillis()
         val openToLoadMs = if (sessionOpenedAtMs > 0L && loadStartedAtMs >= sessionOpenedAtMs) {
             loadStartedAtMs - sessionOpenedAtMs
@@ -1351,6 +1365,7 @@ internal class CctvWebEngine(
 
     /** 跨引擎切台前：会话计时重置 + 预热槽/尾帧/轮询全部收口。 */
     fun prepareCrossEngineSwitch(targetChannelName: String) {
+        perfMonitor.onEngineDowngrade()
         restartSession(coldOpen = false)
         destroyWarmSlot()
         destroyPreviousSlot()

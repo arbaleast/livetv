@@ -9,7 +9,9 @@ import com.livetv.android.data.cctv.CctvChannelCatalog
 import com.livetv.android.data.cctv.CctvDnStreamResolver
 import com.livetv.android.data.cctv.CctvEpgRepository
 import com.livetv.android.data.cctv.CctvEpgStore
+import com.livetv.android.data.cctv.FaultInjectingCctvEpgFetcher
 import com.livetv.android.data.cctv.HttpCctvEpgFetcher
+import com.livetv.android.data.mgtv.FaultInjectingMgtvSourceFetcher
 import com.livetv.android.data.mgtv.HttpMgtvSourceFetcher
 import com.livetv.android.data.mgtv.MgtvCatalogCoordinator
 import com.livetv.android.data.mgtv.MgtvCatalogFetcher
@@ -19,6 +21,7 @@ import com.livetv.android.data.mgtv.SharedPrefsMgtvDeviceId
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdatePreferenceStore
 import com.livetv.android.data.update.HttpUrlConnectionAppUpdateClient
+import com.livetv.android.domain.perf.PerfDebugBridge
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.repository.ChannelCatalogStore
 import com.livetv.android.domain.repository.CompositeCatalogCoordinator
@@ -26,6 +29,7 @@ import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.stream.StaticStreamResolver
 import com.livetv.android.domain.stream.StreamResolver
 import com.livetv.android.logging.AppLogSinkFactory
+import com.livetv.android.perfbridge.PerfDebugBridgeFactory
 import com.livetv.android.ui.mobile.FileLoadingCopyStore
 import com.livetv.android.ui.mobile.HttpUrlConnectionLoadingCopyFetcher
 import com.livetv.android.ui.mobile.LoadingCopyRepository
@@ -48,6 +52,12 @@ class LiveTvApplication : Application() {
      * 应用级分模块日志端口：Debug 走 Logcat（支持按模块裁剪），Release 剥离 d/i。
      */
     val logSink: LogSink by lazy { AppLogSinkFactory.create() }
+
+    /**
+     * 应用级调试桥接端口：Debug 包提供 HUD / 故障注入真实实现，Release 包为 NoOp。
+     * 采集器与菜单只依赖 [PerfDebugBridge] 接口，不感知构建变体。
+     */
+    val perfDebugBridge: PerfDebugBridge by lazy { PerfDebugBridgeFactory.create(this) }
 
     /**
      * 应用级频道目录：CCTV + MGTV 合并后的唯一快照。
@@ -114,7 +124,10 @@ class LiveTvApplication : Application() {
     val streamResolver: StreamResolver by lazy {
         RoutingStreamResolver(
             mgtvResolver = MgtvStreamResolver(
-                sourceFetcher = HttpMgtvSourceFetcher(SharedPrefsMgtvDeviceId(this)),
+                sourceFetcher = FaultInjectingMgtvSourceFetcher(
+                    delegate = HttpMgtvSourceFetcher(SharedPrefsMgtvDeviceId(this)),
+                    faultPlan = perfDebugBridge::faultPlan,
+                ),
                 logSink = logSink,
             ),
             fallbackResolver = StaticStreamResolver,
@@ -132,7 +145,10 @@ class LiveTvApplication : Application() {
      */
     val cctvEpgRepository: CctvEpgRepository by lazy {
         CctvEpgRepository(
-            fetcher = HttpCctvEpgFetcher(),
+            fetcher = FaultInjectingCctvEpgFetcher(
+                delegate = HttpCctvEpgFetcher(),
+                faultPlan = perfDebugBridge::faultPlan,
+            ),
             store = CctvEpgStore(),
         )
     }

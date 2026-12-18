@@ -96,6 +96,18 @@ aliases: ["/docs/develop/parameters"]
 | **分片会话策略** | 每分片重置 native 模块状态 | native 解密器 | 当前直播分片可独立解密，不依赖跨分片控制 NAL |
 {#cctv-decrypt-param-table .wide}
 
+### 播放性能监测与 Debug 工具（仅 Debug 包）
+
+> 本表参数来自[播放性能监测与 Debug 工具设计]({{< relref "/docs/design/playback-perf-debug" >}})的编码落地，仅 Debug 包生效；Release 包桥接恒为 `NONE`、无 HUD、无日志环形缓冲，零调试残留。
+
+| 参数常量 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| `renderIntervalMs` | `250 ms` | `debug/perfbridge/PerfDebugHud` | HUD 快照刷新最小间隔，按周期节流而非逐帧重绘 |
+| `maxRecentLines` | `200` 行 | `debug/logging/LogcatLogSink` | 会话日志环形缓冲上限，仅内存、不落盘，供 Debug 显式导出 |
+| 故障注入计划 | `NONE` / `HTTP_403` / `HTTP_429` / `TIMEOUT` / `EMPTY_EPG` | `domain/perf/PerfFaultPlan` | Debug 菜单项切换，仅当前会话有效，进程重启回到 `NONE` |
+| HUD 默认状态 | 冷启动关闭、不持久化 | `debug/perfbridge/DebugPerfBridge` | 调试态不带入下一轮，需菜单显式开启 |
+{#perf-debug-param-table .wide}
+
 ## 存储边界
 
 各类数据的进程内存态、磁盘落点、归属类与“进程重启后是否保留”统一收在[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，本页不再重复，只保留纯数值常量与版本基线。

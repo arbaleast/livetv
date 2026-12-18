@@ -181,6 +181,12 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
                 ?: StaticStreamResolver,
             adAudioDetector = com.livetv.android.media.SherpaOnnxAdAudioDetector(this, logSink = logSink),
             logSink = logSink,
+            perfRecorder = com.livetv.android.domain.perf.PlaybackPerfRecorder(
+                clockMs = { android.os.SystemClock.elapsedRealtime() },
+                logSink = logSink,
+            ) { snapshot ->
+                (application as? com.livetv.android.LiveTvApplication)?.perfDebugBridge?.onPerfSnapshot(snapshot)
+            },
         ).also {
             it.listener = playerUiListener
             it.onPlayerChanged = { exoPlayer -> binding.playerView.player = exoPlayer }

@@ -17,12 +17,16 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.MediaSource
 import com.livetv.android.domain.logging.LogSanitizer
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.model.Channel
+import com.livetv.android.domain.perf.PerfEngine
+import com.livetv.android.domain.perf.PlaybackPerfRecorder
+import com.livetv.android.domain.perf.SelfHealEvent
 import com.livetv.android.domain.stream.SessionGenerationGate
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.stream.Clock
@@ -68,6 +72,8 @@ class PlayerManager(
     private val clock: Clock = MonotonicClock,
     adAudioDetector: AdAudioDetector = NoOpAdAudioDetector,
     private val logSink: LogSink = NoOpLogSink,
+    /** 播放性能采集器：宿主注入带 `SystemClock::elapsedRealtime` 的实例；默认空实现供纯 JVM 场景使用。 */
+    private val perfRecorder: PlaybackPerfRecorder = PlaybackPerfRecorder(clockMs = { 0L }),
 ) {
 
     companion object {
@@ -117,6 +123,70 @@ class PlayerManager(
     private var player: ExoPlayer? = null
     private var videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
     private var hasAppliedVideoEffectsOnce: Boolean = false
+
+    /** 当前性能会话的世代号（切台时由 generationGate.next() 同步开启）。0 表示无会话。 */
+    private var perfTraceId: Long = 0L
+
+    /**
+     * 播放性能分析回调集：首帧、二次缓冲、掉帧与解码器初始化由 Media3 原生事件源采集，
+     * 全部绑定当前会话世代号，切台后的迟到回调因世代号失配自动被Recorder丢弃。
+     */
+    private val perfAnalyticsListener = object : AnalyticsListener {
+        override fun onRenderedFirstFrame(
+            eventTime: AnalyticsListener.EventTime,
+            output: Any,
+            renderTimeMs: Long,
+        ) {
+            if (perfTraceId == 0L) return
+            perfRecorder.markFirstFrame(perfTraceId)
+        }
+
+        override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
+            if (perfTraceId == 0L) return
+            // 状态变化只记符号事件供 Debug HUD 参考；二次缓冲计数统一由 onIsPlayingChanged
+            // 状态机驱动，避免两个回调同时开缓冲窗口造成重复计数。
+            val symbol = when (state) {
+                Player.STATE_BUFFERING -> "buffering"
+                Player.STATE_READY -> "ready"
+                Player.STATE_ENDED -> "ended"
+                Player.STATE_IDLE -> "idle"
+                else -> return
+            }
+            perfRecorder.logEvent(perfTraceId, "player", symbol)
+        }
+
+        override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
+            if (perfTraceId == 0L) return
+            if (isPlaying) {
+                perfRecorder.markPlaying(perfTraceId)
+            } else {
+                // playWhenReady=false 表示用户主动暂停，剔除出二次缓冲；
+                // 网络抖动导致的停播 playWhenReady 仍为 true，计入二次缓冲。
+                val userInitiated = player?.playWhenReady != true
+                perfRecorder.markBufferingStart(perfTraceId, userInitiated = userInitiated)
+            }
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long,
+        ) {
+            if (perfTraceId == 0L) return
+            perfRecorder.addDroppedFrames(perfTraceId, droppedFrames)
+        }
+
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            if (perfTraceId == 0L) return
+            // 解码器名称属自由文本，只记事件名，不写名称，避免携带设备/实现细节。
+            perfRecorder.logEvent(perfTraceId, "decode", "initialized")
+        }
+    }
 
     /** 最近一次采样的视频信息快照（由 Media3 回调触发更新，随状态一起推送）。 */
     private var videoInfo: VideoInfoSnapshot? = null
@@ -301,6 +371,7 @@ class PlayerManager(
                 playWhenReady = true
                 volume = AdMuteStateMachine.VOLUME_FULL
                 addListener(playerListener)
+                addAnalyticsListener(perfAnalyticsListener)
                 if (VideoEnhancePolicy.shouldApplyOnPlayerStart(videoEnhanceMode)) {
                     applyEffectsToPlayer(this, videoEnhanceMode)
                 }
@@ -332,6 +403,7 @@ class PlayerManager(
         player?.let {
             it.volume = AdMuteStateMachine.VOLUME_FULL
             it.removeListener(playerListener)
+            it.removeAnalyticsListener(perfAnalyticsListener)
             it.release()
         }
         player = null
@@ -342,6 +414,10 @@ class PlayerManager(
         CctvNativeDecryptor.releaseNativeThreadContext()
         if (!resolutionExecutor.isShutdown) {
             resolutionExecutor.execute { streamCoordinator.resetSession() }
+        }
+        if (perfTraceId != 0L) {
+            perfRecorder.abort(perfTraceId)
+            perfTraceId = 0L
         }
         dispatch(PlaybackEvent.Released)
     }
@@ -365,6 +441,9 @@ class PlayerManager(
     fun notifyUserVolumeOverride() {
         val prev = adMuteStateMachine.state
         val next = adMuteStateMachine.onEvent(AdMuteStateMachine.Event.UserVolumeOverride(clock.nowMs()))
+        if (prev.status != next.status || prev.targetVolume != next.targetVolume) {
+            perfRecorder.addSelfHeal(perfTraceId, SelfHealEvent.AD_MUTE_OVERRIDE)
+        }
         logSink.i(LogTag.AD_KWS) {
             "UserVolumeOverride state=${prev.status}->${next.status} vol=${prev.targetVolume}->${next.targetVolume}"
         }
@@ -382,6 +461,11 @@ class PlayerManager(
                 strongKeyword = signal.score >= AdMuteStateMachine.DEFAULT_STRONG_SCORE_THRESHOLD,
             ),
         )
+        if (prev.status != AdMuteStateMachine.Status.MUTED_BY_AD &&
+            next.status == AdMuteStateMachine.Status.MUTED_BY_AD
+        ) {
+            perfRecorder.addSelfHeal(perfTraceId, SelfHealEvent.AD_MUTE)
+        }
         applyAdMuteTransition(prev, next)
     }
 
@@ -483,6 +567,7 @@ class PlayerManager(
 
     fun setVideoEnhanceMode(mode: VideoEnhanceMode) {
         videoEnhanceMode = mode
+        perfRecorder.logEvent(perfTraceId, "enhance", mode.name)
         val activePlayer = player ?: return
         if (mode == VideoEnhanceMode.OFF && !hasAppliedVideoEffectsOnce) {
             return
@@ -512,6 +597,10 @@ class PlayerManager(
         currentChannel = channel
         activeSession = null
         val generation = generationGate.next()
+        // 开启性能会话：世代号与解析代际号同源，切台后的迟到回调按世代号被 Recorder 丢弃。
+        // startSession 会自动把上一会话记为 aborted。
+        perfTraceId = perfRecorder.startSession(generation.toLong(), PerfEngine.NATIVE, channel.id)
+        perfRecorder.markResolveStart(perfTraceId)
         // 切台即刻停止旧频道并切入 Loading，避免后台解析动态源（1~3 秒）期间
         // 画面仍停留在旧频道或旧错误提示上导致“切台无响应”的错觉。
         player?.let {
@@ -584,6 +673,7 @@ class PlayerManager(
                     dispatch(PlaybackEvent.Fatal(PlaybackError.SourceParsing))
                     return
                 }
+                perfRecorder.markStreamReady(perfTraceId, url, resolution.session?.headers ?: channel.headers)
                 prepare(url, channel, event)
             }
         }
@@ -747,6 +837,13 @@ class PlayerManager(
      */
     private fun handlePlaybackError(error: PlaybackException) {
         val mapped = mapException(error)
+        // 自愈事件按设计稿符号分列计数；traceId 不匹配时 Recorder 内部自动丢弃。
+        if (mapped is PlaybackError.HttpStatus) {
+            when (mapped.code) {
+                403 -> perfRecorder.addSelfHeal(perfTraceId, SelfHealEvent.HTTP_403)
+                429 -> perfRecorder.addSelfHeal(perfTraceId, SelfHealEvent.HTTP_429)
+            }
+        }
         if (mapped is PlaybackError.HttpStatus && activeSession?.dynamic == true) {
             val channel = currentChannel
             if (channel != null) {
@@ -795,6 +892,7 @@ class PlayerManager(
             requiresDecrypt = stream.requiresDecrypt,
         )
         retryState = retryState.copy(sourceIndex = 0, retryCount = 0)
+        perfRecorder.markStreamReady(perfTraceId, stream.url, stream.headers)
         prepare(stream.url, channel, PlaybackEvent.Retry)
     }
 
