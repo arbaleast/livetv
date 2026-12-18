@@ -26,6 +26,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.livetv.android.R
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
@@ -112,7 +113,7 @@ internal class MobilePlayerLoadingOverlay(
         parentRoot.addView(lastFrameImageView, chromeIndex, matchParent())
 
         mainTitleView = TextView(context).apply {
-            setTextColor(TITLE_TEXT_COLOR)
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white))
             textSize = 24f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
@@ -122,7 +123,7 @@ internal class MobilePlayerLoadingOverlay(
         }
 
         subtitleView = TextView(context).apply {
-            setTextColor(SUBTITLE_TEXT_COLOR)
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white_99))
             textSize = 12f
             gravity = Gravity.CENTER
             maxLines = 1
@@ -165,7 +166,7 @@ internal class MobilePlayerLoadingOverlay(
         }
 
         stageView = TextView(context).apply {
-            setTextColor(STAGE_TEXT_COLOR)
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white_cc))
             textSize = 13f
             gravity = Gravity.CENTER
             maxLines = 1
@@ -175,7 +176,7 @@ internal class MobilePlayerLoadingOverlay(
         }
 
         nowPlayingView = TextView(context).apply {
-            setTextColor(STAGE_TEXT_COLOR)
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white_cc))
             textSize = 12f
             gravity = Gravity.CENTER
             maxLines = 1
@@ -183,7 +184,7 @@ internal class MobilePlayerLoadingOverlay(
             applyTextShadow()
         }
         nextProgramView = TextView(context).apply {
-            setTextColor(SUBTITLE_TEXT_COLOR)
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white_99))
             textSize = 11f
             gravity = Gravity.CENTER
             maxLines = 1
@@ -265,7 +266,7 @@ internal class MobilePlayerLoadingOverlay(
         }
 
         tipsView = TextView(context).apply {
-            setTextColor(TIPS_TEXT_COLOR)
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white_b3))
             textSize = 12f
             gravity = Gravity.CENTER
             maxLines = 1
@@ -1474,9 +1475,9 @@ internal class MobilePlayerLoadingOverlay(
     }
 
     private fun blurScrimColor(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        LAST_FRAME_SCRIM_BLUR_COLOR
+        ContextCompat.getColor(context, R.color.palette_black_80)
     } else {
-        LAST_FRAME_SCRIM_FALLBACK_COLOR
+        ContextCompat.getColor(context, R.color.palette_black_8c)
     }
 
     private fun TextView.applyTextShadow() {
@@ -1497,12 +1498,6 @@ internal class MobilePlayerLoadingOverlay(
         private const val PIXEL_COPY_TIMEOUT_MS = 180L
         private const val MAX_LAST_FRAME_EDGE_PX = 1280
         private const val LAST_FRAME_BLUR_RADIUS_PX = 24f
-        private const val LAST_FRAME_SCRIM_BLUR_COLOR = 0x80000000.toInt()
-        private const val LAST_FRAME_SCRIM_FALLBACK_COLOR = 0x8C000000.toInt()
-        private const val TITLE_TEXT_COLOR = 0xFFFFFFFF.toInt()
-        private const val SUBTITLE_TEXT_COLOR = 0x99FFFFFF.toInt()
-        private const val STAGE_TEXT_COLOR = 0xCCFFFFFF.toInt()
-        private const val TIPS_TEXT_COLOR = 0xB3FFFFFF.toInt()
         private const val TEXT_SHADOW_COLOR = 0x99000000.toInt()
         private const val MAX_SEGMENT_COUNT = 4
         private const val SEGMENT_LIT_ALPHA = 1.0f

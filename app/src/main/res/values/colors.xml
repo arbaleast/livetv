@@ -1,52 +1,108 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- TV 端（Leanback）保留的原有品牌色 -->
-    <color name="primary">#1565C0</color>
-    <color name="accent">#FF9800</color>
-    <color name="brand_primary">#1565C0</color>
-    <color name="search_highlight">#0D47A1</color>
+    <!--
+      基础色板层：原始十六进制值只在本层出现一次。
+      语义名与兼容名一律引用本层，收口重复色值时最终 ARGB 不变。
+    -->
+    <color name="palette_brand_blue">#1565C0</color>
+    <color name="palette_accent_orange">#FF9800</color>
+    <color name="palette_bg">#090B0E</color>
+    <color name="palette_surface">#151A23</color>
+    <color name="palette_surface_elevated">#1E2533</color>
+    <color name="palette_stroke">#232B3A</color>
+    <color name="palette_accent">#3B82F6</color>
+    <color name="palette_accent_gold">#FBBF24</color>
+    <color name="palette_text_primary">#F3F6FA</color>
+    <color name="palette_text_secondary">#B0BACB</color>
+    <color name="palette_text_tertiary">#8C98AD</color>
+    <color name="palette_text_white">#FFFFFFFF</color>
+    <color name="palette_text_white_99">#99FFFFFF</color>
+    <color name="palette_text_white_cc">#CCFFFFFF</color>
+    <color name="palette_text_white_b3">#B3FFFFFF</color>
+    <color name="palette_text_white_e6">#E6FFFFFF</color>
+    <color name="palette_white_0d">#0DFFFFFF</color>
+    <color name="palette_white_0e">#0EFFFFFF</color>
+    <color name="palette_white_0f">#0FFFFFFF</color>
+    <color name="palette_white_12">#12FFFFFF</color>
+    <color name="palette_white_14">#14FFFFFF</color>
+    <color name="palette_white_1a">#1AFFFFFF</color>
+    <color name="palette_white_1f">#1FFFFFFF</color>
+    <color name="palette_white_26">#26FFFFFF</color>
+    <color name="palette_white_2e">#2EFFFFFF</color>
+    <color name="palette_white_40">#40FFFFFF</color>
+    <color name="palette_white_59">#59FFFFFF</color>
+    <color name="palette_black_80">#80000000</color>
+    <color name="palette_black_8c">#8C000000</color>
+    <color name="palette_black_99">#99000000</color>
+    <color name="palette_panel_e60b0d12">#E60B0D12</color>
+    <color name="palette_panel_cc0b0d12">#CC0B0D12</color>
+    <color name="palette_drawer_selected">#1F4DA3FF</color>
+    <color name="palette_drawer_selected_stroke">#594DA3FF</color>
+    <color name="palette_drawer_playing">#7CC0FF</color>
+    <color name="palette_focus_stroke">#803B82F6</color>
+    <color name="palette_badge_2">#0EA5E9</color>
+    <color name="palette_badge_3">#8B5CF6</color>
+    <color name="palette_badge_4">#10B981</color>
+    <color name="palette_badge_5">#D97706</color>
+    <color name="palette_badge_6">#F472B6</color>
 
-    <!-- 手机端 / 播放页触控浮层的暗色调色板 -->
-    <color name="mobile_background">#090B0E</color>
-    <!-- 方案 B 暗黑影院风首页：卡片 / 胶囊 / 图标按钮 / 文字层级 -->
-    <color name="mobile_home_card_bg">#0EFFFFFF</color>
-    <color name="mobile_home_card_playing_bg">#1AFFFFFF</color>
-    <color name="mobile_home_card_playing_stroke">#40FFFFFF</color>
-    <color name="mobile_home_capsule_selected">#2EFFFFFF</color>
-    <color name="mobile_home_capsule_selected_stroke">#59FFFFFF</color>
-    <color name="mobile_home_capsule_normal">#12FFFFFF</color>
-    <color name="mobile_home_icon_bg">#14FFFFFF</color>
-    <color name="mobile_home_divider">#0FFFFFFF</color>
-    <color name="mobile_home_text_primary">#FFFFFFFF</color>
-    <color name="mobile_home_text_secondary">#99FFFFFF</color>
-    <color name="mobile_card_background">#151A23</color>
-    <color name="mobile_card_pressed">#1E2533</color>
-    <color name="mobile_card_stroke">#232B3A</color>
-    <color name="mobile_text_primary">#F3F6FA</color>
-    <color name="mobile_text_secondary">#B0BACB</color>
-    <color name="mobile_text_tertiary">#8C98AD</color>
-    <color name="mobile_accent">#3B82F6</color>
-    <!-- 分类选中态：深蓝底 + 高亮描边。白字对 #1E3A8A 对比度约 10.4:1，
-         浅蓝数量文字约 4.9:1，均满足 WCAG AA 4.5:1；避免此前 #3B82F6 底 + 白字仅 3.7:1 的问题 -->
-    <color name="mobile_category_selected">#1E3A8A</color>
-    <color name="mobile_category_selected_count">#BFDBFE</color>
-    <color name="mobile_pill_background">#151A23</color>
-    <color name="mobile_drawer_background">#E60B0D12</color>
-    <color name="mobile_drawer_edge">#1FFFFFFF</color>
-    <color name="mobile_drawer_scrim">#99000000</color>
-    <color name="mobile_drawer_item_normal">#0DFFFFFF</color>
-    <color name="mobile_drawer_item_selected">#1F4DA3FF</color>
-    <color name="mobile_drawer_item_selected_stroke">#594DA3FF</color>
-    <color name="mobile_drawer_item_text">#E6FFFFFF</color>
-    <color name="mobile_drawer_playing_accent">#7CC0FF</color>
+    <!-- 共享中立语义层：TV 与手机端共同引用，不含十六进制值 -->
+    <color name="stage_bg">@color/palette_bg</color>
+    <color name="stage_surface">@color/palette_surface</color>
+    <color name="stage_surface_elevated">@color/palette_surface_elevated</color>
+    <color name="stage_accent">@color/palette_accent</color>
+    <color name="stage_accent_gold">@color/palette_accent_gold</color>
+    <color name="stage_text_primary">@color/palette_text_primary</color>
+    <color name="stage_text_secondary">@color/palette_text_secondary</color>
+    <color name="stage_text_tertiary">@color/palette_text_tertiary</color>
+    <color name="stage_drawer_bg">@color/palette_panel_e60b0d12</color>
+    <color name="stage_drawer_edge">@color/palette_white_1f</color>
+    <color name="stage_drawer_scrim">@color/palette_black_99</color>
+    <color name="stage_action_normal">@color/palette_white_1a</color>
+    <color name="stage_drawer_item_normal">@color/palette_white_0d</color>
+    <color name="stage_drawer_item_selected">@color/palette_drawer_selected</color>
+    <color name="stage_drawer_item_selected_stroke">@color/palette_drawer_selected_stroke</color>
+    <color name="stage_drawer_item_text">@color/palette_text_white_e6</color>
+    <color name="stage_drawer_playing_accent">@color/palette_drawer_playing</color>
+
+    <!-- 仅图标与 Banner 使用的品牌色，不作 UI 语义色 -->
+    <color name="accent">@color/palette_accent_orange</color>
+    <color name="brand_primary">@color/palette_brand_blue</color>
+
+    <!-- 兼容名：保留既有引用入口，解析值逐条对齐原定义 -->
+    <color name="mobile_background">@color/stage_bg</color>
+    <color name="mobile_home_card_bg">@color/palette_white_0e</color>
+    <color name="mobile_home_card_playing_bg">@color/stage_action_normal</color>
+    <color name="mobile_home_card_playing_stroke">@color/palette_white_40</color>
+    <color name="mobile_home_capsule_selected">@color/palette_white_2e</color>
+    <color name="mobile_home_capsule_selected_stroke">@color/palette_white_59</color>
+    <color name="mobile_home_capsule_normal">@color/palette_white_12</color>
+    <color name="mobile_home_icon_bg">@color/palette_white_14</color>
+    <color name="mobile_home_divider">@color/palette_white_0f</color>
+    <color name="mobile_home_text_primary">@color/palette_text_white</color>
+    <color name="mobile_home_text_secondary">@color/palette_text_white_99</color>
+    <color name="mobile_card_background">@color/stage_surface</color>
+    <color name="mobile_card_stroke">@color/palette_stroke</color>
+    <color name="mobile_text_primary">@color/stage_text_primary</color>
+    <color name="mobile_text_secondary">@color/stage_text_secondary</color>
+    <color name="mobile_text_tertiary">@color/stage_text_tertiary</color>
+    <color name="mobile_accent">@color/stage_accent</color>
+    <color name="mobile_drawer_background">@color/stage_drawer_bg</color>
+    <color name="mobile_drawer_edge">@color/stage_drawer_edge</color>
+    <color name="mobile_drawer_scrim">@color/stage_drawer_scrim</color>
+    <color name="mobile_drawer_item_normal">@color/stage_drawer_item_normal</color>
+    <color name="mobile_drawer_item_selected">@color/stage_drawer_item_selected</color>
+    <color name="mobile_drawer_item_selected_stroke">@color/stage_drawer_item_selected_stroke</color>
+    <color name="mobile_drawer_item_text">@color/stage_drawer_item_text</color>
+    <color name="mobile_drawer_playing_accent">@color/stage_drawer_playing_accent</color>
 
     <!-- 分类徽章的低饱和强调色（按分类稳定选取） -->
-    <color name="mobile_badge_accent_1">#3B82F6</color>
-    <color name="mobile_badge_accent_2">#0EA5E9</color>
-    <color name="mobile_badge_accent_3">#8B5CF6</color>
-    <color name="mobile_badge_accent_4">#10B981</color>
-    <color name="mobile_badge_accent_5">#D97706</color>
-    <color name="mobile_badge_accent_6">#F472B6</color>
+    <color name="mobile_badge_accent_1">@color/stage_accent</color>
+    <color name="mobile_badge_accent_2">@color/palette_badge_2</color>
+    <color name="mobile_badge_accent_3">@color/palette_badge_3</color>
+    <color name="mobile_badge_accent_4">@color/palette_badge_4</color>
+    <color name="mobile_badge_accent_5">@color/palette_badge_5</color>
+    <color name="mobile_badge_accent_6">@color/palette_badge_6</color>
 
     <array name="mobile_badge_accents">
         <item>@color/mobile_badge_accent_1</item>
@@ -56,18 +112,18 @@
         <item>@color/mobile_badge_accent_5</item>
         <item>@color/mobile_badge_accent_6</item>
     </array>
-    <!-- TV 端深色体系：与手机端共用同一套暗色基底与强调色，避免两端观感割裂 -->
-    <color name="tv_background">#090B0E</color>
-    <color name="tv_accent">#3B82F6</color>
-    <color name="tv_text_primary">#F3F6FA</color>
-    <color name="tv_text_secondary">#B0BACB</color>
-    <color name="tv_text_tertiary">#8C98AD</color>
-    <color name="tv_focus_stroke">#3B82F6</color>
-    <color name="tv_card_surface">#151A23</color>
-    <color name="tv_card_surface_focused">#1E2533</color>
-    <color name="tv_card_stroke">#26FFFFFF</color>
-    <color name="tv_card_focused_stroke">#803B82F6</color>
-    <color name="tv_panel_scrim">#CC0B0D12</color>
-    <color name="tv_action_normal">#1AFFFFFF</color>
-    <color name="tv_action_focused">#3B82F6</color>
+
+    <!-- TV 端深色体系：与手机端共用同一套暗色基底与强调色 -->
+    <color name="tv_background">@color/stage_bg</color>
+    <color name="tv_accent">@color/stage_accent</color>
+    <color name="tv_text_primary">@color/stage_text_primary</color>
+    <color name="tv_text_secondary">@color/stage_text_secondary</color>
+    <color name="tv_text_tertiary">@color/stage_text_tertiary</color>
+    <color name="tv_card_surface">@color/stage_surface</color>
+    <color name="tv_card_surface_focused">@color/stage_surface_elevated</color>
+    <color name="tv_card_stroke">@color/palette_white_26</color>
+    <color name="tv_card_focused_stroke">@color/palette_focus_stroke</color>
+    <color name="tv_panel_scrim">@color/palette_panel_cc0b0d12</color>
+    <color name="tv_action_normal">@color/stage_action_normal</color>
+    <color name="tv_action_focused">@color/stage_accent</color>
 </resources>

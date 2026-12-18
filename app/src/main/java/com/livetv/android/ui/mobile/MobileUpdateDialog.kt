@@ -6,6 +6,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import androidx.appcompat.app.AlertDialog
 import com.livetv.android.R
 import com.livetv.android.data.update.AppUpdateCoordinator
@@ -52,14 +53,14 @@ internal class MobileUpdateDialog(
         val sizeView = TextView(context).apply {
             text = sizeLabel
             textSize = 13f
-            setTextColor(0xB3FFFFFF.toInt())
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white_b3))
         }
         container.addView(sizeView)
 
         val logView = TextView(context).apply {
             text = changelogText
             textSize = 14f
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white))
             setPadding(0, (10 * density).toInt(), 0, (12 * density).toInt())
         }
         val scroll = ScrollView(context).apply {
@@ -84,7 +85,7 @@ internal class MobileUpdateDialog(
 
         statusText = TextView(context).apply {
             textSize = 12f
-            setTextColor(0xCCFFFFFF.toInt())
+            setTextColor(ContextCompat.getColor(context, R.color.palette_text_white_cc))
             setPadding(0, (6 * density).toInt(), 0, 0)
             visibility = View.GONE
         }

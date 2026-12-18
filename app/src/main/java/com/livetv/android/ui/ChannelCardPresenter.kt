@@ -60,6 +60,8 @@ class ChannelCardPresenter(
             badgeText = badgeText,
             categoryLabel = categoryName,
             accentColor = accent,
+            backgroundColor = ContextCompat.getColor(card.context, R.color.stage_surface),
+            subtitleColor = ContextCompat.getColor(card.context, R.color.stage_text_secondary),
             density = card.resources.displayMetrics.density,
         )
     }
@@ -107,9 +109,10 @@ class ChannelCardPresenter(
     private fun resolveAccentColor(card: ImageCardView, category: String): Int {
         val typed = card.resources.obtainTypedArray(R.array.mobile_badge_accents)
         try {
-            if (typed.length() == 0) return DEFAULT_ACCENT
+            val defaultAccent = ContextCompat.getColor(card.context, R.color.stage_accent)
+            if (typed.length() == 0) return defaultAccent
             val index = MobileChannelList.categoryAccentIndex(category)
-            return typed.getColor(index % typed.length(), DEFAULT_ACCENT)
+            return typed.getColor(index % typed.length(), defaultAccent)
         } finally {
             typed.recycle()
         }
@@ -123,11 +126,13 @@ class ChannelCardPresenter(
         private val badgeText: String,
         private val categoryLabel: String,
         private val accentColor: Int,
+        private val backgroundColor: Int,
+        private val subtitleColor: Int,
         private val density: Float,
     ) : Drawable() {
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = BG_COLOR
+            color = backgroundColor
             style = Paint.Style.FILL
         }
         private val pillFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -146,7 +151,7 @@ class ChannelCardPresenter(
             textAlign = Paint.Align.CENTER
         }
         private val categoryTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = SUBTITLE_COLOR
+            color = subtitleColor
             textSize = 11f * density
             textAlign = Paint.Align.LEFT
         }
@@ -187,9 +192,6 @@ class ChannelCardPresenter(
     }
 
     companion object {
-        private const val BG_COLOR = 0xFF151A23.toInt()
-        private const val SUBTITLE_COLOR = 0xFFB0BACB.toInt()
-        private const val DEFAULT_ACCENT = 0xFF3B82F6.toInt()
 
         /** 焦点放大/回位动画时长：短到不拖沓，长到能被感知。 */
         private const val FOCUS_ANIM_MS = 120L

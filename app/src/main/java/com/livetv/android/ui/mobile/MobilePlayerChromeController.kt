@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.livetv.android.R
@@ -24,7 +25,6 @@ import com.livetv.android.ui.shared.ChannelDrawerRow
 import com.livetv.android.util.CctvEpgPresentation
 import com.livetv.android.util.EpgDataState
 import com.livetv.android.util.MobileEpgGuidePolicy
-import com.livetv.android.util.TvEpgGuidePolicy
 import com.livetv.android.util.VideoEnhanceMode
 import java.time.Instant
 
@@ -406,7 +406,11 @@ internal class MobilePlayerChromeController(
         binding.chromeFavorite.setImageResource(
             if (isFavorite) R.drawable.ic_player_favorite_filled else R.drawable.ic_player_favorite_outline,
         )
-        val tint = if (isFavorite) FAVORITE_ACTIVE_TINT else WHITE_TINT
+        val ctx = binding.chromeRoot.context
+        val tint = ContextCompat.getColor(
+            ctx,
+            if (isFavorite) R.color.stage_accent_gold else R.color.palette_text_white,
+        )
         binding.chromeFavorite.imageTintList = ColorStateList.valueOf(tint)
     }
 
@@ -663,7 +667,7 @@ internal class MobilePlayerChromeController(
 
     private fun showEpgGuideViews(animate: Boolean) {
         if (animate) {
-            fadeInView(binding.chromeEpgPanel, TvEpgGuidePolicy.PANEL_ANIM_MS)
+            fadeInView(binding.chromeEpgPanel, MobilePlayerChromePolicy.EPG_PANEL_ANIM_MS)
         } else {
             binding.chromeEpgPanel.visibility = View.VISIBLE
             binding.chromeEpgPanel.alpha = 1f
@@ -675,9 +679,9 @@ internal class MobilePlayerChromeController(
         if (!isEpgDrawerOpen) {
             stopEpgGuideClock()
         }
-        binding.chromeLock.animate().translationY(0f).setDuration(if (animate) TvEpgGuidePolicy.PANEL_ANIM_MS else 0L).start()
+        binding.chromeLock.animate().translationY(0f).setDuration(if (animate) MobilePlayerChromePolicy.EPG_PANEL_ANIM_MS else 0L).start()
         if (animate) {
-            fadeOutToGone(binding.chromeEpgPanel, TvEpgGuidePolicy.PANEL_ANIM_MS)
+            fadeOutToGone(binding.chromeEpgPanel, MobilePlayerChromePolicy.EPG_PANEL_ANIM_MS)
         } else {
             hideViewImmediately(binding.chromeEpgPanel)
         }
@@ -754,13 +758,13 @@ internal class MobilePlayerChromeController(
         } else if (isPanelVisible()) {
             updateEpgGuideProgress(window.first(), now)
         }
-        handler.postDelayed(epgGuideClockRunnable, TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS)
+        handler.postDelayed(epgGuideClockRunnable, MobilePlayerChromePolicy.EPG_CLOCK_INTERVAL_MS)
     }
 
     private fun startEpgGuideClock() {
         handler.removeCallbacks(epgGuideClockRunnable)
         if (isClockRunning()) {
-            handler.postDelayed(epgGuideClockRunnable, TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS)
+            handler.postDelayed(epgGuideClockRunnable, MobilePlayerChromePolicy.EPG_CLOCK_INTERVAL_MS)
         }
     }
 
@@ -1306,7 +1310,5 @@ internal class MobilePlayerChromeController(
         private const val MIN_TOUCH_TARGET_DP = 48
         private const val DRAWER_WIDTH_DP = 280
         private const val DRAWER_STABLE_BOTTOM_MARGIN_DP = 8
-        private const val FAVORITE_ACTIVE_TINT = 0xFFFBBF24.toInt()
-        private const val WHITE_TINT = 0xFFFFFFFF.toInt()
     }
 }

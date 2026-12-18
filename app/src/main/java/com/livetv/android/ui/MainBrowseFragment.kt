@@ -472,6 +472,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
             card.contentText = actionItem.subtitle
             card.mainImage = TvActionCardDrawable(
                 action = actionItem.action,
+                accentColor = ContextCompat.getColor(card.context, R.color.stage_accent),
+                bgColor = ContextCompat.getColor(card.context, R.color.stage_surface),
                 density = card.resources.displayMetrics.density,
             )
         }
@@ -488,33 +490,34 @@ class MainBrowseFragment : BrowseSupportFragment() {
      */
     private class TvActionCardDrawable(
         private val action: TvAction,
+        private val accentColor: Int,
+        private val bgColor: Int,
         private val density: Float,
     ) : Drawable() {
 
-        private val accent = 0xFF3B82F6.toInt()
 
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF151A23.toInt()
+            color = bgColor
             style = Paint.Style.FILL
         }
         private val circleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent))
+            color = Color.argb(46, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
             style = Paint.Style.FILL
         }
         private val circleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(165, Color.red(accent), Color.green(accent), Color.blue(accent))
+            color = Color.argb(165, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
             style = Paint.Style.STROKE
             strokeWidth = 1.5f * density
         }
         private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent
+            color = accentColor
             style = Paint.Style.STROKE
             strokeWidth = 2.6f * density
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
         private val iconFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent
+            color = accentColor
             style = Paint.Style.FILL
         }
         private val arcRect = RectF()

@@ -67,6 +67,12 @@ object MobilePlayerChromePolicy {
 
     /** 右侧选台抽屉滑入滑出时长（ms）。 */
     const val DRAWER_ANIM_MS: Long = 220L
+
+    /** EPG 面板显隐与锁屏按钮位移时长（ms），与抽屉动画同值。 */
+    const val EPG_PANEL_ANIM_MS: Long = 220L
+
+    /** EPG 节目进度局部 tick 周期（ms）。 */
+    const val EPG_CLOCK_INTERVAL_MS: Long = 1_000L
 }
 
 /**

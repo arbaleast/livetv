@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 手机端 EPG 卡片默认态：高不透明深黑玻璃底（#E6090B0E）彻底压住背后视频字幕，1px 细描边保持轻盈 -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#E6090B0E" />
-    <corners android:radius="10dp" />
-    <stroke android:width="1px" android:color="#33FFFFFF" />
-</shape>

@@ -52,7 +52,7 @@
         android:paddingEnd="14dp"
         android:paddingBottom="8dp"
         android:text="@string/player_ad_muted_badge"
-        android:textColor="#FFFBBF24"
+        android:textColor="@color/stage_accent_gold"
         android:textSize="14sp"
         android:visibility="gone" />
 
@@ -442,7 +442,7 @@
         android:id="@+id/drawer_scrim"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="@color/mobile_drawer_scrim"
+        android:background="@color/stage_drawer_scrim"
         android:clickable="true"
         android:contentDescription="@string/player_drawer_scrim_desc"
         android:focusable="false"
@@ -461,7 +461,7 @@
             android:layout_width="1dp"
             android:layout_height="match_parent"
             android:layout_gravity="start"
-            android:background="@color/mobile_drawer_edge" />
+            android:background="@color/stage_drawer_edge" />
 
         <LinearLayout
             android:id="@+id/drawer_content"
@@ -478,7 +478,7 @@
                 android:paddingEnd="18dp"
                 android:paddingBottom="10dp"
                 android:text="@string/player_drawer_title"
-                android:textColor="@color/mobile_text_tertiary"
+                android:textColor="@color/stage_text_tertiary"
                 android:textSize="12sp" />
 
             <androidx.recyclerview.widget.RecyclerView
@@ -498,7 +498,7 @@
                 android:paddingTop="28dp"
                 android:paddingBottom="28dp"
                 android:text="@string/player_drawer_empty"
-                android:textColor="@color/mobile_text_tertiary"
+                android:textColor="@color/stage_text_tertiary"
                 android:textSize="13sp"
                 android:visibility="gone" />
         </LinearLayout>
