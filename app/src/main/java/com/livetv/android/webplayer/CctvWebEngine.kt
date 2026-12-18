@@ -43,6 +43,7 @@ import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * CCTV 手机端 WebView 播放引擎：独占 WebView 实例与页面生命周期，不依赖任何 Activity 类型。
@@ -693,20 +694,34 @@ internal class CctvWebEngine(
 
     fun resolveTargetUrl(channelId: String, avoidCurrentVod: Boolean): String? {
         if (CctvWebChannel.isVodPoolChannel(channelId)) {
-            val avoidUrl = if (avoidCurrentVod) currentVodUrl ?: lastVod4kUrl else null
-            val picked = Cctv4kVodPool.pickNext(
-                items = vod4kPool,
-                currentUrl = avoidUrl,
-            ) ?: return null
+            val picked = pickNextVodWithBag(avoidLast = avoidCurrentVod) ?: return null
             currentVodUrl = picked.url
             currentVodTitle = picked.title
-            lastVod4kUrl = picked.url
             logSink.i(LogTag.CCTV_WEB) { "4k vod pool picked: ${picked.title}" }
             return picked.url
         }
         currentVodUrl = null
         currentVodTitle = null
         return CctvWebChannel.liveUrl(channelId)
+    }
+
+    /**
+     * 进程级洗牌袋抽取：以 CAS 原子推进 [vodShuffleState] 快照，避免多入口并发覆盖袋状态。
+     * 主线程调用为主，CAS 仅作防御；[avoidLast] 只控制跨轮首尾避重，不影响常规袋内消耗。
+     */
+    private fun pickNextVodWithBag(avoidLast: Boolean): Cctv4kVodItem? {
+        while (true) {
+            val before = vodShuffleState.get()
+            val result = Cctv4kVodPool.pickNextWithBag(
+                items = vod4kPool,
+                state = before,
+                avoidLast = avoidLast,
+            )
+            val picked = result.item ?: return null
+            if (vodShuffleState.compareAndSet(before, result.state)) {
+                return picked
+            }
+        }
     }
 
     private fun applyUserAgentForChannel(view: WebView, channelId: String) {
@@ -1770,8 +1785,10 @@ internal class CctvWebEngine(
         private const val TARGET_VIDEO_FRAME_RATE_HZ = 25f
         private const val BACKGROUND_SUSPEND_DELAY_MS = 5_000L
 
-        /** 进程内记住最近一次 4K 彩蛋播放的 URL，确保退出重进与每次刷新必换不同节目。 */
-        @Volatile
-        private var lastVod4kUrl: String? = null
+        /**
+         * 进程级洗牌袋快照，冷启动为空袋、跨 Activity 重建延续，只存内存不落盘。
+         * [VodShuffleState.lastUrl] 承接原 lastVod4kUrl 的跨轮避重职责。
+         */
+        private val vodShuffleState = AtomicReference(VodShuffleState(emptyList(), null))
     }
 }

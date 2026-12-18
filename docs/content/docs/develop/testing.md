@@ -22,11 +22,15 @@ LiveTV 是单 `app` 模块、无 `app/src/androidTest` 源集，直播画质与�
 |---|---|---|
 | `data/`（`cctv` / `mgtv` / `update`） | 20 | MGTV MD5 签名黄金向量（`MgtvSignerTest`）、白盒选源过滤（`MgtvSourceSelectorTest`）、本地回环 HTTP 客户端、CCTV VDN 签名黄金向量与鉴权解析（`CctvDnSignerTest` / `CctvDnAuthResponseTest` / `CctvDnStreamResolverTest`）、央视节目单解析与多日缓存合并（`CctvEpgRepositoryTest`）、频道名录与应用更新清单 |
 | `domain/`（`repository` / `stream` / `logging` / `model` / `epg`） | 13 | 双槽异步乱序合并（`CompositeCatalogCoordinatorTest`）、分类去重（`ChannelCatalogMergerTest`）、临期主动刷新与 403/429 快速失败（`StreamRefreshCoordinatorTest`）、节目单时间对位（`CctvEpgScheduleTest`）、Host 后缀伪造拦截（`HeaderHostPolicyTest`）、日志 URL 脱敏 |
-| `webplayer/` | 13 | 预建连单次触发（`CctvWebWarmupTest`）、16 MB 内存 LRU 缓存命中与超限淘汰（`CctvWebStaticResourceCacheTest`）、切台代次单调防抖（`CctvWebSwitchGenerationTest`）、选台路由动作与 4K 轮播池 |
+| `webplayer/` | 13 | 预建连单次触发（`CctvWebWarmupTest`）、16 MB 内存 LRU 缓存命中与超限淘汰（`CctvWebStaticResourceCacheTest`）、切台代次单调防抖（`CctvWebSwitchGenerationTest`）、选台路由动作与 4K 洗牌袋选集纯函数（`Cctv4kVodPoolTest`） |
 | `util/` | 12 | TV / 触控设备判定、遥控器按键分发（`PlayerKeyPolicyTest`）、300 ms 连按防抖（`TvZapDebouncePolicyTest`）、双端节目单展示策略（`TvEpgGuidePolicyTest` / `MobileEpgGuidePolicyTest`）、刷新焦点恢复、亮度音量手势数学计算、超分档位策略 |
 | `ui/`（`mobile` / `shared`） | 10 | 手机网格列数与 dp 阈值（`MobileChannelListTest`）、浮层与节目单抽屉状态机（`MobilePlayerChromePolicyTest`）、画中画准入与极端宽高比钳制（`PlayerTransitionAndPipPolicyTest`）、选台抽屉分组模型 |
 | `player/` | 8 | 纯策略层零 Android 依赖扫描（`PlayerLayerPurityTest`）、播放状态机归约（`PlaybackReducerTest`）、退避重试与切备用源（`RetryPolicyTest`）、首尾循环切台、广告静音状态机 |
 | `media/` | 3 | CCTV 分片解密后缀策略与分段缓冲（`CctvDecryptPolicyTest` / `CctvDecryptBufferTest`）、端侧广告关键词检测模型资产完整性校验（`AdKwsAssetsTest`） |
+
+#### 4K 洗牌袋选集的纯函数测试口径
+
+`Cctv4kVodPool` 的选集与状态推进是纯 Kotlin 函数（`webplayer` 包、零 `android.*` 依赖、`Random` 从外部注入），`Cctv4kVodPoolTest` 全部针对纯函数，不依赖 Android 运行环境。该测试类覆盖：空池返回 `null` 且快照不变、单条池恒返回唯一项、2 条池连续 12 次严格交替无相邻重复、固定 `Random` 下构造新袋首条等于 `lastUrl` 时断言交换下标落在 `[1, size-1]` 且多组种子下不恒为 1、含失效 URL 的旧袋抽取结果始终属于当前有效池、`avoidLast = false` 跳过交换仍消耗袋子推进快照、抽取后旧快照字段未变且新旧快照不共享可变列表。纯度由 `CctvWebPrototypeGuardTest` 的源码守卫与该纯 JVM 单测共同保证；选集状态推进逻辑与五个入口见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
 ### 单元测试编写铁律
 
@@ -79,7 +83,7 @@ Activity 转场、视图树竞争、硬件解码、OpenGL 渲染只在真机发�
 | **遥控器按键与防抖（`TvPlayerActivity` / `PlayerKeyPolicy`）** | 正常播放按上下键能连续切台（连按 5 下只在停手 0.3 秒后拉流 1 次，控制条不自动乱弹）；按确认呼出控制条后上下键在按钮间移焦点而不再切台；按返回先关选台栏 / 节目单 / 控制条再退出播放页 |
 | **状态提示与错误重试** | 切台瞬间左上角“已切换到：xxx”提示清晰可见并数秒后自动消失；断网触发错误卡后按确认键（或手机点重试）立即重连，恢复出画后无残留“重试”按钮 |
 | **手机旋转与画中画（`MobileNativePlayerActivity`）** | 横竖屏切换不中断直播、不回退到旧频道，挖孔屏与底部手势条无遮挡；出画后点小窗能悬浮，未出画或报错时点小窗有友好提示且不崩溃 |
-| **CCTV 网页容器与跨引擎切台（`webplayer/`）** | 手机 CCTV-4K 进 `CctvWebPlayerActivity` 且画面铺满无网页杂项；抽屉切 CCTV 1–17 后 `topResumedActivity` 变 `MobileNativePlayerActivity` 且“分片解密完成”计数增长；切台 2 秒内瞬开；跨 CCTV / MGTV 无黑屏闪烁、无两个频道同时出声 |
+| **CCTV 网页容器与跨引擎切台（`webplayer/`）** | 手机 CCTV-4K 进 `CctvWebPlayerActivity` 且画面铺满无网页杂项；连续进入 CCTV-4K 时节目按洗牌袋换期且一个周期内不重复，退出重进、切台再切回延续同轮袋子；抽屉切 CCTV 1–17 后 `topResumedActivity` 变 `MobileNativePlayerActivity` 且“分片解密完成”计数增长；切台 2 秒内瞬开；跨 CCTV / MGTV 无黑屏闪烁、无两个频道同时出声 |
 | **Anime4K 超分与广告静音（`media/`）** | 切换“超分关 / AI 超分 / AI 强力”画面实时变化、视频信息面板帧率正常；广告静音触发后按机身音量加键立刻恢复声音 |
 
 无结构化信号的项（无花屏、无两个频道同时出声）才用截图与听感辅助确认，每条合格标准都对应明确观测手段，不因“看着差不多”放过回归。

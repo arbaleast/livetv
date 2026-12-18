@@ -54,7 +54,63 @@ weight: 50
 - **裁掉外围负担**（`CctvWebResourceBlocker`）：精确拦截页面外围统计埋点、P2P 探测与无关装饰资源，只放行播放器核心脚本与流媒体分片。
 - **铺满画面**（`CctvWebViewportFocusScript`）：页面加载后分两阶段注入轻量脚本，隐藏顶栏、推荐列表与页脚，把视频容器全屏居中放大；再由 `CctvWebGestureController` 接管手机端的亮度、音量与浮层显隐手势。
 
-对 4K 轮播还有一条专属分支：`Cctv4kVodPool` 从随包 `assets/cctv_4k_vod_pool.json` 读取官方超高清点播列表（校验仅放行官方域名），播完或切入时自动轮换并避开刚播过的同一期节目。
+## 4K 轮播选集：洗牌袋与跨轮避重
+
+`cctv4k` 是常驻本容器的点播轮播频道（VDN 鉴权与本地解密都不支持，见前文接管时机）。`Cctv4kVodPool` 从随包 `assets/cctv_4k_vod_pool.json` 读取官方超高清点播列表，解析时仅放行官方域名并按 URL 去重。选集用**洗牌袋（Shuffle Bag）**推进：一个周期内每个节目只出现一次，周期用尽才重填；跨轮边界随机换槽，避免上一期固定排在新轮第 2 位。
+
+状态由两个不可变值承载：`VodShuffleState(remainingUrls, lastUrl)` 保存当前周期尚未抽取的 URL 顺序与最近一次抽取的 URL；`Cctv4kVodPool.pickNextWithBag(items, state, avoidLast, random)` 接收旧快照、返回 `VodPickResult(item, state)`（选中条目 + 新快照），不修改入参。`Cctv4kVodPool.pickNext` 保留为无状态便捷入口。进程级持有者与并发约束见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+
+一次抽取按下列顺序推进：
+
+```mermaid
+flowchart TD
+    A["入口携带 avoidLast"] --> B["remainingUrls 与当前有效池求交集<br/>按池顺序剔除失效或变更条目"]
+    B --> C{"袋内是否为空"}
+    C -->|是| D["用当前有效池重填并均匀洗牌<br/>Random 由外部注入"]
+    D --> E{"池大于 1 且 avoidLast<br/>且新袋首条等于 lastUrl"}
+    E -->|是| F["Random 在 1 至 size-1 取下标与 0 交换"]
+    E -->|否| G["保持新袋顺序"]
+    F --> H["取袋首 URL 并移出袋"]
+    G --> H
+    C -->|否| H
+    H --> I["生成新快照 remainingUrls 与 lastUrl<br/>返回选中 URL"]
+```
+
+关键规则：
+
+1. **先求交集再抽取**：每次入口把 `remainingUrls` 与当前有效池 URL 求交，按池顺序剔除已失效或变更的条目，池变化后旧袋中不在新池的 URL 永不返回。
+2. **袋空才重填**：仅当交集为空时用当前有效池重填并均匀洗牌，`Random` 由外部注入，测试可注入固定种子复现。
+3. **跨轮首尾避重**：重填后若池条数大于 1、`avoidLast = true` 且新袋首条等于 `lastUrl`，用注入的 `Random` 在 `[1, size-1]` 随机选下标与 `0` 交换；不固定与下标 `1` 交换，避免上一期固定排在新轮第 2 位形成近距离回弹。`swapHeadIfLast` 实现这条规则。
+4. **取首并推进**：取袋首 URL、从 `remainingUrls` 移出，写为新快照 `lastUrl`，返回选中 URL；正常延续时袋内已不含 `lastUrl`，逐条避重只依赖重填时的交换。
+5. **避重开关只作用于跨轮**：`avoidLast = false` 时跳过交换，仍照常消耗袋子、推进快照，映射现有 `avoidUrl = null` 时从全池随机的语义。
+
+选集的唯一调用点是 `CctvWebEngine.resolveTargetUrl`（内部经 `pickNextVodWithBag` 调 `pickNextWithBag`），其入口与生命周期契约如下。`avoidLast` 由 `avoidCurrentVod` 映射而来：
+
+| 入口 | `avoidCurrentVod` → `avoidLast` | 行为 | 袋子状态 |
+|---|---|---|---|
+| 页面首次创建 `onCreate` | `true` → `true` | 求交集后抽袋，跨轮避 `lastUrl` | 首轮重填；进程已有袋则延续 |
+| 同页切台 `onNewIntent` | `true` → `true` | 同上 | 延续同轮袋 |
+| 抽屉选题 `handleChannelPicked` | `true` → `true` | 同上 | 延续同轮袋 |
+| 播完续播 `retryCurrentChannel`（`pollVodEndedState` 在 `STATE_ENDED` 触发） | `true` → `true` | 同上 | 延续同轮袋，袋空则换轮 |
+| 退后台回前台 `onHostStart` | `false` → `false` | 照常抽袋并推进快照，但不避 `lastUrl`；重新 `reloadChannel` | 延续同轮袋，可能抽到刚看的那期 |
+| 切到非 4K 频道 | 不调用选集 | 清空实例字段 `currentVodUrl`/`currentVodTitle` | 不清进程级袋子，切回 4K 延续 |
+| 预热槽提升 `promoteWarmSlot` | 不调用选集 | 清空实例字段 `currentVodUrl`/`currentVodTitle` | 不清进程级袋子 |
+
+`onHostStart` 之前 `CctvWebEngine.suspendWebViewInBackground` 会挂起页面（`loadUrl(ABOUT_BLANK)`、`switchGeneration.nextGeneration()`、`setRendererPriorityPolicy(WAIVED, true)`），但不清 `currentVodUrl` 与快照；回前台用新解析出的 URL `reloadChannel`，不复用当前期、也不避 `lastUrl`。
+
+边界约定：
+
+| 场景 | 约定 |
+|---|---|
+| 空池 | 返回 `null`，快照不变，调用方按现有失败路径处理 |
+| 单条池 | 返回唯一 URL，`size = 1` 不触发避重交换 |
+| 2 条池 | 严格交替 A→B→A→B，重填交换下标区间为 `[1, 1]` |
+| 池内容变更（新增 / 下架 / URL 改写） | 交集剔除失效条目；全部失效视为袋空并重填 |
+| 重复 URL | 按 `url` 去重，沿用 `parse` 的官方域名白名单，不改 JSON 结构、不解析标题 |
+| `avoidLast = false` | 跳过跨轮交换，照常抽袋推进快照，允许抽到 `lastUrl`，不复用当前期 |
+| 无有效 `Random` | 由调用方注入，逻辑本身不创建随机源 |
+
+选集纯函数位于 `webplayer` 包、零 `android.*` 依赖，由源码守卫与纯 JVM 单测共同保证纯度；单测用例与真机回归口径见[测试分层与真机回归]({{< relref "/docs/develop/testing" >}})。
 
 ## 消除加载等待：进程内缓存核心脚本
 

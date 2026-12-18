@@ -45,6 +45,7 @@ CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰�
 | **早期“原生 VDN + Media3 播 CCTV 不可行”判断** | 已失效，鉴权已还原为本地可复现签名并配齐流解密 | [CCTV 媒体管线研究归档]({{< relref "/docs/archive/cctv-media-pipeline" >}}) |
 | **早期“MGTV 无法接入”判断** | 已失效，各项阻断均已解决并稳定出画 | [MGTV 接入报告归档]({{< relref "/docs/archive/mgtv-gap-report" >}}) |
 | **多模块拆分与 Hilt / Room 引入提案** | 已否决，维持单模块手写装配 | [架构剖析历史档案]({{< relref "/docs/archive/audit/architecture-review" >}}) |
+| **4K 轮播选集的马尔可夫链与 Recent-K 方案** | 已否决，改用洗牌袋 + 跨轮首尾避重并已落地 | [4K 轮播选集设计决策归档]({{< relref "/docs/archive/cctv4k-vod-shuffle-bag" >}}) |
 
 ## 当前在打磨什么
 

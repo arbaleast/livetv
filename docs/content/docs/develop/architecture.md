@@ -87,6 +87,8 @@ app/src/main/java/com/livetv/android/
 
 业务数据默认只活在进程内存，冷启动重拉；落盘的仅少量偏好与私有文件。逐类的内存态、磁盘落点、归属类与“进程重启后是否保留”见[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，纯数值阈值与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
+CCTV-4K 轮播的选集状态是一个进程级例外：它由 `CctvWebEngine` companion object 的持有者 `vodShuffleState`（`AtomicReference<VodShuffleState>`）保管，同样只驻留进程内存，不落盘、不进 DataStore、不写偏好，进程结束即丢失，冷启动从新袋开始。所有入口经主线程的 `mainHandler` 进入，选集经 `pickNextVodWithBag` 以 CAS 原子发布新快照；`AtomicReference` 只为跨入口并发与生命周期回调交错提供兜底，不引入锁竞争或协程切换。切台世代仍由 `CctvWebSwitchGeneration` 把关，选集状态不参与世代判定。选集算法与五入口生命周期契约见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
+
 ## 改动架构层时的必跑检查
 
 - 新增或移动了 `player/` 下的文件：运行 `./gradlew testDebugUnitTest --tests "*PlayerLayerPurityTest" --console=plain --no-daemon`，确认未违反零 Android 依赖契约。
