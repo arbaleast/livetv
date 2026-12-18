@@ -30,6 +30,7 @@
 /* This must match the video element id used by the current CCTV live player.
  * It is part of the H5E key state, not merely a diagnostic label. */
 #define PLAYER_TAG "h5player_player"
+#define VOD_PLAYER_TAG "player_container_player"
 #define PAGE_HOST "https://tv.cctv.com"
 #define LOCATION_HREF "blob:https://tv.cctv.com/5bca710b-9f02-41f0-a9f1-102bbc65192a"
 #define H5PLAYER_CONFIG "{\"h5player\":{\"ver\":20190904,\"md5\":\"c7ed5a71dbe4dee1a2ba171f660ee98d\",\"BTime\":\"2019-09-04 20:25:10\"}}"
@@ -103,6 +104,7 @@ static __thread char g_current_update_tag[16];
 static __thread int g_should_decrypt;
 static __thread u32 g_pending_fetch;
 static __thread u32 g_player_argument;
+static __thread int g_vod_mode;
 
 static int decrypt_was_cancelled(void) {
   u32 generation = __sync_add_and_fetch(&g_cancel_generation, 0);
@@ -113,6 +115,13 @@ static int decrypt_was_cancelled(void) {
 }
 
 static void get_worker_time(struct timeval* now) {
+  const char* test_time = getenv("CCTV_TEST_TIME_MS");
+  if (test_time != NULL) {
+    long long millis = atoll(test_time);
+    now->tv_sec = (long) (millis / 1000);
+    now->tv_usec = (long) ((millis % 1000) * 1000);
+    return;
+  }
   if (g_worker_clock_frozen) {
     *now = g_worker_now;
   } else {
@@ -245,6 +254,7 @@ u32 w2c_env_p(struct w2c_env* env, u32 timeval_address, u32 timezone_address) {
 void w2c_env_q(struct w2c_env* env, u32 fetch) {
   (void) env;
   g_pending_fetch = fetch;
+  LOGI("env_q fetch=%u", fetch);
 }
 
 static void invoke_fetch_callback(w2c_env* env, u32 table_index, u32 fetch) {
@@ -268,6 +278,7 @@ static int complete_pending_fetch(void) {
   uint16_t* half;
   u32 success_callback;
   u32 ready_callback;
+  LOGI("complete_fetch enter pending=%u", (unsigned int) fetch);
   if (fetch == 0) {
     return 1;
   }
@@ -278,6 +289,8 @@ static int complete_pending_fetch(void) {
     return 0;
   }
   memcpy(target, response, response_length);
+  LOGI("complete_fetch copied response at %u len=%u", response_address,
+      (unsigned int) response_length);
   word = (uint32_t*) env_pointer(&g_env, fetch + 12, 28);
   half = (uint16_t*) env_pointer(&g_env, fetch + 40, 4);
   if (word == NULL || half == NULL
@@ -359,6 +372,7 @@ u32 w2c_env_y(struct w2c_env* env, u32 operation, u32 argument) {
   if (name == NULL) {
     return 0;
   }
+  LOGI("env_y operation=%u name=%s", operation, name);
   if (strcmp(name, "self.location.href") == 0) {
     return write_asm_constant_result(env, LOCATION_HREF);
   }
@@ -517,7 +531,28 @@ static int reset_module_state(void) {
   wasm2c_cctv__h5e_instantiate(&g_module, &g_env);
   g_wasm_stage = "global-ctors";
   w2c_cctv__h5e_La(&g_module);
+  g_wasm_stage = "main";
+  {
+    const char program[] = "./this.program";
+    u32 main_argv = w2c_cctv__h5e_Ma(&g_module, 8u);
+    u32 program_address = w2c_cctv__h5e_Ma(&g_module, (u32) strlen(program) + 1);
+    uint8_t* program_target = env_pointer(&g_env, program_address, strlen(program) + 1);
+    if (main_argv == 0 || program_target == NULL) {
+      return 0;
+    }
+    memcpy(program_target, program, strlen(program) + 1);
+    ((u32*) env_pointer(&g_env, main_argv, 8))[0] = program_address;
+    ((u32*) env_pointer(&g_env, main_argv, 8))[1] = 0;
+    w2c_cctv__h5e_Ea(&g_module, 1, main_argv);
+  }
   g_wasm_stage = "idle";
+  {
+    FILE* f = fopen("/tmp/cmem.bin", "wb");
+    if (f != NULL) {
+      fwrite(g_env.memory.data, 1, g_env.memory.size, f);
+      fclose(f);
+    }
+  }
   return 1;
 }
 
@@ -555,6 +590,23 @@ static u32 allocate_player_argument(void) {
   }
   memset(target, 0, capacity);
   memcpy(target, PLAYER_TAG, length);
+  return address;
+}
+
+static u32 allocate_tag_argument(const char* tag) {
+  size_t length = strlen(tag);
+  size_t capacity = length + MEMORY_EXTEND;
+  uint8_t* target;
+  u32 address;
+  g_wasm_stage = "tag-malloc";
+  address = w2c_cctv__h5e_Da(&g_module, (u32) capacity);
+  g_wasm_stage = "idle";
+  target = env_pointer(&g_env, address, capacity);
+  if (target == NULL) {
+    return 0;
+  }
+  memset(target, 0, capacity);
+  memcpy(target, tag, length);
   return address;
 }
 
@@ -596,6 +648,169 @@ static void end_session(void) {
     g_player_argument = 0;
     g_session_started = 0;
   }
+}
+
+static int begin_vod_session(void) {
+  u32 tag_argument;
+  if (g_session_started) {
+    return 1;
+  }
+  tag_argument = allocate_tag_argument(VOD_PLAYER_TAG);
+  if (tag_argument == 0) {
+    return 0;
+  }
+  g_wasm_stage = "vod-init-player";
+  w2c_cctv__h5e_aa(&g_module, tag_argument);
+  w2c_cctv__h5e_Ca(&g_module, tag_argument);
+  g_wasm_stage = "vod-init-player-fetch";
+  if (!complete_pending_fetch()) {
+    g_wasm_stage = "idle";
+    return 0;
+  }
+  g_session_started = 1;
+  g_should_decrypt = 0;
+  return 1;
+}
+
+static int decrypt_vod_nal(const uint8_t* nal, size_t nal_length,
+    uint8_t** result, size_t* result_length) {
+  static decrypt_function functions[9] = {
+    w2c_cctv__h5e_ma, w2c_cctv__h5e_na, w2c_cctv__h5e_oa,
+    w2c_cctv__h5e_pa, w2c_cctv__h5e_qa, w2c_cctv__h5e_ra,
+    w2c_cctv__h5e_sa, w2c_cctv__h5e_ta, w2c_cctv__h5e_ua
+  };
+  static const char host[] = PAGE_HOST;
+  static const char special_tag[] = VOD_PLAYER_TAG "##1000000##0";
+  size_t host_length = strlen(host);
+  const char* local_tag;
+  char tag[16];
+  u32 tag_argument;
+  u32 local_tag_argument;
+  u32 data_address;
+  u32 output_length;
+  uint8_t* data;
+  uint8_t* tag_bytes;
+  int type;
+  int use_special = 1;
+  int index;
+  g_current_nal_length = nal_length;
+  g_current_nal_type = nal_length > 0 ? nal[0] & 0x1f : -1;
+  {
+    static int dumped_prefirst;
+    if (!dumped_prefirst) {
+      FILE* f = fopen("/tmp/cpre1.bin", "wb");
+      if (f != NULL) {
+        fwrite(g_env.memory.data, 1, g_env.memory.size, f);
+        fclose(f);
+      }
+      dumped_prefirst = 1;
+    }
+  }
+  if (nal_length == 23288) {
+    FILE* f = fopen("/tmp/cnal.bin", "wb");
+    if (f != NULL) {
+      fwrite(nal, 1, nal_length, f);
+      fclose(f);
+    }
+  }
+  tag_argument = allocate_tag_argument(VOD_PLAYER_TAG);
+  if (tag_argument == 0) {
+    return 0;
+  }
+  g_wasm_stage = "vod-update-player";
+  snprintf(tag, sizeof(tag), "%08x", w2c_cctv__h5e_ca(&g_module, tag_argument));
+  snprintf(g_current_update_tag, sizeof(g_current_update_tag), "%s", tag);
+  w2c_cctv__h5e_Ca(&g_module, tag_argument);
+  g_wasm_stage = "idle";
+  type = g_current_nal_type;
+  if (type == 25) {
+    g_should_decrypt = nal_length > 1 && nal[1] == 1;
+    use_special = 0;
+  } else if (type == 1 || type == 5) {
+    if (!g_should_decrypt) {
+      return 0;
+    }
+  } else {
+    return 0;
+  }
+  local_tag = use_special ? special_tag : VOD_PLAYER_TAG;
+  g_wasm_stage = "vod-nal-malloc";
+  data_address = w2c_cctv__h5e_Da(&g_module,
+      (u32) nal_length + NAL_MEMORY_EXTEND);
+  local_tag_argument = w2c_cctv__h5e_Da(&g_module, (u32) strlen(local_tag) + 1);
+  g_wasm_stage = "idle";
+  data = env_pointer(&g_env, data_address,
+      nal_length + NAL_MEMORY_EXTEND);
+  tag_bytes = env_pointer(&g_env, local_tag_argument, strlen(local_tag) + 1);
+  LOGI("vod ptrs data=%u tag=%u top=%u len=%u", data_address,
+      local_tag_argument,
+      *(uint32_t*) env_pointer(&g_env, DYNAMIC_TOP_PTR, 4),
+      (unsigned int) nal_length);
+  if (data == NULL || tag_bytes == NULL) {
+    if (data_address != 0) {
+      w2c_cctv__h5e_Ca(&g_module, data_address);
+    }
+    if (local_tag_argument != 0) {
+      w2c_cctv__h5e_Ca(&g_module, local_tag_argument);
+    }
+    return 0;
+  }
+  memcpy(data, nal, nal_length);
+  memcpy(data + nal_length, host, host_length);
+  memset(tag_bytes, 0, strlen(local_tag) + 1);
+  memcpy(tag_bytes, local_tag, strlen(local_tag));
+  LOGI("vod step nalType=%d nalLen=%u tag=%s localTag=%s useSpecial=%d",
+      type, (unsigned int) nal_length, tag, local_tag, use_special);
+  if (nal_length == 23288) {
+    FILE* f = fopen("/tmp/cmem26a.bin", "wb");
+    if (f != NULL) {
+      fwrite(g_env.memory.data, 1, g_env.memory.size, f);
+      fclose(f);
+    }
+  }
+  for (index = 0; index < 8; index++) {
+    if (strchr("0123456", tag[index]) != NULL) {
+      LOGI("vod call index=%d function=%d", index, 7 - index);
+      g_wasm_stage = "vod-step";
+      functions[7 - index](&g_module, local_tag_argument, data_address,
+          (u32) nal_length, (u32) host_length);
+      g_wasm_stage = "idle";
+    }
+  }
+  if (nal_length == 23288) {
+    FILE* f = fopen("/tmp/cmem26b.bin", "wb");
+    if (f != NULL) {
+      fwrite(g_env.memory.data, 1, g_env.memory.size, f);
+      fclose(f);
+    }
+  }
+  g_wasm_stage = "vod-output";
+  output_length = functions[8](&g_module, local_tag_argument, data_address,
+      (u32) nal_length, (u32) host_length);
+  g_wasm_stage = "idle";
+  LOGI("vod out len=%u nalType=%d nalLen=%u", (unsigned int) output_length, type, (unsigned int) nal_length);
+  if (output_length == 0 || output_length > nal_length + host_length + NAL_MEMORY_EXTEND) {
+    g_wasm_stage = "vod-nal-free";
+    w2c_cctv__h5e_Ca(&g_module, data_address);
+    w2c_cctv__h5e_Ca(&g_module, local_tag_argument);
+    g_wasm_stage = "idle";
+    return 0;
+  }
+  *result = (uint8_t*) malloc(output_length);
+  if (*result == NULL) {
+    g_wasm_stage = "vod-nal-free";
+    w2c_cctv__h5e_Ca(&g_module, data_address);
+    w2c_cctv__h5e_Ca(&g_module, local_tag_argument);
+    g_wasm_stage = "idle";
+    return 0;
+  }
+  memcpy(*result, data, output_length);
+  *result_length = output_length;
+  g_wasm_stage = "vod-nal-free";
+  w2c_cctv__h5e_Ca(&g_module, data_address);
+  w2c_cctv__h5e_Ca(&g_module, local_tag_argument);
+  g_wasm_stage = "idle";
+  return 1;
 }
 
 static int decrypt_nal(const uint8_t* nal, size_t nal_length,
@@ -833,8 +1048,11 @@ static int decrypt_pes(uint8_t* output, pes_stream* pes) {
     }
     memcpy(decrypted + decrypted_length, pes->bytes + position, prefix_length);
     decrypted_length += prefix_length;
-    if (decrypt_nal(pes->bytes + nal_start, nal_length,
-            &replacement, &replacement_length)) {
+    if ((g_vod_mode
+            ? decrypt_vod_nal(pes->bytes + nal_start, nal_length,
+                &replacement, &replacement_length)
+            : decrypt_nal(pes->bytes + nal_start, nal_length,
+                &replacement, &replacement_length))) {
       memcpy(decrypted + decrypted_length, replacement, replacement_length);
       decrypted_length += replacement_length;
       changed = 1;
@@ -876,7 +1094,8 @@ static int flush_pes(uint8_t* output, pes_stream* pes) {
   return changed;
 }
 
-static int decrypt_transport_stream(uint8_t* output, const uint8_t* input, size_t length) {
+static int decrypt_transport_stream(uint8_t* output, const uint8_t* input,
+    size_t length, int vod_mode) {
   pes_stream pes;
   int changed = 0;
   size_t packet_offset;
@@ -885,8 +1104,13 @@ static int decrypt_transport_stream(uint8_t* output, const uint8_t* input, size_
   if (output != input) {
     memcpy(output, input, length);
   }
-  gettimeofday(&g_worker_now, NULL);
-  g_worker_clock_frozen = 1;
+  if (!vod_mode) {
+    gettimeofday(&g_worker_now, NULL);
+    g_worker_clock_frozen = 1;
+  } else {
+    g_worker_clock_frozen = 0;
+  }
+  g_vod_mode = vod_mode;
   /* Current cdrmld live fragments are independently decryptable and omit the
    * old type-25 cross-fragment control NAL. The browser wrapper refreshes its
    * outer H5E state between fragments; this standalone wasm port does not, and
@@ -898,7 +1122,7 @@ static int decrypt_transport_stream(uint8_t* output, const uint8_t* input, size_
     g_should_decrypt = 0;
     g_ready = reset_module_state();
   }
-  if (!ensure_module_ready() || !begin_session()) {
+  if (!ensure_module_ready() || !(vod_mode ? begin_vod_session() : begin_session())) {
     LOGE("Unable to initialize wasm decryptor");
     g_worker_clock_frozen = 0;
     return 0;
@@ -996,7 +1220,8 @@ Java_com_livetv_android_media_CctvNativeDecryptor_decryptTransportStream(
   }
   wasm_rt_trap_t trap = (wasm_rt_trap_t) wasm_rt_try(g_wasm_rt_jmp_buf);
   if (trap == WASM_RT_TRAP_NONE) {
-    decrypted = decrypt_transport_stream(output, (const uint8_t*) input, (size_t) length);
+    decrypted = decrypt_transport_stream(output, (const uint8_t*) input,
+        (size_t) length, 0);
   } else {
     LOGE("wasm trap during %s: %s nalType=%d nalLen=%u updateTag=%s",
         g_wasm_stage, wasm_rt_strerror(trap), g_current_nal_type,
@@ -1022,6 +1247,67 @@ Java_com_livetv_android_media_CctvNativeDecryptor_decryptTransportStream(
     (*env)->ReleaseByteArrayElements(env, transport_stream, input, JNI_ABORT);
     free(output);
     LOGW("Rejecting transport stream because no encrypted video NAL was decoded");
+    return NULL;
+  }
+  (*env)->SetByteArrayRegion(env, transport_stream, 0, length, (const jbyte*) output);
+  (*env)->ReleaseByteArrayElements(env, transport_stream, input, JNI_ABORT);
+  free(output);
+  return transport_stream;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_livetv_android_media_CctvNativeDecryptor_decryptVodTransportStream(
+    JNIEnv* env, jclass clazz, jbyteArray transport_stream) {
+  jsize length;
+  jbyte* input;
+  uint8_t* output;
+  int trapped = 0;
+  int decrypted = 0;
+  (void) clazz;
+  if (transport_stream == NULL) {
+    return NULL;
+  }
+  g_decrypt_generation = __sync_add_and_fetch(&g_cancel_generation, 0);
+  g_decrypt_cancelled = 0;
+  length = (*env)->GetArrayLength(env, transport_stream);
+  input = (*env)->GetByteArrayElements(env, transport_stream, NULL);
+  output = (uint8_t*) malloc((size_t) length);
+  if (input == NULL || output == NULL) {
+    free(output);
+    if (input != NULL) {
+      (*env)->ReleaseByteArrayElements(env, transport_stream, input, JNI_ABORT);
+    }
+    return NULL;
+  }
+  wasm_rt_trap_t trap = (wasm_rt_trap_t) wasm_rt_try(g_wasm_rt_jmp_buf);
+  if (trap == WASM_RT_TRAP_NONE) {
+    decrypted = decrypt_transport_stream(output, (const uint8_t*) input,
+        (size_t) length, 1);
+  } else {
+    LOGE("wasm trap during %s: %s nalType=%d nalLen=%u updateTag=%s",
+        g_wasm_stage, wasm_rt_strerror(trap), g_current_nal_type,
+        (unsigned int) g_current_nal_length, g_current_update_tag);
+    trapped = 1;
+    g_ready = 0;
+    g_session_started = 0;
+    g_worker_clock_frozen = 0;
+  }
+  if (trapped) {
+    (*env)->ReleaseByteArrayElements(env, transport_stream, input, JNI_ABORT);
+    free(output);
+    LOGW("Rejecting encrypted VOD transport stream after decrypt trap");
+    return NULL;
+  }
+  if (g_decrypt_cancelled) {
+    (*env)->ReleaseByteArrayElements(env, transport_stream, input, JNI_ABORT);
+    free(output);
+    LOGI("CCTV VOD decrypt cancelled for channel switch");
+    return NULL;
+  }
+  if (!decrypted) {
+    (*env)->ReleaseByteArrayElements(env, transport_stream, input, JNI_ABORT);
+    free(output);
+    LOGW("Rejecting VOD transport stream because no encrypted video NAL was decoded");
     return NULL;
   }
   (*env)->SetByteArrayRegion(env, transport_stream, 0, length, (const jbyte*) output);
@@ -1057,6 +1343,8 @@ Java_com_livetv_android_media_CctvNativeDecryptor_releaseThreadContext(JNIEnv* e
   g_ready = 0;
   g_session_started = 0;
   g_should_decrypt = 0;
+  g_vod_mode = 0;
+  g_player_argument = 0;
   g_worker_clock_frozen = 0;
   g_wasm_stage = "idle";
 }

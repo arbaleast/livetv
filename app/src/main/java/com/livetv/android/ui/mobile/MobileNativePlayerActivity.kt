@@ -22,11 +22,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.livetv.android.R
-import com.livetv.android.data.cctv.CctvDnStreamResolver
 import com.livetv.android.data.cctv.CctvEpgRepository
 import com.livetv.android.domain.epg.CctvEpgResolution
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.model.Channel
+import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.player.PlaybackState
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.player.NativePlayerHostActivity
@@ -248,8 +248,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
      */
     private fun shouldUseCctvWebView(channel: Channel): Boolean =
         channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
-            !CctvDnStreamResolver.isNativePlayable(channel.id) &&
-            !channel.id.equals("cctv:cctv4k", ignoreCase = true)
+            !RoutingStreamResolver.isCctvNativePlayable(channel.id)
 
     override fun onChannelChosen(channel: Channel) {
         if (shouldUseCctvWebView(channel)) {
@@ -440,8 +439,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 binding.errorText.visibility = View.GONE
                 val channel = currentChannel
                 if (state.fatal && channel != null &&
-                    (CctvDnStreamResolver.isNativePlayable(channel.id) ||
-                        channel.id.equals("cctv:cctv4k", ignoreCase = true)) &&
+                    RoutingStreamResolver.isCctvNativePlayable(channel.id) &&
                     cctvFallbackChannelId != channel.id
                 ) {
                     // 原生 VDN 解析/起播持续失败：手机端切回 WebView 兜底。

@@ -1,5 +1,5 @@
 ---
-title: CCTV 直播流本地解密方案
+title: CCTV 直播与点播流本地解密方案
 linkTitle: CCTV 流本地解密方案
 description: 针对央视直播分片视频载荷被加密导致原生播放花屏的问题，说明已落地并在真机验证通过的 wasm 解密链路、DataSource 内联接入方式、模块协作与验证结论
 weight: 70
@@ -102,6 +102,16 @@ flowchart TD
 ```
 
 真机播放经 Media3 ExoPlayer（HLS）原生路径出画，非网页兜底；播放期间连续分片均走 native 解密，未出现“解密不可用 / 透传”降级日志。
+
+## CCTV-4K 点播通道
+
+点播轮播与直播共用同一份 wasm 和 wasm2c 产物，但会话标签与导出函数族独立：
+
+- 解析结果走 `CctvVod4kResolver`，`requiresDecrypt = true`，`autoAdvanceOnEnd = true`。
+- `CctvDecryptPolicy.isVodChannel` 判断分片 URL 的 `/asp/h5e/` 或 `/asp/enc.../` 路径；`CctvDecryptDataSource` 对点播 URL 走 `CctvNativeDecryptor.decryptVodTransportStream`。
+- Native 侧使用点播标签 `player_container_player`、页面来源 `https://tv.cctv.com`，`InitPlayer` 后等待 600 ms 落配置，再按 `type25` 使能、`type1/type5` 载荷走 `jsdecVOD0..8`（`ma..ua`）；`type24` 与其他 NAL 原样透传。
+- 解密以整分片为原子单位：任一目标 NAL 解密失败或 wasm trap 时返回 `null`，DataSource 透传原始分片；`CctvVod4kResolver` 的 `requiresDecrypt` 与 native 能力同批启用。
+- 离线对拍：h5e 通道真实分片（977412 字节、1011 个 NAL）两端逐 NAL 一致，mismatch 0；实现与设计依据见 [4K 点播流本地解密设计]({{< relref "/docs/design/cctv4k-vod-decrypt" >}})。
 
 ## 代价与限制
 

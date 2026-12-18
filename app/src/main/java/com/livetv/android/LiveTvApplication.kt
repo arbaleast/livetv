@@ -153,7 +153,6 @@ class LiveTvApplication : Application() {
             ),
             fallbackResolver = StaticStreamResolver,
             cctvResolver = CctvDnStreamResolver(logSink = logSink),
-            isCctvNativePlayable = { id -> CctvDnStreamResolver.isNativePlayable(id) },
             cctv4kVodResolver = CctvVod4kResolver(
                 httpClient = CctvDnHttpClient(),
                 shuffleCoordinator = vodShuffleCoordinator,

@@ -111,7 +111,7 @@ class CctvVod4kResolver(
                 mimeType = MIME_HLS,
                 expiresAtMs = null,
                 definitionLabel = DEFINITION_LABEL,
-                requiresDecrypt = false,
+                requiresDecrypt = true,
                 autoAdvanceOnEnd = true,
                 vodPageUrl = pageUrl,
             ),

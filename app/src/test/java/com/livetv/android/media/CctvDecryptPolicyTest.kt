@@ -25,4 +25,13 @@ class CctvDecryptPolicyTest {
         assertFalse(CctvDecryptPolicy.shouldDecrypt("https://cdn.invalid/live/key.bin"))
         assertFalse(CctvDecryptPolicy.shouldDecrypt("https://cdn.invalid/live/a.ts.meta"))
     }
+
+    @Test
+    fun `detects vod channels by path prefix`() {
+        assertTrue(CctvDecryptPolicy.isVodChannel("https://dh5ws01.v.cntv.cn/asp/h5e/hls/main/abc/2000.m3u8"))
+        assertTrue(CctvDecryptPolicy.isVodChannel("https://dhls.cntv.lxdns.com/asp/enc/hls/main/abc/0.ts"))
+        assertTrue(CctvDecryptPolicy.isVodChannel("https://dhls.cntv.lxdns.com/asp/enc2/hls/main/abc/0.ts"))
+        assertFalse(CctvDecryptPolicy.isVodChannel("https://cdn.invalid/live/cctv1_1_td-449291688.ts"))
+        assertFalse(CctvDecryptPolicy.isVodChannel("https://cdn.invalid/live/asp/encoded/0.ts"))
+    }
 }

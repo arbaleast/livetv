@@ -9,10 +9,9 @@ weight: 50
 
 ```text
 路由总原则：原生优先，WebView 兜底
-  ├─ cctv1–17 / mgtv / IPTV → 原生 Media3（首选）
+  ├─ cctv1–17 / mgtv / iptv / cctv4k 点播 → 原生 Media3（首选）
   ├─ 原生失败 → 降级到本容器
-  ├─ 兜底内切到 cctv1–17 → 回流原生
-  └─ cctv4k 点播轮播 ──────→ 常驻本容器（VDN 不支持）
+  └─ 兜底内切到原生可播频道 → 回流原生
 
 裸网页的三个问题 → 对应解法
   ├─ 外围内容干扰 ──────→ 域名白名单 + 外围拦截 + 视口聚焦
@@ -24,15 +23,12 @@ weight: 50
 
 ## 隔离容器的定位与接管时机
 
-央视频道的 CCTV 1–17 直播（`cctv:` 前缀）双端默认走原生 Media3 播放，`data/cctv/` 在本地复现鉴权、拿到流地址，并经本地解密把画面还原为清晰画面（机制见 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})与 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})）。原生是**首选通道**，隔离 WebView 容器只在两类情况接管：
-
-- **原生失败时兜底**：官方鉴权规则变动、原生解析或起播持续失败时，手机端切到该容器，用官方网页自己的脚本把这一路播出来；待下次切台或重试仍会再次优先尝试原生。
-- **CCTV-4K 常驻通道**：4K 是点播轮播、VDN 鉴权与本地解密都不支持，手机端直接由该容器按官方点播列表轮播，这是唯一“天生不走原生”的频道。
+央视频道的 CCTV 1–17 直播（`cctv:` 前缀）与 4K 点播轮播（`cctv:cctv4k`）双端默认走原生 Media3 播放：直播由 `data/cctv/` 在本地复现鉴权、拿到流地址并解密，4K 由点播解析器经 VDN 换流接口取流（机制见 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})与 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})）。原生是**首选通道**，隔离 WebView 容器只在原生解析或起播持续失败时接管，用官方网页自己的脚本把这一路播出来；待下次切台或重试仍会再次优先尝试原生。
 
 > [!IMPORTANT]+ 原生优先原则
-> 凡是 `cctv1`–`cctv17` 直播，无论从首页点选、原生播放器切台，还是在兜底网页的选台抽屉里切换，都优先进入原生 Media3；只有原生解析或起播失败后才降级到本容器。兜底不是终点，下一次切台仍会重新给原生机会。
+> 凡是 `cctv1`–`cctv17` 直播与 `cctv4k` 点播，无论从首页点选、原生播放器切台，还是在兜底网页的选台抽屉里切换，都优先进入原生 Media3；只有原生解析或起播失败后才降级到本容器。兜底不是终点，下一次切台仍会重新给原生机会。
 
-电视端不带此容器，1–17 直播始终原生播放，4K 选中时提示暂不支持。因此这是**手机与平板端专用**的一条补充通道。
+电视端不带此容器，直播与 4K 点播始终走原生播放。因此这是**手机与平板端专用**的一条失效补充通道。
 
 ## 裸 WebView 的三个痛点
 
@@ -184,9 +180,10 @@ flowchart TD
 |---|---|---|
 | `cctv1`–`cctv17` 直播 | `SwitchToNativePlayer` | 从兜底回流原生，兑现原生优先 |
 | MGTV / 普通 IPTV | `SwitchToNativePlayer` | 跨源切回原生 |
-| `cctv4k` 或不支持的 CCTV | 留在兜底内轮播 / 提示 | 4K 是 WebView 常驻频道 |
+| `cctv4k` | `ReloadInPlace` | 已在兜底容器内时切到 4K，仍按节目池重载；入口默认走原生 |
+| 8K 或不支持的 CCTV | `UnsupportedToast` | 提示暂不支持 |
 
-反向从原生切往兜底网页时，`PlayerTransitionAndPipPolicy.evaluateMgtvToCctvSwitch` 确认目标确需兜底（原生失败或 4K），才停 ExoPlayer 并跳转；点原生可播条目则留在原生，不会白停当前播放。同时 `PlayerTransitionHelper` 维护全局唯一活跃播放页弱引用，新引擎启动前强制关闭小窗中的另一引擎实例，从根源杜绝双音轨。
+反向从原生切往兜底网页时，`PlayerTransitionAndPipPolicy.evaluateMgtvToCctvSwitch` 确认目标确需兜底，才停 ExoPlayer 并跳转；点原生可播条目则留在原生，不会白停当前播放。同时 `PlayerTransitionHelper` 维护全局唯一活跃播放页弱引用，新引擎启动前强制关闭小窗中的另一引擎实例，从根源杜绝双音轨。
 
 注意 `cctv1`–`cctv17` 默认走原生，只有原生失败降级才进兜底网页；一旦进入兜底，在抽屉里选任意 `cctv1`–`cctv17` 都会通过上表第一条回流原生，不会把该频道长期留在 WebView。
 

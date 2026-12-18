@@ -29,13 +29,12 @@ import androidx.recyclerview.widget.RecyclerView
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
-import com.livetv.android.data.cctv.CctvDnStreamResolver
-import com.livetv.android.data.mgtv.MgtvStreamResolver
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.databinding.ActivityMobileMainBinding
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
+import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.perf.PerfFaultPlan
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.shared.ChannelCategoryPolicy
@@ -1047,9 +1046,9 @@ class MobileMainActivity : AppCompatActivity() {
         val forcedWebView = CctvWebChannel.isSupported(channel.id) &&
             (application as? LiveTvApplication)?.perfDebugBridge?.consumeForceWebView() == true
         if (forcedWebView || (channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
-                !CctvDnStreamResolver.isNativePlayable(channel.id))
+                !RoutingStreamResolver.isCctvNativePlayable(channel.id))
         ) {
-            // cctv4k / cctv8k 是点播轮播，VDN 不支持，走 WebView 兜底；
+            // cctv8k 等无原生解析能力的 cctv 频道走 WebView 兜底；
             // Debug 强制标记下，原生可播的 cctv 频道本次也走 WebView。
             PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(CctvWebPlayerActivity::class.java)
             startActivity(
@@ -1058,8 +1057,7 @@ class MobileMainActivity : AppCompatActivity() {
             )
             return
         }
-        val isDynamicSource = channel.id.startsWith(MgtvStreamResolver.CHANNEL_ID_PREFIX) ||
-            CctvDnStreamResolver.isNativePlayable(channel.id)
+        val isDynamicSource = RoutingStreamResolver.isDynamicChannel(channel.id)
         if (channel.streamUrl.isEmpty() && !isDynamicSource) {
             toast(getString(R.string.channel_no_stream_url, channel.name))
             return

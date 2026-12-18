@@ -5,8 +5,8 @@ description: 把 cctv4k 点播轮播从 WebView 迁到原生 Media3/ExoPlayer �
 weight: 26
 ---
 
-> [!NOTE] 状态：已按评审意见完成定点修订，待人工复审（Doc-First 第一阶段，尚未编码）
-> Go/No-Go 已拍板为 Go：接受无登录态纯 HTTP 最高 1080P，仅用 `hls_h5e_url`（优先）与 `hls_enc_url`（次之）双 CDN 自适应通道；`hls_url` 因 Media3 默认相对路径拼接会触发 CDN 重写 404，不作为兜底；双通道均不可用时按单期失败推进洗牌袋。不追真 4K 签名逆向。审核通过后才进入编码，届时严禁在本页之外改动 `app/` 既有行为边界而不回写本页。
+> [!NOTE] 状态：本设计已编码落地（提交 `04e3c75`），4K 点播轮播现走原生 Media3
+> Go/No-Go 拍板为 Go：接受无登录态纯 HTTP 最高 1080P，用 `hls_h5e_url`（优先）与 `hls_enc_url`（次之）双 CDN 自适应通道；`hls_url` 因 Media3 默认相对路径拼接会触发 CDN 重写 404，不作兜底；双通道均不可用时按单期失败推进洗牌袋，不追真 4K 签名逆向。落地后真机发现 type24 私有加密导致花屏，补解密的后续设计见[CCTV-4K 点播流本地解密设计]({{< relref "/docs/design/cctv4k-vod-decrypt" >}})。本页保留原生化落地时的设计事实，现行解密现状以该后续设计与现行解密页为准。
 
 本页给出把 `cctv4k` 从常驻 WebView 迁到原生 Media3/ExoPlayer 的可执行设计，并同步解锁 Android TV 端播放。改动只碰播放与路由链路，维持单 `app` 模块、无新重型依赖、无频道或播放 URL 硬编码的架构红线。现状事实见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})与[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
 

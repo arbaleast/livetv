@@ -18,5 +18,18 @@ object CctvDecryptPolicy {
         return path.endsWith(TS_SUFFIX, ignoreCase = true)
     }
 
+    /**
+     * 判断一条分片地址是否属于点播 h5e / enc 通道，需要走 VOD 导出族解密。
+     *
+     * 直播 cdrm 与点播通道的 TS 路径前缀不同：点播通道在 `/asp/h5e/`、`/asp/enc/`
+     * 或带数字后缀的 enc 路径下，直播走 cdrmld。该判断只决定 native 侧的会话通道，
+     * 不改变 [shouldDecrypt] 的 `.ts` 过滤规则。
+     */
+    fun isVodChannel(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#')
+        return VOD_PATH.containsMatchIn(path)
+    }
+
     private const val TS_SUFFIX = ".ts"
+    private val VOD_PATH = Regex("/asp/(?:h5e|enc\\d*)/", RegexOption.IGNORE_CASE)
 }

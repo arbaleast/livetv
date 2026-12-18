@@ -13,9 +13,10 @@ import com.livetv.android.domain.model.Channel
  * 路由顺序固定：`mgtv:` → `cctv:cctv4k`（[cctv4kVodResolver]）→ `cctv:` 直播（[cctvResolver]）→ fallback。
  * `cctv:cctv4k` 必须优先命中 4K 点播解析器，绝不落入负责 cctv1–cctv17 直播的 `CctvDnStreamResolver`。
  *
- * 各解析器与判定用可注入函数与默认值，便于测试独立路由判定，同时避免 domain 层直接依赖 data/cctv 实现。
- * 「是否原生可播（`cctv1–17` 与 `cctv4k`）」由路由层对外统一回答（[isCctvNativePlayable] 语义扩展为含 4K），
- * 不改变 `CctvDnStreamResolver.isNativePlayable` 对 4K 的返回值（它只负责直播）。
+ * 各解析器用可注入函数与默认值，便于测试独立路由判定，同时避免 domain 层直接依赖 data/cctv 实现。
+ * 「是否原生可播（`cctv1–17` 与 `cctv4k`）」与「是否动态源」由伴生对象的纯 Kotlin 规则统一回答
+ * （[isCctvNativePlayable]、[isDynamicChannel]），内部路由与界面层共用同一套规则，不依赖 data 层注入。
+ * 这不改变 `CctvDnStreamResolver.isNativePlayable` 对 4K 的返回值（它只负责直播）。
  */
 class RoutingStreamResolver(
     private val mgtvResolver: StreamResolver,
@@ -23,7 +24,6 @@ class RoutingStreamResolver(
     private val mgtvChannelPrefix: String = MGTV_CHANNEL_PREFIX,
     private val cctvResolver: StreamResolver? = null,
     private val cctvChannelPrefix: String = CCTV_CHANNEL_PREFIX,
-    private val isCctvNativePlayable: (String) -> Boolean = { false },
     private val cctv4kVodResolver: StreamResolver? = null,
 ) : StreamResolver {
 
@@ -58,20 +58,31 @@ class RoutingStreamResolver(
         return id.equals("${cctvChannelPrefix}${CCTV_4K_CHANNEL_ID}", ignoreCase = true)
     }
 
-    /**
-     * 是否原生可播：路由层统一回答，含 cctv1–17 直播与 cctv4k 点播。
-     * 4K 由 [isCctv4kVodChannel] 命中，不依赖注入的 `isCctvNativePlayable`（后者只负责直播）。
-     */
-    fun isCctvNativeChannel(channel: Channel): Boolean {
-        val id = channel.id.trim()
-        if (!id.startsWith(cctvChannelPrefix, ignoreCase = true)) return false
-        if (isCctv4kVodChannel(channel)) return true
-        return isCctvNativePlayable(id)
-    }
+    /** 是否原生可播：直接复用伴生对象的统一纯规则（cctv1–17 直播与 cctv4k 点播）。 */
+    fun isCctvNativeChannel(channel: Channel): Boolean = isCctvNativePlayable(channel.id)
 
     companion object {
         const val MGTV_CHANNEL_PREFIX: String = "mgtv:"
         const val CCTV_CHANNEL_PREFIX: String = "cctv:"
         const val CCTV_4K_CHANNEL_ID: String = "cctv4k"
+
+        /**
+         * 原生可播判定（纯 Kotlin）：`cctv:cctv1`–`cctv:cctv17` 直播与 `cctv:cctv4k` 点播返回 true；
+         * `cctv:cctv8k`、非 cctv、空串与 null 返回 false。忽略首尾空白与大小写。
+         */
+        fun isCctvNativePlayable(channelId: String?): Boolean {
+            val id = channelId?.trim()?.lowercase() ?: return false
+            if (!id.startsWith(CCTV_CHANNEL_PREFIX)) return false
+            val key = id.removePrefix(CCTV_CHANNEL_PREFIX)
+            if (key == CCTV_4K_CHANNEL_ID) return true
+            val number = key.removePrefix("cctv").toIntOrNull() ?: return false
+            return number in 1..17 && key == "cctv$number"
+        }
+
+        /** 动态源判定（纯 Kotlin）：`mgtv:` 前缀或命中原生可播 cctv 频道返回 true，其余返回 false。 */
+        fun isDynamicChannel(channelId: String?): Boolean {
+            val id = channelId?.trim()?.lowercase() ?: return false
+            return id.startsWith(MGTV_CHANNEL_PREFIX) || isCctvNativePlayable(id)
+        }
     }
 }

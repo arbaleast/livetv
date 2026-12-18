@@ -17,13 +17,6 @@ class RoutingStreamResolverTest {
     private val cctvResolverCalls = mutableListOf<Channel>()
     private val cctv4kVodResolverCalls = mutableListOf<Channel>()
 
-    /** 模拟 cctv1–cctv17 直播可原生播放；4k/8k 不可。 */
-    private val isCctvNativePlayable: (String) -> Boolean = { id ->
-        val key = id.removePrefix("cctv:").lowercase()
-        val number = key.removePrefix("cctv").toIntOrNull()
-        number != null && number in 1..17 && key == "cctv$number"
-    }
-
     private val mgtvResolver = object : StreamResolver {
         override fun resolve(channel: Channel, preferredDefinition: String?): StreamResolveResult {
             mgtvResolverCalls += channel
@@ -74,7 +67,6 @@ class RoutingStreamResolverTest {
         mgtvResolver = mgtvResolver,
         fallbackResolver = fallbackResolver,
         cctvResolver = cctvResolver,
-        isCctvNativePlayable = isCctvNativePlayable,
         cctv4kVodResolver = cctv4kVodResolver,
     )
 
@@ -137,5 +129,30 @@ class RoutingStreamResolverTest {
         assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv17", "x", "")))
         assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv4k", "x", "")))
         assertFalse(router.isCctvNativeChannel(Channel("mgtv:287", "x", "")))
+    }
+
+    @Test
+    fun `isCctvNativePlayable covers live range and 4k only`() {
+        assertTrue(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv1"))
+        assertTrue(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv17"))
+        assertTrue(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv4k"))
+        assertTrue(RoutingStreamResolver.isCctvNativePlayable("  CCTV:CCTV4K  "))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv8k"))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv0"))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable("cctv:cctv18"))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable("mgtv:foo"))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable(""))
+        assertFalse(RoutingStreamResolver.isCctvNativePlayable(null))
+    }
+
+    @Test
+    fun `isDynamicChannel covers mgtv prefix and native cctv only`() {
+        assertTrue(RoutingStreamResolver.isDynamicChannel("mgtv:abc"))
+        assertTrue(RoutingStreamResolver.isDynamicChannel("cctv:cctv1"))
+        assertTrue(RoutingStreamResolver.isDynamicChannel("cctv:cctv4k"))
+        assertFalse(RoutingStreamResolver.isDynamicChannel("cctv:cctv8k"))
+        assertFalse(RoutingStreamResolver.isDynamicChannel("news"))
+        assertFalse(RoutingStreamResolver.isDynamicChannel(""))
+        assertFalse(RoutingStreamResolver.isDynamicChannel(null))
     }
 }

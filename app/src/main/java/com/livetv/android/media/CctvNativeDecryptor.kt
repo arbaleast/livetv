@@ -46,6 +46,21 @@ internal object CctvNativeDecryptor {
         }
     }
 
+    /**
+     * 解密一个点播（h5e / enc 通道）TS 分片。
+     *
+     * 点播通道使用同源 wasm 的 VOD 导出族与会话参数，与直播分开入口；
+     * 判定「无需解密 / 解密失败」时同样返回 `null`，由调用方透传原始分片。
+     */
+    fun decryptVod(transportStream: ByteArray): ByteArray? {
+        if (!available) return null
+        return try {
+            decryptVodTransportStream(transportStream)
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
     /** 切台时通知 native 释放线程上下文，避免会话状态串台。 */
     fun releaseNativeThreadContext() {
         if (!available) return
@@ -58,6 +73,7 @@ internal object CctvNativeDecryptor {
 
     // 以下 external 名称与 libcctvdecrypt.so 的 JNI 导出符号一一对应。
     private external fun decryptTransportStream(transportStream: ByteArray): ByteArray?
+    private external fun decryptVodTransportStream(transportStream: ByteArray): ByteArray?
     private external fun cancelPendingDecrypts()
     private external fun releaseThreadContext()
 }

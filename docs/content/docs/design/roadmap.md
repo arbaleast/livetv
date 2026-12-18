@@ -31,7 +31,7 @@ aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
 
 两路频道统一走原生 Media3 ExoPlayer。CCTV 鉴权还原为一次本地可复现的 MD5 签名，鉴权链路因此可原生化；隔离 WebView 退为手机端专用的失效兜底，仅在上游规则变动导致原生失效时接管。这样 CCTV 与 MGTV 共用播放宿主与硬解链路，电视端不再受 WebView 引擎缺失所限。代价是要维护本地鉴权实现，手机端仍保留一套隔离 WebView 及尾帧交接逻辑。机制细节见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})。
 
-CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰出画，原生优先成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先走原生；只有原生失败（鉴权或起播异常）才降级到 WebView，4K 点播轮播是唯一天生走 WebView 的常驻频道。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期留在 WebView。详见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
+CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰出画，原生优先成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先走原生；只有原生失败（鉴权或起播异常）才降级到 WebView。4K 点播轮播也已迁到原生 Media3 并在双端播放，WebView 仅作失效兜底；点播通道加密载荷的本地解密实现见[CCTV-4K 点播流本地解密设计]({{< relref "/docs/design/cctv4k-vod-decrypt" >}})。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期留在 WebView。详见[CCTV 直播与点播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
 ### 单模块 + 手写装配 + 纯 Kotlin 策略层
 

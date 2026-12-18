@@ -25,6 +25,7 @@ import java.io.IOException
 class CctvDecryptDataSource(
     private val delegate: DataSource,
     private val decrypt: (ByteArray) -> ByteArray? = { CctvNativeDecryptor.decrypt(it) },
+    private val decryptVod: (ByteArray) -> ByteArray? = { CctvNativeDecryptor.decryptVod(it) },
     private val policy: CctvDecryptPolicy = CctvDecryptPolicy,
     private val logSink: LogSink = NoOpLogSink,
 ) : DataSource {
@@ -50,7 +51,7 @@ class CctvDecryptDataSource(
         }
         delegate.close()
 
-        val plain = decrypt(raw)
+        val plain = if (policy.isVodChannel(url)) decryptVod(raw) else decrypt(raw)
         decryptMode = true
         decryptUri = dataSpec.uri
         decryptBuffer = CctvDecryptBuffer(raw, plain)

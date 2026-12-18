@@ -13,6 +13,7 @@ weight: 50
 
 子页按界面层次顺序阅读：
 
-1. [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})：入口分流、dispatchKeyEvent 按键仲裁与触控浮层。
-2. [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})：切台轻提示自动收起与右键呼出节目流面板。
-3. [手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})：融合底栏时间轴与右侧竖向节目单抽屉。
+1. [视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})：主题继承、色彩与尺寸资源、焦点呈现与播放器浮层共用边界的现状及目标口径。
+2. [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})：入口分流、dispatchKeyEvent 按键仲裁与触控浮层。
+3. [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})：切台轻提示自动收起与右键呼出节目流面板。
+4. [手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})：融合底栏时间轴与右侧竖向节目单抽屉。
