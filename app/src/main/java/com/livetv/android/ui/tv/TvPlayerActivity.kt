@@ -59,11 +59,6 @@ class TvPlayerActivity : NativePlayerHostActivity() {
         /** 切台 OSD 的最长驻留时间：即使起播回调没来，也不能把提示条一直挂在画面上。 */
         private const val ZAP_OSD_MAX_LINGER_MS = 2_500L
 
-        /** 展开态最多展示的连续节目档数（含当前档）。 */
-        private const val MAX_EPG_GUIDE_CARDS = 6
-
-        /** 展开态进度对齐系统时钟的刷新间隔（毫秒）。 */
-        private const val EPG_GUIDE_CLOCK_INTERVAL_MS = 1_000L
     }
 
     /** 当前抽屉展示的行数据，供旋转后重新居中定位当前频道。 */
@@ -93,8 +88,9 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     // ---------------- 电视端完整 EPG 覆层（仅电视端，手机端不加载） ----------------
 
     /**
-     * 覆层三态：HIDDEN 未呼出（按键表逐字保持原样）、COMPACT 紧凑信息条、
-     * EXPANDED 展开节目流。仅电视端使用，切台或离页一律复位 HIDDEN。
+     * 视觉上存在隐藏 / 切台紧凑提示 / 完整展开三种呈现；生产按键状态机 `epgOverlayState`
+     * 仅在 `HIDDEN` 与 `EXPANDED` 间切换，`COMPACT` 仅保留用于按键策略兼容与单测覆盖。
+     * 仅电视端使用，切台或离页一律复位 HIDDEN。
      */
     private var epgOverlayState = PlayerKeyPolicy.EpgOverlayState.HIDDEN
 
@@ -349,7 +345,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
         val window = CctvEpgSchedule.windowFromNow(
             app.cctvEpgRepository.currentPrograms(epgId),
             now,
-            MAX_EPG_GUIDE_CARDS,
+            TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS,
         )
         if (window.isEmpty()) return
 
@@ -470,7 +466,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
             }
         }
         zapHandler.removeCallbacks(epgClockRunnable)
-        zapHandler.postDelayed(epgClockRunnable, EPG_GUIDE_CLOCK_INTERVAL_MS)
+        zapHandler.postDelayed(epgClockRunnable, TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS)
     }
 
     override fun onControllerHidden() {

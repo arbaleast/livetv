@@ -7,20 +7,24 @@ import kotlin.math.roundToInt
 /**
  * 电视端完整节目指南的纯策略（无 Android 依赖，可纯 JVM 单测）。
  *
+ * `TvEpgGuidePolicy` 仅服务电视端；手机端完整竖向节目单由 `MobileEpgGuidePolicy` 管理，
+ * 时钟刷新由 `MobilePlayerChromePolicy.EPG_CLOCK_INTERVAL_MS` 独立管理。
+ * 当前仅 `MAX_EPG_GUIDE_CARDS` 被手机端复用，以保持窗口档数口径一致。
+ *
  * 承载三件可测的纯计算：当前节目进度、节目卡片按分钟换算的钳制宽度、焦点在连续窗口内的
  * 边界移动。视觉（半透明容器、渐变遮罩、位移）与动画由视图层负责，不在此对象里出现。
  */
 object TvEpgGuidePolicy {
 
     /**
-     * 完整节目流的可见窗口档数（双端共享单一权威）。
+     * 完整节目流的可见窗口档数。
      *
-     * 电视端与手机端都按同一档数截取窗口，避免两端口径漂移；消费方直接引用此常量，
+     * 电视端与手机端 `MobileEpgGuidePolicy` 都按同一档数截取窗口，避免两端口径漂移；消费方直接引用此常量，
      * 不得各自另立数值。
      */
     const val MAX_EPG_GUIDE_CARDS = 6
 
-    /** 节目流时钟刷新周期（毫秒，双端共享单一权威）。 */
+    /** 电视端节目流时钟刷新周期（毫秒）；手机端由 `MobilePlayerChromePolicy.EPG_CLOCK_INTERVAL_MS` 独立管理。 */
     const val EPG_GUIDE_CLOCK_INTERVAL_MS = 1_000L
 
     /** 卡片宽度换算：每播放分钟对应的 dp。 */
