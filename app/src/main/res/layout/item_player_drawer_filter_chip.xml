@@ -12,4 +12,4 @@
     android:paddingStart="14dp"
     android:paddingEnd="14dp"
     android:textColor="@color/selector_player_filter_chip_text"
-    android:textSize="12sp" />
+    android:textSize="@dimen/stage_text_caption" />

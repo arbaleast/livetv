@@ -101,7 +101,6 @@
     <color name="mobile_drawer_item_normal">@color/stage_drawer_item_normal</color>
     <color name="mobile_drawer_item_selected">@color/stage_drawer_item_selected</color>
     <color name="mobile_drawer_item_selected_stroke">@color/stage_drawer_item_selected_stroke</color>
-    <color name="mobile_drawer_item_text">@color/stage_drawer_item_text</color>
     <!-- 分类徽章的低饱和强调色（按分类稳定选取） -->
     <color name="mobile_badge_accent_1">@color/stage_accent</color>
     <color name="mobile_badge_accent_2">@color/palette_badge_2</color>

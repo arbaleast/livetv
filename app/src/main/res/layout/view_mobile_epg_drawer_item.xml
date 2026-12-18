@@ -48,6 +48,6 @@
         android:ellipsize="end"
         android:fontFamily="sans-serif-medium"
         android:maxLines="2"
-        android:textColor="@color/mobile_drawer_item_text"
+        android:textColor="@color/stage_drawer_item_text"
         android:textSize="@dimen/stage_text_body" />
 </LinearLayout>

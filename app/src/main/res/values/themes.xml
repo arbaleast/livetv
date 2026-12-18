@@ -36,7 +36,7 @@
         <item name="android:paddingStart">10dp</item>
         <item name="android:paddingEnd">10dp</item>
         <item name="android:textColor">@color/mobile_text_secondary</item>
-        <item name="android:textSize">12sp</item>
+        <item name="android:textSize">@dimen/stage_text_caption</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>

@@ -24,7 +24,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/mobile_category_pill_text"
-        android:textSize="13sp" />
+        android:textSize="@dimen/stage_text_body" />
 
     <TextView
         android:id="@+id/rail_category_count"
@@ -32,6 +32,6 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="4dp"
         android:textColor="@color/selector_mobile_rail_count_text"
-        android:textSize="11sp"
+        android:textSize="@dimen/stage_text_micro"
         android:visibility="gone" />
 </LinearLayout>

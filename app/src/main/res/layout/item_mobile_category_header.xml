@@ -23,7 +23,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/mobile_text_primary"
-        android:textSize="14sp"
+        android:textSize="@dimen/stage_text_subtitle"
         android:textStyle="bold" />
 
     <View
@@ -41,5 +41,5 @@
         android:paddingEnd="8dp"
         android:paddingBottom="2dp"
         android:textColor="@color/mobile_text_tertiary"
-        android:textSize="11sp" />
+        android:textSize="@dimen/stage_text_micro" />
 </LinearLayout>

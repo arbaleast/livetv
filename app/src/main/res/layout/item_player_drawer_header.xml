@@ -8,5 +8,5 @@
     android:paddingEnd="16dp"
     android:paddingBottom="6dp"
     android:textColor="@color/mobile_text_tertiary"
-    android:textSize="12sp"
+    android:textSize="@dimen/stage_text_caption"
     android:textStyle="bold" />
