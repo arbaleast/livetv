@@ -462,6 +462,48 @@ class CctvWebPrototypeGuardTest {
     }
 
     @Test
+    fun `4k vod pool resolves through domain provider with no reverse dependency`() {
+        // 4K 池资产读取 / JSON 解析 / 官方域白名单 / 洗牌袋均不得留在 webplayer 层：
+        // 取池统一经 domain/stream 的 Cctv4kVodPoolProvider 与 VodShuffleCoordinator 注入。
+        val fourKVodImplSymbols = listOf(
+            "Cctv4kVodPool",
+            "Cctv4kVodPoolLoader",
+            "CctvVod4kResolver",
+            "org.json",
+            "JSONArray",
+        )
+        sources().forEach { file ->
+            val text = file.readText(Charsets.UTF_8)
+            fourKVodImplSymbols.forEach { symbol ->
+                assertFalse(
+                    "${file.name} 不得保留 4K 池实现细节 $symbol（应经 domain 注入）",
+                    text.contains(symbol),
+                )
+            }
+        }
+        assertTrue(
+            "CctvWebEngine 必须经注入的 VodShuffleCoordinator 取期，不得自持洗牌袋",
+            engineSrc.contains("VodShuffleCoordinator"),
+        )
+        assertFalse("webplayer 不得自持私有 4K 洗牌袋状态", engineSrc.contains("vodShuffleState"))
+
+        // 官方域白名单校验唯一落点在 domain/stream/CctvVodUrlPolicy；data 层加载器只调用不内联。
+        val urlPolicy = File("src/main/java/com/livetv/android/domain/stream/CctvVodUrlPolicy.kt")
+        assertTrue("应存在 domain/stream/CctvVodUrlPolicy.kt", urlPolicy.isFile)
+        val policySrc = urlPolicy.readText(Charsets.UTF_8)
+        assertTrue("CctvVodUrlPolicy 应暴露 isAllowed", policySrc.contains("fun isAllowed"))
+
+        val loaderSrc = File("src/main/java/com/livetv/android/data/cctv/Cctv4kVodPoolLoader.kt")
+            .readText(Charsets.UTF_8)
+        assertTrue("加载器必须调用 domain 白名单", loaderSrc.contains("CctvVodUrlPolicy.isAllowed"))
+
+        // cctv_4k_vod_pool.json 结构未变：title / url 字段仍在。
+        val poolAsset = File("src/main/assets/cctv_4k_vod_pool.json").readText(Charsets.UTF_8)
+        assertTrue("4K 池资产应保留 title 字段", poolAsset.contains("\"title\""))
+        assertTrue("4K 池资产应保留 url 字段", poolAsset.contains("\"url\""))
+    }
+
+    @Test
     fun `all hardcoded urls point at the official live pages`() {
         val urls = sources().flatMap { file ->
             Regex("""https://[^\s"']+""")

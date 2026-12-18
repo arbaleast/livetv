@@ -79,6 +79,15 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
     /** 当前播放的频道。 */
     protected var currentChannel: Channel? = null
 
+    /**
+     * 后台恢复时复用当期 4K 点播页 URL（「修正版方案 A」）。
+     *
+     * 仅由 `onStop` 保存、`onStart` 消费并立即清空；手动切台、刷新、跨引擎切换、`onNewIntent`
+     * 一律清空，确保只在「同一 Activity 实例从后台回到前台」这一条路径复用，
+     * 首次进台 / 退出重进 / 切台回切 / `STATE_ENDED` 续播都推进洗牌袋换下一期。
+     */
+    private var resumePageUrlOnStart: String? = null
+
     /** 聚合目录的全部分类，供“频道列表”抽屉使用。 */
     protected var categories: List<ChannelCategory> = emptyList()
 
@@ -231,6 +240,7 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         isSwitchingEngine = false
+        resumePageUrlOnStart = null
         onIncomingIntent(intent)
         val latestCategories = app.catalogStore.getAllCategories()
         if (latestCategories.isNotEmpty()) {
@@ -258,7 +268,10 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         onPlaybackStarting()
-        playerManager.start(currentChannel)
+        // 仅消费一次后台恢复的当期 URL；首启动 / 重建 / 切台后为 null，走正常洗牌袋换期。
+        val reusePageUrl = resumePageUrlOnStart
+        resumePageUrlOnStart = null
+        playerManager.start(currentChannel, reusePageUrl = reusePageUrl)
         onPlaybackStarted()
     }
 
@@ -272,6 +285,8 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         onPlaybackStopping()
+        // 退后台保存当期点播页：仅 cctv4k 原生会话会把 vodPageUrl 留在 activeSession。
+        resumePageUrlOnStart = playerManager.currentVodPageUrl()
         playerManager.stop()
     }
 
@@ -416,6 +431,7 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
         binding.channelName.text = channel.name
         isControllerOpenedByUser = false
         binding.playerView.hideController()
+        resumePageUrlOnStart = null
         onSwitchToChannel(channel)
     }
 
@@ -436,7 +452,11 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
             PlayerAction.PlayPause -> onPlayPauseRequested()
             is PlayerAction.SetVideoEnhance -> onVideoEnhanceRequested(action.mode)
             is PlayerAction.SetAdAutoMute -> onAdAutoMuteRequested(action.enabled)
-            PlayerAction.Reload,
+            PlayerAction.Reload -> {
+                // 手动刷新一律换下一期，不复用后台恢复 URL。
+                resumePageUrlOnStart = null
+                playerManager.dispatch(action)
+            }
             PlayerAction.NotifyUserVolumeOverride,
             -> playerManager.dispatch(action)
         }

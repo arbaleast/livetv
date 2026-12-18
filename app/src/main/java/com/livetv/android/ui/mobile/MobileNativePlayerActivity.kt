@@ -242,10 +242,14 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         showStatus(getString(R.string.player_no_channel), showProgress = false)
     }
 
-    /** cctv1–cctv17 直播走原生；cctv4k / cctv8k 点播轮播仍走 WebView 兜底。 */
+    /**
+     * cctv1–cctv17 直播与 cctv4k 点播轮播都走原生；仅 cctv8k 等不支持原生的频道走 WebView 兜底。
+     * cctv4k 原生失败时由下方的 fatal 分支统一回落 WebView。
+     */
     private fun shouldUseCctvWebView(channel: Channel): Boolean =
         channel.id.startsWith(CctvWebChannel.CHANNEL_PREFIX) &&
-            !CctvDnStreamResolver.isNativePlayable(channel.id)
+            !CctvDnStreamResolver.isNativePlayable(channel.id) &&
+            !channel.id.equals("cctv:cctv4k", ignoreCase = true)
 
     override fun onChannelChosen(channel: Channel) {
         if (shouldUseCctvWebView(channel)) {
@@ -436,7 +440,8 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 binding.errorText.visibility = View.GONE
                 val channel = currentChannel
                 if (state.fatal && channel != null &&
-                    CctvDnStreamResolver.isNativePlayable(channel.id) &&
+                    (CctvDnStreamResolver.isNativePlayable(channel.id) ||
+                        channel.id.equals("cctv:cctv4k", ignoreCase = true)) &&
                     cctvFallbackChannelId != channel.id
                 ) {
                     // 原生 VDN 解析/起播持续失败：手机端切回 WebView 兜底。

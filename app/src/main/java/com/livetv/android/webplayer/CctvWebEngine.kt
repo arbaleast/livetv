@@ -34,6 +34,7 @@ import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
+import com.livetv.android.domain.stream.VodShuffleCoordinator
 import com.livetv.android.ui.mobile.LoadStage
 import com.livetv.android.ui.mobile.MobileLoadingScene
 import com.livetv.android.ui.mobile.MobileLoadingScenePolicy
@@ -43,7 +44,6 @@ import java.io.ByteArrayInputStream
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * CCTV 手机端 WebView 播放引擎：独占 WebView 实例与页面生命周期，不依赖任何 Activity 类型。
@@ -64,6 +64,7 @@ internal class CctvWebEngine(
     private val applicationContext: Context,
     private val switchGeneration: CctvWebSwitchGeneration,
     private val host: Host,
+    private val vodShuffleCoordinator: VodShuffleCoordinator,
 ) {
 
     /** 壳层能力回调：引擎只描述「发生了什么」，视觉与偏好写入全部由壳层决定。 */
@@ -185,7 +186,6 @@ internal class CctvWebEngine(
     private var baseUserAgent: String = ""
     private var currentVodUrl: String? = null
     private var currentVodTitle: String? = null
-    private val vod4kPool: List<Cctv4kVodItem> by lazy { loadVod4kPool() }
 
     private var webViewNavigationGeneration: Long = 0L
     private var activeTimeoutGeneration: Long = 0L
@@ -684,17 +684,10 @@ internal class CctvWebEngine(
         }
     }
 
-    private fun loadVod4kPool(): List<Cctv4kVodItem> {
-        val raw = runCatching {
-            applicationContext.assets.open(Cctv4kVodPool.ASSET_FILE_NAME)
-                .bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.getOrNull()
-        return Cctv4kVodPool.parse(raw)
-    }
-
     fun resolveTargetUrl(channelId: String, avoidCurrentVod: Boolean): String? {
         if (CctvWebChannel.isVodPoolChannel(channelId)) {
-            val picked = pickNextVodWithBag(avoidLast = avoidCurrentVod) ?: return null
+            // 取池与洗牌袋均由 LiveTvApplication 注入的 domain 抽象提供，与原生解析共享同一袋
+            val picked = vodShuffleCoordinator.pickNext(avoidLast = avoidCurrentVod) ?: return null
             currentVodUrl = picked.url
             currentVodTitle = picked.title
             logSink.i(LogTag.CCTV_WEB) { "4k vod pool picked: ${picked.title}" }
@@ -703,25 +696,6 @@ internal class CctvWebEngine(
         currentVodUrl = null
         currentVodTitle = null
         return CctvWebChannel.liveUrl(channelId)
-    }
-
-    /**
-     * 进程级洗牌袋抽取：以 CAS 原子推进 [vodShuffleState] 快照，避免多入口并发覆盖袋状态。
-     * 主线程调用为主，CAS 仅作防御；[avoidLast] 只控制跨轮首尾避重，不影响常规袋内消耗。
-     */
-    private fun pickNextVodWithBag(avoidLast: Boolean): Cctv4kVodItem? {
-        while (true) {
-            val before = vodShuffleState.get()
-            val result = Cctv4kVodPool.pickNextWithBag(
-                items = vod4kPool,
-                state = before,
-                avoidLast = avoidLast,
-            )
-            val picked = result.item ?: return null
-            if (vodShuffleState.compareAndSet(before, result.state)) {
-                return picked
-            }
-        }
     }
 
     private fun applyUserAgentForChannel(view: WebView, channelId: String) {
@@ -1784,11 +1758,5 @@ internal class CctvWebEngine(
         private const val MAX_LAST_FRAME_EDGE_PX = 1280
         private const val TARGET_VIDEO_FRAME_RATE_HZ = 25f
         private const val BACKGROUND_SUSPEND_DELAY_MS = 5_000L
-
-        /**
-         * 进程级洗牌袋快照，冷启动为空袋、跨 Activity 重建延续，只存内存不落盘。
-         * [VodShuffleState.lastUrl] 承接原 lastVod4kUrl 的跨轮避重职责。
-         */
-        private val vodShuffleState = AtomicReference(VodShuffleState(emptyList(), null))
     }
 }

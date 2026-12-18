@@ -96,6 +96,19 @@ aliases: ["/docs/develop/parameters"]
 | **分片会话策略** | 每分片重置 native 模块状态 | native 解密器 | 当前直播分片可独立解密，不依赖跨分片控制 NAL |
 {#cctv-decrypt-param-table .wide}
 
+### 央视 4K 点播轮播（原生 Media3）
+
+> 本表参数来自 [CCTV-4K 点播轮播原生化设计]({{< relref "/docs/design/cctv4k-native-media3" >}})的编码落地，归属 `data/cctv/CctvVod4kResolver` 与 `domain/stream/VodAutoAdvancePolicy`。档位带宽由 CDN 的 HLS master 描述文件声明、播放器按 HLS 规范自选，源码不硬编码带宽数值，避免与 CDN 变更漂移。
+
+| 参数常量 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| `MAX_SKIP_PER_RESOLVE` | `3`（次） | `data/cctv/CctvVod4kResolver` | 单期解析失败后推进洗牌袋跳过的上限，仍失败则交上层错误 UI；复用当期页解析失败也计入该上限 |
+| `DEFAULT_SHORT_END_THRESHOLD_MS` | `2000 ms`（2 秒） | `domain/stream/VodAutoAdvancePolicy` | 有效播放不足该时长按畸形空流计入连续短结束；未进 `STATE_READY` 即 `STATE_ENDED` 按 `0 ms` 计 |
+| `DEFAULT_PROTECTION_MAX_COUNT` | `3`（次） | `domain/stream/VodAutoAdvancePolicy` | 连续短结束达该计数后停止推进，转既有错误与重试；正常时长后计数清零，切台 `reset()` 清零 |
+| `DEFINITION_LABEL` | `1080P` | `data/cctv/CctvVod4kResolver` | 点播 `ResolvedStream` 的档位标签，供 UI 展示；HLS master 两档由 CDN 声明，播放器自选 |
+| `VDN_ENDPOINT` | `https://vdn.apps.cntv.cn/api/getHttpVideoInfo.do` | `data/cctv/CctvVod4kResolver` | 点播页 guid 换流接口，仅校验 `ack == "yes"`；通道取 `hls_h5e_url` 优先、`hls_enc_url` 次之，不校验 `play_channel` |
+{#cctv-4k-vod-param-table .wide}
+
 ### 播放性能监测与 Debug 工具（仅 Debug 包）
 
 > 本表参数来自[播放性能监测与 Debug 工具设计]({{< relref "/docs/design/playback-perf-debug" >}})的编码落地，仅 Debug 包生效；Release 包桥接恒为 `NONE`、无 HUD、无日志环形缓冲，零调试残留。

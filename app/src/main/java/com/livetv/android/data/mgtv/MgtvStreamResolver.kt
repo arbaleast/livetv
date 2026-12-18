@@ -66,6 +66,7 @@ class MgtvStreamResolver(
         channel: Channel,
         preferredDefinition: String?,
         rotateNode: Boolean,
+        reusePageUrl: String?,
     ): StreamResolveResult {
         val cameraId = extractCameraId(channel)
         if (cameraId.isEmpty()) {

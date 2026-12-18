@@ -4,10 +4,13 @@ import android.app.Application
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.livetv.android.data.cctv.Cctv4kVodPoolLoader
 import com.livetv.android.data.cctv.CctvCatalogCoordinator
 import com.livetv.android.data.cctv.CctvChannelCatalog
+import com.livetv.android.data.cctv.CctvDnHttpClient
 import com.livetv.android.data.cctv.CctvDnStreamResolver
 import com.livetv.android.data.cctv.CctvEpgRepository
+import com.livetv.android.data.cctv.CctvVod4kResolver
 import com.livetv.android.data.cctv.CctvEpgStore
 import com.livetv.android.data.cctv.FaultInjectingCctvEpgFetcher
 import com.livetv.android.data.cctv.HttpCctvEpgFetcher
@@ -25,9 +28,11 @@ import com.livetv.android.domain.perf.PerfDebugBridge
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.repository.ChannelCatalogStore
 import com.livetv.android.domain.repository.CompositeCatalogCoordinator
+import com.livetv.android.domain.stream.Cctv4kVodPoolProvider
 import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.stream.StaticStreamResolver
 import com.livetv.android.domain.stream.StreamResolver
+import com.livetv.android.domain.stream.VodShuffleCoordinator
 import com.livetv.android.logging.AppLogSinkFactory
 import com.livetv.android.perfbridge.PerfDebugBridgeFactory
 import com.livetv.android.ui.mobile.FileLoadingCopyStore
@@ -110,16 +115,32 @@ class LiveTvApplication : Application() {
     }
 
     /**
+     * 4K 轮播池只读 provider：由 [Cctv4kVodPoolLoader] 读 assets 并经 domain 白名单过滤。
+     *
+     * 分别注入原生 4K 解析器与 WebView 兜底，两侧只依赖 [Cctv4kVodPoolProvider] 抽象。
+     */
+    val cctv4kVodPoolProvider: Cctv4kVodPoolProvider by lazy {
+        Cctv4kVodPoolLoader(assetReader = { readCctv4kVodPoolAsset() })
+    }
+
+    /**
+     * 进程级 4K 洗牌袋协调器：原生解析与 WebView 兜底共用同一袋，避免撞回刚失败的节目。
+     */
+    val vodShuffleCoordinator: VodShuffleCoordinator by lazy {
+        VodShuffleCoordinator(loadPool = { cctv4kVodPoolProvider.loadPool() })
+    }
+
+    /**
      * 全局播放会话解析器。
      *
      * - `mgtv:` 前缀频道：走 [MgtvStreamResolver]；
+     * - `cctv:cctv4k` 点播轮播：走 [CctvVod4kResolver]（纯 HTTP 换流、原生 ExoPlayer）；
      * - `cctv:` 且为 cctv1–cctv17 直播：走 [CctvDnStreamResolver]（本地 VDN 鉴权换明文 HLS）；
-     * - 其余（`cctv4k` 点播轮播、未来静态地址）：走 [StaticStreamResolver]。
+     * - 其余（未来静态地址）：走 [StaticStreamResolver]。
      *
-     * MGTV 播放源接口要求 `sign` 与设备标识：签名由 `MgtvSigner` 在本地按网页播放器
-     * 相同规则计算，设备 UUID 由 `SharedPrefsMgtvDeviceId` 首次生成后持久化复用；
-     * CCTV 鉴权头由 `CctvDnSigner` 本地按官方网页规则计算。两路请求都不携带 Cookie，
-     * 也不冒用任何他人会话。
+     * 路由顺序固定：mgtv → cctv4k → cctv 直播 → fallback；cctv4k 优先命中点播解析器，
+     * 绝不落入负责直播的 CctvDnStreamResolver。两路直播请求都不携带 Cookie，也不冒用会话；
+     * 4K 点播为公开 HTTP 换流，无登录态。
      */
     val streamResolver: StreamResolver by lazy {
         RoutingStreamResolver(
@@ -133,6 +154,10 @@ class LiveTvApplication : Application() {
             fallbackResolver = StaticStreamResolver,
             cctvResolver = CctvDnStreamResolver(logSink = logSink),
             isCctvNativePlayable = { id -> CctvDnStreamResolver.isNativePlayable(id) },
+            cctv4kVodResolver = CctvVod4kResolver(
+                httpClient = CctvDnHttpClient(),
+                shuffleCoordinator = vodShuffleCoordinator,
+            ),
         )
     }
 
@@ -212,8 +237,14 @@ class LiveTvApplication : Application() {
         assets.open(CCTV_CATALOG_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
     }.getOrNull()
 
+    /** 读取 4K 轮播池资产；缺失返回 null（池为空，解析按失败处理）。 */
+    private fun readCctv4kVodPoolAsset(): String? = runCatching {
+        assets.open(CCTV_4K_VOD_POOL_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }.getOrNull()
+
     private companion object {
         const val CCTV_CATALOG_ASSET = "cctv_channels.json"
+        const val CCTV_4K_VOD_POOL_ASSET = "cctv_4k_vod_pool.json"
         const val LOADING_COPY_CACHE_FILE = "loading_copy_cache.json"
         const val UPDATES_CACHE_DIR = "updates"
         const val DEFAULT_LOADING_TIPS_URL =

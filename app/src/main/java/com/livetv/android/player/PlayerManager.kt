@@ -29,12 +29,14 @@ import com.livetv.android.domain.perf.PlaybackPerfRecorder
 import com.livetv.android.domain.perf.SelfHealEvent
 import com.livetv.android.domain.stream.SessionGenerationGate
 import com.livetv.android.domain.stream.StreamResolveError
+import com.livetv.android.domain.stream.AutoAdvanceDecision
 import com.livetv.android.domain.stream.Clock
 import com.livetv.android.domain.stream.MonotonicClock
 import com.livetv.android.domain.stream.StaticStreamResolver
 import com.livetv.android.domain.stream.StreamRefreshCoordinator
 import com.livetv.android.domain.stream.StreamResolver
 import com.livetv.android.domain.stream.StreamTypeDetector
+import com.livetv.android.domain.stream.VodAutoAdvancePolicy
 import com.livetv.android.media.AdAudioTapProcessor
 import com.livetv.android.media.Anime4kCnnGlEffect
 import com.livetv.android.media.CctvDecryptDataSourceFactory
@@ -243,6 +245,9 @@ class PlayerManager(
     /** 动态会话协调器：负责地址到期刷新与 HTTP 403 单次重解析。 */
     private val streamCoordinator = StreamRefreshCoordinator(streamResolver, clock)
 
+    /** 点播轮播续播与连续短结束保护（纯 Kotlin；仅 autoAdvanceOnEnd 会话启用）。 */
+    private val vodAutoAdvancePolicy = VodAutoAdvancePolicy(clock = clock)
+
     /**
      * 会话解析后台线程（单线程，保证解析与协调器状态串行访问）。
      *
@@ -287,6 +292,8 @@ class PlayerManager(
      * @param allowedHeaderHosts 请求头允许出现的域名白名单（空集合表示不限制）
      * @param expiresAtMs 地址过期时间戳；`null` 表示静态地址
      * @param dynamic 是否为动态会话（动态会话不走主备源切换，只按会话重新解析）
+     * @param autoAdvanceOnEnd 播完是否自动续播（4K 点播轮播为 true，其余为 false）
+     * @param vodPageUrl 4K 点播当期官方页面 URL，供同实例后台恢复复用；其余为 null
      */
     private data class PlaybackSession(
         val url: String,
@@ -296,6 +303,8 @@ class PlayerManager(
         val expiresAtMs: Long?,
         val dynamic: Boolean,
         val requiresDecrypt: Boolean = false,
+        val autoAdvanceOnEnd: Boolean = false,
+        val vodPageUrl: String? = null,
     )
 
     /**
@@ -311,15 +320,35 @@ class PlayerManager(
             emitVideoMetadata()
             when (playbackState) {
                 Player.STATE_BUFFERING -> dispatch(PlaybackEvent.Buffering)
-                Player.STATE_READY -> dispatch(PlaybackEvent.Ready)
+                Player.STATE_READY -> {
+                    // 点播续播的有效播放时长以进入 READY 起算；直播会话 markReady 只记时点，不启用续播。
+                    vodAutoAdvancePolicy.markReady()
+                    dispatch(PlaybackEvent.Ready)
+                }
                 Player.STATE_ENDED -> {
-                    handlePlaybackError(
-                        PlaybackException(
-                            "Live stream ended unexpectedly",
-                            null,
-                            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
-                        ),
-                    )
+                    val session = activeSession
+                    if (session != null && session.autoAdvanceOnEnd) {
+                        when (vodAutoAdvancePolicy.evaluateEnd(autoAdvanceOnEnd = true)) {
+                            AutoAdvanceDecision.ADVANCE -> advanceToNextVodEpisode()
+                            AutoAdvanceDecision.PROTECT -> handlePlaybackError(
+                                PlaybackException(
+                                    "Vod auto advance protected after consecutive short ends",
+                                    null,
+                                    PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                                ),
+                            )
+                            AutoAdvanceDecision.NOT_APPLICABLE -> Unit
+                        }
+                    } else {
+                        // 直播 / 静态源：保持原有「ended 当错误处理」。
+                        handlePlaybackError(
+                            PlaybackException(
+                                "Live stream ended unexpectedly",
+                                null,
+                                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                            ),
+                        )
+                    }
                 }
                 else -> return
             }
@@ -353,7 +382,7 @@ class PlayerManager(
      *
      * @param channel 要播放的频道；为 null 时仅创建播放器不加载媒体。
      */
-    fun start(channel: Channel?) {
+    fun start(channel: Channel?, reusePageUrl: String? = null) {
         if (player == null) {
             hasAppliedVideoEffectsOnce = false
             val renderersFactory = object : DefaultRenderersFactory(appContext) {
@@ -382,11 +411,18 @@ class PlayerManager(
         if (channel != null) {
             // 切台链路自己会推一次状态（Loading），这里不再额外推 Idle：
             // 保留"start → 直接进入 Loading"的既有渲染时序（遮罩/尾帧交接依赖它）。
-            switchChannel(channel)
+            switchChannel(channel, reusePageUrl = reusePageUrl)
         } else {
             emitState()
         }
     }
+
+    /**
+     * 当前活跃 4K 点播会话的官方页面 URL，供 `NativePlayerHostActivity.onStop` 保存。
+     *
+     * 非点播会话返回 null；`stop()` 后 activeSession 被清空，同样返回 null。
+     */
+    fun currentVodPageUrl(): String? = activeSession?.vodPageUrl
 
     /**
      * 释放播放器与待执行的重试任务。
@@ -590,10 +626,12 @@ class PlayerManager(
      * 会话解析（可能包含网络请求）在后台线程完成，回到主线程前用代际号校验，
      * 保证快速连点时旧频道的解析结果不会覆盖新频道。
      */
-    fun switchChannel(channel: Channel) {
+    fun switchChannel(channel: Channel, reusePageUrl: String? = null) {
         retryHandler.removeCallbacksAndMessages(null)
         volumeFadeRunnable = null
         resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
+        // 切台 / 新会话清零点播短结束计数，避免跨台串计数。
+        vodAutoAdvancePolicy.reset()
         currentChannel = channel
         activeSession = null
         val generation = generationGate.next()
@@ -612,7 +650,7 @@ class PlayerManager(
         emitEvent(PlayerEvent.ChannelSwitched(channel))
         resolutionExecutor.execute {
             streamCoordinator.resetSession()
-            val resolution = resolveSession(channel)
+            val resolution = resolveSession(channel, reusePageUrl = reusePageUrl)
             retryHandler.post {
                 if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@post
                 applySessionResolution(channel, resolution, PlaybackEvent.SwitchChannel)
@@ -641,6 +679,26 @@ class PlayerManager(
             retryHandler.post {
                 if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@post
                 applySessionResolution(channel, session, PlaybackEvent.Retry)
+            }
+        }
+    }
+
+    /**
+     * 点播轮播播完自动续播下一期：`STATE_ENDED` 且会话 `autoAdvanceOnEnd = true` 时调用。
+     *
+     * 重新解析时**不传** `reusePageUrl`，解析器推进进程级洗牌袋取下一期；
+     * 清缓存确保不命中同一期。世代号递增，切台后的迟到结果被丢弃。
+     */
+    private fun advanceToNextVodEpisode() {
+        val channel = currentChannel ?: return
+        val generation = generationGate.next()
+        dispatch(PlaybackEvent.Retry)
+        resolutionExecutor.execute {
+            streamCoordinator.resetSession()
+            val resolution = resolveSession(channel, reusePageUrl = null)
+            retryHandler.post {
+                if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@post
+                applySessionResolution(channel, resolution, PlaybackEvent.Retry)
             }
         }
     }
@@ -686,10 +744,11 @@ class PlayerManager(
      * - 静态频道解析失败：返回 `Ready(null)`，调用方回退到频道自带的静态地址；
      * - 动态频道（`mgtv:` 等没有静态地址的频道）解析失败：返回 `Failed`，由调用方直接 Fatal。
      */
-    private fun resolveSession(channel: Channel): SessionResolution {
+    private fun resolveSession(channel: Channel, reusePageUrl: String? = null): SessionResolution {
         val result = streamCoordinator.prepareForPlayback(
             channel,
             preferredDefinition = DEFAULT_PREFERRED_DEFINITION,
+            reusePageUrl = reusePageUrl,
         )
         if (result is com.livetv.android.domain.stream.StreamResolveResult.Success) {
             val stream = result.stream
@@ -702,6 +761,8 @@ class PlayerManager(
                     expiresAtMs = stream.expiresAtMs,
                     dynamic = stream.expiresAtMs != null || channel.streamUrl.isBlank(),
                     requiresDecrypt = stream.requiresDecrypt,
+                    autoAdvanceOnEnd = stream.autoAdvanceOnEnd,
+                    vodPageUrl = stream.vodPageUrl,
                 ),
             )
         }
@@ -890,6 +951,8 @@ class PlayerManager(
             expiresAtMs = stream.expiresAtMs,
             dynamic = true,
             requiresDecrypt = stream.requiresDecrypt,
+            autoAdvanceOnEnd = stream.autoAdvanceOnEnd,
+            vodPageUrl = stream.vodPageUrl,
         )
         retryState = retryState.copy(sourceIndex = 0, retryCount = 0)
         perfRecorder.markStreamReady(perfTraceId, stream.url, stream.headers)

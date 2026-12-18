@@ -113,7 +113,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        engine = CctvWebEngine(applicationContext, generations, this)
+        engine = CctvWebEngine(applicationContext, generations, this, app.vodShuffleCoordinator)
         coordinator = CrossEngineSwitchCoordinator(applicationContext, this)
         engine.restartSession(coldOpen = true)
         if (BuildConfig.DEBUG) {

@@ -14,11 +14,15 @@ interface StreamResolver {
     /**
      * 带节点轮换标志的解析入口：仅在播放遇到 403/401 需要切换 CDN 节点时传 `rotateNode = true`，
      * 避免新会话携带旧缓存的 `npuk` 反而从正常节点被切走。
+     *
+     * `reusePageUrl` 供同实例后台恢复复用当期点播页：非空时解析器直接用该页地址、不推进洗牌袋；
+     * 默认 `null` 不影响任何既有调用方。
      */
     fun resolveWithOptions(
         channel: Channel,
         preferredDefinition: String? = null,
         rotateNode: Boolean = false,
+        reusePageUrl: String? = null,
     ): StreamResolveResult = resolve(channel, preferredDefinition)
 }
 

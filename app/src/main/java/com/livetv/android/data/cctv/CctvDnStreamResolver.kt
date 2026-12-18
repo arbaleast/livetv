@@ -40,6 +40,7 @@ class CctvDnStreamResolver(
         channel: Channel,
         preferredDefinition: String?,
         rotateNode: Boolean,
+        reusePageUrl: String?,
     ): StreamResolveResult {
         val key = extractCctvKey(channel)
         if (key == null || !isLiveChannelKey(key)) {

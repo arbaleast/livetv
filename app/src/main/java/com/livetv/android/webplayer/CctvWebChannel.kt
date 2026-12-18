@@ -8,7 +8,7 @@ enum class CctvWebPlayMode {
     /** 3 路桌面直播（CCTV-3/6/8）：Desktop Chrome UA + `https://tv.cctv.com/live/{slug}/`，规避 `/m/` 强跳央视频。 */
     DESKTOP_LIVE,
 
-    /** 1 路 4K 专辑随机轮播（CCTV-4K）：Mobile UA + 从 `Cctv4kVodPool` 随机抽取官方点播页。 */
+    /** 1 路 4K 专辑随机轮播（CCTV-4K）：Mobile UA + 经注入的洗牌袋协调器抽取官方点播页。 */
     VOD_4K_POOL,
 }
 

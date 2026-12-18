@@ -78,4 +78,21 @@ class PlayerLayerPurityTest {
 
         assertEquals(expected, actual)
     }
+
+    @Test
+    fun `domain stream layer stays free of android and json dependencies`() {
+        // 4K 点播抽取逻辑落在 domain/stream，必须保持纯 Kotlin：
+        // 零 android.* / androidx.* / org.json，资产与网络解析由 data 层注入。
+        val domainStreamDir = File("src/main/java/com/livetv/android/domain/stream")
+        assertTrue("domain/stream 目录应存在", domainStreamDir.isDirectory)
+        val files = domainStreamDir.listFiles()?.filter { it.isFile && it.name.endsWith(".kt") }.orEmpty()
+        assertTrue("domain/stream 应至少有一个源文件", files.isNotEmpty())
+        val forbidden = listOf("import android.", "import androidx.", "import org.json")
+        files.forEach { file ->
+            val source = file.readText(Charsets.UTF_8)
+            forbidden.forEach { token ->
+                assertFalse("${file.name} 不应引用 $token", source.contains(token))
+            }
+        }
+    }
 }

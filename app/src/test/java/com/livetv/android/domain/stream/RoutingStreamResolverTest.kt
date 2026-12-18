@@ -7,13 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * [RoutingStreamResolver] 的路由测试：`mgtv:` 前缀走 MGTV，其余走静态解析器。
+ * [RoutingStreamResolver] 的路由测试：`mgtv:` 前缀走 MGTV，`cctv:cctv4k` 走 4K 点播解析器，
+ * `cctv1–17` 走 CCTV 直播解析器，其余走静态解析器。
  */
 class RoutingStreamResolverTest {
 
     private val mgtvResolverCalls = mutableListOf<Channel>()
     private val fallbackResolverCalls = mutableListOf<Channel>()
     private val cctvResolverCalls = mutableListOf<Channel>()
+    private val cctv4kVodResolverCalls = mutableListOf<Channel>()
 
     /** 模拟 cctv1–cctv17 直播可原生播放；4k/8k 不可。 */
     private val isCctvNativePlayable: (String) -> Boolean = { id ->
@@ -56,11 +58,24 @@ class RoutingStreamResolverTest {
         }
     }
 
+    private val cctv4kVodResolver = object : StreamResolver {
+        override fun resolve(channel: Channel, preferredDefinition: String?): StreamResolveResult {
+            cctv4kVodResolverCalls += channel
+            return StreamResolveResult.Success(
+                ResolvedStream(
+                    url = "https://cdn.example.invalid/cctv4k/index.m3u8",
+                    mimeType = StreamTypeDetector.MIME_HLS,
+                ),
+            )
+        }
+    }
+
     private val router = RoutingStreamResolver(
         mgtvResolver = mgtvResolver,
         fallbackResolver = fallbackResolver,
         cctvResolver = cctvResolver,
         isCctvNativePlayable = isCctvNativePlayable,
+        cctv4kVodResolver = cctv4kVodResolver,
     )
 
     @Test
@@ -98,13 +113,15 @@ class RoutingStreamResolverTest {
     }
 
     @Test
-    fun `falls back to static resolver for cctv vod channels`() {
+    fun `routes cctv4k vod channel to dedicated resolver before cctv live resolver`() {
         val channel = Channel("cctv:cctv4k", "CCTV-4K", "", "")
 
-        router.resolve(channel, null)
+        val result = router.resolve(channel, null)
 
+        assertEquals(1, cctv4kVodResolverCalls.size)
         assertTrue(cctvResolverCalls.isEmpty())
-        assertEquals(1, fallbackResolverCalls.size)
+        assertTrue(fallbackResolverCalls.isEmpty())
+        assertEquals("https://cdn.example.invalid/cctv4k/index.m3u8", (result as StreamResolveResult.Success).stream.url)
     }
 
     @Test
@@ -118,7 +135,7 @@ class RoutingStreamResolverTest {
     fun `identifies native cctv channels by prefix and playability`() {
         assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv1", "x", "")))
         assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv17", "x", "")))
-        assertFalse(router.isCctvNativeChannel(Channel("cctv:cctv4k", "x", "")))
+        assertTrue(router.isCctvNativeChannel(Channel("cctv:cctv4k", "x", "")))
         assertFalse(router.isCctvNativeChannel(Channel("mgtv:287", "x", "")))
     }
 }

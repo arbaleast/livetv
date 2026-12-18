@@ -6,4 +6,4 @@ weight: 30
 icon: fa-solid fa-compass-drafting
 ---
 
-本分区记录 LiveTV 的核心架构取舍、已放弃方案与演进方向，详细规划见[路线图与排期]({{< relref "/docs/design/roadmap" >}})。长期探索项的可行性调研在结论兑现后归入[历史档案]({{< relref "/docs/archive" >}})，例如[电子节目单（EPG）调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})。当前双端能力见[功能与平台概览]({{< relref "/docs/introduction" >}})。
+本分区记录 LiveTV 的核心架构取舍、已放弃方案与演进方向，详细规划见[路线图与排期]({{< relref "/docs/design/roadmap" >}})。待审核的落地设计见[CCTV-4K 迁原生 Media3 播放设计]({{< relref "/docs/design/cctv4k-native-media3" >}})。长期探索项的可行性调研在结论兑现后归入[历史档案]({{< relref "/docs/archive" >}})，例如[电子节目单（EPG）调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})。当前双端能力见[功能与平台概览]({{< relref "/docs/introduction" >}})。

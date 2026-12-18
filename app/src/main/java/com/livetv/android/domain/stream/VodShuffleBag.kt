@@ -1,6 +1,5 @@
-package com.livetv.android.webplayer
+package com.livetv.android.domain.stream
 
-import org.json.JSONArray
 import kotlin.random.Random
 
 /** CCTV-4K 轮播节目池单条官方点播专辑元数据。 */
@@ -29,35 +28,12 @@ data class VodPickResult(
 )
 
 /**
- * CCTV-4K 官方专辑随机轮播池解析与抽取器（纯 Kotlin，可纯 JVM 单测）。
+ * 4K 轮播洗牌袋纯逻辑（纯 Kotlin，零 `android.*` / `org.json` / `androidx.media3.*`）。
  *
- * - 解析 `assets/cctv_4k_vod_pool.json`，仅放行符合 [CctvWebNavigationPolicy] 的官方 `tv.cctv.com` URL；
- * - 损坏 JSON 或非法条目 fail-closed 忽略，不抛异常；
- * - 用洗牌袋选集：一个周期内每个节目只出现一次，跨轮首尾避重；随机源从外部注入。
+ * 资产加载由 `data/cctv` 的 `Cctv4kVodPoolProvider` 负责并注入，本对象只处理选集：
+ * 一个周期内每个节目只出现一次，跨轮首尾避重；随机源从外部注入以便纯 JVM 单测确定性复现。
  */
-object Cctv4kVodPool {
-
-    const val ASSET_FILE_NAME = "cctv_4k_vod_pool.json"
-
-    fun parse(rawJson: String?): List<Cctv4kVodItem> {
-        val text = rawJson?.trim().orEmpty()
-        if (text.isEmpty()) return emptyList()
-        val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-
-        val seenUrls = LinkedHashSet<String>()
-        val result = ArrayList<Cctv4kVodItem>(array.length())
-        for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: continue
-            val title = obj.optString("title", "").trim()
-            val url = obj.optString("url", "").trim()
-            if (title.isEmpty() || url.isEmpty()) continue
-            if (!CctvWebNavigationPolicy.isAllowed(url)) continue
-            if (seenUrls.add(url)) {
-                result += Cctv4kVodItem(title = title, url = url)
-            }
-        }
-        return result
-    }
+object VodShuffleBag {
 
     /**
      * 跨轮首尾避重：已洗好的新袋首条等于 [lastUrl] 且允许避重时，用 [random] 在 `[1, size-1]`
@@ -83,7 +59,9 @@ object Cctv4kVodPool {
     /**
      * 洗牌袋抽取（纯函数）：先把快照 [state] 的袋内 URL 与当前有效池求交集剔除失效或变更项，
      * 袋空则用有效池重填并均匀洗牌（可注入 [random]），跨轮避重后取袋首，返回选中项与新快照。
-     * [avoidLast] 只控制跨轮首尾避重，不控制常规抽取的消耗。
+     *
+     * [avoidLast] 只控制跨轮首尾避重，不控制常规抽取的消耗。跨轮 `lastUrl` 的避重语义固定为
+     * [Cctv4kVodItem.url] 级别；本层不做页面时效或网络校验。
      */
     fun pickNextWithBag(
         items: List<Cctv4kVodItem>,

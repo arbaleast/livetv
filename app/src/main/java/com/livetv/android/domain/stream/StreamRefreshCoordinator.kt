@@ -38,13 +38,16 @@ class StreamRefreshCoordinator(
     fun prepareForPlayback(
         channel: Channel,
         preferredDefinition: String? = null,
+        reusePageUrl: String? = null,
     ): StreamResolveResult {
         val now = clock.nowMs()
         val existing = cachedStream
-        if (cachedChannelId == channel.id && existing != null && !existing.isExpiringSoon(now, refreshLeadMs)) {
+        // 复用当期页面 URL 时强制重新解析（后台恢复场景 stop 已清缓存，这里再兜底跳过命中），
+        // 确保解析器走 reusePageUrl 分支而不被同频道缓存截胡。
+        if (reusePageUrl == null && cachedChannelId == channel.id && existing != null && !existing.isExpiringSoon(now, refreshLeadMs)) {
             return StreamResolveResult.Success(existing)
         }
-        return resolveAndCache(channel, preferredDefinition, resetRefreshBudget = true)
+        return resolveAndCache(channel, preferredDefinition, resetRefreshBudget = true, reusePageUrl = reusePageUrl)
     }
 
     /**
@@ -98,11 +101,12 @@ class StreamRefreshCoordinator(
         preferredDefinition: String?,
         resetRefreshBudget: Boolean,
         rotateNode: Boolean = false,
+        reusePageUrl: String? = null,
     ): StreamResolveResult {
         if (resetRefreshBudget) {
             forbiddenRefreshCount = 0
         }
-        val result = resolver.resolveWithOptions(channel, preferredDefinition, rotateNode)
+        val result = resolver.resolveWithOptions(channel, preferredDefinition, rotateNode, reusePageUrl)
         if (result is StreamResolveResult.Success) {
             cachedChannelId = channel.id
             cachedStream = result.stream
