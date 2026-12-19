@@ -4,5 +4,5 @@
     <gradient
         android:angle="270"
         android:endColor="@android:color/transparent"
-        android:startColor="@color/cb_drawer_glass_end" />
+        android:startColor="@color/cb_drawer_float_bg_end" />
 </shape>

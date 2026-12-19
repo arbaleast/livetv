@@ -167,6 +167,12 @@
     <color name="palette_cb_drawer_glass_start">#CC0A0A0C</color>
     <color name="palette_cb_drawer_glass_end">#D90A0A0C</color>
     <color name="palette_cb_drawer_glass_edge">#14FFFFFF</color>
+    <color name="palette_cb_drawer_float_bg_start">#CC0B0C0F</color>
+    <color name="palette_cb_drawer_float_bg_end">#DB0B0C0F</color>
+    <color name="palette_cb_drawer_float_rim_top">#29FFFFFF</color>
+    <color name="palette_cb_drawer_float_rim_bottom">#0AFFFFFF</color>
+    <color name="palette_cb_drawer_segment_track">#CC161619</color>
+    <color name="palette_cb_drawer_segment_disabled_text">#4DFFFFFF</color>
     <color name="palette_cb_drawer_playing_bg">#29FFFFFF</color>
     <color name="palette_cb_drawer_playing_stroke">#24FFFFFF</color>
     <color name="palette_cb_ink_secondary">#B3000000</color>
@@ -205,6 +211,12 @@
     <color name="cb_drawer_glass_start">@color/palette_cb_drawer_glass_start</color>
     <color name="cb_drawer_glass_end">@color/palette_cb_drawer_glass_end</color>
     <color name="cb_drawer_glass_edge">@color/palette_cb_drawer_glass_edge</color>
+    <color name="cb_drawer_float_bg_start">@color/palette_cb_drawer_float_bg_start</color>
+    <color name="cb_drawer_float_bg_end">@color/palette_cb_drawer_float_bg_end</color>
+    <color name="cb_drawer_float_rim_top">@color/palette_cb_drawer_float_rim_top</color>
+    <color name="cb_drawer_float_rim_bottom">@color/palette_cb_drawer_float_rim_bottom</color>
+    <color name="cb_drawer_segment_track">@color/palette_cb_drawer_segment_track</color>
+    <color name="cb_drawer_segment_disabled_text">@color/palette_cb_drawer_segment_disabled_text</color>
     <color name="cb_drawer_playing_bg">@color/palette_cb_drawer_playing_bg</color>
     <color name="cb_drawer_playing_stroke">@color/palette_cb_drawer_playing_stroke</color>
     <color name="cb_drawer_focus_subtitle">@color/palette_cb_ink_secondary</color>

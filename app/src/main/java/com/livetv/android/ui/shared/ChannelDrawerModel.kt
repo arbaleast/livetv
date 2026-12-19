@@ -21,6 +21,7 @@ sealed class ChannelDrawerRow {
     data class ChannelItem(
         val channel: Channel,
         val isCurrent: Boolean,
+        val categoryName: String = "",
     ) : ChannelDrawerRow()
 }
 
@@ -31,6 +32,16 @@ data class ChannelDrawerFilterChip(
     val categoryId: String?,
     val label: String,
     val selected: Boolean,
+)
+
+/**
+ * 手机端悬浮换台侧边栏固定三段控制器的单项状态（全部 / 央视 / 卫视·芒果）。
+ */
+data class ChannelDrawerSegment(
+    val categoryId: String?,
+    val label: String,
+    val selected: Boolean,
+    val enabled: Boolean,
 )
 
 /**
@@ -69,6 +80,49 @@ object ChannelDrawerModel {
     }
 
     /**
+     * 手机端悬浮换台侧边栏固定三段分类（全部 / 央视 / 卫视·芒果）：
+     *
+     * - 「其他」（自定义 M3U 等）归入「全部」展示，不单列第 4 段；
+     * - 某分类无频道时仍保留物理位置并置 `enabled = false`（禁用态）；
+     * - 若 `selectedCategoryId` 对应分类当前不可用或为「其他」/未知值，自动回退选中「全部」；
+     * - 完全空目录时仅「全部」保持可用与选中态。
+     */
+    fun buildFixedThreeSegments(
+        categories: List<ChannelCategory>,
+        selectedCategoryId: String?,
+        allLabel: String = DEFAULT_ALL_LABEL,
+    ): List<ChannelDrawerSegment> {
+        val merged = ChannelCategoryPolicy.merge(categories)
+        val hasCctv = merged.any { it.id == ChannelCategoryPolicy.ID_CCTV && it.channels.isNotEmpty() }
+        val hasSatellite = merged.any { it.id == ChannelCategoryPolicy.ID_SATELLITE && it.channels.isNotEmpty() }
+        val effectiveSelectedId = when (selectedCategoryId) {
+            ChannelCategoryPolicy.ID_CCTV -> if (hasCctv) ChannelCategoryPolicy.ID_CCTV else null
+            ChannelCategoryPolicy.ID_SATELLITE -> if (hasSatellite) ChannelCategoryPolicy.ID_SATELLITE else null
+            else -> null
+        }
+        return listOf(
+            ChannelDrawerSegment(
+                categoryId = null,
+                label = allLabel,
+                selected = effectiveSelectedId == null,
+                enabled = true,
+            ),
+            ChannelDrawerSegment(
+                categoryId = ChannelCategoryPolicy.ID_CCTV,
+                label = ChannelCategoryPolicy.NAME_CCTV,
+                selected = effectiveSelectedId == ChannelCategoryPolicy.ID_CCTV,
+                enabled = hasCctv,
+            ),
+            ChannelDrawerSegment(
+                categoryId = ChannelCategoryPolicy.ID_SATELLITE,
+                label = ChannelCategoryPolicy.NAME_SATELLITE,
+                selected = effectiveSelectedId == ChannelCategoryPolicy.ID_SATELLITE,
+                enabled = hasSatellite,
+            ),
+        )
+    }
+
+    /**
      * 按合并大类与选中分组过滤手机端抽屉行：
      * - `selectedCategoryId == null` 或分组不存在时，返回全部合并大类（带大类分组头）；
      * - 命中单个合并大类时，直接返回该大类下的频道条目，并保留当前播放频道高亮。
@@ -87,6 +141,7 @@ object ChannelDrawerModel {
             ChannelDrawerRow.ChannelItem(
                 channel = channel,
                 isCurrent = currentChannelId != null && channel.id == currentChannelId,
+                categoryName = target.name,
             )
         }
     }
@@ -110,6 +165,7 @@ object ChannelDrawerModel {
                 rows += ChannelDrawerRow.ChannelItem(
                     channel = channel,
                     isCurrent = currentChannelId != null && channel.id == currentChannelId,
+                    categoryName = category.name,
                 )
             }
         }

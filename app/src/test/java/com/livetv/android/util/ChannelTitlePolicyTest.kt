@@ -104,8 +104,10 @@ class ChannelTitlePolicyTest {
 
     @Test
     fun `splits glued and spaced station codes from chinese subtitle`() {
+        assertEquals("CCTV-2" to "财经", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-2财经"))
         assertEquals("CCTV-4" to "中文国际", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-4中文国际"))
         assertEquals("CCTV-2" to "财经", ChannelTitlePolicy.splitStationAndSubtitle("CCTV - 2 财经"))
+        assertEquals("CCTV-13" to "新闻", ChannelTitlePolicy.splitStationAndSubtitle("CCTV - 13 新闻"))
         assertEquals("CCTV-5+" to "体育赛事", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-5+体育赛事"))
         assertEquals("CCTV-4K" to "超高清", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-4K超高清"))
         assertEquals("CGTN" to "纪录", ChannelTitlePolicy.splitStationAndSubtitle("CGTN 纪录"))

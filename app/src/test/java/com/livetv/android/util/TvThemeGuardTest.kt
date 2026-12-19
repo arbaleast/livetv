@@ -140,7 +140,6 @@ class TvThemeGuardTest {
             "src/main/res/layout/view_tv_epg_card.xml",
             "src/main/res/layout/item_player_drawer_channel.xml",
             "src/main/res/layout/item_player_drawer_header.xml",
-            "src/main/res/layout/item_player_drawer_filter_chip.xml",
             "src/main/res/layout/dialog_tv_update.xml",
         )
 

@@ -1,5 +1,7 @@
 package com.livetv.android.ui.mobile
 
+import com.livetv.android.data.cctv.CctvEpgRepository
+import com.livetv.android.domain.epg.CctvEpgResolution
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.util.VideoEnhanceMode
 import kotlin.math.roundToInt
@@ -159,6 +161,96 @@ object MobilePlayerChromeHudPolicy {
         )
         val desiredPx = viewportWidthPx - maxOf(0, anchorRightPx)
         return desiredPx.coerceIn(minMarginPx, maxMarginPx)
+    }
+
+    /** 悬浮圆角暗玻璃换台侧边栏的三边外边距计算结果（幂等，绝不累加）。 */
+    data class FloatingDrawerMargins(
+        val topMargin: Int,
+        val endMargin: Int,
+        val bottomMargin: Int,
+    )
+
+    /**
+     * 悬浮换台侧边栏宽度策略（方案 A）：
+     * - 横屏：取视口宽 32% 并钳制在 `[minLandscapePx, maxLandscapePx]`，且不超过左右安全区与外边距余量；
+     * - 竖屏：取 `min(maxPortraitPx, 可用视口宽 * 78%)` 且不越外边距余量。
+     */
+    fun resolveFloatingDrawerWidthPx(
+        viewportWidthPx: Int,
+        safeLeftPx: Int,
+        safeRightPx: Int,
+        floatMarginPx: Int,
+        minLandscapePx: Int,
+        maxLandscapePx: Int,
+        maxPortraitPx: Int,
+        isLandscape: Boolean,
+    ): Int {
+        if (viewportWidthPx <= 0) return 0
+        val left = maxOf(0, safeLeftPx)
+        val right = maxOf(0, safeRightPx)
+        val margin = maxOf(0, floatMarginPx)
+        val safeViewportPx = (viewportWidthPx - left - right).coerceAtLeast(0)
+        val availablePx = (safeViewportPx - margin * 2).coerceAtLeast(0)
+        if (availablePx <= 0) return 0
+        return if (isLandscape) {
+            val minW = maxOf(0, minLandscapePx)
+            val maxW = maxOf(minW, maxLandscapePx)
+            val desired = (viewportWidthPx * 0.32f).roundToInt().coerceIn(minW, maxW)
+            minOf(desired, availablePx)
+        } else {
+            val desired = (safeViewportPx * 0.78f).roundToInt()
+            minOf(maxOf(0, maxPortraitPx), desired, availablePx).coerceAtLeast(0)
+        }
+    }
+
+    /**
+     * 沉浸式安全区外边距幂等计算：
+     * 系统栏取稳定值（`getInsetsIgnoringVisibility`），叠加挖孔，并单独评估底部手势区（`systemGestures`）。
+     */
+    fun resolveFloatingDrawerInsets(
+        systemBarsTop: Int,
+        systemBarsRight: Int,
+        systemBarsBottom: Int,
+        cutoutTop: Int,
+        cutoutRight: Int,
+        cutoutBottom: Int,
+        gestureBottom: Int,
+        floatMarginPx: Int,
+    ): FloatingDrawerMargins {
+        val margin = maxOf(0, floatMarginPx)
+        return FloatingDrawerMargins(
+            topMargin = margin + maxOf(0, systemBarsTop, cutoutTop),
+            endMargin = margin + maxOf(0, systemBarsRight, cutoutRight),
+            bottomMargin = margin + maxOf(0, systemBarsBottom, cutoutBottom, gestureBottom),
+        )
+    }
+
+    /**
+     * 换台侧边栏同台点击守卫：
+     * - 非错误态点击当前正在播放频道：返回 `true`（直接收起侧边栏，不重复派发切台）；
+     * - 错误态或点击新频道：返回 `false`（派发切台请求以切台或恢复重播）。
+     */
+    fun shouldCloseDrawerWithoutSwitching(
+        clickedChannelId: String,
+        currentChannelId: String?,
+        isErrorVisible: Boolean,
+    ): Boolean = !isErrorVisible &&
+        !currentChannelId.isNullOrBlank() &&
+        clickedChannelId == currentChannelId
+
+    /**
+     * 侧边栏第 2 行内存 EPG 当前节目解析（零网络请求）：
+     * 空 `epgId` 或 [CctvEpgRepository.SKIP_EPG_ID] 直接返回 `null`；
+     * 仅 [CctvEpgResolution.Playing] 且标题非空时返回节目名，其余返回 `null`。
+     */
+    fun resolveDrawerCurrentProgram(
+        epgId: String?,
+        resolveNow: (String) -> CctvEpgResolution,
+    ): String? {
+        val normalized = epgId?.trim().orEmpty()
+        if (normalized.isEmpty() || normalized == CctvEpgRepository.SKIP_EPG_ID) return null
+        val playing = resolveNow(normalized) as? CctvEpgResolution.Playing ?: return null
+        return playing.program.title.trim().takeIf { it.isNotEmpty() }
     }
 }
 

@@ -1,17 +1,20 @@
 package com.livetv.android.ui.shared
 
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import com.livetv.android.R
 import com.livetv.android.databinding.ItemMobilePlayerDrawerHeaderBinding
 import com.livetv.android.databinding.ItemMobilePlayerDrawerChannelBinding
 import com.livetv.android.databinding.ItemPlayerDrawerChannelBinding
 import com.livetv.android.databinding.ItemPlayerDrawerHeaderBinding
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.util.ChannelTitlePolicy
+import com.livetv.android.util.paletteFor
 
 /**
  * 播放页"频道列表"抽屉的适配器：分类标题 + 频道条目。
@@ -21,6 +24,7 @@ import com.livetv.android.util.ChannelTitlePolicy
 class ChannelDrawerAdapter(
     rows: List<ChannelDrawerRow> = emptyList(),
     private val mobileStyle: Boolean = false,
+    private val currentProgramProvider: (Channel) -> String? = { null },
     private val onChannelClick: (Channel) -> Unit,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
@@ -52,21 +56,34 @@ class ChannelDrawerAdapter(
 
             else -> if (mobileStyle) {
                 val binding = ItemMobilePlayerDrawerChannelBinding.inflate(inflater, parent, false)
+                val accentRadiusPx =
+                    parent.resources.getDimension(R.dimen.cb_drawer_accent_bar_width) * 0.5f
+                val accentBarDrawable = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = accentRadiusPx
+                }
+                binding.drawerChannelAccentBar.background = accentBarDrawable
                 ChannelViewHolder(
-                    binding.root,
-                    binding.drawerChannelName,
-                    binding.drawerChannelSubtitle,
-                    binding.drawerChannelPlaying,
-                    onChannelClick,
+                    root = binding.root,
+                    nameView = binding.drawerChannelName,
+                    subtitleView = binding.drawerChannelSubtitle,
+                    epgView = binding.drawerChannelEpg,
+                    accentBarDrawable = accentBarDrawable,
+                    playingView = binding.drawerChannelPlaying,
+                    currentProgramProvider = currentProgramProvider,
+                    onChannelClick = onChannelClick,
                 )
             } else {
                 val binding = ItemPlayerDrawerChannelBinding.inflate(inflater, parent, false)
                 ChannelViewHolder(
-                    binding.root,
-                    binding.drawerChannelName,
-                    null,
-                    binding.drawerChannelPlaying,
-                    onChannelClick,
+                    root = binding.root,
+                    nameView = binding.drawerChannelName,
+                    subtitleView = null,
+                    epgView = null,
+                    accentBarDrawable = null,
+                    playingView = binding.drawerChannelPlaying,
+                    currentProgramProvider = { null },
+                    onChannelClick = onChannelClick,
                 )
             }
         }
@@ -93,12 +110,19 @@ class ChannelDrawerAdapter(
         root: View,
         private val nameView: TextView,
         private val subtitleView: TextView?,
+        private val epgView: TextView?,
+        private val accentBarDrawable: GradientDrawable?,
         private val playingView: View,
+        private val currentProgramProvider: (Channel) -> String?,
         private val onChannelClick: (Channel) -> Unit,
     ) : RecyclerView.ViewHolder(root) {
 
         fun bind(item: ChannelDrawerRow.ChannelItem) {
             itemView.isSelected = item.isCurrent
+            if (accentBarDrawable != null) {
+                val palette = paletteFor(item.channel.id, item.channel.name, item.categoryName)
+                accentBarDrawable.setColor(palette.startColorArgb)
+            }
             val (primary, subtitle) = ChannelTitlePolicy.splitStationAndSubtitle(item.channel.name)
             if (subtitleView != null) {
                 nameView.text = primary
@@ -113,6 +137,16 @@ class ChannelDrawerAdapter(
             } else {
                 nameView.text = if (subtitle.isNotEmpty()) "$primary  $subtitle" else primary
                 nameView.typeface = if (item.isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
+            if (epgView != null) {
+                val program = currentProgramProvider(item.channel)?.trim().orEmpty()
+                if (program.isNotEmpty()) {
+                    epgView.text = program
+                    epgView.visibility = View.VISIBLE
+                } else {
+                    epgView.text = ""
+                    epgView.visibility = View.GONE
+                }
             }
             playingView.visibility =
                 if (item.isCurrent) View.VISIBLE else View.GONE
