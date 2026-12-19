@@ -27,6 +27,7 @@ import com.livetv.android.util.EpgDataState
 import com.livetv.android.util.MobileEpgGuidePolicy
 import com.livetv.android.util.VideoEnhanceMode
 import java.time.Instant
+import kotlin.math.roundToInt
 
 /**
  * 手机端共享播放器 UI 外框控制器（MGTV 原生页与 CCTV WebView 页共用）。
@@ -94,6 +95,10 @@ internal class MobilePlayerChromeController(
     /** 超分档位的上一次已知状态（点击时取下一档生成意图）。 */
     private var enhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
 
+    /** 右下角「更多」按钮激活点所需的三项生效态（均已按引擎能力掩码）。 */
+    private var videoInfoVisible: Boolean = false
+    private var aspectRatioNonDefault: Boolean = false
+
     private val filterAdapter = ChannelDrawerFilterAdapter { categoryId ->
         selectedCategoryId = categoryId
         renderDrawerData(scrollToCurrent = true)
@@ -134,6 +139,11 @@ internal class MobilePlayerChromeController(
 
     private val lockBaseStartMargin =
         (binding.chromeLock.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
+
+    private val morePanelBaseEndMargin =
+        (binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams)?.marginEnd ?: 0
+    private val morePanelBaseBottomMargin =
+        (binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
 
     private val autoHideControlsRunnable = Runnable {
         val next = stateMachine.onAutoHideTimeout()
@@ -180,6 +190,8 @@ internal class MobilePlayerChromeController(
     val isScreenLocked: Boolean get() = stateMachine.state.isScreenLocked
     val isDrawerOpen: Boolean get() = stateMachine.state.isDrawerOpen
     val isEpgDrawerOpen: Boolean get() = stateMachine.state.isEpgDrawerOpen
+    /** 「更多」轻量面板是否展开（供宿主手势与守卫查询）。 */
+    val isMorePanelOpen: Boolean get() = stateMachine.state.isMorePanelOpen
     val isControlsVisible: Boolean get() = stateMachine.state.topBarVisible
     val isInPictureInPicture: Boolean get() = stateMachine.state.isInPictureInPicture
     /** 面板是否可以出现：四态相位允许 + 数据就绪；供返回仲裁与外部查询。 */
@@ -192,6 +204,8 @@ internal class MobilePlayerChromeController(
         setupDrawerLists()
         bindClickListeners()
         setupPillTouchTargets()
+        applyScrimHeights()
+        binding.chromeRoot.post { applyScrimHeights() }
     }
 
     private fun applyCapabilitySlots() {
@@ -208,6 +222,10 @@ internal class MobilePlayerChromeController(
         binding.chromeWebControls.contentDescription =
             binding.chromeRoot.context.getString(R.string.cctv_web_control_native_desc)
         binding.chromeReload.visibility = if (capabilities.showReload) View.VISIBLE else View.GONE
+        val moreVisibility = if (capabilities.hasMorePanelItems) View.VISIBLE else View.GONE
+        binding.chromeMoreBtnContainer.visibility = moreVisibility
+        binding.chromeMorePanel.visibility = View.GONE
+        binding.chromeMoreScrim.visibility = View.GONE
     }
 
     private fun setupDrawerLists() {
@@ -270,6 +288,9 @@ internal class MobilePlayerChromeController(
             callbacks.onRotate()
             rescheduleAutoHideIfNeeded()
         }
+        binding.chromeMoreBtn.setOnClickListener { toggleMorePanel() }
+        binding.chromeMoreScrim.setOnClickListener { closeMorePanel(restoreFocus = true) }
+        binding.chromeMorePanel.setOnClickListener { /* 面板区域内点击不透传、不退出播放页 */ }
         binding.chromeLock.setOnClickListener { toggleScreenLock() }
 
         binding.chromeErrorRetry.setOnClickListener { callbacks.onAction(PlayerAction.Reload) }
@@ -321,6 +342,16 @@ internal class MobilePlayerChromeController(
                 binding.chromeVideoInfo.layoutParams = lp
             }
         }
+        (binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            val targetEnd = morePanelBaseEndMargin + cutout.right
+            val targetBottom = morePanelBaseBottomMargin + cutout.bottom
+            if (lp.marginEnd != targetEnd || lp.bottomMargin != targetBottom) {
+                lp.marginEnd = targetEnd
+                lp.bottomMargin = targetBottom
+                binding.chromeMorePanel.layoutParams = lp
+            }
+        }
+        applyScrimHeights()
     }
 
     /**
@@ -342,6 +373,27 @@ internal class MobilePlayerChromeController(
             epgPanelBaseTop,
             epgPanelBaseRight + cutoutHorizontalPx,
             epgPanelBaseBottom,
+        )
+    }
+
+    /**
+     * 暗幕只从物理边缘起铺，高度由视口比例安全计算；cutout 仅通过 padding 定位控件，
+     * 不再叠加到暗幕高度，避免矮横屏挤压画面中央。wrap_content + minimumHeight 保证控件区完整覆盖。
+     */
+    private fun applyScrimHeights() {
+        val viewportPx = binding.chromeRoot.height.takeIf { it > 0 }
+            ?: binding.chromeRoot.resources.displayMetrics.heightPixels
+        if (viewportPx <= 0) return
+        val density = binding.chromeRoot.resources.displayMetrics.density
+        val topReferencePx = (MobilePlayerChromePolicy.SCRIM_TOP_REFERENCE_DP * density).roundToInt()
+        val topMinPx = (MobilePlayerChromePolicy.SCRIM_TOP_MIN_DP * density).roundToInt()
+        val bottomReferencePx = (MobilePlayerChromePolicy.SCRIM_BOTTOM_REFERENCE_DP * density).roundToInt()
+        val bottomMinPx = (MobilePlayerChromePolicy.SCRIM_BOTTOM_MIN_DP * density).roundToInt()
+        binding.chromeTopBar.minimumHeight = MobilePlayerChromeHudPolicy.resolveScrimHeightPx(
+            viewportPx, topReferencePx, topMinPx, MobilePlayerChromePolicy.SCRIM_TOP_MAX_FRACTION,
+        )
+        binding.chromeBottomStack.minimumHeight = MobilePlayerChromeHudPolicy.resolveScrimHeightPx(
+            viewportPx, bottomReferencePx, bottomMinPx, MobilePlayerChromePolicy.SCRIM_BOTTOM_MAX_FRACTION,
         )
     }
 
@@ -377,6 +429,8 @@ internal class MobilePlayerChromeController(
             hideViewImmediately(binding.chromeDrawerPanel)
             hideViewImmediately(binding.chromeEpgDrawerScrim)
             hideViewImmediately(binding.chromeEpgDrawerPanel)
+            hideViewImmediately(binding.chromeMorePanel)
+            hideViewImmediately(binding.chromeMoreScrim)
             hideViewImmediately(binding.chromeVideoInfo)
             hideViewImmediately(binding.chromeAdMuteBadge)
             hideEpgGuideViews(animate = false)
@@ -421,16 +475,20 @@ internal class MobilePlayerChromeController(
     }
 
     fun updateAspectLabel(label: String) {
+        aspectRatioNonDefault = label != binding.chromeRoot.context.getString(R.string.player_touch_aspect_fit)
         binding.chromeAspectLabel.text = label
+        updateMoreButtonIndicator()
     }
 
     fun updateEnhanceLabel(label: String, mode: VideoEnhanceMode) {
         enhanceMode = mode
         binding.chromeEnhanceLabel.text = label
         binding.chromeEnhance.isSelected = mode != VideoEnhanceMode.OFF
+        updateMoreButtonIndicator()
     }
 
     fun updateVideoInfoOverlay(visible: Boolean, text: String?) {
+        videoInfoVisible = visible
         binding.chromeInfo.isSelected = visible
         if (!visible || text.isNullOrBlank() || stateMachine.state.isInPictureInPicture) {
             binding.chromeVideoInfo.visibility = View.GONE
@@ -438,11 +496,13 @@ internal class MobilePlayerChromeController(
             binding.chromeVideoInfo.text = text
             binding.chromeVideoInfo.visibility = View.VISIBLE
         }
+        updateMoreButtonIndicator()
     }
 
     fun setAdAutoMuteEnabled(enabled: Boolean) {
         adAutoMuteEnabled = enabled
         binding.chromeAdMute.isSelected = enabled
+        updateMoreButtonIndicator()
     }
 
     fun setAdMutedBadgeVisible(visible: Boolean) {
@@ -505,6 +565,8 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeDrawerPanel)
         hideViewImmediately(binding.chromeEpgDrawerScrim)
         hideViewImmediately(binding.chromeEpgDrawerPanel)
+        hideViewImmediately(binding.chromeMorePanel)
+        hideViewImmediately(binding.chromeMoreScrim)
         // 切台世代推进后清空面板数据与时钟，避免新台沿用旧台列表被误展开
         clearEpgData()
         hideEpgGuideViews(animate = false)
@@ -630,6 +692,7 @@ internal class MobilePlayerChromeController(
 
     /** 旋转后按新视口重算进度条宽度与抽屉列表高度。 */
     fun onConfigurationChangedForEpgGuide() {
+        applyScrimHeights()
         if (isPanelVisible()) {
             epgGuideWindow = MobileEpgGuidePolicy.windowFromNow(epgGuidePrograms, Instant.now())
             renderEpgGuide()
@@ -797,11 +860,17 @@ internal class MobilePlayerChromeController(
             fadeOutToGone(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
         }
         // 顶/底栏与面板同生共死：相位收起后统一同步，面板随 Hidden 一并退场。
+        hideViewImmediately(binding.chromeMorePanel)
+        hideViewImmediately(binding.chromeMoreScrim)
         applyPhaseToViews(animate = true)
     }
 
     fun toggleControls() {
         if (isInPictureInPicture) return
+        if (isMorePanelOpen) {
+            closeMorePanel(restoreFocus = true)
+            return
+        }
         if (isScreenLocked) {
             onSingleTapWhileLocked()
             return
@@ -825,6 +894,8 @@ internal class MobilePlayerChromeController(
             hideEpgGuideViews(animate = true)
             hideViewImmediately(binding.chromeEpgDrawerScrim)
             hideViewImmediately(binding.chromeEpgDrawerPanel)
+            hideViewImmediately(binding.chromeMorePanel)
+            hideViewImmediately(binding.chromeMoreScrim)
             binding.chromeEpgDrawerPanel.translationX = 0f
             fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
             fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
@@ -862,6 +933,7 @@ internal class MobilePlayerChromeController(
 
             ChromeBackAction.CLOSE_DRAWER -> closeDrawer()
             ChromeBackAction.CLOSE_EPG_GUIDE -> collapseEpgGuide()
+            ChromeBackAction.CLOSE_MORE_PANEL -> closeMorePanel(restoreFocus = true)
             ChromeBackAction.PASS_THROUGH -> Unit
         }
         return action
@@ -937,6 +1009,8 @@ internal class MobilePlayerChromeController(
         binding.chromeErrorCard.visibility = View.VISIBLE
         hideViewImmediately(binding.chromeEpgDrawerScrim)
         hideViewImmediately(binding.chromeEpgDrawerPanel)
+        hideViewImmediately(binding.chromeMorePanel)
+        hideViewImmediately(binding.chromeMoreScrim)
         binding.chromeEpgDrawerPanel.translationX = 0f
         if (!isScreenLocked && !isDrawerOpen && !isEpgDrawerOpen) {
             showControls(animate = true)
@@ -961,6 +1035,8 @@ internal class MobilePlayerChromeController(
         hideEpgGuideViews(animate = true)
         hideViewImmediately(binding.chromeEpgDrawerScrim)
         hideViewImmediately(binding.chromeEpgDrawerPanel)
+        hideViewImmediately(binding.chromeMorePanel)
+        hideViewImmediately(binding.chromeMoreScrim)
         binding.chromeEpgDrawerPanel.translationX = 0f
 
         fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
@@ -1036,6 +1112,8 @@ internal class MobilePlayerChromeController(
         fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
         fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
         fadeOutToGone(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        hideViewImmediately(binding.chromeMorePanel)
+        hideViewImmediately(binding.chromeMoreScrim)
 
         renderEpgDrawerList()
 
@@ -1090,6 +1168,57 @@ internal class MobilePlayerChromeController(
         if (restoreControls || stateMachine.state.isWebNativeControlsVisible || !stateMachine.state.isPlaying) {
             showControls(animate = true)
         }
+    }
+
+    // ---------------- 右下角「更多」同树轻量面板 ----------------
+
+    private fun toggleMorePanel() {
+        if (isMorePanelOpen) closeMorePanel(restoreFocus = true) else openMorePanel()
+    }
+
+    private fun openMorePanel() {
+        if (!capabilities.hasMorePanelItems || isInPictureInPicture || isScreenLocked ||
+            isDrawerOpen || isEpgDrawerOpen || stateMachine.state.isErrorVisible
+        ) {
+            return
+        }
+        handler.removeCallbacks(autoHideControlsRunnable)
+        stateMachine.setMorePanelOpen(true)
+        binding.chromeMoreScrim.isClickable = true
+        binding.chromeMoreScrim.isFocusable = true
+        fadeInView(binding.chromeMoreScrim, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        fadeInView(binding.chromeMorePanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
+    }
+
+    /** 关闭面板后把焦点归还 `chrome_more_btn`，不跳回播放器根节点。 */
+    private fun closeMorePanel(restoreFocus: Boolean) {
+        if (!isMorePanelOpen && binding.chromeMorePanel.visibility != View.VISIBLE) return
+        stateMachine.setMorePanelOpen(false)
+        binding.chromeMoreScrim.isClickable = false
+        binding.chromeMoreScrim.isFocusable = false
+        fadeOutToGone(binding.chromeMorePanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        fadeOutToGone(binding.chromeMoreScrim, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        if (restoreFocus && binding.chromeMoreBtnContainer.visibility == View.VISIBLE) {
+            binding.chromeMoreBtn.requestFocus()
+        }
+        rescheduleAutoHideIfNeeded()
+    }
+
+    /** 四项中任意生效项在收起态显示微型激活点，能力不可用的项由掩码排除。 */
+    private fun updateMoreButtonIndicator() {
+        val active = MobilePlayerChromeActionPolicy.shouldShowMoreIndicator(
+            MobilePlayerMoreIndicatorState(
+                capabilities = capabilities,
+                adAutoMuteEnabled = adAutoMuteEnabled,
+                videoEnhanceEnabled = enhanceMode != VideoEnhanceMode.OFF,
+                videoInfoVisible = videoInfoVisible,
+                aspectRatioNonDefault = aspectRatioNonDefault,
+            ),
+        )
+        binding.chromeMoreIndicator.visibility = if (active) View.VISIBLE else View.GONE
+        binding.chromeMoreBtn.contentDescription = binding.chromeRoot.context.getString(
+            if (active) R.string.player_cd_more_active else R.string.player_cd_more,
+        )
     }
 
     private fun renderEpgDrawerList() {
@@ -1228,6 +1357,8 @@ internal class MobilePlayerChromeController(
             binding.chromeInfo,
             binding.chromeEnhance,
             binding.chromeAspect,
+            binding.chromeMoreBtn,
+            binding.chromeEpgNextBtn,
             binding.chromeErrorRetry,
             binding.chromeErrorChannels,
         )
@@ -1304,6 +1435,8 @@ internal class MobilePlayerChromeController(
         binding.chromeEpgDrawerScrim.animate().cancel()
         binding.chromeEpgDrawerPanel.animate().cancel()
         binding.chromeEpgPanel.animate().cancel()
+        binding.chromeMorePanel.animate().cancel()
+        binding.chromeMoreScrim.animate().cancel()
     }
 
     companion object {

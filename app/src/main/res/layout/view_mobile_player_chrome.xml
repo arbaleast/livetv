@@ -54,7 +54,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="@drawable/bg_player_top_gradient"
+        android:background="@drawable/scrim_cb_top"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="12dp"
@@ -478,7 +478,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@drawable/bg_player_bottom_gradient"
+        android:background="@drawable/scrim_cb_bottom"
         android:orientation="vertical">
 
         <!-- 融合节目与时间轴区：置于播控按钮正上方，无 EPG 数据时整体 GONE -->
@@ -510,8 +510,8 @@
                     android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
-                    android:textColor="@android:color/white"
-                    android:textSize="@dimen/stage_text_subtitle"
+                    android:textColor="@color/cb_focus_outline"
+                    android:textSize="@dimen/stage_text_title"
                     android:textStyle="bold" />
 
                 <TextView
@@ -519,18 +519,19 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="12dp"
-                    android:background="@drawable/bg_player_pill_button"
+                    android:background="@null"
                     android:clickable="true"
+                    android:contentDescription="@string/player_cd_next_program"
                     android:ellipsize="end"
                     android:focusable="true"
                     android:fontFamily="sans-serif-medium"
                     android:maxWidth="220dp"
                     android:maxLines="1"
-                    android:paddingStart="10dp"
-                    android:paddingTop="4dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="4dp"
-                    android:textColor="@color/palette_text_white_e6"
+                    android:paddingStart="4dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="0dp"
+                    android:paddingBottom="8dp"
+                    android:textColor="@color/cb_drawer_text_secondary"
                     android:textSize="@dimen/stage_text_micro" />
             </LinearLayout>
 
@@ -554,17 +555,17 @@
                 <FrameLayout
                     android:id="@+id/chrome_epg_progress_track"
                     android:layout_width="0dp"
-                    android:layout_height="3dp"
+                    android:layout_height="@dimen/cb_progress_height"
                     android:layout_marginStart="8dp"
                     android:layout_marginEnd="8dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_mobile_epg_progress_track">
+                    android:background="@drawable/progress_cb_horizontal">
 
                     <View
                         android:id="@+id/chrome_epg_panel_progress_fill"
                         android:layout_width="0dp"
                         android:layout_height="match_parent"
-                        android:background="@drawable/bg_mobile_epg_progress_fill" />
+                        android:background="@drawable/progress_cb_fill" />
                 </FrameLayout>
 
                 <TextView
@@ -637,144 +638,189 @@
             android:src="@drawable/ic_player_refresh"
             android:visibility="gone" />
 
-        <HorizontalScrollView
+        <View
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:fillViewport="true"
-            android:overScrollMode="never"
-            android:scrollbars="none">
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
-            <LinearLayout
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="end|center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/chrome_pip"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_player_circle_button"
+                android:contentDescription="@string/player_cd_pip"
+                android:padding="13dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_player_pip" />
+
+            <FrameLayout
+                android:id="@+id/chrome_more_btn_container"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp">
+
+                <ImageButton
+                    android:id="@+id/chrome_more_btn"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_player_circle_button"
+                    android:contentDescription="@string/player_cd_more"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_player_more" />
+
+                <View
+                    android:id="@+id/chrome_more_indicator"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="7dp"
+                    android:layout_marginEnd="7dp"
+                    android:background="@color/cb_live_red"
+                    android:importantForAccessibility="no"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/chrome_rotate"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_player_circle_button"
+                android:contentDescription="@string/player_cd_rotate"
+                android:padding="13dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_player_rotate" />
+        </LinearLayout>
+    </LinearLayout>
+    </LinearLayout>
+
+    <!-- 「更多」轻量面板：与 chrome 同视图树，不新建 Window；透明遮罩拦截面板外点击 -->
+    <View
+        android:id="@+id/chrome_more_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/chrome_more_panel"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="16dp"
+        android:layout_marginBottom="72dp"
+        android:background="@drawable/bg_cb_more_panel"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/chrome_ad_mute"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginBottom="2dp"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="@string/player_cd_ad_mute"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center_vertical"
+            android:paddingStart="12dp"
+            android:text="@string/player_ad_mute_button"
+            android:textColor="@color/cb_on_dark_text"
+            android:textSize="@dimen/stage_text_body"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/chrome_info"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginBottom="2dp"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="@string/player_cd_video_info"
+            android:focusable="true"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center_vertical"
+            android:paddingStart="12dp"
+            android:text="@string/player_video_info_button"
+            android:textColor="@color/cb_on_dark_text"
+            android:textSize="@dimen/stage_text_body"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/chrome_enhance"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginBottom="2dp"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="@string/player_cd_enhance"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_player_enhance" />
+
+            <TextView
+                android:id="@+id/chrome_enhance_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:gravity="end|center_vertical"
-                android:orientation="horizontal">
+                android:layout_marginStart="10dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/player_enhance_off"
+                android:textColor="@color/cb_on_dark_text"
+                android:textSize="@dimen/stage_text_body" />
+        </LinearLayout>
 
-                <TextView
-                    android:id="@+id/chrome_ad_mute"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_player_pill_button"
-                    android:clickable="true"
-                    android:contentDescription="@string/player_cd_ad_mute"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
-                    android:text="@string/player_ad_mute_button"
-                    android:textColor="@android:color/white"
-                    android:textSize="@dimen/stage_text_caption"
-                    android:visibility="gone" />
+        <LinearLayout
+            android:id="@+id/chrome_aspect"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:background="?attr/selectableItemBackground"
+            android:clickable="true"
+            android:contentDescription="@string/player_cd_aspect"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/chrome_info"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_player_pill_button"
-                    android:clickable="true"
-                    android:contentDescription="@string/player_cd_video_info"
-                    android:focusable="true"
-                    android:fontFamily="sans-serif-medium"
-                    android:gravity="center"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
-                    android:text="@string/player_video_info_button"
-                    android:textColor="@android:color/white"
-                    android:textSize="@dimen/stage_text_caption"
-                    android:visibility="gone" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_player_aspect" />
 
-                <LinearLayout
-                    android:id="@+id/chrome_enhance"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_player_pill_button"
-                    android:clickable="true"
-                    android:contentDescription="@string/player_cd_enhance"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:orientation="horizontal"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
-                    android:visibility="gone">
-
-                    <ImageView
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_player_enhance" />
-
-                    <TextView
-                        android:id="@+id/chrome_enhance_label"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="@string/player_enhance_off"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/stage_text_caption" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:id="@+id/chrome_aspect"
-                    android:layout_width="wrap_content"
-                    android:layout_height="36dp"
-                    android:background="@drawable/bg_player_pill_button"
-                    android:clickable="true"
-                    android:contentDescription="@string/player_cd_aspect"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:orientation="horizontal"
-                    android:paddingStart="9dp"
-                    android:paddingEnd="9dp"
-                    android:visibility="gone">
-
-                    <ImageView
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
-                        android:importantForAccessibility="no"
-                        android:src="@drawable/ic_player_aspect" />
-
-                    <TextView
-                        android:id="@+id/chrome_aspect_label"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:fontFamily="sans-serif-medium"
-                        android:text="@string/player_touch_aspect_fit"
-                        android:textColor="@android:color/white"
-                        android:textSize="@dimen/stage_text_caption" />
-                </LinearLayout>
-
-                <ImageButton
-                    android:id="@+id/chrome_pip"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_player_circle_button"
-                    android:contentDescription="@string/player_cd_pip"
-                    android:padding="13dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_player_pip" />
-
-                <ImageButton
-                    android:id="@+id/chrome_rotate"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_player_circle_button"
-                    android:contentDescription="@string/player_cd_rotate"
-                    android:padding="13dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_player_rotate" />
-            </LinearLayout>
-        </HorizontalScrollView>
+            <TextView
+                android:id="@+id/chrome_aspect_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/player_touch_aspect_fit"
+                android:textColor="@color/cb_on_dark_text"
+                android:textSize="@dimen/stage_text_body" />
+        </LinearLayout>
     </LinearLayout>
-    </LinearLayout>
-
 </FrameLayout>

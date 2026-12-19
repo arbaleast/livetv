@@ -149,6 +149,9 @@
     <string name="player_cd_aspect">切换画面比例</string>
     <string name="player_cd_pip">小窗播放</string>
     <string name="player_cd_rotate">切换横竖屏</string>
+    <string name="player_cd_more">更多播放设置</string>
+    <string name="player_cd_more_active">更多播放设置，有生效项</string>
+    <string name="player_cd_next_program">查看下一档节目或今日节目单</string>
     <string name="player_cd_refresh">刷新当前频道</string>
     <string name="player_cd_lock">锁定或解锁屏幕</string>
     <string name="player_pip_unsupported">当前设备不支持小窗播放</string>

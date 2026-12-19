@@ -2,6 +2,7 @@ package com.livetv.android.ui.mobile
 
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.util.VideoEnhanceMode
+import kotlin.math.roundToInt
 
 /**
  * 手机端共享播放器外框的能力插槽配置（纯 Kotlin，可纯 JVM 单测）。
@@ -25,6 +26,10 @@ data class PlayerChromeCapabilities(
     /** 是否挂接底部完整 EPG 面板（原生 Media3 播放页与 CCTV 网页兜底页均启用）。 */
     val showEpgGuide: Boolean = false,
 ) {
+    /** 右下角「更多」面板是否存在可用条目；四项全不可用时入口按钮同步隐藏。 */
+    val hasMorePanelItems: Boolean
+        get() = showAdMuteToggle || showVideoEnhance || showAspectRatio
+
     companion object {
         val MGTV = PlayerChromeCapabilities(
             showTransportControls = true,
@@ -73,6 +78,46 @@ object MobilePlayerChromePolicy {
 
     /** EPG 节目进度局部 tick 周期（ms）。 */
     const val EPG_CLOCK_INTERVAL_MS: Long = 1_000L
+
+    /** 顶部暗幕常规参考高度（dp），安全区计算只读此处，不重复叠加 cutout。 */
+    const val SCRIM_TOP_REFERENCE_DP: Int = 112
+
+    /** 顶部暗幕下限（dp）。 */
+    const val SCRIM_TOP_MIN_DP: Int = 96
+
+    /** 顶部暗幕视口占比上限。 */
+    const val SCRIM_TOP_MAX_FRACTION: Float = 0.18f
+
+    /** 底部暗幕常规参考高度（dp）。 */
+    const val SCRIM_BOTTOM_REFERENCE_DP: Int = 152
+
+    /** 底部暗幕下限（dp）。 */
+    const val SCRIM_BOTTOM_MIN_DP: Int = 140
+
+    /** 底部暗幕视口占比上限。 */
+    const val SCRIM_BOTTOM_MAX_FRACTION: Float = 0.26f
+}
+
+/**
+ * 播放器上下暗幕高度安全计算（纯 Kotlin，可纯 JVM 单测）。
+ *
+ * 先对「下限」与「比例上限」做安全收敛，避免矮屏出现 `minPx > maxAllowedPx` 时
+ * `coerceIn(min, max)` 直接抛 `IllegalArgumentException`；视口非法时返回 0。
+ */
+object MobilePlayerChromeHudPolicy {
+    fun resolveScrimHeightPx(
+        viewportHeightPx: Int,
+        referencePx: Int,
+        minPx: Int,
+        maxFraction: Float,
+    ): Int {
+        if (viewportHeightPx <= 0 || referencePx <= 0 || minPx <= 0 || maxFraction <= 0f) return 0
+        val maxAllowedPx = viewportHeightPx * maxFraction
+        if (maxAllowedPx <= 0f) return 0
+        val safeMinPx = minOf(minPx.toFloat(), maxAllowedPx)
+        val targetPx = minOf(referencePx.toFloat(), maxAllowedPx)
+        return targetPx.coerceAtLeast(safeMinPx).roundToInt().coerceAtMost(viewportHeightPx)
+    }
 }
 
 /**
@@ -102,6 +147,7 @@ enum class ChromeUiPhase {
 
 enum class ChromeBackAction {
     BLOCKED_BY_LOCK,
+    CLOSE_MORE_PANEL,
     CLOSE_DRAWER,
     CLOSE_EPG_GUIDE,
     PASS_THROUGH,
@@ -118,6 +164,8 @@ data class MobilePlayerChromeState(
     val isScreenLocked: Boolean = false,
     val isDrawerOpen: Boolean = false,
     val isEpgDrawerOpen: Boolean = false,
+    /** 「更多」轻量面板是否与主 HUD 同树叠加显示；打开期间冻结自动隐藏计时。 */
+    val isMorePanelOpen: Boolean = false,
     val isErrorVisible: Boolean = false,
     val isWebNativeControlsVisible: Boolean = false,
     val isPlaying: Boolean = true,
@@ -141,6 +189,9 @@ class MobilePlayerChromeStateMachine(
     private fun applyPhase(target: ChromeUiPhase, frozen: Boolean? = null): MobilePlayerChromeState {
         val blocked = state.isScreenLocked || state.isDrawerOpen || state.isEpgDrawerOpen ||
             state.isErrorVisible || state.isInPictureInPicture
+        if (blocked && state.isMorePanelOpen) {
+            state = state.copy(isMorePanelOpen = false)
+        }
         val phase = if (blocked && target != ChromeUiPhase.Hidden) ChromeUiPhase.Hidden else target
         val uiVisible = phase != ChromeUiPhase.Hidden
         state = state.copy(
@@ -166,7 +217,12 @@ class MobilePlayerChromeStateMachine(
 
     /** 收起整套 UI（自动隐藏到时、轻触非面板、返回、离屏等）：任意 → Hidden。 */
     fun hideControls(force: Boolean = false): MobilePlayerChromeState =
-        applyPhase(ChromeUiPhase.Hidden, frozen = false)
+        applyPhase(ChromeUiPhase.Hidden, frozen = false).let { next ->
+            if (next.isMorePanelOpen) {
+                state = next.copy(isMorePanelOpen = false)
+            }
+            state
+        }
 
     /** 轻触切换：仅 Hidden ↔ Visible；浏览 / 切换态轻触不做相位跳转。 */
     fun toggleControls(): MobilePlayerChromeState = when (state.phase) {
@@ -177,7 +233,21 @@ class MobilePlayerChromeStateMachine(
 
     /** 切台入口：任意 → Switching，UI 呼出但倒计时冻结，等待起播 / 遮罩退场。 */
     fun beginChannelSwitch(): MobilePlayerChromeState =
-        applyPhase(ChromeUiPhase.Switching, frozen = true)
+        applyPhase(ChromeUiPhase.Switching, frozen = true).let { next ->
+            if (next.isMorePanelOpen) {
+                state = next.copy(isMorePanelOpen = false)
+            }
+            state
+        }
+
+    /** 打开/收起右下角「更多」面板；四项能力全隐藏或互斥态下不允许打开。 */
+    fun setMorePanelOpen(open: Boolean): MobilePlayerChromeState {
+        val allowed = open && capabilities.hasMorePanelItems &&
+            !state.isScreenLocked && !state.isDrawerOpen && !state.isEpgDrawerOpen &&
+            !state.isErrorVisible && !state.isInPictureInPicture
+        state = state.copy(isMorePanelOpen = allowed)
+        return state
+    }
 
     /** 起播就绪：Switching → Visible，重置完整 3.5 秒倒计时。 */
     fun markPlaybackReady(): MobilePlayerChromeState =
@@ -247,6 +317,7 @@ class MobilePlayerChromeStateMachine(
                 lockButtonVisible = true,
                 isDrawerOpen = false,
                 isEpgDrawerOpen = false,
+                isMorePanelOpen = false,
                 autoHideFrozen = false,
             )
         } else {
@@ -289,6 +360,7 @@ class MobilePlayerChromeStateMachine(
             state.copy(
                 isDrawerOpen = true,
                 isEpgDrawerOpen = false,
+                isMorePanelOpen = false,
                 phase = ChromeUiPhase.Hidden,
                 topBarVisible = false,
                 bottomBarVisible = false,
@@ -307,6 +379,7 @@ class MobilePlayerChromeStateMachine(
             state.copy(
                 isEpgDrawerOpen = true,
                 isDrawerOpen = false,
+                isMorePanelOpen = false,
                 phase = ChromeUiPhase.Hidden,
                 topBarVisible = false,
                 bottomBarVisible = false,
@@ -325,6 +398,7 @@ class MobilePlayerChromeStateMachine(
             state.copy(
                 isErrorVisible = true,
                 isEpgDrawerOpen = false,
+                isMorePanelOpen = false,
                 phase = ChromeUiPhase.Hidden,
                 topBarVisible = false,
                 bottomBarVisible = false,
@@ -388,6 +462,7 @@ class MobilePlayerChromeStateMachine(
                 lockButtonVisible = false,
                 isDrawerOpen = false,
                 isEpgDrawerOpen = false,
+                isMorePanelOpen = false,
                 autoHideFrozen = false,
             )
         } else {
@@ -409,6 +484,7 @@ class MobilePlayerChromeStateMachine(
     fun shouldAutoHideControls(): Boolean =
         state.phase == ChromeUiPhase.Visible &&
             !state.autoHideFrozen &&
+            !state.isMorePanelOpen &&
             !state.isInPictureInPicture &&
             !state.isScreenLocked &&
             !state.isDrawerOpen &&
@@ -420,6 +496,7 @@ class MobilePlayerChromeStateMachine(
     /** 系统返回仲裁：锁 > 选台抽屉 > 节目单抽屉 > UI 可见（收整套）> 透传。 */
     fun onBackPressed(): ChromeBackAction = when {
         state.isScreenLocked -> ChromeBackAction.BLOCKED_BY_LOCK
+        state.isMorePanelOpen -> ChromeBackAction.CLOSE_MORE_PANEL
         state.isDrawerOpen -> ChromeBackAction.CLOSE_DRAWER
         state.isEpgDrawerOpen -> ChromeBackAction.CLOSE_EPG_GUIDE
         state.phase != ChromeUiPhase.Hidden -> ChromeBackAction.CLOSE_EPG_GUIDE
@@ -449,4 +526,22 @@ object MobilePlayerChromeActionPolicy {
     /** 广告静音胶囊点击 → 切换意图。 */
     fun toggleAdAutoMute(currentEnabled: Boolean): PlayerAction =
         PlayerAction.SetAdAutoMute(!currentEnabled)
+
+    /**
+     * 「更多」按钮微型激活点：四项中任意一项生效即亮；能力不可用的项即使传入 true 也不得误亮。
+     */
+    fun shouldShowMoreIndicator(state: MobilePlayerMoreIndicatorState): Boolean =
+        (state.adAutoMuteEnabled && state.capabilities.showAdMuteToggle) ||
+            state.videoEnhanceEnabled && state.capabilities.showVideoEnhance ||
+            state.videoInfoVisible && state.capabilities.showVideoEnhance ||
+            state.aspectRatioNonDefault && state.capabilities.showAspectRatio
 }
+
+/** 「更多」面板收起后的生效态输入，能力位由调用方按引擎能力掩码。 */
+data class MobilePlayerMoreIndicatorState(
+    val capabilities: PlayerChromeCapabilities,
+    val adAutoMuteEnabled: Boolean = false,
+    val videoEnhanceEnabled: Boolean = false,
+    val videoInfoVisible: Boolean = false,
+    val aspectRatioNonDefault: Boolean = false,
+)
