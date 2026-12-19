@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/drawer_filter_root"
     android:layout_width="wrap_content"
-    android:layout_height="48dp"
+    android:layout_height="@dimen/cb_drawer_filter_row_height"
     android:layout_marginEnd="6dp"
     android:clickable="true"
     android:focusable="true">
@@ -10,11 +10,12 @@
     <TextView
         android:id="@+id/drawer_filter_chip"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
+        android:layout_height="@dimen/cb_drawer_filter_chip_height"
         android:layout_gravity="center"
         android:background="@drawable/bg_cb_category_chip"
         android:duplicateParentState="true"
         android:gravity="center"
+        android:includeFontPadding="false"
         android:maxLines="1"
         android:paddingStart="14dp"
         android:paddingEnd="14dp"

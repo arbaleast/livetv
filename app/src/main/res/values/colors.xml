@@ -119,8 +119,8 @@
     </array>
 
     <!-- TV 端深色体系：与手机端共用同一套暗色基底与强调色 -->
-    <color name="tv_background">@color/stage_bg</color>
-    <color name="tv_accent">@color/stage_accent</color>
+    <color name="tv_background">@color/cb_canvas</color>
+    <color name="tv_accent">@color/cb_focus_outline</color>
     <color name="tv_text_primary">@color/stage_text_primary</color>
     <color name="tv_text_secondary">@color/stage_text_secondary</color>
     <color name="tv_text_tertiary">@color/stage_text_tertiary</color>
@@ -129,7 +129,20 @@
     <color name="tv_card_stroke">@color/palette_white_26</color>
     <color name="tv_panel_scrim">@color/palette_panel_cc0b0d12</color>
     <color name="tv_action_normal">@color/stage_action_normal</color>
-    <color name="tv_action_focused">@color/stage_accent</color>
+    <color name="tv_action_focused">@color/cb_inverse_surface</color>
+    <!-- Phase 4A TV 去蓝：TV 专属中性语义，复用 Cinematic Broadcast 已验收的 cb_* 解析值。 -->
+    <color name="tv_canvas">@color/cb_canvas</color>
+    <color name="tv_focus_outline">@color/cb_focus_outline</color>
+    <color name="tv_card_glint_top">@color/cb_card_glint_top</color>
+    <color name="tv_card_glint_bottom">@color/cb_card_glint_bottom</color>
+    <color name="tv_drawer_selected_surface">@color/cb_surface_elevated</color>
+    <color name="tv_drawer_focus_surface">@color/cb_inverse_surface</color>
+    <color name="tv_drawer_focus_text">@color/cb_inverse_text</color>
+    <color name="tv_drawer_playing_text">@color/cb_on_dark_text</color>
+    <color name="tv_live_dot">@color/cb_live_red</color>
+    <color name="tv_progress_fill">@color/cb_progress_fill</color>
+    <color name="tv_progress_track">@color/cb_progress_track</color>
+    <color name="tv_dialog_scrim">@color/cb_hero_scrim_strong</color>
 
     <!--
       Cinematic Broadcast 增量色板：仅新增索引，不改写上方任何既有 Token 的解析值。
@@ -151,6 +164,12 @@
     <color name="palette_cb_soft_button_selected">#33FFFFFF</color>
     <color name="palette_cb_info_panel_bg">#CC0A0A0C</color>
     <color name="palette_cb_live_badge_bg">#CC0A0A0C</color>
+    <color name="palette_cb_drawer_glass_start">#CC0A0A0C</color>
+    <color name="palette_cb_drawer_glass_end">#D90A0A0C</color>
+    <color name="palette_cb_drawer_glass_edge">#14FFFFFF</color>
+    <color name="palette_cb_drawer_playing_bg">#29FFFFFF</color>
+    <color name="palette_cb_drawer_playing_stroke">#24FFFFFF</color>
+    <color name="palette_cb_ink_secondary">#B3000000</color>
 
     <color name="palette_cb_card_variety_start">#FF7A1631</color>
     <color name="palette_cb_card_variety_end">#FF18181B</color>
@@ -183,6 +202,12 @@
     <color name="cb_drawer_text_normal">#D9FFFFFF</color>
     <color name="cb_drawer_text_secondary">@color/palette_text_white_b3</color>
     <color name="cb_drawer_text_tertiary">@color/palette_text_white_99</color>
+    <color name="cb_drawer_glass_start">@color/palette_cb_drawer_glass_start</color>
+    <color name="cb_drawer_glass_end">@color/palette_cb_drawer_glass_end</color>
+    <color name="cb_drawer_glass_edge">@color/palette_cb_drawer_glass_edge</color>
+    <color name="cb_drawer_playing_bg">@color/palette_cb_drawer_playing_bg</color>
+    <color name="cb_drawer_playing_stroke">@color/palette_cb_drawer_playing_stroke</color>
+    <color name="cb_drawer_focus_subtitle">@color/palette_cb_ink_secondary</color>
     <color name="cb_scrim_start">@color/palette_cb_scrim_start</color>
     <color name="cb_scrim_mid">@color/palette_black_80</color>
     <color name="cb_scrim_end">@android:color/transparent</color>

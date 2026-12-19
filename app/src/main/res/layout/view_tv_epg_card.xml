@@ -18,9 +18,9 @@
     <TextView
         android:id="@+id/tv_epg_card_progress"
         android:layout_width="match_parent"
-        android:layout_height="3dp"
+        android:layout_height="@dimen/tv_progress_height"
         android:layout_marginBottom="6dp"
-        android:background="@color/tv_accent"
+        android:background="@color/tv_progress_fill"
         android:visibility="gone" />
 
     <TextView

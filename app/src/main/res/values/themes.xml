@@ -9,8 +9,10 @@
         <item name="android:textColorSecondary">@color/tv_text_secondary</item>
         <item name="colorPrimary">@color/tv_background</item>
         <item name="colorAccent">@color/tv_accent</item>
-        <!-- 品牌球与搜索球：沿用强调色，搜索球压暗一档贴合深色 UI -->
-        <item name="defaultBrandColor">@color/tv_accent</item>
+        <item name="android:colorControlActivated">@color/tv_progress_fill</item>
+        <item name="android:colorControlNormal">@color/tv_progress_track</item>
+        <!-- 左侧导航轨默认中性深炭底，避免首帧闪白或默认蓝 -->
+        <item name="defaultBrandColor">@color/tv_drawer_selected_surface</item>
         <item name="defaultSearchColor">@color/tv_card_surface</item>
     </style>
 
@@ -50,5 +52,16 @@
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="colorAccent">@color/mobile_accent</item>
+    </style>
+
+    <!-- TV 播放器专用：只替换隐式系统控件 tint 来源，不改播放逻辑或手机/WebView 主题。 -->
+    <style name="Theme.LiveTv.TvPlayer" parent="Theme.LiveTv.Player">
+        <item name="android:windowBackground">@color/tv_canvas</item>
+        <item name="android:colorBackground">@color/tv_canvas</item>
+        <item name="colorAccent">@color/tv_progress_fill</item>
+        <item name="colorControlActivated">@color/tv_progress_fill</item>
+        <item name="colorControlNormal">@color/tv_progress_track</item>
+        <item name="android:colorControlActivated">@color/tv_progress_fill</item>
+        <item name="android:colorControlNormal">@color/tv_progress_track</item>
     </style>
 </resources>

@@ -16,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.leanback.app.BrowseSupportFragment
 import androidx.leanback.widget.ArrayObjectAdapter
+import androidx.leanback.widget.FocusHighlight
 import androidx.leanback.widget.HeaderItem
 import androidx.leanback.widget.ImageCardView
 import androidx.leanback.widget.ListRow
@@ -121,7 +122,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
         title = getString(R.string.browse_title)
         headersState = HEADERS_ENABLED
         isHeadersTransitionOnBackEnabled = true
-        brandColor = ContextCompat.getColor(requireContext(), R.color.brand_primary)
+        // TV 首页左侧分类/导航轨去蓝：Leanback brandColor 走中性抬升表面 Token。
+        brandColor = ContextCompat.getColor(requireContext(), R.color.tv_drawer_selected_surface)
     }
 
     private fun loadRows(preserveFocus: Boolean) {
@@ -131,7 +133,21 @@ class MainBrowseFragment : BrowseSupportFragment() {
         refreshActionAdapters.clear()
         channelCardPresenters.clear()
 
-        val rowsAdapter = ArrayObjectAdapter(ListRowPresenter())
+        val listRowPresenter = object : ListRowPresenter(FocusHighlight.ZOOM_FACTOR_NONE) {
+            override fun initializeRowViewHolder(holder: RowPresenter.ViewHolder) {
+                super.initializeRowViewHolder(holder)
+                val rowHolder = holder as? ListRowPresenter.ViewHolder ?: return
+                rowHolder.gridView.clipChildren = false
+                rowHolder.gridView.clipToPadding = false
+                (rowHolder.view as? ViewGroup)?.let { container ->
+                    container.clipChildren = false
+                    container.clipToPadding = false
+                }
+            }
+        }.apply {
+            shadowEnabled = false
+        }
+        val rowsAdapter = ArrayObjectAdapter(listRowPresenter)
         val baseCategories = app.catalogStore.getAllCategories().filter { it.channels.isNotEmpty() }
         val favoriteIds = context?.let { PlayerUiPreferences.getFavoriteChannelIds(it) }.orEmpty()
         lastKnownFavorites = favoriteIds
@@ -494,8 +510,12 @@ class MainBrowseFragment : BrowseSupportFragment() {
             val card = ImageCardView(parent.context).apply {
                 isFocusable = true
                 isFocusableInTouchMode = true
+                clipChildren = false
+                clipToPadding = false
                 setMainImageDimensions((240 * density).roundToInt(), (120 * density).roundToInt())
-                background = ContextCompat.getDrawable(context, R.drawable.bg_tv_card_normal)
+                setInfoAreaBackgroundColor(ContextCompat.getColor(context, R.color.tv_canvas))
+                background = null
+                foreground = ContextCompat.getDrawable(context, R.drawable.bg_tv_card_normal)
                 setOnFocusChangeListener { view, hasFocus ->
                     applyFocusState(view as ImageCardView, hasFocus)
                 }
@@ -511,8 +531,9 @@ class MainBrowseFragment : BrowseSupportFragment() {
             card.contentText = actionItem.subtitle
             card.mainImage = TvActionCardDrawable(
                 action = actionItem.action,
-                accentColor = ContextCompat.getColor(card.context, R.color.stage_accent),
-                bgColor = ContextCompat.getColor(card.context, R.color.stage_surface),
+                // 搜索/刷新/检查更新等辅助卡片不再使用品牌蓝。
+                accentColor = ContextCompat.getColor(card.context, R.color.tv_action_focused),
+                bgColor = ContextCompat.getColor(card.context, R.color.tv_canvas),
                 density = card.resources.displayMetrics.density,
             )
         }
@@ -524,7 +545,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
         }
 
         private fun applyFocusState(card: ImageCardView, focused: Boolean) {
-            card.background = ContextCompat.getDrawable(
+            card.background = null
+            card.foreground = ContextCompat.getDrawable(
                 card.context,
                 if (focused) R.drawable.bg_tv_card_focused else R.drawable.bg_tv_card_normal,
             )

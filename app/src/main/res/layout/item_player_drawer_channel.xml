@@ -10,7 +10,7 @@
     android:clickable="true"
     android:focusable="true"
     android:gravity="center_vertical"
-    android:minHeight="48dp"
+    android:minHeight="@dimen/cb_drawer_item_height"
     android:orientation="horizontal"
     android:paddingStart="14dp"
     android:paddingTop="10dp"
@@ -22,9 +22,10 @@
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
+        android:duplicateParentState="true"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="@color/stage_drawer_item_text"
+        android:textColor="@color/tv_action_button_text"
         android:textSize="@dimen/stage_text_subtitle" />
 
     <LinearLayout
@@ -32,6 +33,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
+        android:duplicateParentState="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
@@ -45,8 +47,9 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:duplicateParentState="true"
             android:text="@string/player_drawer_playing"
-            android:textColor="@color/stage_drawer_playing_accent"
+            android:textColor="@color/tv_action_button_text"
             android:textSize="@dimen/stage_text_micro"
             android:textStyle="bold" />
     </LinearLayout>

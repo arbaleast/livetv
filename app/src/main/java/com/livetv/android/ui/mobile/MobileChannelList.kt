@@ -511,11 +511,14 @@ object MobileChannelList {
         return left to right
     }
 
-    /** Hero 高度（dp）：窄屏约 42% 屏高，宽屏约 49% 屏高并留出首排 4 卡完整可见。 */
+    /** Hero 高度（dp）：窄屏约 42% 屏高，宽屏约 38% 屏高（144..240dp）以保 20:9 横屏首排 4 卡完整露出。 */
     fun homeHeroHeightDp(screenHeightDp: Int, wide: Boolean): Int {
-        if (screenHeightDp <= 0) return if (wide) 176 else 320
-        val fraction = if (wide) 0.49f else 0.42f
-        return (screenHeightDp * fraction).roundToInt().coerceIn(176, 480)
+        if (screenHeightDp <= 0) return if (wide) 148 else 320
+        return if (wide) {
+            (screenHeightDp * 0.38f).roundToInt().coerceIn(144, 240)
+        } else {
+            (screenHeightDp * 0.42f).roundToInt().coerceIn(176, 480)
+        }
     }
 
     /**

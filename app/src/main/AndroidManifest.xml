@@ -51,7 +51,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.LiveTv.Player" />
+            android:theme="@style/Theme.LiveTv.TvPlayer" />
         <activity
             android:name=".ui.mobile.MobileNativePlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

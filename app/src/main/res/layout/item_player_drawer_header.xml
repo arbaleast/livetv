@@ -7,6 +7,6 @@
     android:paddingTop="14dp"
     android:paddingEnd="16dp"
     android:paddingBottom="6dp"
-    android:textColor="@color/mobile_text_tertiary"
+    android:textColor="@color/tv_text_secondary"
     android:textSize="@dimen/stage_text_caption"
     android:textStyle="bold" />

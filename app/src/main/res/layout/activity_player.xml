@@ -36,7 +36,7 @@
         android:paddingTop="8dp"
         android:paddingEnd="16dp"
         android:paddingBottom="8dp"
-        android:textColor="@android:color/white"
+        android:textColor="@color/tv_text_primary"
         android:textSize="@dimen/stage_text_headline"
         android:textStyle="bold" />
 
@@ -81,7 +81,7 @@
             android:layout_width="20dp"
             android:layout_height="20dp"
             android:layout_marginEnd="10dp"
-            android:indeterminate="true"
+            android:indeterminate="true" android:indeterminateTint="@color/tv_progress_fill"
             android:visibility="gone" />
 
         <TextView
@@ -90,7 +90,7 @@
             android:layout_height="wrap_content"
             android:accessibilityLiveRegion="polite"
             android:gravity="center"
-            android:textColor="@android:color/white"
+            android:textColor="@color/tv_text_primary"
             android:textSize="@dimen/stage_text_title" />
     </LinearLayout>
 
@@ -108,7 +108,7 @@
         android:paddingTop="14dp"
         android:paddingEnd="20dp"
         android:paddingBottom="14dp"
-        android:textColor="@android:color/white"
+        android:textColor="@color/tv_text_primary"
         android:textSize="@dimen/stage_text_title"
         android:visibility="gone" />
 
@@ -275,7 +275,7 @@
                 android:paddingEnd="8dp"
                 android:paddingBottom="2dp"
                 android:text="@string/tv_epg_live"
-                android:textColor="@color/tv_accent"
+                android:textColor="@color/tv_live_dot"
                 android:textSize="@dimen/stage_text_micro"
                 android:textStyle="bold" />
 
@@ -313,7 +313,7 @@
         <!-- 实时进度条 + 已播/剩余文案 -->
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="8dp"
+            android:layout_height="@dimen/tv_progress_height"
             android:layout_marginTop="12dp"
             android:background="@drawable/bg_tv_epg_track">
 
@@ -321,7 +321,7 @@
                 android:id="@+id/tv_epg_guide_progress_fill"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:background="@color/tv_accent" />
+                android:background="@color/tv_progress_fill" />
         </FrameLayout>
 
         <TextView

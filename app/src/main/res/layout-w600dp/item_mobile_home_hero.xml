@@ -3,19 +3,22 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/home_hero_container"
     android:layout_width="match_parent"
-    android:layout_height="@dimen/mobile_home_hero_height_wide"
+    android:layout_height="wrap_content"
     android:clipChildren="true"
-    android:clipToPadding="true">
+    android:clipToPadding="true"
+    android:minHeight="@dimen/mobile_home_hero_height_wide">
 
     <LinearLayout
         android:id="@+id/home_hero_info"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:gravity="bottom"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="16dp"
         android:paddingTop="@dimen/mobile_home_hero_wide_body_top"
-        android:paddingEnd="16dp">
+        android:paddingEnd="16dp"
+        android:paddingBottom="@dimen/mobile_home_hero_wide_bottom_padding">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -40,6 +43,7 @@
                 android:id="@+id/home_hero_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
@@ -51,11 +55,12 @@
                 android:id="@+id/home_hero_subtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:textColor="@color/cb_drawer_text_secondary"
-                android:textSize="@dimen/stage_text_micro" />
+                android:textSize="@dimen/stage_text_subtitle" />
         </LinearLayout>
 
         <TextView

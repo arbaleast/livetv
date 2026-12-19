@@ -99,4 +99,22 @@ class ChannelTitlePolicyTest {
             ChannelTitlePolicy.formatHeroSubtitle("CCTV-1 ·", "· 新闻联播"),
         )
     }
+
+    // ---- splitStationAndSubtitle ----
+
+    @Test
+    fun `splits glued and spaced station codes from chinese subtitle`() {
+        assertEquals("CCTV-4" to "中文国际", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-4中文国际"))
+        assertEquals("CCTV-2" to "财经", ChannelTitlePolicy.splitStationAndSubtitle("CCTV - 2 财经"))
+        assertEquals("CCTV-5+" to "体育赛事", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-5+体育赛事"))
+        assertEquals("CCTV-4K" to "超高清", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-4K超高清"))
+        assertEquals("CGTN" to "纪录", ChannelTitlePolicy.splitStationAndSubtitle("CGTN 纪录"))
+    }
+
+    @Test
+    fun `keeps full name when no station code prefix or no subtitle`() {
+        assertEquals("湖南卫视" to "", ChannelTitlePolicy.splitStationAndSubtitle("湖南卫视"))
+        assertEquals("CCTV-1" to "", ChannelTitlePolicy.splitStationAndSubtitle("CCTV-1"))
+        assertEquals("" to "", ChannelTitlePolicy.splitStationAndSubtitle("   "))
+    }
 }

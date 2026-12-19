@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="@color/cb_surface_elevated" />
-    <stroke
-        android:color="@color/cb_focus_outline"
-        android:width="@dimen/stage_focus_stroke_width" />
-    <corners android:radius="@dimen/stage_radius_sm" />
+    <solid android:color="@color/cb_inverse_surface" />
+    <corners android:radius="@dimen/stage_radius_md" />
 </shape>

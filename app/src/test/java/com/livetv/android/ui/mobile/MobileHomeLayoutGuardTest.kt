@@ -46,6 +46,17 @@ class MobileHomeLayoutGuardTest {
         val glint = res("drawable/bg_mobile_channel_glint.xml")
         assertTrue("顶部微高光必须使用语义 Token", glint.contains("@color/cb_card_glint_top"))
         assertTrue(glint.contains("@color/cb_card_glint_bottom"))
+        assertTrue("微高光 Drawable 必须声明圆角避免外露 90° 灰角", glint.contains("@dimen/stage_radius_md"))
+        assertTrue(
+            "频道砖根容器背景必须透明，防止纯黑画布下露出深灰直角",
+            card.contains("android:background=\"@android:color/transparent\""),
+        )
+        assertFalse(
+            "频道砖根容器不应直接叠加直角 foreground 微高光",
+            card.contains("android:foreground=\"@drawable/bg_mobile_channel_glint\""),
+        )
+        val adapter = source("MobileChannelAdapter.kt")
+        assertTrue("频道砖微高光与焦点描边必须使用 drawRoundRect 贴合圆角", adapter.contains("canvas.drawRoundRect("))
     }
 
     @Test
@@ -137,9 +148,11 @@ class MobileHomeLayoutGuardTest {
         assertTrue("宽屏主体须低于顶栏 12dp", adapter.contains("top + dp(context, 12)"))
         assertTrue("宽屏主体不得拉高 Hero", adapter.contains("coerceAtMost(heightPx - dp(context, 48))"))
         val list = source("MobileChannelList.kt")
-        assertTrue("宽屏 Hero 高度应按屏高 49% 计算", list.contains("0.49f"))
-        assertTrue("Hero 高度应夹在 176..480dp", list.contains("coerceIn(176, 480)"))
-        assertTrue("宽屏 Hero 标题应走大字阶", wide.contains("@dimen/mobile_home_hero_title_wide"))
+        assertTrue("宽屏 Hero 高度应按屏高 38% 计算以保首排 4 卡露出", list.contains("0.38f"))
+        assertTrue("宽屏 Hero 高度应夹在 144..240dp", list.contains("coerceIn(144, 240)"))
+        assertTrue("窄屏 Hero 高度应夹在 176..480dp", list.contains("coerceIn(176, 480)"))
+        assertTrue("宽屏 Hero 标题应走 Display 大字阶", wide.contains("@dimen/mobile_home_hero_title_wide"))
+        assertTrue("宽屏 Hero 副标题应走 14sp stage_text_subtitle", wide.contains("@dimen/stage_text_subtitle"))
         assertTrue(
             "宽屏立即观看按钮应保留 48dp 触控并用内缩视觉底",
             wide.contains("@dimen/mobile_home_touch_target_min") &&
@@ -169,7 +182,7 @@ class MobileHomeLayoutGuardTest {
         )
         val dimens = res("values/dimens.xml")
         assertTrue("竖屏 Hero 主标题应为 34sp", dimens.contains("mobile_home_hero_title\">34sp"))
-        assertTrue("宽屏 Hero 主标题应为 24sp", dimens.contains("mobile_home_hero_title_wide\">24sp"))
+        assertTrue("宽屏 Hero 主标题应为 34sp Display 字阶", dimens.contains("mobile_home_hero_title_wide\">34sp"))
         assertTrue("观看按钮视觉内缩应为 7dp", dimens.contains("mobile_home_hero_watch_visual_inset\">7dp"))
         val narrow = res("layout/item_mobile_home_hero.xml")
         assertTrue("竖屏 Hero 外层应 wrap_content", narrow.contains("android:layout_height=\"wrap_content\""))

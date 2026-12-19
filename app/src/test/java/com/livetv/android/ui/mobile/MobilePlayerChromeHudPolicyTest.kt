@@ -345,4 +345,34 @@ class MobilePlayerChromeHudPolicyTest {
         assertFalse(controller.contains("binding.chromeDrawerList.height / 3"))
         assertTrue(controller.contains("addOnScrollListener"))
     }
+
+    @Test
+    fun `channel drawer uses unified pill tabs translucent glass panel and compact dual-tone rows`() {
+        val filterChip = java.io.File("src/main/res/layout/item_player_drawer_filter_chip.xml").readText()
+        assertTrue(filterChip.contains("@drawable/bg_cb_category_chip"))
+        assertTrue(filterChip.contains("@color/color_cb_category_text"))
+        assertTrue(filterChip.contains("@dimen/cb_drawer_filter_chip_height"))
+
+        val chrome = java.io.File("src/main/res/layout/view_mobile_player_chrome.xml").readText()
+        assertTrue(chrome.contains("@drawable/bg_cb_drawer_glass_panel"))
+        assertTrue(chrome.contains("@color/cb_drawer_glass_edge"))
+
+        val row = java.io.File("src/main/res/layout/item_mobile_player_drawer_channel.xml").readText()
+        assertTrue(row.contains("@dimen/cb_drawer_channel_row_height"))
+        assertTrue(row.contains("drawer_channel_subtitle"))
+        assertTrue(row.contains("android:duplicateParentState=\"true\""))
+
+        val hexRegex = Regex("#[0-9a-fA-F]{3,8}")
+        val spRegex = Regex("android:textSize=\"[0-9.]+sp\"")
+        listOf(
+            "src/main/res/layout/item_player_drawer_filter_chip.xml",
+            "src/main/res/layout/item_mobile_player_drawer_channel.xml",
+            "src/main/res/layout/item_mobile_player_drawer_header.xml",
+            "src/main/res/layout/view_mobile_player_chrome.xml",
+        ).forEach { path ->
+            val content = java.io.File(path).readText()
+            assertFalse("$path 不应存在硬编码 hex", hexRegex.containsMatchIn(content))
+            assertFalse("$path 不应存在硬编码 sp", spRegex.containsMatchIn(content))
+        }
+    }
 }

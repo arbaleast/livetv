@@ -673,11 +673,12 @@ class MobileChannelListTest {
         assertEquals(176, MobileChannelList.homeHeroHeightDp(360, wide = false))
         assertEquals(336, MobileChannelList.homeHeroHeightDp(800, wide = false))
         assertEquals(480, MobileChannelList.homeHeroHeightDp(1600, wide = false))
-        assertEquals(176, MobileChannelList.homeHeroHeightDp(300, wide = true))
-        assertEquals(392, MobileChannelList.homeHeroHeightDp(800, wide = true))
-        assertEquals(480, MobileChannelList.homeHeroHeightDp(1400, wide = true))
+        assertEquals(144, MobileChannelList.homeHeroHeightDp(300, wide = true))
+        assertEquals(149, MobileChannelList.homeHeroHeightDp(393, wide = true))
+        assertEquals(240, MobileChannelList.homeHeroHeightDp(800, wide = true))
+        assertEquals(240, MobileChannelList.homeHeroHeightDp(1400, wide = true))
         assertEquals(320, MobileChannelList.homeHeroHeightDp(0, wide = false))
-        assertEquals(176, MobileChannelList.homeHeroHeightDp(-1, wide = true))
+        assertEquals(148, MobileChannelList.homeHeroHeightDp(-1, wide = true))
     }
 
     @Test

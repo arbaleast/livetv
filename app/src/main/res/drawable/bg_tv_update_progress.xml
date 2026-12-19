@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TV 升级弹窗水平进度条：中性浅灰透轨道 + 纯白前景，彻底替代系统默认蓝/青进度条 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <shape android:shape="rectangle">
+            <corners android:radius="@dimen/stage_radius_pill" />
+            <solid android:color="@color/tv_progress_track" />
+        </shape>
+    </item>
+    <item android:id="@android:id/progress">
+        <clip>
+            <shape android:shape="rectangle">
+                <corners android:radius="@dimen/stage_radius_pill" />
+                <solid android:color="@color/tv_progress_fill" />
+            </shape>
+        </clip>
+    </item>
+</layer-list>

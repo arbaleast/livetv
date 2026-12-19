@@ -11,6 +11,7 @@ import com.livetv.android.databinding.ItemMobilePlayerDrawerChannelBinding
 import com.livetv.android.databinding.ItemPlayerDrawerChannelBinding
 import com.livetv.android.databinding.ItemPlayerDrawerHeaderBinding
 import com.livetv.android.domain.model.Channel
+import com.livetv.android.util.ChannelTitlePolicy
 
 /**
  * 播放页"频道列表"抽屉的适配器：分类标题 + 频道条目。
@@ -54,6 +55,7 @@ class ChannelDrawerAdapter(
                 ChannelViewHolder(
                     binding.root,
                     binding.drawerChannelName,
+                    binding.drawerChannelSubtitle,
                     binding.drawerChannelPlaying,
                     onChannelClick,
                 )
@@ -62,6 +64,7 @@ class ChannelDrawerAdapter(
                 ChannelViewHolder(
                     binding.root,
                     binding.drawerChannelName,
+                    null,
                     binding.drawerChannelPlaying,
                     onChannelClick,
                 )
@@ -89,14 +92,28 @@ class ChannelDrawerAdapter(
     class ChannelViewHolder(
         root: View,
         private val nameView: TextView,
+        private val subtitleView: TextView?,
         private val playingView: View,
         private val onChannelClick: (Channel) -> Unit,
     ) : RecyclerView.ViewHolder(root) {
 
         fun bind(item: ChannelDrawerRow.ChannelItem) {
             itemView.isSelected = item.isCurrent
-            nameView.text = item.channel.name
-            nameView.typeface = if (item.isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            val (primary, subtitle) = ChannelTitlePolicy.splitStationAndSubtitle(item.channel.name)
+            if (subtitleView != null) {
+                nameView.text = primary
+                nameView.typeface = Typeface.DEFAULT_BOLD
+                if (subtitle.isNotEmpty()) {
+                    subtitleView.text = subtitle
+                    subtitleView.visibility = View.VISIBLE
+                } else {
+                    subtitleView.text = ""
+                    subtitleView.visibility = View.GONE
+                }
+            } else {
+                nameView.text = if (subtitle.isNotEmpty()) "$primary  $subtitle" else primary
+                nameView.typeface = if (item.isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            }
             playingView.visibility =
                 if (item.isCurrent) View.VISIBLE else View.GONE
             itemView.setOnClickListener { onChannelClick(item.channel) }

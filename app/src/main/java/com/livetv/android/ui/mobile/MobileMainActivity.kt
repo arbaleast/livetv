@@ -961,7 +961,20 @@ class MobileMainActivity : AppCompatActivity() {
             )
             val halfGap = (gapDp * resources.displayMetrics.density / 2f).roundToInt()
             val params = view.layoutParams as? GridLayoutManager.LayoutParams
-            // Hero / 分类条 / 分组标题跨满整行，不参与频道砖的等宽列内缩。
+            val position = parent.getChildAdapterPosition(view)
+            val viewType = if (position != RecyclerView.NO_POSITION && position < channelAdapter.itemCount) {
+                channelAdapter.getItemViewType(position)
+            } else {
+                -1
+            }
+            // Hero 与分类条自身管理精确语义间距，不叠加额外网格 halfGap；
+            // 其余全宽行（如分类标题）保留垂直 halfGap。
+            if (viewType == MobileChannelAdapter.TYPE_HOME_HERO ||
+                viewType == MobileChannelAdapter.TYPE_CATEGORY_RAIL
+            ) {
+                outRect.set(0, 0, 0, 0)
+                return
+            }
             if (params == null || params.spanSize >= currentSpanCount) {
                 outRect.set(0, halfGap, 0, halfGap)
                 return
@@ -975,7 +988,12 @@ class MobileMainActivity : AppCompatActivity() {
                 rightEdge = rightEdge,
                 gap = halfGap * 2,
             )
-            outRect.set(left, halfGap, right, halfGap)
+            // 首排卡片紧贴 48dp 分类胶囊（内含 7dp 底部触控余白），顶部取 4dp 让视觉间距落在 11dp（10–12dp 目标区间）。
+            val isFirstRowBelowRail = position != RecyclerView.NO_POSITION &&
+                currentRows.any { it is MobileRow.CategoryRailRow } &&
+                MobileChannelList.isInTopGridRow(currentRows, position, currentSpanCount)
+            val topOffset = if (isFirstRowBelowRail) dp(4) else halfGap
+            outRect.set(left, topOffset, right, halfGap)
         }
     }
 

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 切台 OSD：暗色半透明面板，压住画面但不抢焦点 -->
+<!-- 切台 OSD / 底部信息条：深炭暗幕，压住画面但不抢焦点 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="@color/tv_panel_scrim" />
+    <solid android:color="@color/tv_canvas" />
     <corners android:radius="@dimen/tv_card_corner_radius" />
     <stroke android:width="@dimen/stage_stroke_thin" android:color="@color/tv_card_stroke" />
 </shape>

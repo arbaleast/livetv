@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 右侧换台抽屉半透暗玻璃底板：左缘 80% → 主体 85% 深炭暗玻璃，隐约透出底层画面层次 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="0"
+        android:endColor="@color/cb_drawer_glass_end"
+        android:startColor="@color/cb_drawer_glass_start" />
+</shape>

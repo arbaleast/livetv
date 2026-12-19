@@ -31,6 +31,10 @@ object ChannelTitlePolicy {
     /** 片段首尾残留的连接符与空白，防止组装时出现重复连接符。 */
     private val EDGE_SEPARATOR = Regex("""^[\s\u3000·]+|[\s\u3000·]+$""")
 
+    /** 台号前缀与中文副名边界：同时兼容带空格（`CCTV-2 财经`）与无空格粘连（`CCTV-4中文国际`）。 */
+    private val STATION_SUBTITLE_SPLIT =
+        Regex("""^([A-Za-z]+(?:-?\d+[A-Za-z+]*)?)(?:[\s\u3000]+|(?=[\u4E00-\u9FFF（(]))(.+)$""")
+
     /**
      * 把全角连字符、破折号以及 `-` 两侧的空格统一成半角紧凑 `CCTV-1`，
      * 其余文本原样保留；空串原样返回。
@@ -58,6 +62,24 @@ object ChannelTitlePolicy {
             program.isNotEmpty() -> program
             else -> subtitle
         }
+    }
+
+    /**
+     * 将频道全名拆分为「台号/主名 + 中文副名」，消除 `CCTV-4中文国际` 类无空格粘连。
+     *
+     * - `CCTV-4中文国际` → `("CCTV-4", "中文国际")`
+     * - `CCTV - 2 财经` → `("CCTV-2", "财经")`
+     * - `CCTV-5+体育赛事` → `("CCTV-5+", "体育赛事")`
+     * - `湖南卫视` → `("湖南卫视", "")`
+     */
+    fun splitStationAndSubtitle(raw: String): Pair<String, String> {
+        val normalized = normalizeHyphen(raw.trim())
+        if (normalized.isEmpty()) return "" to ""
+        val match = STATION_SUBTITLE_SPLIT.find(normalized) ?: return normalized to ""
+        val primary = match.groupValues[1].trim()
+        val subtitle = match.groupValues[2].trim()
+        if (primary.isEmpty() || subtitle.isEmpty()) return normalized to ""
+        return primary to subtitle
     }
 
     /** trim 并剥离首尾的连接符与空白。 */

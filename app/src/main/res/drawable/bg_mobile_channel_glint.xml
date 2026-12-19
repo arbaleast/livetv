@@ -6,4 +6,5 @@
         android:angle="270"
         android:endColor="@color/cb_card_glint_bottom"
         android:startColor="@color/cb_card_glint_top" />
+    <corners android:radius="@dimen/stage_radius_md" />
 </shape>

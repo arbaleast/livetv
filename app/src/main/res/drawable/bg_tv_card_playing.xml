@@ -1,17 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- TV 频道卡上次播放态：表面底叠主蓝半透层与主蓝细边 -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="@color/tv_card_surface" />
-            <corners android:radius="@dimen/tv_card_corner_radius" />
-        </shape>
-    </item>
-    <item>
-        <shape android:shape="rectangle">
-            <solid android:color="@color/stage_accent_soft" />
-            <corners android:radius="@dimen/tv_card_corner_radius" />
-            <stroke android:width="@dimen/stage_stroke_thin" android:color="@color/stage_accent_outline" />
-        </shape>
-    </item>
-</layer-list>
+<!-- 上次播放态：中性抬升表面；播放信号由卡片右上红点承担，不再叠主蓝层 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@android:color/transparent" />
+    <corners android:radius="@dimen/tv_card_corner_radius" />
+    <stroke android:width="@dimen/stage_stroke_thin" android:color="@color/tv_card_stroke" />
+</shape>
