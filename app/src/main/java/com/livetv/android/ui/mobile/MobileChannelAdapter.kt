@@ -1,6 +1,7 @@
 package com.livetv.android.ui.mobile
 
 import android.view.LayoutInflater
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.graphics.drawable.GradientDrawable
@@ -15,6 +16,7 @@ import com.livetv.android.databinding.ItemMobileChannelBinding
 import com.livetv.android.databinding.ItemMobileHomeCategoriesBinding
 import com.livetv.android.databinding.ItemMobileHomeHeroBinding
 import com.livetv.android.domain.model.Channel
+import com.livetv.android.util.ChannelTitlePolicy
 import com.livetv.android.util.paletteFor
 import kotlin.math.roundToInt
 
@@ -52,6 +54,12 @@ class MobileChannelAdapter(
     fun updateRows(newRows: List<MobileRow>) {
         rows = newRows
         notifyDataSetChanged()
+    }
+
+    /** 从播放页返回时只重绑 Hero 文案；光晕由 Activity 的根层背板独立刷新。 */
+    fun refreshHeroFrame() {
+        val position = rows.indexOfFirst { it is MobileRow.HomeHeroRow }
+        if (position >= 0) notifyItemChanged(position)
     }
 
     /** 安全区只影响行内容，不影响 Hero 的全幅背景。 */
@@ -147,7 +155,7 @@ class MobileChannelAdapter(
     private fun contentInsets(): IntArray =
         intArrayOf(contentLeftPx, contentTopPx, contentRightPx, contentBottomPx)
 
-    /** Hero 与频道砖共用同一个全幅渐变色板，不使用 EPG 截帧。 */
+    /** Hero 行只承载文案与入口；全幅氛围光晕在 Activity 根层背板统一绘制。 */
     class HomeHeroViewHolder(
         private val binding: ItemMobileHomeHeroBinding,
         private val heroHeightDp: Int,
@@ -159,26 +167,36 @@ class MobileChannelAdapter(
         fun bind(hero: MobileChannelList.HomeHero?) {
             val context = binding.root.context
             val heightPx = (heroHeightDp * context.resources.displayMetrics.density).toInt()
-            binding.homeHeroContainer.layoutParams.height = heightPx
-            binding.homeHeroFade.layoutParams.height = (heightPx * HERO_FADE_FRACTION).toInt()
-
+            if (wideHero) {
+                binding.homeHeroContainer.layoutParams.height = heightPx
+            } else {
+                binding.homeHeroContainer.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                binding.homeHeroContainer.minimumHeight = heightPx
+            }
             val (left, top, right, bottom) = insetsProvider()
             val horizontalPad = dp(context, 16)
+            // 宽屏顶栏悬浮在 Activity：从完整顶栏底边下方 12dp 起排主体行。
+            // top 已含顶栏测量高度，不再叠加 safeTop；同时限制在 120dp Hero 内，不挤掉下方网格。
+            val contentTop = if (wideHero) {
+                (top + dp(context, 12)).coerceAtMost(heightPx - dp(context, 48))
+            } else {
+                top
+            }
             binding.homeHeroInfo.setPadding(
                 left + horizontalPad,
-                top,
+                contentTop,
                 right + horizontalPad,
                 bottom,
             )
-
             if (hero == null) {
                 binding.homeHeroBadge.setText(R.string.mobile_home_hero_badge_start)
                 binding.homeHeroTitle.setText(R.string.mobile_continue_empty)
                 binding.homeHeroSubtitle.setText(R.string.mobile_home_hero_empty_subtitle)
+                binding.homeHeroSubtitle.visibility = View.VISIBLE
                 binding.homeHeroWatch.isEnabled = false
                 binding.homeHeroWatch.alpha = DISABLED_ALPHA
                 binding.homeHeroWatch.setOnClickListener(null)
-                binding.homeHeroContainer.setBackgroundResource(R.drawable.bg_home_hero_fallback)
+                binding.homeHeroContainer.setOnClickListener(null)
                 return
             }
 
@@ -186,18 +204,18 @@ class MobileChannelAdapter(
                 if (hero.hasHistory) R.string.mobile_home_hero_badge_continue
                 else R.string.mobile_home_hero_badge_start,
             )
-            binding.homeHeroTitle.text = hero.title
-            binding.homeHeroSubtitle.text = hero.subtitle
+            binding.homeHeroTitle.text = ChannelTitlePolicy.normalizeHyphen(hero.title)
+            val subtitle = ChannelTitlePolicy.normalizeHyphen(hero.subtitle.trim())
+            val title = ChannelTitlePolicy.normalizeHyphen(hero.title.trim())
+            val showSubtitle = subtitle.isNotEmpty() && subtitle != title &&
+                subtitle != ChannelTitlePolicy.normalizeHyphen(hero.targetChannel.name.trim())
+            binding.homeHeroSubtitle.text = if (showSubtitle) subtitle else ""
+            binding.homeHeroSubtitle.visibility = if (showSubtitle) View.VISIBLE else View.GONE
             binding.homeHeroWatch.isEnabled = true
             binding.homeHeroWatch.alpha = 1f
             binding.homeHeroWatch.setOnClickListener { onHeroClick() }
+            binding.homeHeroContainer.setOnClickListener { onHeroClick() }
 
-            val palette = paletteFor(hero.targetChannel.id, hero.targetChannel.name, hero.categoryName)
-            binding.homeHeroContainer.background = GradientDrawable(
-                if (wideHero) GradientDrawable.Orientation.LEFT_RIGHT
-                else GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(palette.startColorArgb, palette.endColorArgb),
-            )
         }
     }
 
@@ -266,7 +284,7 @@ class MobileChannelAdapter(
 
             // 主标题为频道编号/完整台名，副标题为后缀名称或精简分类文案。
             val typography = MobileChannelList.resolveCardTypography(channel, card.categoryName)
-            binding.channelName.text = typography.title
+            binding.channelName.text = ChannelTitlePolicy.normalizeHyphen(typography.title)
             binding.channelDescription.text = typography.subtitle
             binding.channelDescription.visibility =
                 if (typography.subtitle.isBlank()) View.GONE else View.VISIBLE
@@ -321,6 +339,8 @@ class MobileChannelAdapter(
                 context.resources.getDimensionPixelSize(R.dimen.stage_focus_stroke_width)
             val focusColor = ContextCompat.getColor(context, R.color.cb_focus_outline)
             val focusScale = resolveFloatResource(context, R.dimen.cb_focus_scale)
+            val pressScale = resolveFloatResource(context, R.dimen.cb_press_scale)
+            var isPressed = false
             fun applyFocusState(focused: Boolean) {
                 brickBackground.setStroke(
                     if (focused) focusStrokeWidth else 0,
@@ -330,7 +350,16 @@ class MobileChannelAdapter(
                 root.animate()
                     .scaleX(if (focused) focusScale else 1f)
                     .scaleY(if (focused) focusScale else 1f)
-                    .setDuration(FOCUS_ANIM_MS)
+                    .setDuration(CARD_MOTION_MS)
+                    .setInterpolator(AccelerateDecelerateInterpolator())
+                    .start()
+            }
+            fun animateScale(scale: Float) {
+                root.animate().cancel()
+                root.animate()
+                    .scaleX(scale)
+                    .scaleY(scale)
+                    .setDuration(CARD_MOTION_MS)
                     .setInterpolator(AccelerateDecelerateInterpolator())
                     .start()
             }
@@ -338,9 +367,25 @@ class MobileChannelAdapter(
             if (root.hasFocus()) {
                 applyFocusState(true)
             } else {
-                brickBackground.setStroke(0, focusColor)
+                brickBackground.setStroke(0, 0)
             }
-            root.setOnFocusChangeListener { _, hasFocus -> applyFocusState(hasFocus) }
+            root.setOnFocusChangeListener { _, hasFocus ->
+                applyFocusState(hasFocus)
+                if (!isPressed) animateScale(if (hasFocus) focusScale else 1f)
+            }
+            root.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        isPressed = true
+                        animateScale(pressScale)
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        isPressed = false
+                        animateScale(if (view.hasFocus()) focusScale else 1f)
+                    }
+                }
+                false
+            }
         }
     }
 
@@ -349,8 +394,7 @@ class MobileChannelAdapter(
         const val TYPE_CATEGORY_RAIL = 3
         const val TYPE_HEADER = 0
         const val TYPE_CHANNEL = 1
-        private const val FOCUS_ANIM_MS = 120L
-        private const val HERO_FADE_FRACTION = 0.2f
+        private const val CARD_MOTION_MS = 120L
         private const val DISABLED_ALPHA = 0.5f
 
         private fun dp(context: android.content.Context, value: Int): Int =

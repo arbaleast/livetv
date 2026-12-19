@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 顶部横向分类胶囊：复用共享 cb 分类胶囊四态，内层 36dp 视觉 + 外层 48dp 触控热区 -->
+<!-- 顶部横向分类胶囊：复用共享 cb 分类胶囊四态，内层 34dp 视觉 + 外层 48dp 触控热区 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/category_rail_item"
     android:layout_width="wrap_content"
@@ -11,16 +11,16 @@
 
     <LinearLayout
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
+        android:layout_height="@dimen/mobile_home_category_pill_visual_height"
         android:layout_gravity="center"
         android:background="@drawable/bg_cb_category_chip"
         android:duplicateParentState="true"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="14dp"
-        android:paddingTop="6dp"
+        android:paddingTop="@dimen/mobile_home_category_pill_vertical_padding"
         android:paddingEnd="14dp"
-        android:paddingBottom="6dp">
+        android:paddingBottom="@dimen/mobile_home_category_pill_vertical_padding">
 
         <TextView
             android:id="@+id/rail_category_name"

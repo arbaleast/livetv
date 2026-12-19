@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 5B 频道砖顶部微高光：由上至下从 14% 白衰减到 2% 白，无四边均匀描边。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:endColor="@color/cb_card_glint_bottom"
+        android:startColor="@color/cb_card_glint_top" />
+</shape>

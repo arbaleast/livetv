@@ -9,6 +9,67 @@
     android:layout_height="match_parent"
     android:background="@color/cb_canvas">
 
+    <!-- 根层氛围光晕：跨 Hero、分类条与第一排卡片背后，受 BOUNDS 硬裁剪。 -->
+    <FrameLayout
+        android:id="@+id/home_ambient_backdrop"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/cb_canvas"
+        android:clipChildren="true"
+        android:clipToPadding="true">
+
+        <View
+            android:id="@+id/home_ambient_gradient"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_home_hero_fallback"
+            android:clickable="false"
+            android:focusable="false" />
+
+        <ImageView
+            android:id="@+id/home_ambient_frame"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:importantForAccessibility="no"
+            android:scaleType="matrix"
+            android:visibility="gone" />
+
+        <View
+            android:id="@+id/home_ambient_dim"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_home_hero_dim"
+            android:clickable="false"
+            android:focusable="false" />
+
+        <View
+            android:id="@+id/home_ambient_top_scrim"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/mobile_home_hero_top_scrim_height"
+            android:layout_gravity="top"
+            android:background="@drawable/bg_home_hero_top_scrim"
+            android:clickable="false"
+            android:focusable="false" />
+
+        <View
+            android:id="@+id/home_ambient_left_scrim"
+            android:layout_width="@dimen/mobile_home_hero_left_scrim_width"
+            android:layout_height="match_parent"
+            android:layout_gravity="start|center_vertical"
+            android:background="@drawable/bg_home_hero_left_scrim"
+            android:clickable="false"
+            android:focusable="false" />
+
+        <View
+            android:id="@+id/home_ambient_fade"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_home_ambient_fade"
+            android:clickable="false"
+            android:focusable="false" />
+    </FrameLayout>
+
     <FrameLayout
         android:id="@+id/layout_content"
         android:layout_width="match_parent"
@@ -18,6 +79,7 @@
             android:id="@+id/rv_channels"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@android:color/transparent"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:overScrollMode="never"

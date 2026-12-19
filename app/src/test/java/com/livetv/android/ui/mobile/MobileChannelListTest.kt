@@ -662,20 +662,44 @@ class MobileChannelListTest {
         assertEquals(2, MobileChannelList.homeGridSpanCount(0))
         assertEquals(2, MobileChannelList.homeGridSpanCount(360))
         assertEquals(2, MobileChannelList.homeGridSpanCount(599))
-        assertEquals(3, MobileChannelList.homeGridSpanCount(600))
-        assertEquals(3, MobileChannelList.homeGridSpanCount(840))
+        assertEquals(4, MobileChannelList.homeGridSpanCount(600))
+        assertEquals(4, MobileChannelList.homeGridSpanCount(840))
+        assertEquals(10, MobileChannelList.homeGridSpacingDp(599))
+        assertEquals(12, MobileChannelList.homeGridSpacingDp(600))
     }
 
     @Test
     fun `home hero height follows viewport ratio with safe clamp and fallback`() {
-        assertEquals(240, MobileChannelList.homeHeroHeightDp(360, wide = false))
+        assertEquals(176, MobileChannelList.homeHeroHeightDp(360, wide = false))
         assertEquals(336, MobileChannelList.homeHeroHeightDp(800, wide = false))
         assertEquals(480, MobileChannelList.homeHeroHeightDp(1600, wide = false))
-        assertEquals(112, MobileChannelList.homeHeroHeightDp(300, wide = true))
-        assertEquals(160, MobileChannelList.homeHeroHeightDp(800, wide = true))
-        assertEquals(180, MobileChannelList.homeHeroHeightDp(1400, wide = true))
+        assertEquals(176, MobileChannelList.homeHeroHeightDp(300, wide = true))
+        assertEquals(392, MobileChannelList.homeHeroHeightDp(800, wide = true))
+        assertEquals(480, MobileChannelList.homeHeroHeightDp(1400, wide = true))
         assertEquals(320, MobileChannelList.homeHeroHeightDp(0, wide = false))
-        assertEquals(120, MobileChannelList.homeHeroHeightDp(-1, wide = true))
+        assertEquals(176, MobileChannelList.homeHeroHeightDp(-1, wide = true))
+    }
+
+    @Test
+    fun `homeGridColumnInsets keeps four columns equal width with asymmetric cutout`() {
+        val spanCount = 4
+        val leftEdge = 120
+        val rightEdge = 48
+        val gap = 24
+        val offsets = (0 until spanCount).map { col ->
+            MobileChannelList.homeGridColumnInsets(col, spanCount, leftEdge, rightEdge, gap)
+        }
+        assertEquals(leftEdge, offsets.first().first)
+        assertEquals(rightEdge, offsets.last().second)
+        val sums = offsets.map { it.first + it.second }
+        assertTrue("每列总扣减量应一致：$sums", sums.max() - sums.min() <= 1)
+        for (col in 1 until spanCount) {
+            assertEquals(
+                "第 $col 列与前一列间距应等于 gap",
+                gap,
+                offsets[col - 1].second + offsets[col].first,
+            )
+        }
     }
 
     @Test
@@ -734,11 +758,42 @@ class MobileChannelListTest {
             favoriteIds = emptySet(),
             lastPlayedChannelId = "cctv:cctv4",
         )
-        assertEquals("CCTV-4 中文国际", hero?.title)
-        assertEquals("央视", hero?.subtitle)
+        assertEquals("CCTV-4", hero?.title)
+        assertEquals("中文国际", hero?.subtitle)
         assertEquals("继续观看", hero?.badgeLabel)
         assertEquals(true, hero?.hasHistory)
         assertEquals("cctv:cctv4", hero?.targetChannel?.id)
+    }
+
+    @Test
+    fun `resolveHomeHero formats in-memory epg subtitle without network`() {
+        val cctv2 = channel("cctv:cctv2", "CCTV-2 财经")
+        val categories = listOf(category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv2)))
+        val hero = MobileChannelList.resolveHomeHero(
+            categories = categories,
+            selectedCategoryId = null,
+            favoriteIds = emptySet(),
+            lastPlayedChannelId = null,
+            currentProgramOf = { "经济信息联播" },
+        )
+        assertEquals("财经 · 经济信息联播", hero?.subtitle)
+        assertEquals("经济信息联播", hero?.currentProgram)
+
+        val fallback = MobileChannelList.resolveHomeHero(
+            categories = categories,
+            selectedCategoryId = null,
+            favoriteIds = emptySet(),
+            lastPlayedChannelId = null,
+        )
+        assertEquals("财经", fallback?.subtitle)
+        assertNull(fallback?.currentProgram)
+    }
+
+    @Test
+    fun `resolveCardTypography normalizes spaced hyphen`() {
+        val spaced = channel("cctv:cctv1", "CCTV - 1 综合")
+        assertEquals("CCTV-1", MobileChannelList.resolveCardTypography(spaced, "央视").title)
+        assertEquals("综合", MobileChannelList.resolveCardTypography(spaced, "央视").subtitle)
     }
 
     @Test
@@ -756,8 +811,8 @@ class MobileChannelListTest {
             favoriteIds = setOf("mgtv:280"),
             lastPlayedChannelId = "missing",
         )
-        assertEquals("CCTV-1 综合", fallback?.title)
-        assertEquals("央视", fallback?.subtitle)
+        assertEquals("CCTV-1", fallback?.title)
+        assertEquals("综合", fallback?.subtitle)
         assertEquals("推荐观看", fallback?.badgeLabel)
         assertEquals(false, fallback?.hasHistory)
 
@@ -769,6 +824,32 @@ class MobileChannelListTest {
         )
         assertNull(emptyFavorites)
         assertNull(MobileChannelList.resolveHomeHero(emptyList(), null, emptySet(), null))
+    }
+
+    @Test
+    fun `buildHomeRows keeps plain channel cards on wide screens without a shelf row`() {
+        val cctv1 = channel("cctv:cctv1", "CCTV-1 综合")
+        val cctv4 = channel("cctv:cctv4", "CCTV-4 中文国际")
+        val hunan = channel("mgtv:280", "湖南经视")
+        val categories = listOf(
+            category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1, cctv4)),
+            category(ChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
+        )
+
+        val rows = MobileChannelList.buildHomeRows(
+            categories = categories,
+            favoriteIds = emptySet(),
+            selectedCategoryId = null,
+            lastPlayedChannelId = null,
+            wide = true,
+        )
+        assertEquals(5, rows.size)
+        assertTrue(rows[0] is MobileRow.HomeHeroRow)
+        assertTrue(rows[1] is MobileRow.CategoryRailRow)
+        assertEquals(
+            listOf("cctv:cctv1", "cctv:cctv4", "mgtv:280"),
+            rows.filterIsInstance<MobileRow.ChannelCard>().map { it.channel.id },
+        )
     }
 
 }

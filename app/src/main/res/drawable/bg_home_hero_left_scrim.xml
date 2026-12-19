@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hero 左侧暗幕：保护亮画面下的徽章、主副标题与操作按钮 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="180"
+        android:endColor="@color/cb_hero_scrim_strong"
+        android:startColor="@android:color/transparent" />
+</shape>

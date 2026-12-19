@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hero 实景轻氛围压暗：让照片退居背景，同时保护前景白字可读性 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/cb_hero_dim" />
+</shape>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 5B Hero 胶囊内的极小红色锚点，使用语义色，不写十六进制。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <size
+                android:width="@dimen/mobile_home_hero_badge_dot"
+                android:height="@dimen/mobile_home_hero_badge_dot" />
+            <solid android:color="@color/cb_live_red" />
+        </shape>
+    </item>
+</layer-list>

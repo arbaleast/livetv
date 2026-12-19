@@ -4,6 +4,8 @@
     android:shape="rectangle">
     <gradient
         android:angle="270"
+        android:centerColor="@color/cb_hero_dim"
+        android:centerY="0.35"
         android:endColor="@color/cb_canvas"
         android:startColor="@android:color/transparent" />
 </shape>

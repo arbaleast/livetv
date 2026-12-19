@@ -144,6 +144,8 @@
     <color name="palette_cb_inverse_pressed">#FFE6E6E6</color>
     <color name="palette_cb_scrim_start">#E6000000</color>
     <color name="palette_cb_more_panel_bg">#E61C1C1E</color>
+    <color name="palette_hero_dim">#47000000</color>
+    <color name="palette_hero_scrim_strong">#B3000000</color>
     <color name="palette_cb_soft_button_bg">#33000000</color>
     <color name="palette_cb_soft_button_pressed">#66000000</color>
     <color name="palette_cb_soft_button_selected">#33FFFFFF</color>
@@ -184,6 +186,8 @@
     <color name="cb_scrim_start">@color/palette_cb_scrim_start</color>
     <color name="cb_scrim_mid">@color/palette_black_80</color>
     <color name="cb_scrim_end">@android:color/transparent</color>
+    <color name="cb_hero_dim">@color/palette_hero_dim</color>
+    <color name="cb_hero_scrim_strong">@color/palette_hero_scrim_strong</color>
     <color name="cb_more_panel_bg">@color/palette_cb_more_panel_bg</color>
     <color name="cb_soft_button_bg">@color/palette_cb_soft_button_bg</color>
     <color name="cb_soft_button_pressed">@color/palette_cb_soft_button_pressed</color>
@@ -208,4 +212,9 @@
 
     <!-- Phase 3A 手机首页 Hero / 频道砖共享语义 -->
     <color name="mobile_home_last_played_marker">@color/cb_drawer_text_secondary</color>
+    <color name="mobile_home_brick_edge">@color/palette_white_14</color>
+    <!-- 5B 频道砖顶部微高光：14% 半透白顺滑衰减至 2%，避免四边均匀灰线框。 -->
+    <color name="cb_card_glint_top">#24FFFFFF</color>
+    <color name="cb_card_glint_bottom">#05FFFFFF</color>
+    <color name="cb_hero_badge_surface">#CC1C1C1E</color>
 </resources>

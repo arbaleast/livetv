@@ -2,6 +2,7 @@ package com.livetv.android.ui.mobile
 
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
+import com.livetv.android.util.ChannelTitlePolicy
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -33,6 +34,7 @@ sealed class MobileRow {
         val categoryId: String = "",
         val categoryName: String = "",
     ) : MobileRow()
+
 }
 
 /**
@@ -428,10 +430,13 @@ object MobileChannelList {
      * 主标题保持全称、副标题回落到所属分类名，避免单行拥挤被截断。
      */
     fun resolveCardTypography(channel: Channel, categoryName: String): CardTypography {
-        val name = channel.name.trim()
+        val name = ChannelTitlePolicy.normalizeHyphen(channel.name.trim())
         val match = STATION_CODE_PREFIX.find(name)
         if (match != null) {
-            return CardTypography(title = match.groupValues[1], subtitle = match.groupValues[2].trim())
+            return CardTypography(
+                title = ChannelTitlePolicy.normalizeHyphen(match.groupValues[1]),
+                subtitle = ChannelTitlePolicy.normalizeHyphen(match.groupValues[2].trim()),
+            )
         }
         return CardTypography(title = name, subtitle = categoryName.trim())
     }
@@ -466,11 +471,15 @@ object MobileChannelList {
     fun resolveHomeWallSpanCount(screenWidthDp: Int): Int = HOME_WALL_SPAN_COUNT
 
     /**
-     * Phase 3A 手机首页列数：窄屏 2 列、w600dp 宽屏 3 列，只按可用宽度决定，不看屏幕方向。
+     * 5B 手机首页列数：窄屏 2 列、w600dp 宽屏 4 列，只按可用宽度决定，不看屏幕方向。
      * 留空或非法宽度按窄屏的 2 列兜底，避免首次测量抖动成 1 列。
      */
     fun homeGridSpanCount(screenWidthDp: Int): Int =
-        if (screenWidthDp >= LEFT_RAIL_MIN_WIDTH_DP) 3 else 2
+        if (screenWidthDp >= LEFT_RAIL_MIN_WIDTH_DP) 4 else 2
+
+    /** 频道网格列间距（dp）：窄屏 10dp、宽屏 12dp，行列一致。 */
+    fun homeGridSpacingDp(screenWidthDp: Int): Int =
+        if (screenWidthDp >= LEFT_RAIL_MIN_WIDTH_DP) 12 else 10
 
     /**
      * 首页频道砖等宽列内缩：按 GridLayoutManager 分配的等宽 slot 计算，
@@ -502,30 +511,32 @@ object MobileChannelList {
         return left to right
     }
 
-    /** Phase 3A Hero 高度（dp）：窄屏约 42% 屏高，w600dp 克制 banner；限制上下界避免矮屏挤掉网格。 */
+    /** Hero 高度（dp）：窄屏约 42% 屏高，宽屏约 49% 屏高并留出首排 4 卡完整可见。 */
     fun homeHeroHeightDp(screenHeightDp: Int, wide: Boolean): Int {
-        if (screenHeightDp <= 0) return if (wide) 120 else 320
-        val fraction = if (wide) 0.20 else 0.42
-        val minHeight = if (wide) 112 else 240
-        val maxHeight = if (wide) 180 else 480
-        return (screenHeightDp * fraction).roundToInt().coerceIn(minHeight, maxHeight)
+        if (screenHeightDp <= 0) return if (wide) 176 else 320
+        val fraction = if (wide) 0.49f else 0.42f
+        return (screenHeightDp * fraction).roundToInt().coerceIn(176, 480)
     }
 
     /**
-     * Phase 3A 首页行序列：Hero 与分类胶囊作为两个全宽行进入同一 RecyclerView，
-     * 后面接平铺频道砖。Hero 只使用真实频道与分类，不伪造 EPG 节目。
+     * 5B 首页行序列：Hero 与分类胶囊作为两个全宽行进入同一 RecyclerView，
+     * 后面接 2/4 列平铺频道砖。Hero 只使用内存 EPG 已有节目，不发起请求。
      */
+    @Suppress("UNUSED_PARAMETER")
     fun buildHomeRows(
         categories: List<ChannelCategory>,
         favoriteIds: Set<String>,
         selectedCategoryId: String?,
         lastPlayedChannelId: String?,
+        wide: Boolean = false,
+        currentProgramOf: (Channel) -> String? = { null },
     ): List<MobileRow> {
         val hero = resolveHomeHero(
             categories = categories,
             selectedCategoryId = selectedCategoryId,
             favoriteIds = favoriteIds,
             lastPlayedChannelId = lastPlayedChannelId,
+            currentProgramOf = currentProgramOf,
         )
         val railItems = buildHomeCategoryCapsules(categories, favoriteIds, selectedCategoryId)
         return buildList {
@@ -538,7 +549,7 @@ object MobileChannelList {
     const val HERO_BADGE_CONTINUE = "继续观看"
     const val HERO_BADGE_START = "推荐观看"
 
-    /** Phase 3A 首页 Hero 的展示模型：只使用真实频道/分类/上次播放，不虚构 EPG 节目或海报。 */
+    /** 5B 首页 Hero 的展示模型：真实频道 + 内存 EPG 当前节目，零网络请求。 */
     data class HomeHero(
         val targetChannel: Channel,
         val categoryName: String,
@@ -546,19 +557,21 @@ object MobileChannelList {
         val badgeLabel: String,
         val title: String,
         val subtitle: String,
+        val currentProgram: String? = null,
     )
 
     /**
      * 解析首页 Hero：优先当前筛选范围内上次播放的频道；没有历史时取该范围首个频道，
      * 徽章相应显示“继续观看”或“开始观看”。无任何频道时返回 null，由 UI 走空态。
      *
-     * 这里没有 EPG 数据源，标题只用频道名、副标题只用真实分类名，不让首页伪造节目简介。
+     * [currentProgramOf] 只能读取调用方已有的内存 EPG；没有缓存时副标题回落到真实分类名。
      */
     fun resolveHomeHero(
         categories: List<ChannelCategory>,
         selectedCategoryId: String?,
         favoriteIds: Set<String>,
         lastPlayedChannelId: String?,
+        currentProgramOf: (Channel) -> String? = { null },
     ): HomeHero? {
         val seen = HashSet<String>()
         val candidates = mutableListOf<Pair<Channel, String>>()
@@ -585,13 +598,16 @@ object MobileChannelList {
         val chosen = candidates[if (lastIndex >= 0) lastIndex else 0]
         val hasHistory = lastIndex >= 0
         val categoryName = chosen.second.trim()
+        val typography = resolveCardTypography(chosen.first, categoryName)
+        val currentProgram = currentProgramOf(chosen.first)?.trim().takeUnless { it.isNullOrEmpty() }
         return HomeHero(
             targetChannel = chosen.first,
             categoryName = categoryName,
             hasHistory = hasHistory,
             badgeLabel = if (hasHistory) HERO_BADGE_CONTINUE else HERO_BADGE_START,
-            title = chosen.first.name,
-            subtitle = categoryName,
+            title = ChannelTitlePolicy.normalizeHyphen(typography.title),
+            subtitle = ChannelTitlePolicy.formatHeroSubtitle(typography.subtitle, currentProgram),
+            currentProgram = currentProgram,
         )
     }
 

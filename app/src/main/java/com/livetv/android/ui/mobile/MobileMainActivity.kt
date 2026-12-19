@@ -2,6 +2,7 @@ package com.livetv.android.ui.mobile
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
 import android.os.Bundle
 import android.text.Editable
@@ -15,10 +16,17 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -33,6 +41,8 @@ import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.databinding.ActivityMobileMainBinding
 import com.livetv.android.domain.model.Channel
+import com.livetv.android.domain.epg.CctvEpgResolution
+import com.livetv.android.data.cctv.CctvEpgRepository
 import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.perf.PerfFaultPlan
@@ -46,6 +56,8 @@ import com.livetv.android.webplayer.CctvWebChannel
 import com.livetv.android.webplayer.CctvWebPlayerActivity
 import com.livetv.android.webplayer.CctvWebWarmup
 import com.livetv.android.util.HeaderAutoHidePolicy
+import com.livetv.android.util.HomeAmbientScrollPolicy
+import com.livetv.android.util.paletteFor
 
 /**
  * 手机 / 平板端的主界面：响应式分类导航 + 实时搜索 + 本地收藏 + 自适应触控网格。
@@ -56,6 +68,9 @@ import com.livetv.android.util.HeaderAutoHidePolicy
  * - 上次播放频道与收藏列表通过 [PlayerUiPreferences] 与 `MobileNativePlayerActivity` 双向同步。
  */
 class MobileMainActivity : AppCompatActivity() {
+    private val heroFrameCache: HeroFrameCache by lazy { HeroFrameCache(applicationContext) }
+    private lateinit var ambientBackdrop: HomeAmbientBackdrop
+    private var ambientFrameJob: Job? = null
 
     companion object {
         private const val STATE_SELECTED_CATEGORY_ID = "selected_category_id"
@@ -141,6 +156,7 @@ class MobileMainActivity : AppCompatActivity() {
     private var headerHidden = false
 
     private var accumulatedDy = 0
+    private var ambientScrollY = 0
     private var lastOpenChannelElapsedMs = 0L
 
     private val searchBackCallback = object : OnBackPressedCallback(false) {
@@ -175,6 +191,12 @@ class MobileMainActivity : AppCompatActivity() {
         )
 
         setupList()
+        ambientBackdrop = HomeAmbientBackdrop(
+            root = binding.homeAmbientBackdrop,
+            frame = binding.homeAmbientFrame,
+            fade = binding.homeAmbientFade,
+            gradient = binding.homeAmbientGradient,
+        ).also { it.applyBoundsClip() }
         setupHeaderActions()
         setupDebugEntries()
         setupSearchActions()
@@ -192,6 +214,8 @@ class MobileMainActivity : AppCompatActivity() {
         // 从弹窗/播放页返回时收起状态栏，并同步播放页内最新的切台与收藏变更
         applyImmersiveSystemBars()
         syncPreferencesFromPlayer()
+        channelAdapter.refreshHeroFrame()
+        refreshAmbientBackdrop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -235,7 +259,9 @@ class MobileMainActivity : AppCompatActivity() {
             binding.mobileRoot.setPadding(0, 0, 0, 0)
             binding.layoutTopHeaderContainer.setPadding(
                 safeLeftPx,
-                safeTopPx,
+                safeTopPx + resources.getDimensionPixelSize(
+                    R.dimen.mobile_home_top_header_breathing,
+                ),
                 safeRightPx,
                 0,
             )
@@ -660,9 +686,10 @@ class MobileMainActivity : AppCompatActivity() {
     // ---------------- 列表与网格 ----------------
 
     private fun setupList() {
+        val wide = isFloatingHeaderMode()
         val heroHeightDp = MobileChannelList.homeHeroHeightDp(
             resources.configuration.screenHeightDp,
-            isFloatingHeaderMode(),
+            wide,
         )
         channelAdapter = MobileChannelAdapter(
             rows = emptyList(),
@@ -699,6 +726,12 @@ class MobileMainActivity : AppCompatActivity() {
             }
         })
         binding.rvChannels.addOnScrollListener(headerHideOnScrollListener())
+        binding.rvChannels.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                ambientScrollY = maxOf(0, recyclerView.computeVerticalScrollOffset())
+                applyAmbientScrollTransform()
+            }
+        })
         binding.layoutTopHeaderContainer.post {
             // 顶栏容器与顶部安全区留白一起位移；Hero 内容区同步避开顶栏。
             headerHeightPx = maxOf(
@@ -734,6 +767,60 @@ class MobileMainActivity : AppCompatActivity() {
             lastPlayedChannelId = lastPlayedChannelId,
         ) ?: return
         openChannel(hero.targetChannel)
+    }
+
+    /** 根层氛围背板：跟随当前 Hero 频道切换渐变与尾帧，切台返回时做 280ms Crossfade。 */
+    private fun refreshAmbientBackdrop() {
+        if (!::ambientBackdrop.isInitialized) return
+        ambientFrameJob?.cancel()
+        val hero = currentRows.firstOrNull { it is MobileRow.HomeHeroRow }
+            ?.let { (it as MobileRow.HomeHeroRow).hero }
+        if (hero == null) {
+            ambientBackdrop.setGradientBackground(
+                GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(
+                        paletteFor("", "", "").startColorArgb,
+                        paletteFor("", "", "").endColorArgb,
+                    ),
+                ),
+            )
+            ambientBackdrop.clearFrame()
+            return
+        }
+        val palette = paletteFor(hero.targetChannel.id, hero.targetChannel.name, hero.categoryName)
+        ambientBackdrop.setGradientBackground(
+            GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(palette.startColorArgb, palette.endColorArgb),
+            ),
+        )
+        val channelId = hero.targetChannel.id
+        ambientFrameJob = lifecycleScope.launch {
+            val bitmap = heroFrameCache.loadAmbient(channelId)
+            if (!isActive) return@launch
+            ambientBackdrop.setFrameBitmap(bitmap)
+        }
+    }
+
+    private fun applyAmbientScrollTransform() {
+        if (!::ambientBackdrop.isInitialized) return
+        val density = resources.displayMetrics.density
+        val heroHeightPx = (MobileChannelList.homeHeroHeightDp(
+            resources.configuration.screenHeightDp,
+            isFloatingHeaderMode(),
+        ) * density).roundToInt()
+        val firstFoldPx = heroHeightPx + (resources.displayMetrics.heightPixels * 0.35f).roundToInt()
+        val transform = HomeAmbientScrollPolicy.transform(
+            scrollY = ambientScrollY,
+            heroHeightPx = heroHeightPx,
+            firstFoldPx = firstFoldPx,
+        )
+        if (transform == null) {
+            ambientBackdrop.applyTransform(0, 1f)
+        } else {
+            ambientBackdrop.applyTransform(transform.translationY, transform.alpha)
+        }
     }
 
     private fun applyGridSpanCount() {
@@ -856,7 +943,6 @@ class MobileMainActivity : AppCompatActivity() {
     private inner class GridSpacingDecoration(
         private val horizontalInsets: () -> Pair<Int, Int>,
     ) : RecyclerView.ItemDecoration() {
-        private val halfGap = resources.getDimensionPixelSize(R.dimen.mobile_home_grid_gap_half)
         private val contentEdge =
             resources.getDimensionPixelSize(R.dimen.mobile_home_grid_content_edge)
 
@@ -867,6 +953,13 @@ class MobileMainActivity : AppCompatActivity() {
             state: RecyclerView.State,
         ) {
             val (safeLeft, safeRight) = horizontalInsets()
+            val gapDp = MobileChannelList.homeGridSpacingDp(
+                MobileChannelList.pxToDp(
+                    parent.width - safeLeft - safeRight,
+                    resources.displayMetrics.density,
+                ),
+            )
+            val halfGap = (gapDp * resources.displayMetrics.density / 2f).roundToInt()
             val params = view.layoutParams as? GridLayoutManager.LayoutParams
             // Hero / 分类条 / 分组标题跨满整行，不参与频道砖的等宽列内缩。
             if (params == null || params.spanSize >= currentSpanCount) {
@@ -918,8 +1011,9 @@ class MobileMainActivity : AppCompatActivity() {
             closeSearchMode(restoreFocusToSearchButton = false)
         }
         applyFilter()
+        resetAmbientScrollState()
         showTopHeader(animate = true)
-        binding.rvChannels.scrollToPosition(0)
+        binding.rvChannels.smoothScrollToPosition(0)
     }
 
     private fun applyFilter() {
@@ -939,6 +1033,8 @@ class MobileMainActivity : AppCompatActivity() {
                 favoriteIds = favoriteIds,
                 selectedCategoryId = selectedCategoryId,
                 lastPlayedChannelId = lastPlayedChannelId,
+                wide = isFloatingHeaderMode(),
+                currentProgramOf = ::resolveHeroCurrentProgram,
             )
         }
         currentRows = rows
@@ -966,9 +1062,23 @@ class MobileMainActivity : AppCompatActivity() {
         binding.emptyContainer.visibility = View.GONE
         binding.rvChannels.visibility = View.VISIBLE
         channelAdapter.updateRows(rows)
+        refreshAmbientBackdrop()
         binding.rvChannels.post {
             if (!canScroll()) showTopHeader(animate = true)
         }
+    }
+
+    private fun resetAmbientScrollState() {
+        ambientScrollY = 0
+        applyAmbientScrollTransform()
+    }
+
+    /** 只读内存 EPG 当前节目，不触发刷新或网络请求；无缓存时 Hero 副标题回落到频道分类。 */
+    private fun resolveHeroCurrentProgram(channel: Channel): String? {
+        val epgId = channel.epgId.trim()
+        if (epgId.isEmpty() || epgId == CctvEpgRepository.SKIP_EPG_ID) return null
+        val resolution = app.cctvEpgRepository.resolveNow(epgId)
+        return (resolution as? CctvEpgResolution.Playing)?.program?.title?.trim().takeUnless { it.isNullOrEmpty() }
     }
 
     private fun toggleFavoriteChannel(channel: Channel) {

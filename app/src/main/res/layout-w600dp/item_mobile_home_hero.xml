@@ -1,47 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Phase 3A 返工：宽屏 Hero 收敛为横向紧凑排布，背景仍铺满整行宽度。 -->
+<!-- 20:9 横屏 Hero：保持紧凑占比，左侧文案块与右侧操作区并排，避免副标题与按钮被裁切。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/home_hero_container"
     android:layout_width="match_parent"
     android:layout_height="@dimen/mobile_home_hero_height_wide"
-    android:background="@drawable/bg_home_hero_fallback"
-    android:clipChildren="true">
-
-    <View
-        android:id="@+id/home_hero_fade"
-        android:layout_width="match_parent"
-        android:layout_height="@dimen/mobile_home_hero_fade_height"
-        android:layout_gravity="bottom"
-        android:background="@drawable/bg_home_hero_fade"
-        android:clickable="false"
-        android:focusable="false" />
+    android:clipChildren="true"
+    android:clipToPadding="true">
 
     <LinearLayout
         android:id="@+id/home_hero_info"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:gravity="center_vertical"
+        android:gravity="bottom"
         android:orientation="horizontal"
         android:paddingStart="16dp"
+        android:paddingTop="@dimen/mobile_home_hero_wide_body_top"
         android:paddingEnd="16dp">
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_gravity="center_vertical"
             android:layout_weight="1"
+            android:gravity="start|center_vertical"
             android:orientation="vertical">
 
             <TextView
                 android:id="@+id/home_hero_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_home_hero_badge"
+                android:drawableStart="@drawable/bg_home_hero_badge_dot"
+                android:drawablePadding="6dp"
                 android:gravity="center"
                 android:includeFontPadding="false"
-                android:paddingStart="10dp"
-                android:paddingTop="5dp"
-                android:paddingEnd="10dp"
-                android:paddingBottom="5dp"
                 android:textColor="@color/cb_on_dark_text"
                 android:textSize="@dimen/stage_text_micro" />
 
@@ -49,32 +40,31 @@
                 android:id="@+id/home_hero_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:textColor="@color/cb_on_dark_text"
-                android:textSize="@dimen/stage_text_title"
+                android:textSize="@dimen/mobile_home_hero_title_wide"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/home_hero_subtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
                 android:ellipsize="end"
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:textColor="@color/cb_drawer_text_secondary"
-                android:textSize="@dimen/stage_text_caption" />
+                android:textSize="@dimen/stage_text_micro" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/home_hero_watch"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:background="@drawable/bg_cb_inverse_button"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="12dp"
+            android:background="@drawable/bg_home_hero_watch_inset"
             android:clickable="true"
             android:drawableStart="@drawable/ic_player_play"
             android:drawableTint="@color/cb_inverse_text"
@@ -82,9 +72,9 @@
             android:focusable="true"
             android:gravity="center"
             android:minWidth="@dimen/cb_inverse_button_min_width"
-            android:minHeight="@dimen/mobile_home_hero_watch_height"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
+            android:minHeight="@dimen/mobile_home_touch_target_min"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
             android:text="@string/mobile_home_hero_watch_now"
             android:textColor="@color/cb_inverse_text"
             android:textSize="@dimen/stage_text_body"

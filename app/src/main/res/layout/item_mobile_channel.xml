@@ -9,7 +9,9 @@
     android:layout_height="wrap_content"
     android:background="@drawable/bg_mobile_channel_card"
     android:clickable="true"
+    android:clipChildren="false"
     android:focusable="true"
+    android:foreground="@drawable/bg_mobile_channel_glint"
     android:paddingStart="8dp"
     android:paddingTop="8dp"
     android:paddingEnd="8dp"
@@ -18,8 +20,8 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:gravity="center_horizontal"
+        android:layout_gravity="bottom|start"
+        android:gravity="start|bottom"
         android:orientation="vertical">
 
         <TextView
@@ -27,21 +29,20 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:fontFeatureSettings="tnum"
-            android:gravity="center"
+            android:gravity="start"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:textColor="@color/cb_on_dark_text"
-            android:textSize="@dimen/stage_text_title"
+            android:textSize="@dimen/mobile_home_brick_title"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/channel_description"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
-            android:gravity="center"
+            android:gravity="start"
             android:includeFontPadding="false"
             android:maxLines="1"
             android:textColor="@color/cb_drawer_text_secondary"

@@ -36,6 +36,7 @@ import com.livetv.android.ui.shared.PlayerTransitionHelper
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.util.PlayerKeyPolicy
 import com.livetv.android.util.PlayerTouchGestureMath
+import com.livetv.android.util.HeroFrameCachePolicy
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
 import com.livetv.android.util.VideoEnhanceStatus
@@ -63,6 +64,9 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     private var mobileChrome: MobilePlayerChromeController? = null
     private var mobileLoadingOverlay: MobilePlayerLoadingOverlay? = null
+    private var heroFrameCache: HeroFrameCache? = null
+    private var heroFrameCapture: HeroFrameCapture? = null
+    private var heroBaselineRunnable: Runnable? = null
 
     /**
      * 手机端 EPG 常驻条的切台世代：每次切台递增，只在旧代次回包到达时用于丢弃判断。
@@ -108,6 +112,8 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun onContentViewReady() {
+        heroFrameCache = HeroFrameCache(applicationContext)
+        heroFrameCapture = heroFrameCache?.let(::HeroFrameCapture)
         setupTouchUi()
     }
 
@@ -148,6 +154,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun onPlaybackStopping() {
+        cancelHeroFrameBaseline()
         binding.root.removeCallbacks(videoInfoRefreshRunnable)
         mobileLoadingOverlay?.hide(animate = false)
     }
@@ -169,12 +176,57 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         super.onStop()
     }
 
+    override fun onPause() {
+        // 退场前只发起异步 PixelCopy，不等待回调或落盘，finish() 零阻塞。
+        captureHeroFrameBeforeExit()
+        super.onPause()
+    }
+
     override fun onReleaseChrome() {
         PlayerTransitionHelper.cancelOrientationRestore(this)
         PlayerTransitionHelper.unregisterActiveMobilePlayer(this)
+        cancelHeroFrameBaseline()
         mobileLoadingOverlay?.release()
         mobileLoadingOverlay = null
         mobileChrome?.release()
+    }
+
+    // ---------------- Hero 尾帧缓存 ----------------
+
+    /** 首帧稳定播放后轻抓一次基准帧；退场若 Surface 仍有效再补抓一次，均不阻塞主线程。 */
+    private fun scheduleHeroFrameBaseline() {
+        cancelHeroFrameBaseline()
+        val runnable = Runnable {
+            heroBaselineRunnable = null
+            if (isFinishing || isDestroyed) return@Runnable
+            val channelId = currentChannel?.id ?: return@Runnable
+            heroFrameCapture?.capture(
+                channelId = channelId,
+                view = binding.playerView.videoSurfaceView,
+                isHealthy = ::isHeroCaptureHealthy,
+            )
+        }
+        heroBaselineRunnable = runnable
+        binding.root.postDelayed(runnable, HeroFrameCachePolicy.BASELINE_CAPTURE_DELAY_MS)
+    }
+
+    private fun cancelHeroFrameBaseline() {
+        heroBaselineRunnable?.let { binding.root.removeCallbacks(it) }
+        heroBaselineRunnable = null
+    }
+
+    private fun captureHeroFrameBeforeExit() {
+        val channelId = currentChannel?.id ?: return
+        heroFrameCapture?.capture(
+            channelId = channelId,
+            view = binding.playerView.videoSurfaceView,
+            isHealthy = ::isHeroCaptureHealthy,
+        )
+    }
+
+    private fun isHeroCaptureHealthy(): Boolean {
+        if (!isPlayerManagerInitialized() || isFinishing || isDestroyed || isSwitchingEngine) return false
+        return playerManager.playbackState == PlaybackState.Playing
     }
 
     override fun onAdAutoMutePreferenceLoaded(enabled: Boolean) {
@@ -258,6 +310,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun onSwitchToChannel(channel: Channel) {
+        cancelHeroFrameBaseline()
         val wasPlaying = playerManager.playbackState == PlaybackState.Playing
         currentChannel = channel
         if (cctvFallbackChannelId != channel.id) cctvFallbackChannelId = null
@@ -421,6 +474,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 mobileChrome?.onLoadingOverlayHidden()
                 mobileChrome?.markPlaybackReady()
                 app.loadingCopyRepository.refreshIfNeededAsync()
+                scheduleHeroFrameBaseline()
             }
 
             PlaybackState.Paused -> {

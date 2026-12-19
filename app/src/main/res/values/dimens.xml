@@ -67,7 +67,8 @@
     <dimen name="cb_category_ring_gap">2dp</dimen>
     <dimen name="cb_category_outer_ring_width">2dp</dimen>
     <dimen name="cb_category_inner_inset">4dp</dimen>
-    <item name="cb_focus_scale" type="dimen" format="float">1.05</item>
+    <item name="cb_focus_scale" type="dimen" format="float">1.04</item>
+    <item name="cb_press_scale" type="dimen" format="float">0.97</item>
     <item name="cb_focus_scale_max" type="dimen" format="float">1.06</item>
 
     <!--
@@ -82,9 +83,24 @@
     <!-- Phase 3A 手机首页 Hero 高度；真机按屏高比例在代码中收敛 -->
     <dimen name="mobile_home_hero_height">320dp</dimen>
     <dimen name="mobile_home_hero_height_wide">120dp</dimen>
+    <dimen name="mobile_home_hero_wide_body_top">68dp</dimen>
+    <dimen name="mobile_home_hero_title">34sp</dimen>
+    <dimen name="mobile_home_hero_title_wide">24sp</dimen>
     <dimen name="mobile_home_hero_fade_height">96dp</dimen>
     <dimen name="mobile_home_hero_watch_height">42dp</dimen>
+    <dimen name="mobile_home_touch_target_min">48dp</dimen>
+    <dimen name="mobile_home_hero_watch_visual_inset">7dp</dimen>
+    <dimen name="mobile_home_category_pill_visual_height">34dp</dimen>
+    <dimen name="mobile_home_category_pill_vertical_padding">4dp</dimen>
+    <dimen name="mobile_home_top_header_breathing">8dp</dimen>
+    <dimen name="mobile_home_hero_badge_dot">5dp</dimen>
     <dimen name="mobile_home_grid_gap_half">6dp</dimen>
     <dimen name="mobile_home_grid_bottom_padding">18dp</dimen>
     <dimen name="mobile_home_grid_content_edge">16dp</dimen>
+    <dimen name="mobile_home_brick_title">20sp</dimen>
+    <dimen name="mobile_home_cinema_shelf_height">220dp</dimen>
+    <dimen name="mobile_home_cinema_shelf_max_height">220dp</dimen>
+    <!-- Phase 3B 实景 Hero 可读性暗幕：顶部保护字标/搜索/刷新，左侧保护文案。 -->
+    <dimen name="mobile_home_hero_top_scrim_height">96dp</dimen>
+    <dimen name="mobile_home_hero_left_scrim_width">160dp</dimen>
 </resources>
