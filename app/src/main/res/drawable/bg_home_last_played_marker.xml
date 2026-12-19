@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 上次播放标记：中性柔白点，不使用直播红，避免和直播状态混淆 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/cb_drawer_text_secondary" />
+</shape>

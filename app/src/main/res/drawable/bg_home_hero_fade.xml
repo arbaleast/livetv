@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hero 底部向纯黑渐隐，避免与频道网格形成硬切边 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:endColor="@color/cb_canvas"
+        android:startColor="@android:color/transparent" />
+</shape>

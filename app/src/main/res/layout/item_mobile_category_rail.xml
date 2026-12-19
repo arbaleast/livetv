@@ -1,37 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 左侧 2x2 分类胶囊项（宽屏/横屏）：仅显示分类名（数量角标默认隐藏，避免挤压截断） -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- 宽屏分类胶囊项：复用共享 cb 分类胶囊四态，内层 36dp 视觉 + 外层 48dp 触控热区 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/category_rail_item"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
+    android:layout_height="48dp"
     android:layout_marginStart="4dp"
     android:layout_marginEnd="4dp"
-    android:background="@drawable/bg_mobile_category_pill"
     android:clickable="true"
     android:focusable="true"
-    android:gravity="center"
-    android:minHeight="48dp"
-    android:orientation="horizontal"
-    android:paddingStart="8dp"
-    android:paddingTop="6dp"
-    android:paddingEnd="8dp"
-    android:paddingBottom="6dp">
+    android:foreground="?attr/selectableItemBackgroundBorderless">
 
-    <TextView
-        android:id="@+id/rail_category_name"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/mobile_category_pill_text"
-        android:textSize="@dimen/stage_text_body" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_cb_category_chip"
+        android:duplicateParentState="true"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="6dp">
 
-    <TextView
-        android:id="@+id/rail_category_count"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="4dp"
-        android:textColor="@color/selector_mobile_rail_count_text"
-        android:textSize="@dimen/stage_text_micro"
-        android:visibility="gone" />
-</LinearLayout>
+        <TextView
+            android:id="@+id/rail_category_name"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:duplicateParentState="true"
+            android:maxLines="1"
+            android:textColor="@color/color_cb_category_text"
+            android:textSize="@dimen/stage_text_subtitle" />
+
+    </LinearLayout>
+</FrameLayout>

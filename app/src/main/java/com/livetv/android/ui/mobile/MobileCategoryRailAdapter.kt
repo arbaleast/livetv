@@ -12,7 +12,7 @@ import com.livetv.android.databinding.ItemMobileCategoryRailBinding
 /**
  * 分类导航适配器：同时支持宽屏左侧竖排导航栏（`horizontal = false`）与竖屏顶部横向胶囊条（`horizontal = true`）。
  *
- * 每一项是"分类名 + 数量角标"；选中项用 `isSelected` 驱动背景与文字对比度 selector。
+ * 每一项只显示分类名；选中项用 `isSelected` 驱动背景与文字对比度 selector。
  */
 class MobileCategoryRailAdapter(
     items: List<MobileChannelList.RailItem>,
@@ -42,7 +42,6 @@ class MobileCategoryRailAdapter(
             RailViewHolder(
                 root = binding.root,
                 nameView = binding.railCategoryName,
-                countView = binding.railCategoryCount,
                 horizontal = true,
                 onCategoryClick = onCategoryClick,
             )
@@ -51,7 +50,6 @@ class MobileCategoryRailAdapter(
             RailViewHolder(
                 root = binding.root,
                 nameView = binding.railCategoryName,
-                countView = binding.railCategoryCount,
                 horizontal = false,
                 onCategoryClick = onCategoryClick,
             )
@@ -65,20 +63,15 @@ class MobileCategoryRailAdapter(
     class RailViewHolder(
         private val root: View,
         private val nameView: TextView,
-        private val countView: TextView,
         private val horizontal: Boolean,
         private val onCategoryClick: (String?) -> Unit,
     ) : RecyclerView.ViewHolder(root) {
 
         fun bind(item: MobileChannelList.RailItem) {
             nameView.text = item.name
-            countView.text = item.count.toString()
-            // 宽屏 2x2 胶囊只显示分类名；竖屏顶部胶囊条保留数量角标
-            countView.visibility = if (horizontal && item.count > 0) View.VISIBLE else View.GONE
             root.isSelected = item.selected
             nameView.isSelected = item.selected
-            countView.isSelected = item.selected
-            root.contentDescription = "${item.name} ${item.count}"
+            root.contentDescription = item.name
             if (horizontal) {
                 root.nextFocusUpId = R.id.mobile_refresh
                 root.nextFocusDownId = R.id.rv_channels

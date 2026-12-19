@@ -78,4 +78,13 @@
     <dimen name="cb_tv_text_program_title">26sp</dimen>
     <dimen name="cb_tv_text_program_time">18sp</dimen>
     <dimen name="cb_tv_text_subtitle">15sp</dimen>
+
+    <!-- Phase 3A 手机首页 Hero 高度；真机按屏高比例在代码中收敛 -->
+    <dimen name="mobile_home_hero_height">320dp</dimen>
+    <dimen name="mobile_home_hero_height_wide">120dp</dimen>
+    <dimen name="mobile_home_hero_fade_height">96dp</dimen>
+    <dimen name="mobile_home_hero_watch_height">42dp</dimen>
+    <dimen name="mobile_home_grid_gap_half">6dp</dimen>
+    <dimen name="mobile_home_grid_bottom_padding">18dp</dimen>
+    <dimen name="mobile_home_grid_content_edge">16dp</dimen>
 </resources>

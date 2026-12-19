@@ -205,4 +205,7 @@
     <color name="cb_card_culture_end">@color/palette_cb_card_culture_end</color>
     <color name="cb_card_default_start">@color/palette_cb_card_default_start</color>
     <color name="cb_card_default_end">@color/palette_cb_card_default_end</color>
+
+    <!-- Phase 3A 手机首页 Hero / 频道砖共享语义 -->
+    <color name="mobile_home_last_played_marker">@color/cb_drawer_text_secondary</color>
 </resources>

@@ -1,25 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 暗黑影院风频道卡：上下双行左对齐（短台号 / 定位副标题）+ 右侧收藏星与最近观看光点，无徽章无序号 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!--
+  Phase 3A 首页频道砖：统一 16:10 双色渐变底（由适配器按 ChannelCardPalette 动态生成），
+  中央粗体频道号 + 轻量分类副标题；无外描边、无直播红点；上次播放以中性柔白小点标记。
+-->
+<com.livetv.android.ui.mobile.MobileChannelBrickLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/channel_card_root"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="@drawable/bg_mobile_channel_card"
-    android:baselineAligned="false"
     android:clickable="true"
     android:focusable="true"
-    android:gravity="center_vertical"
-    android:minHeight="64dp"
-    android:orientation="horizontal"
-    android:paddingStart="14dp"
-    android:paddingTop="10dp"
-    android:paddingEnd="10dp"
-    android:paddingBottom="10dp">
+    android:paddingStart="8dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="8dp">
 
     <LinearLayout
-        android:layout_width="0dp"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
         android:orientation="vertical">
 
         <TextView
@@ -27,8 +27,11 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
+            android:fontFeatureSettings="tnum"
+            android:gravity="center"
+            android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="@color/mobile_home_text_primary"
+            android:textColor="@color/cb_on_dark_text"
             android:textSize="@dimen/stage_text_title"
             android:textStyle="bold" />
 
@@ -36,28 +39,27 @@
             android:id="@+id/channel_description"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="4dp"
             android:ellipsize="end"
+            android:gravity="center"
+            android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="@color/mobile_home_text_secondary"
+            android:textColor="@color/cb_drawer_text_secondary"
             android:textSize="@dimen/stage_text_caption" />
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
+        android:layout_gravity="top|end"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <TextView
+        <View
             android:id="@+id/channel_favorite_mark"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:importantForAccessibility="no"
-            android:text="@string/player_touch_favorited"
-            android:textColor="@color/mobile_home_text_secondary"
-            android:textSize="@dimen/stage_text_caption"
+            android:layout_width="10dp"
+            android:layout_height="2dp"
+            android:background="@drawable/bg_home_last_played_marker"
             android:visibility="gone" />
 
         <View
@@ -65,8 +67,7 @@
             android:layout_width="6dp"
             android:layout_height="6dp"
             android:layout_marginStart="4dp"
-            android:background="@drawable/bg_mobile_playing_dot"
-            android:importantForAccessibility="no"
+            android:background="@drawable/bg_home_last_played_marker"
             android:visibility="gone" />
     </LinearLayout>
-</LinearLayout>
+</com.livetv.android.ui.mobile.MobileChannelBrickLayout>

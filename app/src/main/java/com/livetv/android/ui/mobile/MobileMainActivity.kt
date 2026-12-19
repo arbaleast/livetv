@@ -50,8 +50,8 @@ import com.livetv.android.util.HeaderAutoHidePolicy
 /**
  * 手机 / 平板端的主界面：响应式分类导航 + 实时搜索 + 本地收藏 + 自适应触控网格。
  *
- * - **紧凑竖屏（`< 600dp`）**：顶部横向分类胶囊条 + 满宽自适应网格（可用宽度 < 360dp 时单列）；
- * - **宽屏 / 横屏（`>= 600dp`）**：左侧竖排分类栏 + 右侧浮动单行顶栏与多列网格；
+ * - **所有宽度**：顶部横向分类胶囊条 + 全幅 Hero + 自适应频道砖网格（不按横竖屏切换导航）；
+ * - **紧凑屏（`< 600dp`）**：Hero 约 42% 屏高、2 列频道砖；**`w600dp` 宽屏**：克制横幅、3 列频道砖；
  * - 数据统一来自应用级 [com.livetv.android.domain.repository.ChannelCatalogStore]（订阅/缓存 + MGTV 目录）；
  * - 上次播放频道与收藏列表通过 [PlayerUiPreferences] 与 `MobileNativePlayerActivity` 双向同步。
  */
@@ -74,13 +74,20 @@ class MobileMainActivity : AppCompatActivity() {
         /** 顶栏收起/展开动画时长。 */
         private const val HEADER_ANIM_MS = 180L
 
-        /** 宽屏左侧分类胶囊网格列数（2x2）。 */
-        private const val HOME_CAPSULE_SPAN_COUNT = 2
+        /** 首页滚动流内 Hero 与分类胶囊固定占据前两行。 */
+        private const val HERO_POSITION = 0
+        private const val CATEGORY_RAIL_POSITION = 1
+
     }
 
     private lateinit var binding: ActivityMobileMainBinding
     private lateinit var channelAdapter: MobileChannelAdapter
-    private lateinit var railAdapter: MobileCategoryRailAdapter
+
+    /** 物理窗口安全区；只施加到顶栏与列表内容层，Hero 背景仍铺满物理窗口。 */
+    private var safeLeftPx = 0
+    private var safeTopPx = 0
+    private var safeRightPx = 0
+    private var safeBottomPx = 0
 
     private var navigationMode = MobileChannelList.NavigationMode.TOP_BAR
     private var categories: List<ChannelCategory> = emptyList()
@@ -127,16 +134,10 @@ class MobileMainActivity : AppCompatActivity() {
     private var pendingScrollPosition = RecyclerView.NO_POSITION
     private var pendingScrollOffset = 0
 
-    /** 顶栏组合容器（顶栏 + 下缘渐变遮罩）的总高度（像素，仅 `LEFT_RAIL` 浮动顶栏模式使用）。 */
+    /** 顶栏组合容器总高度（像素，用于滚动收起动画）。 */
     private var headerHeightPx = 0
 
-    /** 顶栏本体高度（像素，不含渐变遮罩）；用于网格顶部预留，避免把 16dp 遮罩也算进 padding。 */
-    private var headerBodyHeightPx = 0
-
-    /** 网格原始顶部 padding（像素）；计算顶栏预留时必须在它之上叠加，不能覆盖。 */
-    private var baseChannelsTopPadding = 0
-
-    /** 顶栏是否处于收起态（仅 `LEFT_RAIL` 浮动顶栏模式有效）。 */
+    /** 顶栏是否处于收起态。 */
     private var headerHidden = false
 
     private var accumulatedDy = 0
@@ -153,9 +154,6 @@ class MobileMainActivity : AppCompatActivity() {
         navigationMode = MobileChannelList.resolveNavigationMode(resources.configuration.screenWidthDp)
         binding = ActivityMobileMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-
-        // 在代码改动任何 padding 之前记录原始值，保证 Insets 回调反复触发时幂等不叠加
-        baseChannelsTopPadding = binding.rvChannels.paddingTop
 
         onBackPressedDispatcher.addCallback(this, searchBackCallback)
 
@@ -206,7 +204,7 @@ class MobileMainActivity : AppCompatActivity() {
         if (latestPlayed != lastPlayedChannelId) {
             lastPlayedChannelId = latestPlayed
             channelAdapter.setLastPlayedChannelId(latestPlayed)
-            updateContinueCard()
+            applyFilter()
         }
         val latestFavorites = PlayerUiPreferences.getFavoriteChannelIds(this)
         if (latestFavorites != favoriteIds) {
@@ -225,42 +223,42 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun applyCutoutSafeInsets() {
-        val baseChannelsBottom = binding.rvChannels.paddingBottom
-        val baseCategoriesBottom = binding.rvCategories.paddingBottom
-
-        ViewCompat.setOnApplyWindowInsetsListener(binding.mobileRoot) { view, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mobileRoot) { _, insets ->
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val navBar = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            val applyLeft = maxOf(cutout.left, navBar.left)
-            val applyRight = maxOf(cutout.right, navBar.right)
-            val applyTop = cutout.top
-            if (view.paddingLeft != applyLeft || view.paddingTop != applyTop || view.paddingRight != applyRight) {
-                view.setPadding(applyLeft, applyTop, applyRight, 0)
-            }
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            safeLeftPx = maxOf(cutout.left, bars.left)
+            safeRightPx = maxOf(cutout.right, bars.right)
+            safeTopPx = maxOf(cutout.top, bars.top)
+            safeBottomPx = maxOf(cutout.bottom, bars.bottom)
 
-            val channelsBottom = baseChannelsBottom + navBar.bottom
-            if (binding.rvChannels.paddingBottom != channelsBottom) {
-                binding.rvChannels.setPadding(
-                    binding.rvChannels.paddingStart,
-                    binding.rvChannels.paddingTop,
-                    binding.rvChannels.paddingEnd,
-                    channelsBottom,
-                )
-            }
-            if (navigationMode == MobileChannelList.NavigationMode.LEFT_RAIL) {
-                val categoriesBottom = baseCategoriesBottom + navBar.bottom
-                if (binding.rvCategories.paddingBottom != categoriesBottom) {
-                    binding.rvCategories.setPadding(
-                        binding.rvCategories.paddingStart,
-                        binding.rvCategories.paddingTop,
-                        binding.rvCategories.paddingEnd,
-                        categoriesBottom,
-                    )
-                }
-            }
+            // 根容器保持零 padding，Hero 背景才能覆盖状态栏与挖孔区。
+            binding.mobileRoot.setPadding(0, 0, 0, 0)
+            binding.layoutTopHeaderContainer.setPadding(
+                safeLeftPx,
+                safeTopPx,
+                safeRightPx,
+                0,
+            )
+            binding.rvChannels.setPadding(
+                0,
+                0,
+                0,
+                resources.getDimensionPixelSize(R.dimen.mobile_home_grid_bottom_padding) + safeBottomPx,
+            )
+            syncAdapterContentInsets()
             insets
         }
         ViewCompat.requestApplyInsets(binding.mobileRoot)
+    }
+
+    private fun syncAdapterContentInsets() {
+        if (!::channelAdapter.isInitialized) return
+        channelAdapter.updateContentInsets(
+            safeLeftPx,
+            safeTopPx + headerHeightPx,
+            safeRightPx,
+            safeBottomPx,
+        )
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -540,7 +538,7 @@ class MobileMainActivity : AppCompatActivity() {
         binding.btnEmptyRetry.setOnClickListener { reloadCatalogs() }
 
         val expandHeaderOnFocus = View.OnFocusChangeListener { _, hasFocus ->
-            if (hasFocus && isFloatingHeaderMode()) {
+            if (hasFocus) {
                 showTopHeader(animate = true)
             }
         }
@@ -619,12 +617,9 @@ class MobileMainActivity : AppCompatActivity() {
     private fun setReloadingState(reloading: Boolean) {
         binding.mobileRefresh.isEnabled = !reloading
         binding.mobileRefresh.alpha = if (reloading) 0.5f else 1f
-        // 宽屏首页刷新按钮为图标按钮（无文字），仅竖屏文字按钮切换「刷新 / 刷新中…」
-        if (!isFloatingHeaderMode()) {
-            binding.mobileRefresh.text = getString(
-                if (reloading) R.string.mobile_action_refreshing else R.string.mobile_action_refresh,
-            )
-        }
+        binding.mobileRefresh.contentDescription = getString(
+            if (reloading) R.string.mobile_action_refreshing else R.string.mobile_action_refresh,
+        )
     }
 
     /** 重新加载频道目录（CCTV + MGTV 分槽合并）；失败时保留旧列表。 */
@@ -665,25 +660,16 @@ class MobileMainActivity : AppCompatActivity() {
     // ---------------- 列表与网格 ----------------
 
     private fun setupList() {
-        val isTopBar = navigationMode == MobileChannelList.NavigationMode.TOP_BAR
-
-        railAdapter = MobileCategoryRailAdapter(
-            items = emptyList(),
-            horizontal = isTopBar,
-            onCategoryClick = ::selectCategory,
+        val heroHeightDp = MobileChannelList.homeHeroHeightDp(
+            resources.configuration.screenHeightDp,
+            isFloatingHeaderMode(),
         )
-        binding.rvCategories.layoutManager = if (isTopBar) {
-            LinearLayoutManager(this, RecyclerView.HORIZONTAL, false)
-        } else {
-            // 宽屏左侧栏：紧凑 2x2 分类胶囊
-            GridLayoutManager(this, HOME_CAPSULE_SPAN_COUNT)
-        }
-        binding.rvCategories.adapter = railAdapter
-        binding.rvCategories.setHasFixedSize(false)
-        binding.rvCategories.itemAnimator = null
-
         channelAdapter = MobileChannelAdapter(
             rows = emptyList(),
+            heroHeightDp = heroHeightDp,
+            wideHero = isFloatingHeaderMode(),
+            onHeroClick = { openHeroChannel() },
+            onCategoryClick = ::selectCategory,
             onChannelClick = ::openChannel,
             lastPlayedChannelId = lastPlayedChannelId,
             favoriteChannelIds = favoriteIds,
@@ -692,12 +678,8 @@ class MobileMainActivity : AppCompatActivity() {
                 if (!binding.rvChannels.canScrollVertically(-1) &&
                     MobileChannelList.isInTopGridRow(currentRows, position, currentSpanCount)
                 ) {
-                    if (isTopBar) {
-                        binding.rvCategories.requestFocus()
-                    } else {
-                        showTopHeader(animate = true)
-                        binding.mobileRefresh.requestFocus()
-                    }
+                    showTopHeader(animate = true)
+                    focusCategoryRail()
                     true
                 } else {
                     false
@@ -706,7 +688,7 @@ class MobileMainActivity : AppCompatActivity() {
         )
         binding.rvChannels.adapter = channelAdapter
         binding.rvChannels.itemAnimator = null
-        binding.rvChannels.addItemDecoration(GridSpacingDecoration())
+        binding.rvChannels.addItemDecoration(GridSpacingDecoration { safeLeftPx to safeRightPx })
         setGridLayoutManager(currentSpanCount)
         binding.rvChannels.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
@@ -716,19 +698,14 @@ class MobileMainActivity : AppCompatActivity() {
                 }
             }
         })
-        if (isFloatingHeaderMode()) {
-            binding.rvChannels.addOnScrollListener(headerHideOnScrollListener())
-            binding.layoutTopHeaderContainer.post {
-                // 容器 = 顶栏本体 + 16dp 渐变遮罩：动画整体位移用容器高度，网格预留只算本体高度。
-                // 竖屏（TOP_BAR）布局没有浮动容器，此处不会执行；frame 缺失时退回容器高度。
-                headerHeightPx = binding.layoutTopHeaderContainer.height
-                headerBodyHeightPx =
-                    binding.layoutTopHeaderFrame?.height ?: headerHeightPx
-                updateHeaderPadding()
-            }
-        } else {
-            // 竖屏顶栏在正常流里、不会压住列表；此时渐变遮罩只会把首行卡片顶部压暗，直接隐藏
-            binding.topEdgeScrim.visibility = View.GONE
+        binding.rvChannels.addOnScrollListener(headerHideOnScrollListener())
+        binding.layoutTopHeaderContainer.post {
+            // 顶栏容器与顶部安全区留白一起位移；Hero 内容区同步避开顶栏。
+            headerHeightPx = maxOf(
+                binding.layoutTopHeaderContainer.height,
+                binding.layoutTopHeader.height,
+            )
+            syncAdapterContentInsets()
         }
         applyGridSpanCount()
 
@@ -736,23 +713,36 @@ class MobileMainActivity : AppCompatActivity() {
             binding.rvChannels.post { applyGridSpanCount() }
         }
 
-        if (!isTopBar) {
-            binding.rvChannels.nextFocusLeftId = R.id.rv_categories
+    }
+
+    /** D-Pad 从首排卡片向上时把焦点交给滚动流内的分类胶囊行。 */
+    private fun focusCategoryRail() {
+        binding.rvChannels.scrollToPosition(CATEGORY_RAIL_POSITION)
+        binding.rvChannels.post {
+            ((binding.rvChannels.layoutManager as? LinearLayoutManager)
+                ?.findViewByPosition(CATEGORY_RAIL_POSITION)
+                ?.findViewById<RecyclerView>(R.id.rv_categories))
+                ?.requestFocus()
         }
+    }
+
+    private fun openHeroChannel() {
+        val hero = MobileChannelList.resolveHomeHero(
+            categories = categories,
+            selectedCategoryId = selectedCategoryId,
+            favoriteIds = favoriteIds,
+            lastPlayedChannelId = lastPlayedChannelId,
+        ) ?: return
+        openChannel(hero.targetChannel)
     }
 
     private fun applyGridSpanCount() {
         val widthPx = binding.rvChannels.width
         if (widthPx <= 0) return
         val density = resources.displayMetrics.density
-        val availableWidthPx = widthPx - binding.rvChannels.paddingStart - binding.rvChannels.paddingEnd
+        val availableWidthPx = widthPx - safeLeftPx - safeRightPx
         val widthDp = MobileChannelList.pxToDp(availableWidthPx, density)
-        val spanCount = if (isFloatingHeaderMode()) {
-            // 宽屏首页：固定 3 列频道墙
-            MobileChannelList.resolveHomeWallSpanCount(widthDp)
-        } else {
-            MobileChannelList.gridSpanCount(widthDp)
-        }
+        val spanCount = MobileChannelList.homeGridSpanCount(widthDp)
         val current = (binding.rvChannels.layoutManager as? GridLayoutManager)?.spanCount
         if (current == spanCount) return
 
@@ -779,7 +769,14 @@ class MobileMainActivity : AppCompatActivity() {
         layoutManager.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int): Int {
                 val viewType = channelAdapter.getItemViewType(position)
-                return if (viewType == MobileChannelAdapter.TYPE_HEADER) spanCount else 1
+                return when (viewType) {
+                    MobileChannelAdapter.TYPE_HOME_HERO,
+                    MobileChannelAdapter.TYPE_CATEGORY_RAIL,
+                    MobileChannelAdapter.TYPE_HEADER,
+                    -> spanCount
+
+                    else -> 1
+                }
             }
         }
         binding.rvChannels.layoutManager = layoutManager
@@ -808,7 +805,7 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun headerHideOnScrollListener() = object : RecyclerView.OnScrollListener() {
         override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-            if (!isFloatingHeaderMode() || isSearchMode || headerHeightPx <= 0) return
+            if (isSearchMode || headerHeightPx <= 0) return
             val result = HeaderAutoHidePolicy.onScroll(
                 accumulatedDy = accumulatedDy,
                 dy = dy,
@@ -836,7 +833,7 @@ class MobileMainActivity : AppCompatActivity() {
     private fun canScroll(): Boolean = binding.rvChannels.canScrollVertically(1)
 
     private fun hideTopHeader() {
-        if (!isFloatingHeaderMode() || isSearchMode || headerHidden || headerHeightPx <= 0) return
+        if (isSearchMode || headerHidden || headerHeightPx <= 0) return
         headerHidden = true
         // 顶栏与下缘渐变遮罩在同一个垂直容器里，整体上移即可同时隐藏，避免遮罩单独留在屏幕上
         binding.layoutTopHeaderContainer.animate()
@@ -846,7 +843,7 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun showTopHeader(animate: Boolean) {
-        if (!isFloatingHeaderMode() || headerHeightPx <= 0) return
+        if (headerHeightPx <= 0) return
         headerHidden = false
         accumulatedDy = 0
         if (animate) {
@@ -856,19 +853,12 @@ class MobileMainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateHeaderPadding() {
-        if (!isFloatingHeaderMode() || headerBodyHeightPx <= 0) return
-        // 只预留顶栏本体高度：16dp 渐变遮罩应压在卡片上方做柔化，而不是把首行推下去
-        binding.rvChannels.setPadding(
-            binding.rvChannels.paddingStart,
-            headerBodyHeightPx + baseChannelsTopPadding,
-            binding.rvChannels.paddingEnd,
-            binding.rvChannels.paddingBottom,
-        )
-    }
-
-    private inner class GridSpacingDecoration : RecyclerView.ItemDecoration() {
-        private val halfGap = dp(4)
+    private inner class GridSpacingDecoration(
+        private val horizontalInsets: () -> Pair<Int, Int>,
+    ) : RecyclerView.ItemDecoration() {
+        private val halfGap = resources.getDimensionPixelSize(R.dimen.mobile_home_grid_gap_half)
+        private val contentEdge =
+            resources.getDimensionPixelSize(R.dimen.mobile_home_grid_content_edge)
 
         override fun getItemOffsets(
             outRect: Rect,
@@ -876,7 +866,23 @@ class MobileMainActivity : AppCompatActivity() {
             parent: RecyclerView,
             state: RecyclerView.State,
         ) {
-            outRect.set(halfGap, halfGap, halfGap, halfGap)
+            val (safeLeft, safeRight) = horizontalInsets()
+            val params = view.layoutParams as? GridLayoutManager.LayoutParams
+            // Hero / 分类条 / 分组标题跨满整行，不参与频道砖的等宽列内缩。
+            if (params == null || params.spanSize >= currentSpanCount) {
+                outRect.set(0, halfGap, 0, halfGap)
+                return
+            }
+            val leftEdge = safeLeft + contentEdge
+            val rightEdge = safeRight + contentEdge
+            val (left, right) = MobileChannelList.homeGridColumnInsets(
+                spanIndex = params.spanIndex,
+                spanCount = currentSpanCount,
+                leftEdge = leftEdge,
+                rightEdge = rightEdge,
+                gap = halfGap * 2,
+            )
+            outRect.set(left, halfGap, right, halfGap)
         }
     }
 
@@ -901,61 +907,8 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun applyCategories() {
         displayCategories = MobileChannelList.prependFavoritesCategory(categories, favoriteIds)
-        selectedCategoryId = if (isFloatingHeaderMode()) {
-            MobileChannelList.resolveHomeCategorySelection(categories, selectedCategoryId)
-        } else {
-            MobileChannelList.resolveSelectedCategoryId(displayCategories, selectedCategoryId)
-        }
-
-        // 总台数按基础目录计算，避免“收藏”虚拟分组重复计数
-        val totalChannels = categories.sumOf { it.channels.size }
-        binding.mobileTotalCount.text = getString(R.string.mobile_total_channels, totalChannels)
-
-        railAdapter.updateItems(buildDisplayRailItems())
-        scrollRailToSelected()
+        selectedCategoryId = MobileChannelList.resolveHomeCategorySelection(categories, selectedCategoryId)
         applyFilter()
-        updateHomeHeader()
-        updateContinueCard()
-    }
-
-    private fun buildDisplayRailItems(): List<MobileChannelList.RailItem> {
-        if (isFloatingHeaderMode()) {
-            // 宽屏首页：全部 / 收藏 / 央视 / 卫视·芒果 2x2 胶囊（收藏为空也保留，点击展示友好空态）
-            return MobileChannelList.buildHomeCategoryCapsules(categories, favoriteIds, selectedCategoryId)
-        }
-        val raw = MobileChannelList.buildRailItems(displayCategories, selectedCategoryId)
-        val totalChannels = categories.sumOf { it.channels.size }
-        // 修正“全部”项角标为真实总台数（不含收藏重复计数）
-        return raw.mapIndexed { index, item ->
-            if (index == 0 && item.id == null) item.copy(count = totalChannels) else item
-        }
-    }
-
-    /** 宽屏右侧顶栏：左侧显示当前选中分类标题（竖屏保持品牌标题不变）。 */
-    private fun updateHomeHeader() {
-        if (!isFloatingHeaderMode()) return
-        val title = buildDisplayRailItems().firstOrNull { it.selected }?.name
-        binding.topTitle.text = title ?: getString(R.string.app_name)
-    }
-
-    /**
-     * 刷新左侧「继续观看」主卡：命中最近观看频道则展示「继续观看」+ 频道全称，
-     * 无历史时降级为「开始观看」推荐首个频道；目录为空时整卡禁用，不造假。
-     */
-    private fun updateContinueCard() {
-        val card = binding.homeContinueCard ?: return
-        val state = MobileChannelList.resolveContinueWatching(categories, lastPlayedChannelId)
-        val target = state.targetChannel
-        binding.homeContinueBadge?.text = state.badgeLabel
-        binding.homeContinueTitle?.text = target?.name ?: getString(R.string.mobile_continue_empty)
-        card.isEnabled = target != null
-        card.alpha = if (target != null) 1f else 0.5f
-        card.contentDescription = getString(
-            R.string.mobile_continue_desc,
-            state.badgeLabel,
-            target?.name ?: getString(R.string.mobile_continue_empty),
-        )
-        card.setOnClickListener { target?.let(::openChannel) }
     }
 
     private fun selectCategory(categoryId: String?) {
@@ -964,33 +917,29 @@ class MobileMainActivity : AppCompatActivity() {
             // 用户主动点了分类：焦点跟随分类项，不要把焦点抢回搜索按钮
             closeSearchMode(restoreFocusToSearchButton = false)
         }
-        railAdapter.updateItems(buildDisplayRailItems())
-        scrollRailToSelected()
         applyFilter()
-        updateHomeHeader()
         showTopHeader(animate = true)
         binding.rvChannels.scrollToPosition(0)
     }
 
-    private fun scrollRailToSelected() {
-        val index = buildDisplayRailItems().indexOfFirst { it.selected }
-        if (index >= 0) {
-            (binding.rvCategories.layoutManager as? LinearLayoutManager)
-                ?.scrollToPositionWithOffset(index, dp(4))
-        }
-    }
-
     private fun applyFilter() {
         val trimmedQuery = searchQuery.trim()
-        val rows = if (isSearchMode && trimmedQuery.isNotEmpty()) {
+        val channelRows = if (isSearchMode && trimmedQuery.isNotEmpty()) {
             MobileChannelList.searchRows(categories, trimmedQuery)
-        } else if (isFloatingHeaderMode()) {
-            // 宽屏首页：平铺 3 列频道墙（全部 / 收藏 / 指定大类）
-            MobileChannelList.buildWallRows(categories, favoriteIds, selectedCategoryId)
         } else {
-            // 「全部」视图不重复展示“收藏”卡片分段，仅在左侧/顶部「收藏」分组下展示收藏网格
-            val sourceCategories = if (selectedCategoryId == null) categories else displayCategories
-            MobileChannelList.filterRows(sourceCategories, selectedCategoryId)
+            // Phase 3A：首页统一平铺频道砖墙（全部 / 收藏 / 指定大类）
+            MobileChannelList.buildWallRows(categories, favoriteIds, selectedCategoryId)
+        }
+        // 搜索态只展示结果；常态首页由 Hero + 分类胶囊 + 频道砖共用一个滚动流。
+        val rows = if (isSearchMode && trimmedQuery.isNotEmpty()) {
+            channelRows
+        } else {
+            MobileChannelList.buildHomeRows(
+                categories = categories,
+                favoriteIds = favoriteIds,
+                selectedCategoryId = selectedCategoryId,
+                lastPlayedChannelId = lastPlayedChannelId,
+            )
         }
         currentRows = rows
 
@@ -1017,10 +966,8 @@ class MobileMainActivity : AppCompatActivity() {
         binding.emptyContainer.visibility = View.GONE
         binding.rvChannels.visibility = View.VISIBLE
         channelAdapter.updateRows(rows)
-        if (isFloatingHeaderMode()) {
-            binding.rvChannels.post {
-                if (!canScroll()) showTopHeader(animate = true)
-            }
+        binding.rvChannels.post {
+            if (!canScroll()) showTopHeader(animate = true)
         }
     }
 
@@ -1074,7 +1021,7 @@ class MobileMainActivity : AppCompatActivity() {
         lastPlayedChannelId = channelId
         channelAdapter.setLastPlayedChannelId(channelId)
         PlayerUiPreferences.setLastPlayedChannelId(this, channelId)
-        updateContinueCard()
+        applyFilter()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

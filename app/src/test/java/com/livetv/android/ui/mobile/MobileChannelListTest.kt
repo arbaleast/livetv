@@ -571,6 +571,41 @@ class MobileChannelListTest {
         assertEquals("CCTV-4", typo4.title)
         assertEquals("中文国际", typo4.subtitle)
 
+        val cctv5plus = Channel(id = "cctv:cctv5plus", name = "CCTV-5+ 体育赛事", description = "", streamUrl = "")
+        val typo5plus = MobileChannelList.resolveCardTypography(cctv5plus, "央视")
+        assertEquals("CCTV-5+", typo5plus.title)
+        assertEquals("体育赛事", typo5plus.subtitle)
+
+        val cctv16 = Channel(id = "cctv:cctv16", name = "CCTV-16 奥林匹克", description = "", streamUrl = "")
+        val typo16 = MobileChannelList.resolveCardTypography(cctv16, "央视")
+        assertEquals("CCTV-16", typo16.title)
+        assertEquals("奥林匹克", typo16.subtitle)
+
+        val cctv4k = Channel(id = "cctv:cctv4k", name = "CCTV-4K 超高清", description = "", streamUrl = "")
+        val typo4k = MobileChannelList.resolveCardTypography(cctv4k, "央视")
+        assertEquals("CCTV-4K", typo4k.title)
+        assertEquals("超高清", typo4k.subtitle)
+
+        val cctv1 = Channel(id = "cctv:cctv1", name = "CCTV-1 综合", description = "", streamUrl = "")
+        val typo1 = MobileChannelList.resolveCardTypography(cctv1, "央视")
+        assertEquals("CCTV-1", typo1.title)
+        assertEquals("综合", typo1.subtitle)
+
+        val cctv17 = Channel(id = "cctv:cctv17", name = "CCTV-17 农业农村", description = "", streamUrl = "")
+        val typo17 = MobileChannelList.resolveCardTypography(cctv17, "央视")
+        assertEquals("CCTV-17", typo17.title)
+        assertEquals("农业农村", typo17.subtitle)
+
+        val cartoon = Channel(id = "mgtv:cartoon", name = "金鹰卡通", description = "", streamUrl = "")
+        val typoCartoon = MobileChannelList.resolveCardTypography(cartoon, "卫视·芒果")
+        assertEquals("金鹰卡通", typoCartoon.title)
+        assertEquals("卫视·芒果", typoCartoon.subtitle)
+
+        val local = Channel(id = "mgtv:local", name = "长沙新闻综合", description = "", streamUrl = "")
+        val typoLocal = MobileChannelList.resolveCardTypography(local, "卫视·芒果")
+        assertEquals("长沙新闻综合", typoLocal.title)
+        assertEquals("卫视·芒果", typoLocal.subtitle)
+
         val cctv11 = Channel(id = "cctv:cctv11", name = "CCTV-11 戏曲", description = "", streamUrl = "")
         val typo11 = MobileChannelList.resolveCardTypography(cctv11, "央视")
         assertEquals("CCTV-11", typo11.title)
@@ -580,6 +615,22 @@ class MobileChannelListTest {
         val typoHunan = MobileChannelList.resolveCardTypography(hunan, "卫视·芒果")
         assertEquals("湖南经视", typoHunan.title)
         assertEquals("卫视·芒果", typoHunan.subtitle)
+    }
+
+    @Test
+    fun `buildHomeRows keeps hero and category rail in the same scroll stream`() {
+        val cctv1 = channel("cctv:cctv1", "CCTV-1 综合")
+        val categories = listOf(category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1)))
+        val rows = MobileChannelList.buildHomeRows(
+            categories = categories,
+            favoriteIds = emptySet(),
+            selectedCategoryId = null,
+            lastPlayedChannelId = null,
+        )
+        assertTrue(rows[0] is MobileRow.HomeHeroRow)
+        assertTrue(rows[1] is MobileRow.CategoryRailRow)
+        assertEquals("推荐观看", (rows[0] as MobileRow.HomeHeroRow).hero?.badgeLabel)
+        assertTrue(rows[2] is MobileRow.ChannelCard)
     }
 
     @Test
@@ -603,6 +654,121 @@ class MobileChannelListTest {
 
         assertEquals(3, MobileChannelList.resolveHomeWallSpanCount(555))
         assertEquals(3, MobileChannelList.resolveHomeWallSpanCount(480))
+    }
+
+    @Test
+    fun `home grid span count is two below 600dp and three at or above 600dp`() {
+        assertEquals(2, MobileChannelList.homeGridSpanCount(-1))
+        assertEquals(2, MobileChannelList.homeGridSpanCount(0))
+        assertEquals(2, MobileChannelList.homeGridSpanCount(360))
+        assertEquals(2, MobileChannelList.homeGridSpanCount(599))
+        assertEquals(3, MobileChannelList.homeGridSpanCount(600))
+        assertEquals(3, MobileChannelList.homeGridSpanCount(840))
+    }
+
+    @Test
+    fun `home hero height follows viewport ratio with safe clamp and fallback`() {
+        assertEquals(240, MobileChannelList.homeHeroHeightDp(360, wide = false))
+        assertEquals(336, MobileChannelList.homeHeroHeightDp(800, wide = false))
+        assertEquals(480, MobileChannelList.homeHeroHeightDp(1600, wide = false))
+        assertEquals(112, MobileChannelList.homeHeroHeightDp(300, wide = true))
+        assertEquals(160, MobileChannelList.homeHeroHeightDp(800, wide = true))
+        assertEquals(180, MobileChannelList.homeHeroHeightDp(1400, wide = true))
+        assertEquals(320, MobileChannelList.homeHeroHeightDp(0, wide = false))
+        assertEquals(120, MobileChannelList.homeHeroHeightDp(-1, wide = true))
+    }
+
+    @Test
+    fun `homeGridColumnInsets keeps two symmetric columns equal width`() {
+        val spanCount = 2
+        val leftEdge = 48
+        val rightEdge = 48
+        val gap = 24
+        val offsets = (0 until spanCount).map { col ->
+            MobileChannelList.homeGridColumnInsets(col, spanCount, leftEdge, rightEdge, gap)
+        }
+
+        assertEquals(leftEdge, offsets.first().first)
+        assertEquals(rightEdge, offsets.last().second)
+        val sums = offsets.map { it.first + it.second }
+        assertTrue("每列总扣减量应一致：$sums", sums.max() - sums.min() <= 1)
+        assertEquals(gap, offsets[0].second + offsets[1].first)
+    }
+
+    @Test
+    fun `homeGridColumnInsets keeps three columns equal width with asymmetric cutout`() {
+        val spanCount = 3
+        val leftEdge = 120
+        val rightEdge = 48
+        val gap = 24
+        val offsets = (0 until spanCount).map { col ->
+            MobileChannelList.homeGridColumnInsets(col, spanCount, leftEdge, rightEdge, gap)
+        }
+
+        assertEquals(leftEdge, offsets.first().first)
+        assertEquals(rightEdge, offsets.last().second)
+        val sums = offsets.map { it.first + it.second }
+        assertTrue("每列总扣减量应一致：${sums.joinToString()}", sums.max() - sums.min() <= 1)
+        for (col in 1 until spanCount) {
+            assertEquals(
+                "第 $col 列与前一列间距应等于 gap",
+                gap,
+                offsets[col - 1].second + offsets[col].first,
+            )
+        }
+    }
+
+    @Test
+    fun `resolveHomeHero uses real last played channel inside current filter`() {
+        val cctv1 = channel("cctv:cctv1", "CCTV-1 综合")
+        val cctv4 = channel("cctv:cctv4", "CCTV-4 中文国际")
+        val hunan = channel("mgtv:280", "湖南经视")
+        val categories = listOf(
+            category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1, cctv4)),
+            category(ChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
+        )
+
+        val hero = MobileChannelList.resolveHomeHero(
+            categories = categories,
+            selectedCategoryId = ChannelCategoryPolicy.ID_CCTV,
+            favoriteIds = emptySet(),
+            lastPlayedChannelId = "cctv:cctv4",
+        )
+        assertEquals("CCTV-4 中文国际", hero?.title)
+        assertEquals("央视", hero?.subtitle)
+        assertEquals("继续观看", hero?.badgeLabel)
+        assertEquals(true, hero?.hasHistory)
+        assertEquals("cctv:cctv4", hero?.targetChannel?.id)
+    }
+
+    @Test
+    fun `resolveHomeHero falls back without inventing history or epg`() {
+        val cctv1 = channel("cctv:cctv1", "CCTV-1 综合")
+        val hunan = channel("mgtv:280", "湖南经视")
+        val categories = listOf(
+            category(ChannelCategoryPolicy.ID_CCTV, "央视", listOf(cctv1)),
+            category(ChannelCategoryPolicy.ID_SATELLITE, "卫视·芒果", listOf(hunan)),
+        )
+
+        val fallback = MobileChannelList.resolveHomeHero(
+            categories = categories,
+            selectedCategoryId = null,
+            favoriteIds = setOf("mgtv:280"),
+            lastPlayedChannelId = "missing",
+        )
+        assertEquals("CCTV-1 综合", fallback?.title)
+        assertEquals("央视", fallback?.subtitle)
+        assertEquals("推荐观看", fallback?.badgeLabel)
+        assertEquals(false, fallback?.hasHistory)
+
+        val emptyFavorites = MobileChannelList.resolveHomeHero(
+            categories = categories,
+            selectedCategoryId = MobileChannelList.FAVORITE_CATEGORY_ID,
+            favoriteIds = emptySet(),
+            lastPlayedChannelId = "mgtv:280",
+        )
+        assertNull(emptyFavorites)
+        assertNull(MobileChannelList.resolveHomeHero(emptyList(), null, emptySet(), null))
     }
 
 }

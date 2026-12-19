@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 顶栏图标按钮：圆形暗底 #14FFFFFF；4dp inset 保证 48dp 触控热区而视觉为 40dp -->
+<!-- 顶栏图标按钮：圆形微透白暗底；4dp inset 保证 48dp 触控热区而视觉为 40dp -->
 <inset xmlns:android="http://schemas.android.com/apk/res/android"
     android:inset="4dp">
-    <ripple android:color="#26FFFFFF">
+    <ripple android:color="@color/palette_white_26">
         <item>
             <shape android:shape="oval">
                 <solid android:color="@color/mobile_home_icon_bg" />

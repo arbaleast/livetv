@@ -94,6 +94,11 @@
     <string name="mobile_action_refresh">刷新</string>
     <string name="mobile_action_refreshing">刷新中…</string>
     <string name="mobile_action_search">搜索</string>
+    <string name="mobile_home_hero_badge_continue">继续观看</string>
+    <string name="mobile_home_hero_badge_start">推荐观看</string>
+    <string name="mobile_home_hero_watch_now">立即观看</string>
+    <string name="mobile_home_brand_title">LiveTV</string>
+    <string name="mobile_home_hero_empty_subtitle">频道目录尚未加载，点击右上角刷新重试</string>
     <string name="mobile_refresh_remote">已刷新（共 %1$d 个频道）</string>
     <string name="mobile_refresh_failed">频道目录加载失败，请稍后重试</string>
     <string name="mobile_refresh_busy">正在刷新，请稍候…</string>
