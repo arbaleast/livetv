@@ -43,4 +43,35 @@
     <dimen name="tv_osd_margin">44dp</dimen>
     <dimen name="tv_action_button_min_width">132dp</dimen>
     <dimen name="tv_action_button_height">48dp</dimen>
+
+    <!--
+      Cinematic Broadcast 增量尺寸：只新增索引，不改写上方既有尺寸与比例。
+      暗幕高度按提案参考值建库；上限以 fraction 表达，待各端在 Phase 2 接入时再与视口计算绑定。
+    -->
+    <dimen name="cb_scrim_top_height">112dp</dimen>
+    <dimen name="cb_scrim_top_height_min">96dp</dimen>
+    <fraction name="cb_scrim_top_max_fraction">18%</fraction>
+    <dimen name="cb_scrim_bottom_height">152dp</dimen>
+    <dimen name="cb_scrim_bottom_height_min">140dp</dimen>
+    <fraction name="cb_scrim_bottom_max_fraction">26%</fraction>
+
+    <dimen name="cb_progress_height">2dp</dimen>
+    <dimen name="cb_pill_corner_radius">20dp</dimen>
+    <dimen name="cb_inverse_button_height">40dp</dimen>
+    <dimen name="cb_inverse_button_min_width">96dp</dimen>
+    <dimen name="cb_drawer_item_height">48dp</dimen>
+    <dimen name="cb_category_ring_gap">2dp</dimen>
+    <dimen name="cb_category_outer_ring_width">2dp</dimen>
+    <dimen name="cb_category_inner_inset">4dp</dimen>
+    <item name="cb_focus_scale" type="dimen" format="float">1.05</item>
+    <item name="cb_focus_scale_max" type="dimen" format="float">1.06</item>
+
+    <!--
+      TV 独立字阶：Phase 1 只预留四个名称，避免复用手机 stage_text_* 档位。
+      下列数值为占位基线，按提案留待 Phase 4A 的 3 米客厅真机可读性测试定稿；当前不接入任何界面。
+    -->
+    <dimen name="cb_tv_text_channel_number">34sp</dimen>
+    <dimen name="cb_tv_text_program_title">26sp</dimen>
+    <dimen name="cb_tv_text_program_time">18sp</dimen>
+    <dimen name="cb_tv_text_subtitle">15sp</dimen>
 </resources>

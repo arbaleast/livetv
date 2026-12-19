@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_inverse_surface" />
+            <corners android:radius="@dimen/cb_pill_corner_radius" />
+        </shape>
+    </item>
+    <item
+        android:bottom="@dimen/cb_category_outer_ring_width"
+        android:left="@dimen/cb_category_outer_ring_width"
+        android:right="@dimen/cb_category_outer_ring_width"
+        android:top="@dimen/cb_category_outer_ring_width">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_surface_deep" />
+            <corners android:radius="@dimen/stage_radius_pill" />
+        </shape>
+    </item>
+    <item
+        android:bottom="@dimen/cb_category_inner_inset"
+        android:left="@dimen/cb_category_inner_inset"
+        android:right="@dimen/cb_category_inner_inset"
+        android:top="@dimen/cb_category_inner_inset">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_inverse_surface" />
+            <corners android:radius="@dimen/stage_radius_pill" />
+        </shape>
+    </item>
+</layer-list>

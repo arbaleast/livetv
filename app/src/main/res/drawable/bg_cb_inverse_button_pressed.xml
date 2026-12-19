@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/cb_inverse_button_pressed" />
+    <stroke
+        android:color="@color/cb_inverse_text"
+        android:width="@dimen/stage_focus_stroke_width" />
+    <corners android:radius="@dimen/cb_pill_corner_radius" />
+</shape>

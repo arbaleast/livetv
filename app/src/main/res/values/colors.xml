@@ -130,4 +130,66 @@
     <color name="tv_panel_scrim">@color/palette_panel_cc0b0d12</color>
     <color name="tv_action_normal">@color/stage_action_normal</color>
     <color name="tv_action_focused">@color/stage_accent</color>
+
+    <!--
+      Cinematic Broadcast 增量色板：仅新增索引，不改写上方任何既有 Token 的解析值。
+      基础层保留本方案新增 hex 的唯一定义，语义层只做引用，便于后续逐组件切换时单点替换。
+    -->
+    <color name="palette_cb_surface_deep">#FF0A0A0C</color>
+    <color name="palette_cb_surface_regular">#FF1C1C1E</color>
+    <color name="palette_cb_surface_elevated">#FF28282B</color>
+    <color name="palette_cb_ink">#FF000000</color>
+    <color name="palette_cb_progress_track">#3DFFFFFF</color>
+    <color name="palette_cb_live_red">#FFFF453A</color>
+    <color name="palette_cb_inverse_pressed">#FFE6E6E6</color>
+    <color name="palette_cb_scrim_start">#E6000000</color>
+
+    <color name="palette_cb_card_variety_start">#FF7A1631</color>
+    <color name="palette_cb_card_variety_end">#FF18181B</color>
+    <color name="palette_cb_card_sports_start">#FF0E4B73</color>
+    <color name="palette_cb_card_sports_end">#FF0B3A42</color>
+    <color name="palette_cb_card_cinema_start">#FF8C4B0C</color>
+    <color name="palette_cb_card_cinema_end">#FF211610</color>
+    <color name="palette_cb_card_satellite_start">#FFC25236</color>
+    <color name="palette_cb_card_satellite_end">#FF26252B</color>
+    <color name="palette_cb_card_news_start">#FF283054</color>
+    <color name="palette_cb_card_news_end">#FF161822</color>
+    <color name="palette_cb_card_culture_start">#FF0E4F47</color>
+    <color name="palette_cb_card_culture_end">#FF141B1B</color>
+    <color name="palette_cb_card_default_start">#FF2C2C30</color>
+    <color name="palette_cb_card_default_end">#FF161618</color>
+
+    <color name="cb_canvas">@android:color/black</color>
+    <color name="cb_surface_deep">@color/palette_cb_surface_deep</color>
+    <color name="cb_surface_regular">@color/palette_cb_surface_regular</color>
+    <color name="cb_surface_elevated">@color/palette_cb_surface_elevated</color>
+    <color name="cb_progress_fill">@color/palette_text_white</color>
+    <color name="cb_progress_track">@color/palette_cb_progress_track</color>
+    <color name="cb_live_red">@color/palette_cb_live_red</color>
+    <color name="cb_focus_outline">@color/palette_text_white</color>
+    <color name="cb_inverse_surface">@color/palette_text_white</color>
+    <color name="cb_inverse_text">@color/palette_cb_ink</color>
+    <color name="cb_inverse_button_pressed">@color/palette_cb_inverse_pressed</color>
+    <color name="cb_on_dark_text">@color/palette_text_white</color>
+    <color name="cb_drawer_text_primary">@color/cb_on_dark_text</color>
+    <color name="cb_drawer_text_secondary">@color/palette_text_white_b3</color>
+    <color name="cb_drawer_text_tertiary">@color/palette_text_white_99</color>
+    <color name="cb_scrim_start">@color/palette_cb_scrim_start</color>
+    <color name="cb_scrim_mid">@color/palette_black_80</color>
+    <color name="cb_scrim_end">@android:color/transparent</color>
+
+    <color name="cb_card_variety_start">@color/palette_cb_card_variety_start</color>
+    <color name="cb_card_variety_end">@color/palette_cb_card_variety_end</color>
+    <color name="cb_card_sports_start">@color/palette_cb_card_sports_start</color>
+    <color name="cb_card_sports_end">@color/palette_cb_card_sports_end</color>
+    <color name="cb_card_cinema_start">@color/palette_cb_card_cinema_start</color>
+    <color name="cb_card_cinema_end">@color/palette_cb_card_cinema_end</color>
+    <color name="cb_card_satellite_start">@color/palette_cb_card_satellite_start</color>
+    <color name="cb_card_satellite_end">@color/palette_cb_card_satellite_end</color>
+    <color name="cb_card_news_start">@color/palette_cb_card_news_start</color>
+    <color name="cb_card_news_end">@color/palette_cb_card_news_end</color>
+    <color name="cb_card_culture_start">@color/palette_cb_card_culture_start</color>
+    <color name="cb_card_culture_end">@color/palette_cb_card_culture_end</color>
+    <color name="cb_card_default_start">@color/palette_cb_card_default_start</color>
+    <color name="cb_card_default_end">@color/palette_cb_card_default_end</color>
 </resources>
