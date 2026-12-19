@@ -6,7 +6,7 @@
     android:layout_marginStart="12dp"
     android:layout_marginEnd="12dp"
     android:layout_marginBottom="6dp"
-    android:background="@drawable/bg_player_drawer_item"
+    android:background="@drawable/bg_cb_drawer_item"
     android:orientation="vertical"
     android:paddingStart="12dp"
     android:paddingTop="10dp"
@@ -26,7 +26,7 @@
             android:layout_weight="1"
             android:fontFamily="monospace"
             android:maxLines="1"
-            android:textColor="@color/mobile_text_secondary"
+            android:textColor="@color/cb_drawer_text_secondary"
             android:textSize="@dimen/stage_text_micro" />
 
         <TextView
@@ -35,7 +35,7 @@
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:textColor="@color/stage_drawer_playing_accent"
+            android:textColor="@color/cb_live_red"
             android:textSize="@dimen/stage_text_micro"
             android:visibility="gone" />
     </LinearLayout>
@@ -48,6 +48,6 @@
         android:ellipsize="end"
         android:fontFamily="sans-serif-medium"
         android:maxLines="2"
-        android:textColor="@color/stage_drawer_item_text"
+        android:textColor="@color/cb_drawer_text_primary"
         android:textSize="@dimen/stage_text_body" />
 </LinearLayout>

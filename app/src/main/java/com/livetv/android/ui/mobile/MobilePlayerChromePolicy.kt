@@ -94,8 +94,8 @@ object MobilePlayerChromePolicy {
     /** 底部暗幕下限（dp）。 */
     const val SCRIM_BOTTOM_MIN_DP: Int = 140
 
-    /** 底部暗幕视口占比上限。 */
-    const val SCRIM_BOTTOM_MAX_FRACTION: Float = 0.26f
+    /** 底部暗幕视口占比上限；放宽到 38% 以完整托住 EPG 标题与下一档行。 */
+    const val SCRIM_BOTTOM_MAX_FRACTION: Float = 0.38f
 }
 
 /**
@@ -117,6 +117,48 @@ object MobilePlayerChromeHudPolicy {
         val safeMinPx = minOf(minPx.toFloat(), maxAllowedPx)
         val targetPx = minOf(referencePx.toFloat(), maxAllowedPx)
         return targetPx.coerceAtLeast(safeMinPx).roundToInt().coerceAtMost(viewportHeightPx)
+    }
+
+    /**
+     * 「更多」面板底部锚点偏移：视图已测量时按 `bottomStack.top` 反推容器高度，
+     * 未测量时按 EPG 可见性与暗幕/底栏参考高度兜底。
+     */
+    fun resolveMorePanelBottomMarginPx(
+        viewportHeightPx: Int,
+        bottomStackTopPx: Int,
+        epgVisible: Boolean,
+        bottomScrimHeightPx: Int,
+        bottomBarHeightPx: Int,
+        gapPx: Int,
+    ): Int {
+        if (viewportHeightPx <= 0 || gapPx < 0) return 0
+        val stackHeightPx = if (bottomStackTopPx in 1 until viewportHeightPx) {
+            viewportHeightPx - bottomStackTopPx
+        } else {
+            if (epgVisible) bottomScrimHeightPx else bottomBarHeightPx
+        }
+        return (maxOf(0, stackHeightPx) + gapPx).coerceAtMost(viewportHeightPx)
+    }
+
+    /**
+     * 「更多」面板横向右缘与 `chrome_more_btn` 右缘对齐，并夹在左右安全区内；
+     * 无法同时满足时优先不越过左右安全区（面板宽度已在调用侧按安全区收紧）。
+     */
+    fun resolveMorePanelEndMarginPx(
+        viewportWidthPx: Int,
+        anchorRightPx: Int,
+        panelWidthPx: Int,
+        safeLeftPx: Int,
+        safeRightPx: Int,
+    ): Int {
+        if (viewportWidthPx <= 0 || panelWidthPx <= 0) return 0
+        val minMarginPx = maxOf(0, safeRightPx)
+        val maxMarginPx = maxOf(
+            minMarginPx,
+            viewportWidthPx - maxOf(0, safeLeftPx) - panelWidthPx,
+        )
+        val desiredPx = viewportWidthPx - maxOf(0, anchorRightPx)
+        return desiredPx.coerceIn(minMarginPx, maxMarginPx)
     }
 }
 
@@ -166,6 +208,8 @@ data class MobilePlayerChromeState(
     val isEpgDrawerOpen: Boolean = false,
     /** 「更多」轻量面板是否与主 HUD 同树叠加显示；打开期间冻结自动隐藏计时。 */
     val isMorePanelOpen: Boolean = false,
+    /** 视频信息卡是否可见；由宿主回调同步，打开更多面板不得改写该状态。 */
+    val isVideoInfoVisible: Boolean = false,
     val isErrorVisible: Boolean = false,
     val isWebNativeControlsVisible: Boolean = false,
     val isPlaying: Boolean = true,
@@ -246,6 +290,21 @@ class MobilePlayerChromeStateMachine(
             !state.isScreenLocked && !state.isDrawerOpen && !state.isEpgDrawerOpen &&
             !state.isErrorVisible && !state.isInPictureInPicture
         state = state.copy(isMorePanelOpen = allowed)
+        return state
+    }
+
+    /** 同步视频信息卡显隐；打开更多面板时不反向清理信息卡。 */
+    fun setVideoInfoVisible(visible: Boolean): MobilePlayerChromeState {
+        state = state.copy(isVideoInfoVisible = visible)
+        return state
+    }
+
+    /** 在「更多」面板内点击「信息」项：收起更多面板并反转信息卡状态。 */
+    fun toggleVideoInfoFromMorePanel(): MobilePlayerChromeState {
+        state = state.copy(
+            isVideoInfoVisible = !state.isVideoInfoVisible,
+            isMorePanelOpen = false,
+        )
         return state
     }
 

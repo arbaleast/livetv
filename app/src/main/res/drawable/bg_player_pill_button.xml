@@ -1,33 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#33FFFFFF">
+    android:color="@color/stage_hairline">
     <item>
         <selector>
             <item android:state_selected="true">
                 <shape android:shape="rectangle">
-                    <solid android:color="#4D3B82F6" />
+                    <solid android:color="@color/stage_hairline" />
                     <corners android:radius="@dimen/stage_radius_pill" />
-                    <stroke
-                        android:width="@dimen/stage_stroke_thin"
-                        android:color="@color/mobile_accent" />
                 </shape>
             </item>
             <item android:state_pressed="true">
                 <shape android:shape="rectangle">
-                    <solid android:color="#40FFFFFF" />
+                    <solid android:color="@color/stage_hairline" />
                     <corners android:radius="@dimen/stage_radius_pill" />
-                    <stroke
-                        android:width="@dimen/stage_stroke_thin"
-                        android:color="#4DFFFFFF" />
                 </shape>
             </item>
             <item>
                 <shape android:shape="rectangle">
-                    <solid android:color="#26FFFFFF" />
+                    <solid android:color="@color/stage_action_normal" />
                     <corners android:radius="@dimen/stage_radius_pill" />
-                    <stroke
-                        android:width="@dimen/stage_stroke_thin"
-                        android:color="@color/stage_hairline_subtle" />
                 </shape>
             </item>
         </selector>

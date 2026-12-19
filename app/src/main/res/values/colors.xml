@@ -96,7 +96,7 @@
     <color name="mobile_text_tertiary">@color/stage_text_tertiary</color>
     <color name="mobile_accent">@color/stage_accent</color>
     <color name="mobile_drawer_background">@color/stage_drawer_bg</color>
-    <color name="mobile_drawer_edge">@color/stage_drawer_edge</color>
+    <color name="mobile_drawer_edge">@color/palette_white_1a</color>
     <color name="mobile_drawer_scrim">@color/stage_drawer_scrim</color>
     <color name="mobile_drawer_item_normal">@color/stage_drawer_item_normal</color>
     <color name="mobile_drawer_item_selected">@color/stage_drawer_item_selected</color>
@@ -143,6 +143,12 @@
     <color name="palette_cb_live_red">#FFFF453A</color>
     <color name="palette_cb_inverse_pressed">#FFE6E6E6</color>
     <color name="palette_cb_scrim_start">#E6000000</color>
+    <color name="palette_cb_more_panel_bg">#E61C1C1E</color>
+    <color name="palette_cb_soft_button_bg">#33000000</color>
+    <color name="palette_cb_soft_button_pressed">#66000000</color>
+    <color name="palette_cb_soft_button_selected">#33FFFFFF</color>
+    <color name="palette_cb_info_panel_bg">#CC0A0A0C</color>
+    <color name="palette_cb_live_badge_bg">#CC0A0A0C</color>
 
     <color name="palette_cb_card_variety_start">#FF7A1631</color>
     <color name="palette_cb_card_variety_end">#FF18181B</color>
@@ -172,11 +178,18 @@
     <color name="cb_inverse_button_pressed">@color/palette_cb_inverse_pressed</color>
     <color name="cb_on_dark_text">@color/palette_text_white</color>
     <color name="cb_drawer_text_primary">@color/cb_on_dark_text</color>
+    <color name="cb_drawer_text_normal">#D9FFFFFF</color>
     <color name="cb_drawer_text_secondary">@color/palette_text_white_b3</color>
     <color name="cb_drawer_text_tertiary">@color/palette_text_white_99</color>
     <color name="cb_scrim_start">@color/palette_cb_scrim_start</color>
     <color name="cb_scrim_mid">@color/palette_black_80</color>
     <color name="cb_scrim_end">@android:color/transparent</color>
+    <color name="cb_more_panel_bg">@color/palette_cb_more_panel_bg</color>
+    <color name="cb_soft_button_bg">@color/palette_cb_soft_button_bg</color>
+    <color name="cb_soft_button_pressed">@color/palette_cb_soft_button_pressed</color>
+    <color name="cb_soft_button_selected">@color/palette_cb_soft_button_selected</color>
+    <color name="cb_info_panel_bg">@color/palette_cb_info_panel_bg</color>
+    <color name="cb_live_badge_bg">@color/palette_cb_live_badge_bg</color>
 
     <color name="cb_card_variety_start">@color/palette_cb_card_variety_start</color>
     <color name="cb_card_variety_end">@color/palette_cb_card_variety_end</color>

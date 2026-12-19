@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/stage_hairline">
+    <item>
+        <selector>
+            <item android:state_focused="true">
+                <shape android:shape="oval">
+                    <solid android:color="@color/cb_soft_button_bg" />
+                    <stroke
+                        android:width="@dimen/stage_focus_stroke_width"
+                        android:color="@color/cb_focus_outline" />
+                </shape>
+            </item>
+            <item android:state_pressed="true">
+                <shape android:shape="oval">
+                    <solid android:color="@color/cb_soft_button_pressed" />
+                </shape>
+            </item>
+            <item android:state_selected="true">
+                <shape android:shape="oval">
+                    <solid android:color="@color/cb_soft_button_selected" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="oval">
+                    <solid android:color="@color/cb_soft_button_bg" />
+                </shape>
+            </item>
+        </selector>
+    </item>
+</ripple>

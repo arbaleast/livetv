@@ -2,13 +2,13 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item
         android:drawable="@drawable/bg_cb_drawer_item_playing_focused"
-        android:state_activated="true"
-        android:state_focused="true" />
-    <item
-        android:drawable="@drawable/bg_cb_drawer_item_playing"
-        android:state_activated="true" />
+        android:state_focused="true"
+        android:state_selected="true" />
     <item
         android:drawable="@drawable/bg_cb_drawer_item_focused"
         android:state_focused="true" />
+    <item
+        android:drawable="@drawable/bg_cb_drawer_item_playing"
+        android:state_selected="true" />
     <item android:drawable="@drawable/bg_cb_drawer_item_normal" />
 </selector>

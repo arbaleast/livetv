@@ -42,10 +42,12 @@ internal class ChannelDrawerFilterAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
 
         fun bind(chip: ChannelDrawerFilterChip) {
+            val root = binding.drawerFilterRoot
             binding.drawerFilterChip.text = chip.label
-            binding.drawerFilterChip.isSelected = chip.selected
+            root.isSelected = chip.selected
+            root.contentDescription = chip.label
             binding.drawerFilterChip.typeface = if (chip.selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            binding.drawerFilterChip.setOnClickListener { onChipClick(chip.categoryId) }
+            root.setOnClickListener { onChipClick(chip.categoryId) }
         }
     }
 }

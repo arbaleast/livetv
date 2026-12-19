@@ -9,9 +9,12 @@ import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
+import android.widget.GridLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.children
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.livetv.android.R
 import com.livetv.android.databinding.ViewMobileEpgDrawerItemBinding
 import com.livetv.android.databinding.ViewMobilePlayerChromeBinding
@@ -95,15 +98,16 @@ internal class MobilePlayerChromeController(
     /** 超分档位的上一次已知状态（点击时取下一档生成意图）。 */
     private var enhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
 
-    /** 右下角「更多」按钮激活点所需的三项生效态（均已按引擎能力掩码）。 */
-    private var videoInfoVisible: Boolean = false
+    /** 右下角「更多」按钮激活点所需的生效态（均已按引擎能力掩码）。 */
+    private val videoInfoVisible: Boolean
+        get() = stateMachine.state.isVideoInfoVisible
     private var aspectRatioNonDefault: Boolean = false
 
     private val filterAdapter = ChannelDrawerFilterAdapter { categoryId ->
         selectedCategoryId = categoryId
         renderDrawerData(scrollToCurrent = true)
     }
-    private val drawerAdapter = ChannelDrawerAdapter { channel ->
+    private val drawerAdapter = ChannelDrawerAdapter(mobileStyle = true) { channel ->
         callbacks.onAction(PlayerAction.SelectChannel(channel))
     }
 
@@ -111,39 +115,32 @@ internal class MobilePlayerChromeController(
     private var currentChannelId: String? = null
     private var selectedCategoryId: String? = null
     private var currentDrawerRows: List<ChannelDrawerRow> = emptyList()
+    private var drawerFadeSuppressed = false
 
-    // 记录基础边距与 padding，确保 displayCutout 回调幂等不叠加
-    private val topBaseLeft = binding.chromeTopBar.paddingLeft
+    // 记录基础 padding，确保 Window 安全区回调幂等不叠加
     private val topBaseTop = binding.chromeTopBar.paddingTop
-    private val topBaseRight = binding.chromeTopBar.paddingRight
     private val topBaseBottom = binding.chromeTopBar.paddingBottom
 
-    private val bottomBaseLeft = binding.chromeBottomBar.paddingLeft
     private val bottomBaseTop = binding.chromeBottomBar.paddingTop
-    private val bottomBaseRight = binding.chromeBottomBar.paddingRight
     private val bottomBaseBottom = binding.chromeBottomBar.paddingBottom
 
-    private val epgPanelBaseLeft = binding.chromeEpgPanel.paddingLeft
     private val epgPanelBaseTop = binding.chromeEpgPanel.paddingTop
-    private val epgPanelBaseRight = binding.chromeEpgPanel.paddingRight
     private val epgPanelBaseBottom = binding.chromeEpgPanel.paddingBottom
 
-    /** displayCutout 安全区缓存，供底栏与融合 EPG 信息条幂等恢复。 */
-    private var cutoutHorizontalPx = 0
-    private var cutoutBottomPx = 0
+    /** systemBars + displayCutout 统一安全区缓存，供底栏与融合 EPG 信息条幂等恢复。 */
+    private var safeLeftPx = 0
+    private var safeRightPx = 0
+    private var safeTopPx = 0
+    private var safeBottomPx = 0
+
+    /** 暗幕独立视图的基准高度；实际高度再与内容容器测量高度取较大值。 */
+    private var topScrimBasePx = 0
+    private var bottomScrimBasePx = 0
 
     private val drawerBaseLeft = binding.chromeDrawerContent.paddingLeft
     private val drawerBaseTop = binding.chromeDrawerContent.paddingTop
     private val drawerBaseRight = binding.chromeDrawerContent.paddingRight
     private val drawerBaseBottom = binding.chromeDrawerContent.paddingBottom
-
-    private val lockBaseStartMargin =
-        (binding.chromeLock.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
-
-    private val morePanelBaseEndMargin =
-        (binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams)?.marginEnd ?: 0
-    private val morePanelBaseBottomMargin =
-        (binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
 
     private val autoHideControlsRunnable = Runnable {
         val next = stateMachine.onAutoHideTimeout()
@@ -206,6 +203,16 @@ internal class MobilePlayerChromeController(
         setupPillTouchTargets()
         applyScrimHeights()
         binding.chromeRoot.post { applyScrimHeights() }
+        binding.chromeTopBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateScrimHeights()
+        }
+        binding.chromeBottomStack.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            updateScrimHeights()
+            if (isMorePanelOpen) updateMorePanelBottomMargin()
+        }
+        binding.chromeMoreBtn.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (isMorePanelOpen) updateMorePanelBottomMargin()
+        }
     }
 
     private fun applyCapabilitySlots() {
@@ -221,11 +228,34 @@ internal class MobilePlayerChromeController(
         binding.chromeWebControls.visibility = if (capabilities.showWebControlToggle) View.VISIBLE else View.GONE
         binding.chromeWebControls.contentDescription =
             binding.chromeRoot.context.getString(R.string.cctv_web_control_native_desc)
+        binding.chromeWebControls.isSelected = false
+        binding.chromeWebControls.setBackgroundResource(R.drawable.bg_player_pill_button)
+        binding.chromeWebControls.setTextColor(
+            ContextCompat.getColorStateList(binding.chromeRoot.context, R.color.cb_on_dark_text),
+        )
         binding.chromeReload.visibility = if (capabilities.showReload) View.VISIBLE else View.GONE
         val moreVisibility = if (capabilities.hasMorePanelItems) View.VISIBLE else View.GONE
         binding.chromeMoreBtnContainer.visibility = moreVisibility
         binding.chromeMorePanel.visibility = View.GONE
         binding.chromeMoreScrim.visibility = View.GONE
+        reflowMorePanelGrid()
+    }
+
+    /** 按当前可见项重排 2×2 网格，Web 引擎精简态不留下空单元格或空白行。 */
+    private fun reflowMorePanelGrid() {
+        var index = 0
+        for (child in binding.chromeMorePanel.children) {
+            val lp = child.layoutParams as? GridLayout.LayoutParams ?: continue
+            if (child.visibility == View.VISIBLE) {
+                lp.rowSpec = GridLayout.spec(index / 2)
+                lp.columnSpec = GridLayout.spec(index % 2)
+                index++
+            } else {
+                lp.rowSpec = GridLayout.spec(GridLayout.UNDEFINED)
+                lp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED)
+            }
+            binding.chromeMorePanel.updateViewLayout(child, lp)
+        }
     }
 
     private fun setupDrawerLists() {
@@ -238,6 +268,21 @@ internal class MobilePlayerChromeController(
         binding.chromeDrawerList.layoutManager = LinearLayoutManager(ctx)
         binding.chromeDrawerList.adapter = drawerAdapter
         binding.chromeDrawerList.itemAnimator = null
+        binding.chromeDrawerList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    drawerFadeSuppressed = false
+                    updateDrawerFades()
+                }
+            }
+
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (dx != 0 || dy != 0) {
+                    drawerFadeSuppressed = false
+                    updateDrawerFades()
+                }
+            }
+        })
     }
 
     private fun bindClickListeners() {
@@ -266,19 +311,34 @@ internal class MobilePlayerChromeController(
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeAdMute.setOnClickListener {
-            callbacks.onAction(MobilePlayerChromeActionPolicy.toggleAdAutoMute(adAutoMuteEnabled))
+            val nextEnabled = !adAutoMuteEnabled
+            adAutoMuteEnabled = nextEnabled
+            binding.chromeAdMute.isSelected = nextEnabled
+            updateMoreButtonIndicator()
+            callbacks.onAction(
+                MobilePlayerChromeActionPolicy.toggleAdAutoMute(!nextEnabled),
+            )
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeInfo.setOnClickListener {
+            val wasMorePanelOpen = isMorePanelOpen
+            val next = stateMachine.toggleVideoInfoFromMorePanel()
+            binding.chromeInfo.isSelected = next.isVideoInfoVisible
+            if (wasMorePanelOpen) closeMorePanel(restoreFocus = true)
             callbacks.onToggleVideoInfo()
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeEnhance.setOnClickListener {
-            callbacks.onAction(MobilePlayerChromeActionPolicy.cycleVideoEnhance(enhanceMode))
+            val action = MobilePlayerChromeActionPolicy.cycleVideoEnhance(enhanceMode)
+            enhanceMode = enhanceMode.next()
+            binding.chromeEnhance.isSelected = enhanceMode != VideoEnhanceMode.OFF
+            updateMoreButtonIndicator()
+            callbacks.onAction(action)
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeAspect.setOnClickListener {
             callbacks.onCycleAspect()
+            updateMoreButtonIndicator()
             rescheduleAutoHideIfNeeded()
         }
         binding.chromePip.setOnClickListener {
@@ -301,57 +361,69 @@ internal class MobilePlayerChromeController(
     }
 
     fun applyCutoutInsets(windowInsets: WindowInsetsCompat) {
+        val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
         val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val safeLeft = maxOf(systemBars.left, cutout.left)
+        val safeTop = maxOf(systemBars.top, cutout.top)
+        val safeRight = maxOf(systemBars.right, cutout.right)
+        val safeBottom = maxOf(systemBars.bottom, cutout.bottom)
         val density = binding.chromeRoot.resources.displayMetrics.density
+        val horizontalMarginPx =
+            binding.chromeRoot.resources.getDimensionPixelSize(R.dimen.cb_hud_horizontal_margin)
         val stableDrawerBottom = (DRAWER_STABLE_BOTTOM_MARGIN_DP * density).toInt()
+        safeLeftPx = safeLeft
+        safeRightPx = safeRight
+        safeTopPx = safeTop
+        safeBottomPx = safeBottom
 
         binding.chromeTopBar.setPadding(
-            topBaseLeft + cutout.left,
-            topBaseTop + cutout.top,
-            topBaseRight + cutout.right,
+            horizontalMarginPx + safeLeft,
+            topBaseTop + safeTop,
+            horizontalMarginPx + safeRight,
             topBaseBottom,
         )
-        cutoutHorizontalPx = maxOf(cutout.left, cutout.right)
-        cutoutBottomPx = cutout.bottom
         applyBottomBarPadding()
         binding.chromeDrawerContent.setPadding(
-            drawerBaseLeft,
-            drawerBaseTop + cutout.top,
-            drawerBaseRight + cutout.right,
-            drawerBaseBottom + maxOf(cutout.bottom, stableDrawerBottom),
+            drawerBaseLeft + safeLeft,
+            drawerBaseTop + safeTop,
+            drawerBaseRight + safeRight,
+            drawerBaseBottom + maxOf(safeBottom, stableDrawerBottom),
         )
         binding.chromeEpgDrawerContent.setPadding(
-            drawerBaseLeft,
-            drawerBaseTop + cutout.top,
-            drawerBaseRight + cutout.right,
-            drawerBaseBottom + maxOf(cutout.bottom, stableDrawerBottom),
+            drawerBaseLeft + safeLeft,
+            drawerBaseTop + safeTop,
+            drawerBaseRight + safeRight,
+            drawerBaseBottom + maxOf(safeBottom, stableDrawerBottom),
         )
         (binding.chromeLock.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-            val targetStart = lockBaseStartMargin + cutout.left
+            val targetStart = horizontalMarginPx + safeLeft
             if (lp.marginStart != targetStart) {
                 lp.marginStart = targetStart
                 binding.chromeLock.layoutParams = lp
             }
         }
         (binding.chromeVideoInfo.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-            val targetStart = (14 * density).toInt() + cutout.left
-            val targetTop = (64 * density).toInt() + cutout.top
+            val titleOffsetPx = ((HUD_CONTROL_SIZE_DP + VIDEO_INFO_TITLE_GAP_DP) * density).roundToInt()
+            val targetStart = horizontalMarginPx + titleOffsetPx + safeLeft
+            val targetTop = (VIDEO_INFO_TOP_MARGIN_DP * density).roundToInt() + safeTop
             if (lp.marginStart != targetStart || lp.topMargin != targetTop) {
                 lp.marginStart = targetStart
                 lp.topMargin = targetTop
                 binding.chromeVideoInfo.layoutParams = lp
             }
         }
-        (binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-            val targetEnd = morePanelBaseEndMargin + cutout.right
-            val targetBottom = morePanelBaseBottomMargin + cutout.bottom
-            if (lp.marginEnd != targetEnd || lp.bottomMargin != targetBottom) {
+        (binding.chromeAdMuteBadge.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            val targetEnd = horizontalMarginPx + safeRight
+            val targetTop = (VIDEO_INFO_TOP_MARGIN_DP * density).roundToInt() + safeTop
+            if (lp.marginEnd != targetEnd || lp.topMargin != targetTop) {
                 lp.marginEnd = targetEnd
-                lp.bottomMargin = targetBottom
-                binding.chromeMorePanel.layoutParams = lp
+                lp.topMargin = targetTop
+                binding.chromeAdMuteBadge.layoutParams = lp
             }
         }
+        updateMorePanelBottomMargin()
         applyScrimHeights()
+        updateScrimHeights()
     }
 
     /**
@@ -361,24 +433,27 @@ internal class MobilePlayerChromeController(
      * - 横屏 EPG 展开时压薄底栏上下留白给卡片让空间，其余场景恢复基础值。
      */
     private fun applyBottomBarPadding() {
-        binding.chromeBottomStack.setPadding(0, 0, 0, cutoutBottomPx)
+        val horizontalMarginPx =
+            binding.chromeRoot.resources.getDimensionPixelSize(R.dimen.cb_hud_horizontal_margin)
+        binding.chromeBottomStack.setPadding(0, 0, 0, safeBottomPx)
         binding.chromeBottomBar.setPadding(
-            bottomBaseLeft + cutoutHorizontalPx,
+            horizontalMarginPx + safeLeftPx,
             bottomBaseTop,
-            bottomBaseRight + cutoutHorizontalPx,
+            horizontalMarginPx + safeRightPx,
             bottomBaseBottom,
         )
         binding.chromeEpgPanel.setPadding(
-            epgPanelBaseLeft + cutoutHorizontalPx,
+            horizontalMarginPx + safeLeftPx,
             epgPanelBaseTop,
-            epgPanelBaseRight + cutoutHorizontalPx,
+            horizontalMarginPx + safeRightPx,
             epgPanelBaseBottom,
         )
     }
 
     /**
-     * 暗幕只从物理边缘起铺，高度由视口比例安全计算；cutout 仅通过 padding 定位控件，
-     * 不再叠加到暗幕高度，避免矮横屏挤压画面中央。wrap_content + minimumHeight 保证控件区完整覆盖。
+     * 上下暗幕各自从物理边缘起铺，高度由视口比例基准与当前内容容器实际高度取大值；
+     * 安全区只通过 padding/margin 定位控件，不再叠加到暗幕基准高度，也不再把暗幕最小高度
+     * 写回内容容器，避免矮横屏挤压画面或把底栏顶到暗幕上方。
      */
     private fun applyScrimHeights() {
         val viewportPx = binding.chromeRoot.height.takeIf { it > 0 }
@@ -389,12 +464,125 @@ internal class MobilePlayerChromeController(
         val topMinPx = (MobilePlayerChromePolicy.SCRIM_TOP_MIN_DP * density).roundToInt()
         val bottomReferencePx = (MobilePlayerChromePolicy.SCRIM_BOTTOM_REFERENCE_DP * density).roundToInt()
         val bottomMinPx = (MobilePlayerChromePolicy.SCRIM_BOTTOM_MIN_DP * density).roundToInt()
-        binding.chromeTopBar.minimumHeight = MobilePlayerChromeHudPolicy.resolveScrimHeightPx(
+        topScrimBasePx = MobilePlayerChromeHudPolicy.resolveScrimHeightPx(
             viewportPx, topReferencePx, topMinPx, MobilePlayerChromePolicy.SCRIM_TOP_MAX_FRACTION,
         )
-        binding.chromeBottomStack.minimumHeight = MobilePlayerChromeHudPolicy.resolveScrimHeightPx(
+        bottomScrimBasePx = MobilePlayerChromeHudPolicy.resolveScrimHeightPx(
             viewportPx, bottomReferencePx, bottomMinPx, MobilePlayerChromePolicy.SCRIM_BOTTOM_MAX_FRACTION,
         )
+        updateScrimHeights()
+        binding.chromeRoot.post {
+            updateScrimHeights()
+            updateMorePanelBottomMargin()
+        }
+    }
+
+    /** 暗幕只按「视口比例基准」与「当前内容容器实际高度」取大值，内容容器自身高度不被暗幕拉扯。 */
+    private fun updateScrimHeights() {
+        if (topScrimBasePx > 0) {
+            setViewHeight(
+                binding.chromeTopScrim,
+                maxOf(topScrimBasePx, binding.chromeTopBar.height),
+            )
+        }
+        if (bottomScrimBasePx > 0) {
+            setViewHeight(
+                binding.chromeBottomScrim,
+                maxOf(bottomScrimBasePx, binding.chromeBottomStack.height),
+            )
+        }
+    }
+
+    private fun setViewHeight(view: View, heightPx: Int) {
+        if (heightPx <= 0) return
+        val lp = view.layoutParams
+        if (lp.height != heightPx) {
+            lp.height = heightPx
+            view.layoutParams = lp
+        }
+    }
+
+    /** 按底部组合容器实际顶边把「更多」面板贴在其上方，随 EPG 显隐与视口变化自适应。 */
+    private fun updateMorePanelBottomMargin() {
+        val panelLp = binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+        val res = binding.chromeRoot.resources
+        val density = res.displayMetrics.density
+        val viewportHeightPx = binding.chromeRoot.height.takeIf { it > 0 }
+            ?: res.displayMetrics.heightPixels
+        val viewportWidthPx = binding.chromeRoot.width.takeIf { it > 0 }
+            ?: res.displayMetrics.widthPixels
+        if (viewportWidthPx <= 0) return
+        val bottomStackTopPx = binding.chromeBottomStack.top.takeIf {
+            binding.chromeBottomStack.visibility == View.VISIBLE && it > 0
+        } ?: -1
+        val bottomScrimHeightPx = binding.chromeBottomStack.height.takeIf { it > 0 }
+            ?: bottomScrimBasePx.takeIf { it > 0 }
+            ?: (MobilePlayerChromePolicy.SCRIM_BOTTOM_REFERENCE_DP * density).roundToInt()
+        val bottomBarHeightPx = binding.chromeBottomBar.height.takeIf { it > 0 }
+            ?: (BOTTOM_BAR_FALLBACK_DP * density).roundToInt()
+        val gapPx = (MORE_PANEL_GAP_DP * density).roundToInt()
+        val target = MobilePlayerChromeHudPolicy.resolveMorePanelBottomMarginPx(
+            viewportHeightPx = viewportHeightPx,
+            bottomStackTopPx = bottomStackTopPx,
+            epgVisible = isPanelVisible(),
+            bottomScrimHeightPx = bottomScrimHeightPx,
+            bottomBarHeightPx = bottomBarHeightPx,
+            gapPx = gapPx,
+        )
+
+        val panelPaddingH = binding.chromeMorePanel.paddingLeft + binding.chromeMorePanel.paddingRight
+        val panelPaddingV = binding.chromeMorePanel.paddingTop + binding.chromeMorePanel.paddingBottom
+        val baseCellWidthPx = res.getDimensionPixelSize(R.dimen.cb_more_panel_cell_width)
+        val baseCellHeightPx = res.getDimensionPixelSize(R.dimen.cb_more_panel_cell_height)
+        val availableWidthPx = (viewportWidthPx - safeLeftPx - safeRightPx - panelPaddingH)
+            .coerceAtLeast(1)
+        val cellWidthPx = minOf(baseCellWidthPx, (availableWidthPx / 2).coerceAtLeast(1))
+        val panelBottomY = (viewportHeightPx - target).coerceAtLeast(0)
+        val availableHeightPx = (panelBottomY - safeTopPx - panelPaddingV).coerceAtLeast(1)
+        val cellHeightPx = minOf(baseCellHeightPx, (availableHeightPx / 2).coerceAtLeast(1))
+        val panelWidthPx = cellWidthPx * 2 + panelPaddingH
+
+        val buttonRect = Rect()
+        val hasMeasuredButton = binding.chromeMoreBtn.width > 0 && binding.chromeMoreBtn.height > 0
+        if (hasMeasuredButton) {
+            binding.chromeRoot.offsetDescendantRectToMyCoords(binding.chromeMoreBtn, buttonRect)
+        }
+        val horizontalMarginPx = res.getDimensionPixelSize(R.dimen.cb_hud_horizontal_margin)
+        val fallbackRightX = viewportWidthPx - safeRightPx - horizontalMarginPx -
+            ((HUD_CONTROL_SIZE_DP + MORE_BUTTON_GAP_DP) * density).roundToInt()
+        val anchorRightX = if (hasMeasuredButton) buttonRect.right else fallbackRightX
+        val endMarginPx = MobilePlayerChromeHudPolicy.resolveMorePanelEndMarginPx(
+            viewportWidthPx = viewportWidthPx,
+            anchorRightPx = anchorRightX,
+            panelWidthPx = panelWidthPx,
+            safeLeftPx = safeLeftPx,
+            safeRightPx = safeRightPx,
+        )
+
+        for (child in binding.chromeMorePanel.children) {
+            val childLp = child.layoutParams
+            if (childLp.width != cellWidthPx || childLp.height != cellHeightPx) {
+                childLp.width = cellWidthPx
+                childLp.height = cellHeightPx
+                binding.chromeMorePanel.updateViewLayout(child, childLp)
+            }
+        }
+        var changed = false
+        if (panelLp.width != panelWidthPx) {
+            panelLp.width = panelWidthPx
+            changed = true
+        }
+        if (panelLp.bottomMargin != target) {
+            panelLp.bottomMargin = target
+            changed = true
+        }
+        if (panelLp.marginEnd != endMarginPx) {
+            panelLp.marginEnd = endMarginPx
+            changed = true
+        }
+        if (changed) {
+            binding.chromeMorePanel.layoutParams = panelLp
+        }
     }
 
     // ---------------- 状态更新 ----------------
@@ -431,6 +619,8 @@ internal class MobilePlayerChromeController(
             hideViewImmediately(binding.chromeEpgDrawerPanel)
             hideViewImmediately(binding.chromeMorePanel)
             hideViewImmediately(binding.chromeMoreScrim)
+            hideViewImmediately(binding.chromeTopScrim)
+            hideViewImmediately(binding.chromeBottomScrim)
             hideViewImmediately(binding.chromeVideoInfo)
             hideViewImmediately(binding.chromeAdMuteBadge)
             hideEpgGuideViews(animate = false)
@@ -477,6 +667,7 @@ internal class MobilePlayerChromeController(
     fun updateAspectLabel(label: String) {
         aspectRatioNonDefault = label != binding.chromeRoot.context.getString(R.string.player_touch_aspect_fit)
         binding.chromeAspectLabel.text = label
+        binding.chromeAspect.isSelected = aspectRatioNonDefault
         updateMoreButtonIndicator()
     }
 
@@ -488,7 +679,7 @@ internal class MobilePlayerChromeController(
     }
 
     fun updateVideoInfoOverlay(visible: Boolean, text: String?) {
-        videoInfoVisible = visible
+        stateMachine.setVideoInfoVisible(visible)
         binding.chromeInfo.isSelected = visible
         if (!visible || text.isNullOrBlank() || stateMachine.state.isInPictureInPicture) {
             binding.chromeVideoInfo.visibility = View.GONE
@@ -520,6 +711,23 @@ internal class MobilePlayerChromeController(
         val next = stateMachine.setWebNativeControlsVisible(nativeVisible, revealTopBar = revealTopBar)
         val ctx = binding.chromeRoot.context
         binding.chromeWebControls.isSelected = next.isWebNativeControlsVisible
+        binding.chromeWebControls.setBackgroundResource(
+            if (next.isWebNativeControlsVisible) {
+                R.drawable.bg_cb_inverse_button
+            } else {
+                R.drawable.bg_player_pill_button
+            },
+        )
+        binding.chromeWebControls.setTextColor(
+            ContextCompat.getColorStateList(
+                ctx,
+                if (next.isWebNativeControlsVisible) {
+                    R.color.color_cb_inverse_text
+                } else {
+                    R.color.cb_on_dark_text
+                },
+            ),
+        )
         binding.chromeWebControls.setText(
             if (next.isWebNativeControlsVisible) {
                 R.string.cctv_web_control_pure
@@ -567,6 +775,8 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeEpgDrawerPanel)
         hideViewImmediately(binding.chromeMorePanel)
         hideViewImmediately(binding.chromeMoreScrim)
+        hideViewImmediately(binding.chromeTopScrim)
+        hideViewImmediately(binding.chromeBottomScrim)
         // 切台世代推进后清空面板数据与时钟，避免新台沿用旧台列表被误展开
         clearEpgData()
         hideEpgGuideViews(animate = false)
@@ -681,9 +891,9 @@ internal class MobilePlayerChromeController(
     }
 
     /** 收起节目单抽屉或整套 UI 回到 Hidden（返回键、切台等）。 */
-    fun collapseEpgGuide() {
+    fun collapseEpgGuide(restoreControls: Boolean = false, restoreFocus: Boolean = false) {
         if (binding.chromeEpgDrawerPanel.visibility == View.VISIBLE) {
-            closeEpgDrawer(restoreControls = false)
+            closeEpgDrawer(restoreControls = restoreControls, restoreFocus = restoreFocus)
             return
         }
         stateMachine.hideControls(force = true)
@@ -713,8 +923,7 @@ internal class MobilePlayerChromeController(
         setViewVisible(binding.chromeTopBar, st.topBarVisible, animate)
         setViewVisible(binding.chromeBottomBar, st.bottomBarVisible, animate)
         setViewVisible(binding.chromeLock, st.lockButtonVisible, animate)
-        val showPanel = capabilities.showEpgGuide &&
-            stateMachine.isPanelEligible() && epgDataState == EpgDataState.Ready
+        val showPanel = shouldShowEpgPanel()
         if (showPanel) {
             if (!isPanelVisible()) {
                 epgGuideWindow = MobileEpgGuidePolicy.windowFromNow(epgGuidePrograms, Instant.now())
@@ -725,7 +934,25 @@ internal class MobilePlayerChromeController(
         } else {
             hideEpgGuideViews(animate)
         }
+        syncScrimVisibility(animate)
         rescheduleAutoHideIfNeeded()
+    }
+
+    private fun shouldShowEpgPanel(): Boolean =
+        !isInPictureInPicture && capabilities.showEpgGuide &&
+            stateMachine.isPanelEligible() && epgDataState == EpgDataState.Ready
+
+    /**
+     * 上下暗幕只镜像对应内容层与 EPG 的实际显隐；
+     * 暗幕自身高度由 `updateScrimHeights()` 独立计算，不参与控件容器测量。
+     */
+    private fun syncScrimVisibility(animate: Boolean) {
+        setViewVisible(binding.chromeTopScrim, stateMachine.state.topBarVisible, animate)
+        setViewVisible(
+            binding.chromeBottomScrim,
+            stateMachine.state.bottomBarVisible || shouldShowEpgPanel(),
+            animate,
+        )
     }
 
     private fun showEpgGuideViews(animate: Boolean) {
@@ -735,7 +962,10 @@ internal class MobilePlayerChromeController(
             binding.chromeEpgPanel.visibility = View.VISIBLE
             binding.chromeEpgPanel.alpha = 1f
         }
-        binding.chromeEpgPanel.post { updateLockButtonOffset() }
+        binding.chromeEpgPanel.post {
+            updateLockButtonOffset()
+            updateMorePanelBottomMargin()
+        }
     }
 
     private fun hideEpgGuideViews(animate: Boolean) {
@@ -748,6 +978,11 @@ internal class MobilePlayerChromeController(
         } else {
             hideViewImmediately(binding.chromeEpgPanel)
         }
+        binding.chromeEpgPanel.postDelayed(
+            { updateMorePanelBottomMargin() },
+            if (animate) MobilePlayerChromePolicy.EPG_PANEL_ANIM_MS else 0L,
+        )
+        syncScrimVisibility(animate)
     }
 
     /** 渲染融合在底栏上方的 2 行 EPG 信息条：当前节目 + 下一档入口 + 进度条与剩余分钟。 */
@@ -931,8 +1166,9 @@ internal class MobilePlayerChromeController(
                 showHudText(binding.chromeRoot.context.getString(R.string.player_locked_hint))
             }
 
-            ChromeBackAction.CLOSE_DRAWER -> closeDrawer()
-            ChromeBackAction.CLOSE_EPG_GUIDE -> collapseEpgGuide()
+            ChromeBackAction.CLOSE_DRAWER -> closeDrawer(restoreControls = true, restoreFocus = true)
+            ChromeBackAction.CLOSE_EPG_GUIDE ->
+                collapseEpgGuide(restoreControls = true, restoreFocus = true)
             ChromeBackAction.CLOSE_MORE_PANEL -> closeMorePanel(restoreFocus = true)
             ChromeBackAction.PASS_THROUGH -> Unit
         }
@@ -1063,7 +1299,7 @@ internal class MobilePlayerChromeController(
             .start()
     }
 
-    fun closeDrawer(restoreControls: Boolean = false) {
+    fun closeDrawer(restoreControls: Boolean = false, restoreFocus: Boolean = false) {
         if (!stateMachine.state.isDrawerOpen) return
         stateMachine.setDrawerOpen(false)
         callbacks.onDrawerVisibilityChanged(false)
@@ -1092,6 +1328,14 @@ internal class MobilePlayerChromeController(
         if (restoreControls || stateMachine.state.isWebNativeControlsVisible || !stateMachine.state.isPlaying) {
             showControls(animate = true)
         }
+        if (restoreFocus) {
+            binding.chromeChannels.post {
+                if (binding.chromeChannels.visibility == View.VISIBLE) {
+                    binding.chromeChannels.requestFocus()
+                }
+            }
+        }
+        rescheduleAutoHideIfNeeded()
     }
 
     // ---------------- 右侧今日节目单抽屉 ----------------
@@ -1137,7 +1381,7 @@ internal class MobilePlayerChromeController(
         if (isClockRunning()) startEpgGuideClock() else stopEpgGuideClock()
     }
 
-    fun closeEpgDrawer(restoreControls: Boolean = false) {
+    fun closeEpgDrawer(restoreControls: Boolean = false, restoreFocus: Boolean = false) {
         if (!stateMachine.state.isEpgDrawerOpen && binding.chromeEpgDrawerPanel.visibility != View.VISIBLE) {
             return
         }
@@ -1168,6 +1412,14 @@ internal class MobilePlayerChromeController(
         if (restoreControls || stateMachine.state.isWebNativeControlsVisible || !stateMachine.state.isPlaying) {
             showControls(animate = true)
         }
+        if (restoreFocus) {
+            binding.chromeEpgNextBtn.post {
+                if (binding.chromeEpgNextBtn.visibility == View.VISIBLE) {
+                    binding.chromeEpgNextBtn.requestFocus()
+                }
+            }
+        }
+        rescheduleAutoHideIfNeeded()
     }
 
     // ---------------- 右下角「更多」同树轻量面板 ----------------
@@ -1184,6 +1436,7 @@ internal class MobilePlayerChromeController(
         }
         handler.removeCallbacks(autoHideControlsRunnable)
         stateMachine.setMorePanelOpen(true)
+        updateMorePanelBottomMargin()
         binding.chromeMoreScrim.isClickable = true
         binding.chromeMoreScrim.isFocusable = true
         fadeInView(binding.chromeMoreScrim, MobilePlayerChromePolicy.CHROME_FADE_MS)
@@ -1256,13 +1509,25 @@ internal class MobilePlayerChromeController(
             currentDrawerRows.indexOfFirst { it is ChannelDrawerRow.ChannelItem }
         }
         if (targetIndex >= 0) {
+            drawerFadeSuppressed = true
             binding.chromeDrawerList.post {
                 val lm = binding.chromeDrawerList.layoutManager as? LinearLayoutManager
-                val offset = binding.chromeDrawerList.height / 3
-                lm?.scrollToPositionWithOffset(targetIndex, offset)
+                lm?.scrollToPositionWithOffset(targetIndex, 0)
                     ?: binding.chromeDrawerList.scrollToPosition(targetIndex)
+                binding.chromeDrawerList.post { updateDrawerFades() }
             }
+        } else {
+            drawerFadeSuppressed = false
+            binding.chromeDrawerList.post { updateDrawerFades() }
         }
+    }
+
+    private fun updateDrawerFades() {
+        val canScrollUp = binding.chromeDrawerList.canScrollVertically(-1)
+        val canScrollDown = binding.chromeDrawerList.canScrollVertically(1)
+        binding.chromeDrawerFadeTop.alpha =
+            if (canScrollUp && !drawerFadeSuppressed) 1f else 0f
+        binding.chromeDrawerFadeBottom.alpha = if (canScrollDown) 1f else 0f
     }
 
     private fun renderDrawerData(scrollToCurrent: Boolean) {
@@ -1290,6 +1555,7 @@ internal class MobilePlayerChromeController(
         if (scrollToCurrent) {
             scrollDrawerToCurrentChannel()
         }
+        binding.chromeDrawerList.post { updateDrawerFades() }
     }
 
     private fun drawerSlideOffsetPx(): Float {
@@ -1437,11 +1703,19 @@ internal class MobilePlayerChromeController(
         binding.chromeEpgPanel.animate().cancel()
         binding.chromeMorePanel.animate().cancel()
         binding.chromeMoreScrim.animate().cancel()
+        binding.chromeTopScrim.animate().cancel()
+        binding.chromeBottomScrim.animate().cancel()
     }
 
     companion object {
         private const val MIN_TOUCH_TARGET_DP = 48
         private const val DRAWER_WIDTH_DP = 280
         private const val DRAWER_STABLE_BOTTOM_MARGIN_DP = 8
+        private const val MORE_PANEL_GAP_DP = 10
+        private const val BOTTOM_BAR_FALLBACK_DP = 64
+        private const val HUD_CONTROL_SIZE_DP = 48
+        private const val MORE_BUTTON_GAP_DP = 6
+        private const val VIDEO_INFO_TOP_MARGIN_DP = 64
+        private const val VIDEO_INFO_TITLE_GAP_DP = 10
     }
 }

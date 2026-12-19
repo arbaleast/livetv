@@ -4,7 +4,10 @@ import android.graphics.Typeface
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import com.livetv.android.databinding.ItemMobilePlayerDrawerHeaderBinding
+import com.livetv.android.databinding.ItemMobilePlayerDrawerChannelBinding
 import com.livetv.android.databinding.ItemPlayerDrawerChannelBinding
 import com.livetv.android.databinding.ItemPlayerDrawerHeaderBinding
 import com.livetv.android.domain.model.Channel
@@ -16,6 +19,7 @@ import com.livetv.android.domain.model.Channel
  */
 class ChannelDrawerAdapter(
     rows: List<ChannelDrawerRow> = emptyList(),
+    private val mobileStyle: Boolean = false,
     private val onChannelClick: (Channel) -> Unit,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
@@ -37,14 +41,31 @@ class ChannelDrawerAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inflater = LayoutInflater.from(parent.context)
         return when (viewType) {
-            TYPE_HEADER -> HeaderViewHolder(
-                ItemPlayerDrawerHeaderBinding.inflate(inflater, parent, false),
-            )
+            TYPE_HEADER -> if (mobileStyle) {
+                val binding = ItemMobilePlayerDrawerHeaderBinding.inflate(inflater, parent, false)
+                HeaderViewHolder(binding.root, binding.drawerCategoryName)
+            } else {
+                val binding = ItemPlayerDrawerHeaderBinding.inflate(inflater, parent, false)
+                HeaderViewHolder(binding.root, binding.drawerCategoryName)
+            }
 
-            else -> ChannelViewHolder(
-                ItemPlayerDrawerChannelBinding.inflate(inflater, parent, false),
-                onChannelClick,
-            )
+            else -> if (mobileStyle) {
+                val binding = ItemMobilePlayerDrawerChannelBinding.inflate(inflater, parent, false)
+                ChannelViewHolder(
+                    binding.root,
+                    binding.drawerChannelName,
+                    binding.drawerChannelPlaying,
+                    onChannelClick,
+                )
+            } else {
+                val binding = ItemPlayerDrawerChannelBinding.inflate(inflater, parent, false)
+                ChannelViewHolder(
+                    binding.root,
+                    binding.drawerChannelName,
+                    binding.drawerChannelPlaying,
+                    onChannelClick,
+                )
+            }
         }
     }
 
@@ -56,26 +77,29 @@ class ChannelDrawerAdapter(
     }
 
     class HeaderViewHolder(
-        private val binding: ItemPlayerDrawerHeaderBinding,
-    ) : RecyclerView.ViewHolder(binding.root) {
+        root: View,
+        private val categoryNameView: TextView,
+    ) : RecyclerView.ViewHolder(root) {
 
         fun bind(header: ChannelDrawerRow.CategoryHeader) {
-            binding.drawerCategoryName.text = header.categoryName
+            categoryNameView.text = header.categoryName
         }
     }
 
     class ChannelViewHolder(
-        private val binding: ItemPlayerDrawerChannelBinding,
+        root: View,
+        private val nameView: TextView,
+        private val playingView: View,
         private val onChannelClick: (Channel) -> Unit,
-    ) : RecyclerView.ViewHolder(binding.root) {
+    ) : RecyclerView.ViewHolder(root) {
 
         fun bind(item: ChannelDrawerRow.ChannelItem) {
-            binding.root.isSelected = item.isCurrent
-            binding.drawerChannelName.text = item.channel.name
-            binding.drawerChannelName.typeface = if (item.isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            binding.drawerChannelPlaying.visibility =
+            itemView.isSelected = item.isCurrent
+            nameView.text = item.channel.name
+            nameView.typeface = if (item.isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            playingView.visibility =
                 if (item.isCurrent) View.VISIBLE else View.GONE
-            binding.root.setOnClickListener { onChannelClick(item.channel) }
+            itemView.setOnClickListener { onChannelClick(item.channel) }
         }
     }
 

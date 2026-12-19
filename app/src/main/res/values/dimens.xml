@@ -53,13 +53,17 @@
     <fraction name="cb_scrim_top_max_fraction">18%</fraction>
     <dimen name="cb_scrim_bottom_height">152dp</dimen>
     <dimen name="cb_scrim_bottom_height_min">140dp</dimen>
-    <fraction name="cb_scrim_bottom_max_fraction">26%</fraction>
+    <fraction name="cb_scrim_bottom_max_fraction">38%</fraction>
 
     <dimen name="cb_progress_height">2dp</dimen>
+    <dimen name="cb_more_panel_cell_width">132dp</dimen>
+    <dimen name="cb_more_panel_cell_height">46dp</dimen>
+    <dimen name="cb_hud_horizontal_margin">12dp</dimen>
     <dimen name="cb_pill_corner_radius">20dp</dimen>
     <dimen name="cb_inverse_button_height">40dp</dimen>
     <dimen name="cb_inverse_button_min_width">96dp</dimen>
     <dimen name="cb_drawer_item_height">48dp</dimen>
+    <dimen name="cb_drawer_fade_height">18dp</dimen>
     <dimen name="cb_category_ring_gap">2dp</dimen>
     <dimen name="cb_category_outer_ring_width">2dp</dimen>
     <dimen name="cb_category_inner_inset">4dp</dimen>

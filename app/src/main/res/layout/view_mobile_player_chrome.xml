@@ -4,13 +4,36 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
+    <!-- 上下暗幕独立贴屏铺设，不参与内容容器高度测量 -->
+    <View
+        android:id="@+id/chrome_top_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@drawable/scrim_cb_top"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
+    <View
+        android:id="@+id/chrome_bottom_scrim"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/scrim_cb_bottom"
+        android:clickable="false"
+        android:focusable="false"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
     <!-- 左上角常驻 Stats for Nerds 视频信息面板（可通过底栏「信息」开关，不拦截触控） -->
     <TextView
         android:id="@+id/chrome_video_info"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
-        android:layout_marginStart="14dp"
+        android:layout_marginStart="70dp"
         android:layout_marginTop="64dp"
         android:background="@drawable/bg_player_info_panel"
         android:clickable="false"
@@ -34,7 +57,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
         android:layout_marginTop="64dp"
-        android:layout_marginEnd="14dp"
+        android:layout_marginEnd="@dimen/cb_hud_horizontal_margin"
         android:background="@drawable/bg_player_info_panel"
         android:clickable="false"
         android:focusable="false"
@@ -54,12 +77,11 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:background="@drawable/scrim_cb_top"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
+        android:paddingStart="@dimen/cb_hud_horizontal_margin"
         android:paddingTop="10dp"
-        android:paddingEnd="12dp"
+        android:paddingEnd="@dimen/cb_hud_horizontal_margin"
         android:paddingBottom="18dp"
         android:visibility="gone">
 
@@ -67,7 +89,7 @@
             android:id="@+id/chrome_back"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="@drawable/bg_player_circle_button"
+            android:background="@drawable/bg_player_bare_icon_button"
             android:contentDescription="@string/player_cd_back"
             android:padding="12dp"
             android:scaleType="fitCenter"
@@ -139,7 +161,7 @@
             android:paddingStart="12dp"
             android:paddingEnd="12dp"
             android:text="@string/cctv_web_control_native"
-            android:textColor="@android:color/white"
+            android:textColor="@color/cb_on_dark_text"
             android:textSize="@dimen/stage_text_caption"
             android:visibility="gone" />
 
@@ -148,9 +170,9 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginStart="8dp"
-            android:background="@drawable/bg_player_circle_button"
+            android:background="@drawable/bg_player_bare_icon_button"
             android:contentDescription="@string/player_cd_favorite"
-            android:padding="13dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_player_favorite_outline" />
 
@@ -188,13 +210,13 @@
     <!-- 左侧垂直居中悬浮 44dp 圆形锁屏按钮 -->
     <ImageButton
         android:id="@+id/chrome_lock"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_gravity="center_vertical|start"
-        android:layout_marginStart="16dp"
-        android:background="@drawable/bg_player_circle_button"
+        android:layout_marginStart="@dimen/cb_hud_horizontal_margin"
+        android:background="@drawable/bg_player_soft_circle_button"
         android:contentDescription="@string/player_cd_lock"
-        android:padding="10dp"
+        android:padding="12dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_player_lock"
         android:visibility="gone" />
@@ -348,7 +370,7 @@
         android:layout_width="280dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
-        android:background="@drawable/bg_player_drawer"
+        android:background="@drawable/bg_cb_drawer_panel"
         android:visibility="gone">
 
         <View
@@ -363,17 +385,6 @@
             android:layout_height="match_parent"
             android:orientation="vertical">
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingStart="16dp"
-                android:paddingTop="16dp"
-                android:paddingEnd="16dp"
-                android:paddingBottom="8dp"
-                android:text="@string/player_drawer_title"
-                android:textColor="@color/mobile_text_tertiary"
-                android:textSize="@dimen/stage_text_caption" />
-
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/chrome_drawer_filters"
                 android:layout_width="match_parent"
@@ -381,17 +392,45 @@
                 android:clipToPadding="false"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:paddingBottom="10dp"
+                android:paddingBottom="4dp"
                 android:scrollbars="none" />
 
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/chrome_drawer_list"
+            <FrameLayout
+                android:id="@+id/chrome_drawer_list_container"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
-                android:layout_weight="1"
-                android:clipToPadding="false"
-                android:paddingBottom="18dp"
-                android:scrollbars="none" />
+                android:layout_weight="1">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/chrome_drawer_list"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="18dp"
+                    android:scrollbars="none" />
+
+                <View
+                    android:id="@+id/chrome_drawer_fade_top"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/cb_drawer_fade_height"
+                    android:layout_gravity="top"
+                    android:alpha="0"
+                    android:background="@drawable/bg_cb_drawer_fade_top"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:importantForAccessibility="no" />
+
+                <View
+                    android:id="@+id/chrome_drawer_fade_bottom"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/cb_drawer_fade_height"
+                    android:layout_gravity="bottom"
+                    android:alpha="0"
+                    android:background="@drawable/bg_cb_drawer_fade_bottom"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:importantForAccessibility="no" />
+            </FrameLayout>
 
             <TextView
                 android:id="@+id/chrome_drawer_empty"
@@ -401,7 +440,7 @@
                 android:paddingTop="28dp"
                 android:paddingBottom="28dp"
                 android:text="@string/player_drawer_empty"
-                android:textColor="@color/mobile_text_tertiary"
+                android:textColor="@color/cb_drawer_text_secondary"
                 android:textSize="@dimen/stage_text_body"
                 android:visibility="gone" />
         </LinearLayout>
@@ -423,7 +462,7 @@
         android:layout_width="280dp"
         android:layout_height="match_parent"
         android:layout_gravity="end"
-        android:background="@drawable/bg_player_drawer"
+        android:background="@drawable/bg_cb_drawer_panel"
         android:clickable="true"
         android:focusable="false"
         android:visibility="gone">
@@ -451,7 +490,7 @@
                 android:paddingTop="16dp"
                 android:paddingEnd="16dp"
                 android:paddingBottom="10dp"
-                android:textColor="@color/mobile_text_secondary"
+                android:textColor="@color/cb_drawer_text_secondary"
                 android:textSize="@dimen/stage_text_body" />
 
             <ScrollView
@@ -472,13 +511,12 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- 底部融合组合容器：自上而下为「节目与时间轴行（有 EPG 时显示）」+「原有播控行」，共享底部渐变暗角 -->
+    <!-- 底部融合组合容器：自上而下为「节目与时间轴区（有 EPG 时显示）」+「播控行」，贴底 wrap_content -->
     <LinearLayout
         android:id="@+id/chrome_bottom_stack"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:background="@drawable/scrim_cb_bottom"
         android:orientation="vertical">
 
         <!-- 融合节目与时间轴区：置于播控按钮正上方，无 EPG 数据时整体 GONE -->
@@ -535,11 +573,26 @@
                     android:textSize="@dimen/stage_text_micro" />
             </LinearLayout>
 
-            <!-- 第二行：开始时刻 + 通栏细进度条 + 结束时刻与剩余分钟 -->
+            <!-- 通栏细进度条 -->
+            <FrameLayout
+                android:id="@+id/chrome_epg_progress_track"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/cb_progress_height"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/progress_cb_horizontal">
+
+                <View
+                    android:id="@+id/chrome_epg_panel_progress_fill"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/progress_cb_fill" />
+            </FrameLayout>
+
+            <!-- 起止时间与剩余时长置于进度条下方 -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
+                android:layout_marginTop="4dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -552,21 +605,10 @@
                     android:textColor="@color/palette_text_white_b3"
                     android:textSize="@dimen/stage_text_micro" />
 
-                <FrameLayout
-                    android:id="@+id/chrome_epg_progress_track"
+                <Space
                     android:layout_width="0dp"
-                    android:layout_height="@dimen/cb_progress_height"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginEnd="8dp"
-                    android:layout_weight="1"
-                    android:background="@drawable/progress_cb_horizontal">
-
-                    <View
-                        android:id="@+id/chrome_epg_panel_progress_fill"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:background="@drawable/progress_cb_fill" />
-                </FrameLayout>
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
 
                 <TextView
                     android:id="@+id/chrome_epg_panel_progress_text"
@@ -586,9 +628,9 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="14dp"
+        android:paddingStart="@dimen/cb_hud_horizontal_margin"
         android:paddingTop="10dp"
-        android:paddingEnd="14dp"
+        android:paddingEnd="@dimen/cb_hud_horizontal_margin"
         android:paddingBottom="12dp"
         android:visibility="gone">
 
@@ -596,9 +638,9 @@
             android:id="@+id/chrome_prev"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="@drawable/bg_player_circle_button"
+            android:background="@drawable/bg_player_bare_icon_button"
             android:contentDescription="@string/player_cd_prev"
-            android:padding="13dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_player_prev"
             android:visibility="gone" />
@@ -608,7 +650,7 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginStart="8dp"
-            android:background="@drawable/bg_player_circle_button"
+            android:background="@drawable/bg_player_bare_icon_button"
             android:contentDescription="@string/player_cd_play_pause"
             android:padding="12dp"
             android:scaleType="fitCenter"
@@ -620,9 +662,9 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginStart="8dp"
-            android:background="@drawable/bg_player_circle_button"
+            android:background="@drawable/bg_player_bare_icon_button"
             android:contentDescription="@string/player_cd_next"
-            android:padding="13dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_player_next"
             android:visibility="gone" />
@@ -631,9 +673,9 @@
             android:id="@+id/chrome_reload"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:background="@drawable/bg_player_circle_button"
+            android:background="@drawable/bg_player_bare_icon_button"
             android:contentDescription="@string/player_cd_refresh"
-            android:padding="13dp"
+            android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_player_refresh"
             android:visibility="gone" />
@@ -653,9 +695,9 @@
                 android:id="@+id/chrome_pip"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:background="@drawable/bg_player_circle_button"
+                android:background="@drawable/bg_player_soft_circle_button"
                 android:contentDescription="@string/player_cd_pip"
-                android:padding="13dp"
+                android:padding="12dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_player_pip" />
 
@@ -669,7 +711,7 @@
                     android:id="@+id/chrome_more_btn"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="@drawable/bg_player_circle_button"
+                    android:background="@drawable/bg_player_soft_circle_button"
                     android:contentDescription="@string/player_cd_more"
                     android:padding="12dp"
                     android:scaleType="fitCenter"
@@ -677,12 +719,12 @@
 
                 <View
                     android:id="@+id/chrome_more_indicator"
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
+                    android:layout_width="6dp"
+                    android:layout_height="6dp"
                     android:layout_gravity="top|end"
-                    android:layout_marginTop="7dp"
-                    android:layout_marginEnd="7dp"
-                    android:background="@color/cb_live_red"
+                    android:layout_marginTop="16dp"
+                    android:layout_marginEnd="16dp"
+                    android:background="@drawable/bg_cb_more_indicator"
                     android:importantForAccessibility="no"
                     android:visibility="gone" />
             </FrameLayout>
@@ -692,16 +734,16 @@
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:layout_marginStart="6dp"
-                android:background="@drawable/bg_player_circle_button"
+                android:background="@drawable/bg_player_soft_circle_button"
                 android:contentDescription="@string/player_cd_rotate"
-                android:padding="13dp"
+                android:padding="12dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_player_rotate" />
         </LinearLayout>
     </LinearLayout>
     </LinearLayout>
 
-    <!-- 「更多」轻量面板：与 chrome 同视图树，不新建 Window；透明遮罩拦截面板外点击 -->
+    <!-- 「更多」轻量面板：2×2 紧凑网格，与 chrome 同视图树，不新建 Window；透明遮罩拦截面板外点击 -->
     <View
         android:id="@+id/chrome_more_scrim"
         android:layout_width="match_parent"
@@ -711,69 +753,102 @@
         android:focusable="true"
         android:visibility="gone" />
 
-    <LinearLayout
+    <GridLayout
         android:id="@+id/chrome_more_panel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|end"
-        android:layout_marginEnd="16dp"
-        android:layout_marginBottom="72dp"
+        android:layout_marginEnd="@dimen/cb_hud_horizontal_margin"
+        android:layout_marginBottom="0dp"
         android:background="@drawable/bg_cb_more_panel"
         android:clickable="true"
+        android:columnCount="2"
         android:focusable="true"
-        android:orientation="vertical"
         android:paddingStart="8dp"
         android:paddingTop="8dp"
         android:paddingEnd="8dp"
         android:paddingBottom="8dp"
+        android:useDefaultMargins="false"
         android:visibility="gone">
 
-        <TextView
+        <LinearLayout
             android:id="@+id/chrome_ad_mute"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginBottom="2dp"
-            android:background="?attr/selectableItemBackground"
+            android:layout_width="@dimen/cb_more_panel_cell_width"
+            android:layout_height="@dimen/cb_more_panel_cell_height"
+            android:background="@drawable/bg_cb_more_panel_item"
             android:clickable="true"
             android:contentDescription="@string/player_cd_ad_mute"
             android:focusable="true"
-            android:fontFamily="sans-serif-medium"
             android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingStart="12dp"
-            android:text="@string/player_ad_mute_button"
-            android:textColor="@color/cb_on_dark_text"
-            android:textSize="@dimen/stage_text_body"
-            android:visibility="gone" />
+            android:paddingEnd="6dp"
+            android:visibility="gone">
 
-        <TextView
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_player_volume_off" />
+
+            <TextView
+                android:id="@+id/chrome_ad_mute_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/player_ad_mute_button"
+                android:textColor="@color/cb_on_dark_text"
+                android:textSize="@dimen/stage_text_body" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/chrome_info"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginBottom="2dp"
-            android:background="?attr/selectableItemBackground"
+            android:layout_width="@dimen/cb_more_panel_cell_width"
+            android:layout_height="@dimen/cb_more_panel_cell_height"
+            android:background="@drawable/bg_cb_more_panel_item"
             android:clickable="true"
             android:contentDescription="@string/player_cd_video_info"
             android:focusable="true"
-            android:fontFamily="sans-serif-medium"
             android:gravity="center_vertical"
+            android:orientation="horizontal"
             android:paddingStart="12dp"
-            android:text="@string/player_video_info_button"
-            android:textColor="@color/cb_on_dark_text"
-            android:textSize="@dimen/stage_text_body"
-            android:visibility="gone" />
+            android:paddingEnd="6dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_player_info" />
+
+            <TextView
+                android:id="@+id/chrome_info_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/player_video_info_button"
+                android:textColor="@color/cb_on_dark_text"
+                android:textSize="@dimen/stage_text_body" />
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/chrome_enhance"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginBottom="2dp"
-            android:background="?attr/selectableItemBackground"
+            android:layout_width="@dimen/cb_more_panel_cell_width"
+            android:layout_height="@dimen/cb_more_panel_cell_height"
+            android:background="@drawable/bg_cb_more_panel_item"
             android:clickable="true"
             android:contentDescription="@string/player_cd_enhance"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="12dp"
+            android:paddingEnd="6dp"
             android:visibility="gone">
 
             <ImageView
@@ -787,7 +862,9 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
+                android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
                 android:text="@string/player_enhance_off"
                 android:textColor="@color/cb_on_dark_text"
                 android:textSize="@dimen/stage_text_body" />
@@ -795,15 +872,16 @@
 
         <LinearLayout
             android:id="@+id/chrome_aspect"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:background="?attr/selectableItemBackground"
+            android:layout_width="@dimen/cb_more_panel_cell_width"
+            android:layout_height="@dimen/cb_more_panel_cell_height"
+            android:background="@drawable/bg_cb_more_panel_item"
             android:clickable="true"
             android:contentDescription="@string/player_cd_aspect"
             android:focusable="true"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="12dp"
+            android:paddingEnd="6dp"
             android:visibility="gone">
 
             <ImageView
@@ -817,10 +895,12 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="10dp"
+                android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
                 android:text="@string/player_touch_aspect_fit"
                 android:textColor="@color/cb_on_dark_text"
                 android:textSize="@dimen/stage_text_body" />
         </LinearLayout>
-    </LinearLayout>
+    </GridLayout>
 </FrameLayout>
