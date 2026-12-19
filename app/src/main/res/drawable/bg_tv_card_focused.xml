@@ -1,7 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 焦点态：中性抬升表面 + 2dp 纯白外框（tv_focus_outline），3m 外仍可辨认当前焦点 -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="@android:color/transparent" />
-    <corners android:radius="@dimen/tv_card_corner_radius" />
-    <stroke android:width="@dimen/tv_focus_stroke_width" android:color="@color/tv_focus_outline" />
-</shape>
+<!-- 焦点态：透明底 + 3dp 纯白描边（tv_focus_outline）；整圈内缩到卡片边界内，避免放大后裁边 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+            <corners android:radius="@dimen/tv_card_corner_radius" />
+        </shape>
+    </item>
+    <item
+        android:left="@dimen/tv_card_focus_stroke_width"
+        android:top="@dimen/tv_card_focus_stroke_width"
+        android:right="@dimen/tv_card_focus_stroke_width"
+        android:bottom="@dimen/tv_card_focus_stroke_width">
+        <shape android:shape="rectangle">
+            <stroke android:width="@dimen/tv_card_focus_stroke_width" android:color="@color/tv_focus_outline" />
+            <corners android:radius="@dimen/tv_card_corner_radius" />
+        </shape>
+    </item>
+</layer-list>

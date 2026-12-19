@@ -135,7 +135,9 @@ class ChannelDrawerAdapter(
                     subtitleView.visibility = View.GONE
                 }
             } else {
-                nameView.text = if (subtitle.isNotEmpty()) "$primary  $subtitle" else primary
+                val compactPrimary = ChannelTitlePolicy.normalizeHyphen(primary)
+                val compactSubtitle = ChannelTitlePolicy.normalizeHyphen(subtitle)
+                nameView.text = if (compactSubtitle.isNotEmpty()) "$compactPrimary $compactSubtitle" else compactPrimary
                 nameView.typeface = if (item.isCurrent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             }
             if (epgView != null) {

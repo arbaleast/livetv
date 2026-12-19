@@ -120,8 +120,193 @@ class TvThemeGuardTest {
         assertTrue(dialog.contains("android:focusable=\"true\""))
     }
 
+    @Test
+    fun `ac1 category header has neutral three state capsule`() {
+        val browse = source("src/main/java/com/livetv/android/ui/MainBrowseFragment.kt")
+        val headerClass = browse.substring(browse.indexOf("private class TvCategoryHeaderPresenter"))
+        assertTrue(browse.contains("private class TvCategoryHeaderPresenter"))
+        assertTrue(browse.contains("setHeaderPresenterSelector(SinglePresenterSelector(it))"))
+        assertTrue(browse.contains("R.color.tv_drawer_selected_surface"))
+        assertTrue(browse.contains("R.color.tv_drawer_focus_surface"))
+        assertTrue(browse.contains("R.color.tv_drawer_focus_text"))
+        assertTrue(browse.contains("R.color.tv_drawer_playing_text"))
+        assertTrue(browse.contains("R.color.tv_text_secondary"))
+        assertTrue(browse.contains("headerHolder.view.isActivated = name != null && name == selectedHeader()"))
+        assertFalse("分类轨 Presenter 不得新增 requestFocus", Regex("""\.requestFocus\s*\(""").containsMatchIn(headerClass))
+        assertFalse("分类轨 Presenter 不得新增焦点回调", headerClass.contains("setOnFocusChangeListener"))
+    }
+
+    @Test
+    fun `ac2 shared host zero diff and mobile token definitions untouched`() {
+        val forbidden = listOf(
+            "app/src/main/res/layout/view_tv_epg_drawer.xml",
+            "app/src/main/res/layout/activity_mobile_main.xml",
+            "app/src/main/res/layout/view_mobile_player_chrome.xml",
+            "app/src/main/res/drawable/bg_player_drawer_item.xml",
+            "app/src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt",
+            "app/src/main/java/com/livetv/android/ui/tv/TvPlayerActivity.kt",
+            "app/src/main/java/com/livetv/android/ui/mobile/",
+            "app/src/main/java/com/livetv/android/media/",
+            "app/src/main/java/com/livetv/android/webplayer/",
+            "app/src/debug/",
+        )
+        val changed = git("diff", "--name-only")
+        val untracked = git("ls-files", "--others", "--exclude-standard")
+        assertEquals(emptyList<String>(), (changed + untracked).filter { path ->
+            forbidden.any { path == it || path.startsWith(it) }
+        })
+        val colors = source("src/main/res/values/colors.xml")
+        for (definition in listOf(
+            "<color name=\"stage_accent\">@color/palette_accent</color>",
+            "<color name=\"stage_accent_gold\">@color/palette_accent_gold</color>",
+            "<color name=\"stage_drawer_item_selected\">@color/palette_accent_1f</color>",
+            "<color name=\"mobile_accent\">@color/stage_accent</color>",
+            "<color name=\"mobile_drawer_item_selected\">@color/stage_drawer_item_selected</color>",
+        )) {
+            assertTrue("手机/共享 Token 定义未篡改：$definition", colors.contains(definition))
+        }
+        val adapter = source("src/main/java/com/livetv/android/ui/shared/ChannelDrawerAdapter.kt")
+        assertTrue(adapter.contains("class ChannelDrawerAdapter("))
+        assertTrue(adapter.contains("private val mobileStyle: Boolean = false"))
+        assertTrue(adapter.contains("if (mobileStyle)"))
+        assertTrue(adapter.contains("ItemMobilePlayerDrawerChannelBinding.inflate"))
+    }
+
+    @Test
+    fun `ac3 card focus stroke is three dp and scale stays one point zero five`() {
+        val dimen = source("src/main/res/values/dimens.xml")
+        assertTrue(dimen.contains("<dimen name=\"tv_card_focus_stroke_width\">3dp</dimen>"))
+        assertTrue(dimen.contains("<dimen name=\"tv_focus_stroke_width\">2dp</dimen>"))
+        assertTrue(dimen.contains("<item name=\"tv_card_focus_scale\" type=\"dimen\" format=\"float\">1.05</item>"))
+        for (name in listOf("bg_tv_card_focused.xml", "bg_tv_card_playing_focused.xml")) {
+            val drawable = source("src/main/res/drawable/$name")
+            assertTrue(drawable.contains("@dimen/tv_card_focus_stroke_width"))
+            assertTrue(drawable.contains("@color/tv_focus_outline"))
+            assertFalse("$name 不得回退通用描边", drawable.contains("2dp"))
+            assertFalse(HEX_REGEX.containsMatchIn(drawable))
+            assertTrue("$name 保持透明底", drawable.contains("@android:color/transparent"))
+        }
+        val presenter = source("src/main/java/com/livetv/android/ui/ChannelCardPresenter.kt")
+        assertTrue(presenter.contains("R.dimen.tv_card_focus_scale"))
+        assertFalse("卡片 View 不得新增内缩 padding", presenter.contains("setPadding"))
+    }
+
+    @Test
+    fun `ac4 drawer chip four states and independent live dot`() {
+        val selector = source("src/main/res/drawable/bg_player_drawer_item.xml")
+        val focused = selector.indexOf("state_focused=\"true\"")
+        val selected = selector.indexOf("state_selected=\"true\"")
+        assertTrue("focused+selected 必须先于 selected", focused in 0..selected)
+        assertTrue(selector.contains("@color/tv_drawer_focus_surface"))
+        assertTrue(source("src/main/res/color/tv_action_button_text.xml").contains("@color/tv_drawer_focus_text"))
+        assertTrue(selector.contains("@color/tv_drawer_selected_surface"))
+        assertTrue(source("src/main/res/color/tv_action_button_text.xml").contains("@color/tv_drawer_playing_text"))
+        val layout = source("src/main/res/layout/item_player_drawer_channel.xml")
+        val playing = layout.substring(layout.indexOf("android:id=\"@+id/drawer_channel_playing\""))
+        val viewStart = playing.indexOf("<View")
+        val dot = playing.substring(viewStart, playing.indexOf("/>", viewStart))
+        assertFalse("直播红点不得继承父态", dot.contains("duplicateParentState"))
+        assertTrue("文字仍继承父态", layout.contains("android:duplicateParentState=\"true\""))
+        assertTrue(layout.contains("@drawable/bg_player_drawer_playing_dot"))
+        val adapter = source("src/main/java/com/livetv/android/ui/shared/ChannelDrawerAdapter.kt")
+        assertTrue(adapter.contains("itemView.isSelected = item.isCurrent"))
+        assertTrue(adapter.contains("if (item.isCurrent) View.VISIBLE else View.GONE"))
+    }
+
+    @Test
+    fun `ac5 ad badge uses neutral text token`() {
+        val player = source("src/main/res/layout/activity_player.xml")
+        assertTrue(player.contains("@color/tv_text_primary"))
+        assertFalse(player.contains("@color/stage_accent_gold"))
+        assertTrue(source("src/main/res/values/colors.xml").contains("<color name=\"stage_accent_gold\">"))
+    }
+
+    @Test
+    fun `ac6 compact single line channel number`() {
+        val (primary, subtitle) = ChannelTitlePolicy.splitStationAndSubtitle("CCTV - 13 新闻")
+        val compact = ChannelTitlePolicy.normalizeHyphen(primary) +
+            if (subtitle.isEmpty()) "" else " " + ChannelTitlePolicy.normalizeHyphen(subtitle)
+        assertEquals("CCTV-13 新闻", compact)
+        assertEquals("CCTV-1", ChannelTitlePolicy.normalizeHyphen("CCTV - 1"))
+        val adapter = source("src/main/java/com/livetv/android/ui/shared/ChannelDrawerAdapter.kt")
+        assertTrue(adapter.contains("ChannelTitlePolicy.splitStationAndSubtitle(item.channel.name)"))
+        assertTrue(adapter.contains("ChannelTitlePolicy.normalizeHyphen(primary)"))
+        assertTrue(adapter.contains("compactPrimary \$compactSubtitle"))
+        assertTrue("TV 分支不接 EPG 副行", adapter.contains("epgView = null"))
+    }
+
+    @Test
+    fun `ac7 focus callbacks and unbind clearing stay intact`() {
+        val presenter = source("src/main/java/com/livetv/android/ui/ChannelCardPresenter.kt")
+        assertTrue(presenter.contains("card.setOnFocusChangeListener"))
+        assertTrue(presenter.contains("override fun onUnbindViewHolder"))
+        val unbind = presenter.substring(presenter.indexOf("override fun onUnbindViewHolder"))
+        assertTrue(unbind.substring(0, 400).contains("card.mainImage = null"))
+        assertTrue(unbind.substring(0, 400).contains("card.badgeImage = null"))
+        assertFalse("未改写 nextFocus", Regex("""nextFocus\w+\s*=""").containsMatchIn(presenter))
+        val browse = source("src/main/java/com/livetv/android/ui/MainBrowseFragment.kt")
+        val headerClass = browse.substring(browse.indexOf("private class TvCategoryHeaderPresenter"))
+        assertFalse("未改写 requestFocus", Regex("""\.requestFocus\s*\(""").containsMatchIn(headerClass))
+        assertTrue(browse.contains("categoryHeaderPresenter?.setSelectedHeader(selectedRowKey)"))
+    }
+
+    @Test
+    fun `ac8 touched tv resources have no hardcoded color or legacy blue`() {
+        for (path in TV_LAYOUTS + TV_OVERLAY_RESOURCES + listOf("src/main/res/values/themes.xml")) {
+            val text = source(path)
+            assertFalse("$path 存在硬编码色值", HEX_REGEX.containsMatchIn(text))
+            LEGACY_BLUE_TOKENS.forEach { token ->
+                assertFalse("$path 仍引用旧蓝 Token $token", text.contains(token))
+            }
+        }
+        val themes = source("src/main/res/values/themes.xml")
+        assertTrue(themes.contains("<item name=\"defaultBrandColor\">@color/tv_canvas</item>"))
+        assertTrue(themes.contains("<item name=\"defaultSearchColor\">@color/tv_canvas</item>"))
+        val presenter = source("src/main/java/com/livetv/android/ui/ChannelCardPresenter.kt")
+        assertFalse(HEX_REGEX.containsMatchIn(presenter))
+    }
+
+    @Test
+    fun `ac9 design doc and docs gate stay synchronized`() {
+        val design = File("../docs/content/docs/design/tv-cinematic-broadcast-redesign.md")
+        assertTrue(design.isFile)
+        val text = design.readText(Charsets.UTF_8)
+        for (token in listOf(
+            "tv_drawer_selected_surface", "tv_drawer_focus_surface", "tv_drawer_focus_text",
+            "tv_drawer_playing_text", "tv_text_primary", "tv_card_focus_stroke_width",
+            "1.05", "tv_live_dot", "Zero-Diff",
+        )) {
+            assertTrue("设计文档缺少 $token", text.contains(token))
+        }
+        assertTrue(File("../docs/scripts/check_docs.js").isFile)
+    }
+
+    @Test
+    fun `ac10 all q decisions landed without hidden mobile regression`() {
+        val design = File("../docs/content/docs/design/tv-cinematic-broadcast-redesign.md").readText(Charsets.UTF_8)
+        for (decision in listOf("| Q-1 |", "| Q-2 |", "| Q-3 |", "| Q-4 |", "| Q-5 |", "| Q-6 |")) {
+            assertTrue("六项决议保留：$decision", design.contains(decision))
+        }
+        for (criterion in listOf("| AC-1 |", "| AC-10 |")) {
+            assertTrue("验收基线保留：$criterion", design.contains(criterion))
+        }
+        val browse = source("src/main/java/com/livetv/android/ui/MainBrowseFragment.kt")
+        assertTrue(browse.contains("brandColor = ContextCompat.getColor(requireContext(), R.color.tv_canvas)"))
+        assertTrue(browse.contains("TvCategoryHeaderPresenter"))
+    }
+
     private companion object {
         val HEX_REGEX = Regex("#[0-9a-fA-F]{3,8}")
+
+        fun git(vararg args: String): List<String> {
+            val root = File("..").canonicalFile
+            val command = listOf("git", "-c", "safe.directory=${root.absolutePath}") + args
+            val process = ProcessBuilder(command).directory(root).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader(Charsets.UTF_8).useLines { it.toList() }
+            val code = process.waitFor()
+            assertEquals("git ${args.joinToString(" ")} 执行失败：$output", 0, code)
+            return output.filter { it.isNotBlank() }
+        }
 
         val LEGACY_BLUE_TOKENS = listOf(
             "@color/stage_accent\"",

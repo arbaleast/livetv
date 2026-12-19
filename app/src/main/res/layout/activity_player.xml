@@ -54,7 +54,7 @@
         android:paddingEnd="14dp"
         android:paddingBottom="8dp"
         android:text="@string/player_ad_muted_badge"
-        android:textColor="@color/stage_accent_gold"
+        android:textColor="@color/tv_text_primary"
         android:textSize="@dimen/stage_text_subtitle"
         android:visibility="gone" />
 

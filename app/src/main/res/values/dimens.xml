@@ -12,6 +12,8 @@
     <!-- 焦点态：2dp 描边在 3m 观看距离下仍可辨认 -->
     <dimen name="tv_focus_stroke_width">2dp</dimen>
     <dimen name="tv_card_glint_height">2dp</dimen>
+    <!-- TV 频道砖专用 3dp 焦点描边；通用 tv_focus_stroke_width / stage_focus_stroke_width 仍为 2dp。 -->
+    <dimen name="tv_card_focus_stroke_width">3dp</dimen>
     <dimen name="tv_progress_height">2dp</dimen>
     <!-- 共享焦点外框宽度：与 TV 焦点框同值，供双端共用的抽屉与手机端组件引用 -->
     <dimen name="stage_focus_stroke_width">2dp</dimen>

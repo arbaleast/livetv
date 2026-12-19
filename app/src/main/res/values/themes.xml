@@ -12,8 +12,8 @@
         <item name="android:colorControlActivated">@color/tv_progress_fill</item>
         <item name="android:colorControlNormal">@color/tv_progress_track</item>
         <!-- 左侧导航轨默认中性深炭底，避免首帧闪白或默认蓝 -->
-        <item name="defaultBrandColor">@color/tv_drawer_selected_surface</item>
-        <item name="defaultSearchColor">@color/tv_card_surface</item>
+        <item name="defaultBrandColor">@color/tv_canvas</item>
+        <item name="defaultSearchColor">@color/tv_canvas</item>
     </style>
 
     <!-- 手机/平板端：普通 AppCompat 暗色主题（触控交互，不使用 Leanback 焦点体系） -->

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 上次播放且聚焦：中性抬升表面 + 24% 白内圈 + 2dp 纯白外框；红点由卡片主图绘制 -->
+<!-- 上次播放且聚焦：透明底 + 3dp 纯白描边内缩到卡片边界内；红点由卡片主图绘制 -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
@@ -8,19 +8,23 @@
         </shape>
     </item>
     <item
-        android:left="@dimen/tv_focus_stroke_width"
-        android:top="@dimen/tv_focus_stroke_width"
-        android:right="@dimen/tv_focus_stroke_width"
-        android:bottom="@dimen/tv_focus_stroke_width">
+        android:left="@dimen/tv_card_focus_stroke_width"
+        android:top="@dimen/tv_card_focus_stroke_width"
+        android:right="@dimen/tv_card_focus_stroke_width"
+        android:bottom="@dimen/tv_card_focus_stroke_width">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/tv_card_corner_radius" />
             <stroke android:width="@dimen/stage_stroke_thin" android:color="@color/tv_progress_track" />
         </shape>
     </item>
-    <item>
+    <item
+        android:left="@dimen/tv_card_focus_stroke_width"
+        android:top="@dimen/tv_card_focus_stroke_width"
+        android:right="@dimen/tv_card_focus_stroke_width"
+        android:bottom="@dimen/tv_card_focus_stroke_width">
         <shape android:shape="rectangle">
             <corners android:radius="@dimen/tv_card_corner_radius" />
-            <stroke android:width="@dimen/tv_focus_stroke_width" android:color="@color/tv_focus_outline" />
+            <stroke android:width="@dimen/tv_card_focus_stroke_width" android:color="@color/tv_focus_outline" />
         </shape>
     </item>
 </layer-list>

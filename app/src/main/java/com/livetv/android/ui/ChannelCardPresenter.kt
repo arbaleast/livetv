@@ -36,7 +36,7 @@ import kotlin.math.roundToInt
  * - 主标识为左下角大号粗体台号（[R.dimen.cb_tv_text_channel_number]），副标题柔和白
  *   （[R.dimen.cb_tv_text_subtitle]）；复用 MobileChannelList 的拆分逻辑得到紧凑
  *   `CCTV-1` / `CCTV-13`，台号走比例数字，不启用 tnum 表格数字。
- * - 四态：Normal / Playing-or-LastPlayed（右上克制红点）/ Focused（2dp 纯白外轮廓 +
+ * - 四态：Normal / Playing-or-LastPlayed（右上克制红点）/ Focused（3dp 纯白外轮廓 +
  *   1.05 缩放）/ Playing+Focused。焦点回调、nextFocus、requestFocus 与切台逻辑不变。
  */
 class ChannelCardPresenter(
@@ -71,7 +71,7 @@ class ChannelCardPresenter(
             numberTextSize = res.getDimension(R.dimen.cb_tv_text_channel_number),
             subtitleTextSize = res.getDimension(R.dimen.cb_tv_text_subtitle),
             cornerRadiusPx = res.getDimension(R.dimen.tv_card_corner_radius),
-            glintStrokeWidthPx = res.getDimension(R.dimen.stage_stroke_thin),
+            glintStrokeWidthPx = res.getDimension(R.dimen.tv_card_glint_height),
             density = density,
         )
 
@@ -130,7 +130,7 @@ class ChannelCardPresenter(
     }
 
     /**
-     * 焦点与上次播放态：2dp 纯白外框表示当前焦点，右上红点表示上次播放。
+     * 焦点与上次播放态：3dp 纯白外框表示当前焦点，右上红点表示上次播放。
      * 焦点放大与回位沿用既有 AccelerateDecelerateInterpolator 与 120ms 时长。
      */
     private fun applyFocusState(card: ImageCardView, focused: Boolean, isLastPlayed: Boolean) {

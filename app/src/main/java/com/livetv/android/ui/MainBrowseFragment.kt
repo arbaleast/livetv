@@ -1,6 +1,8 @@
 package com.livetv.android.ui
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
@@ -8,9 +10,14 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -25,7 +32,9 @@ import androidx.leanback.widget.OnItemViewClickedListener
 import androidx.leanback.widget.OnItemViewSelectedListener
 import androidx.leanback.widget.Presenter
 import androidx.leanback.widget.Row
+import androidx.leanback.widget.RowHeaderPresenter
 import androidx.leanback.widget.RowPresenter
+import androidx.leanback.widget.SinglePresenterSelector
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
@@ -65,6 +74,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private var hasCheckedAutoUpdate = false
     private var tvUpdateDialog: TvUpdateDialog? = null
     private var pendingInstallApk: File? = null
+    private var categoryHeaderPresenter: TvCategoryHeaderPresenter? = null
 
     private val installPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -122,8 +132,11 @@ class MainBrowseFragment : BrowseSupportFragment() {
         title = getString(R.string.browse_title)
         headersState = HEADERS_ENABLED
         isHeadersTransitionOnBackEnabled = true
-        // TV 首页左侧分类/导航轨去蓝：Leanback brandColor 走中性抬升表面 Token。
-        brandColor = ContextCompat.getColor(requireContext(), R.color.tv_drawer_selected_surface)
+        // TV 首页画布走中立 Token；左轨背景与搜索 orb 由中性 header presenter / theme 决定。
+        brandColor = ContextCompat.getColor(requireContext(), R.color.tv_canvas)
+        categoryHeaderPresenter = TvCategoryHeaderPresenter(requireContext()) { selectedRowKey }.also {
+            setHeaderPresenterSelector(SinglePresenterSelector(it))
+        }
     }
 
     private fun loadRows(preserveFocus: Boolean) {
@@ -202,6 +215,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         }
 
         adapter = rowsAdapter
+        categoryHeaderPresenter?.setSelectedHeader(selectedRowKey)
 
         // 遵循 TV-INTERACTION.md §2.2：先按行标识恢复，再按行号兜底，最后才落回首行
         restoreFocus(
@@ -318,6 +332,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
             if (headerName != null) {
                 selectedRowKey = headerName
                 selectedItemKey = itemKeyFor(item)
+                categoryHeaderPresenter?.setSelectedHeader(headerName)
             }
         }
         onItemViewClickedListener =
@@ -641,5 +656,106 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
         @Deprecated("Deprecated in Java")
         override fun getOpacity(): Int = PixelFormat.OPAQUE
+    }
+}
+
+/**
+ * TV 首页左侧分类轨的轻量状态 Presenter。
+ *
+ * 只负责绘制三态，不触碰焦点回调、nextFocus 与 requestFocus：
+ * - 普通未选中：透明底 + 柔和浅灰字；
+ * - 选中但失焦：`state_activated` 走 [R.color.tv_drawer_selected_surface] + 纯白字；
+ * - D-Pad 聚焦：`state_selected` 走纯白胶囊 + 深字 [R.color.tv_drawer_focus_text]。
+ * 三组 Drawable / ColorStateList 在构造时各分配一次，滚动与按键切换时只改 view state。
+ */
+private class TvCategoryHeaderPresenter(
+    context: Context,
+    private val selectedHeader: () -> String?,
+) : RowHeaderPresenter() {
+
+    private val res = context.resources
+    private val cornerRadius = res.getDimension(R.dimen.stage_radius_pill)
+    private val focusStrokeWidth = res.getDimension(R.dimen.stage_focus_stroke_width)
+    private val selectedStrokeWidth = res.getDimension(R.dimen.stage_stroke_thin)
+
+    private val normalBackground = ColorDrawable(Color.TRANSPARENT)
+    private val selectedBackground = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = this@TvCategoryHeaderPresenter.cornerRadius
+        setColor(ContextCompat.getColor(context, R.color.tv_drawer_selected_surface))
+        setStroke(selectedStrokeWidth.roundToInt(), ContextCompat.getColor(context, R.color.tv_focus_outline))
+    }
+    private val focusBackground = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = this@TvCategoryHeaderPresenter.cornerRadius
+        setColor(ContextCompat.getColor(context, R.color.tv_drawer_focus_surface))
+        setStroke(focusStrokeWidth.roundToInt(), ContextCompat.getColor(context, R.color.tv_focus_outline))
+    }
+    private val backgroundStates = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_selected), focusBackground)
+        addState(intArrayOf(android.R.attr.state_activated), selectedBackground)
+        addState(intArrayOf(), normalBackground)
+    }
+
+    private val textColors = ColorStateList(
+        arrayOf(
+            intArrayOf(android.R.attr.state_selected),
+            intArrayOf(android.R.attr.state_activated),
+            intArrayOf(),
+        ),
+        intArrayOf(
+            ContextCompat.getColor(context, R.color.tv_drawer_focus_text),
+            ContextCompat.getColor(context, R.color.tv_drawer_playing_text),
+            ContextCompat.getColor(context, R.color.tv_text_secondary),
+        ),
+    )
+
+    /** 复用的 ViewHolder 映射：只存 header 名，onUnbind 时清掉引用。 */
+    private val headerNames = mutableMapOf<Presenter.ViewHolder, String?>()
+
+    override fun onCreateViewHolder(parent: ViewGroup): RowHeaderPresenter.ViewHolder {
+        val holder = super.onCreateViewHolder(parent) as RowHeaderPresenter.ViewHolder
+        holder.view.background = backgroundStates
+        applyTextColors(holder.view)
+        return holder
+    }
+
+    override fun onBindViewHolder(holder: Presenter.ViewHolder, item: Any?) {
+        super.onBindViewHolder(holder, item)
+        val headerHolder = holder as? RowHeaderPresenter.ViewHolder ?: return
+        val name = (item as? Row)?.headerItem?.name?.toString()
+        headerNames[holder] = name
+        headerHolder.view.isActivated = name != null && name == selectedHeader()
+        headerHolder.view.refreshDrawableState()
+    }
+
+    override fun onUnbindViewHolder(holder: Presenter.ViewHolder) {
+        headerNames.remove(holder)
+        (holder as? RowHeaderPresenter.ViewHolder)?.view?.isActivated = false
+        super.onUnbindViewHolder(holder)
+    }
+
+    override fun onSelectLevelChanged(holder: RowHeaderPresenter.ViewHolder) {
+        // Leanback 的默认 alpha 衰减会与状态色叠加；这里只保留状态色，不改焦点动画本身。
+        holder.view.alpha = 1f
+    }
+
+    /** 行焦点变化后原地刷新 activated 状态，不重建 adapter、不抢焦点。 */
+    fun setSelectedHeader(name: String?) {
+        headerNames.forEach { (holder, headerName) ->
+            holder.view.isActivated = headerName != null && headerName == name
+            holder.view.refreshDrawableState()
+        }
+    }
+
+    private fun applyTextColors(view: View) {
+        if (view is TextView) {
+            view.setTextColor(textColors)
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                applyTextColors(view.getChildAt(index))
+            }
+        }
     }
 }
