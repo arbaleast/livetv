@@ -260,7 +260,7 @@ flowchart TD
 - **打开即定位**：每次展开或切换分段后，调用 `scrollDrawerToCurrentChannel()` 将当前播放项定位到列表可视区，并同步刷新上下滚动渐隐指示。
 - **与播控浮层互斥**：展开换台侧边栏时，取消 `autoHideControlsRunnable`，立即隐藏 EPG 底部信息条、今日节目单抽屉 `chrome_epg_drawer_panel` 与「更多」面板 `chrome_more_panel`，淡出顶栏、底栏与锁屏按钮；锁屏态与画中画态禁止展开侧边栏。
 - **与调试浮层关系**：Debug 性能浮窗 `PerfDebugHud` 固定在屏幕左上角（`Gravity.TOP or Gravity.START`），与右侧悬浮换台侧边栏在横屏下天然无重叠，且 `app/src/debug/` 保持零改动。
-- **点击空白区与返回键优先级**：点击悬浮卡片四周 `chrome_drawer_scrim` 空白区即收起侧边栏；悬浮卡片内部非按钮区域消费点击，不穿透至底层播放器手势层。按下返回键时严格沿用既有优先级：`BLOCKED_BY_LOCK` → `CLOSE_DRAWER`（收起侧边栏并恢复控制条与 `chrome_channels` 焦点）→ `CLOSE_EPG_GUIDE` → `CLOSE_MORE_PANEL` → `PASS_THROUGH`（退出播放页）。
+- **点击空白区与返回键优先级**：点击悬浮卡片四周 `chrome_drawer_scrim` 空白区即收起侧边栏；悬浮卡片内部非按钮区域消费点击，不穿透至底层播放器手势层。按下返回键时按下列顺序判定：`BLOCKED_BY_LOCK` → `CLOSE_MORE_PANEL` → `CLOSE_DRAWER`（收起侧边栏并恢复控制条与 `chrome_channels` 焦点）→ `CLOSE_EPG_GUIDE` → `PASS_THROUGH`（退出播放页）。更多面板先于选台抽屉处理，避免打开更多面板时误收起侧边栏。
 
 ## 5. 人工评审决议
 

@@ -134,6 +134,7 @@ flowchart TD
 - **固定三段分类**：换台抽屉固定“全部 / 央视 / 卫视·芒果”三段等宽槽位；无频道的分类保留槽位并禁用点击与焦点，选中的分类不可用时回退“全部”；列表按选中分类渲染对应的合并大类与频道行。
 - **频道行信息降级**：频道行左侧 `3dp` 色标复用 `ChannelCardPalette` 主色，台号与中文副名经 `ChannelTitlePolicy.splitStationAndSubtitle` 拆分；第 2 行节目名经 `CctvEpgRepository.resolveNow` 从内存快照同步读取，仅正在播放且标题非空时显示，其他情况隐藏该行，标题过长时单行截断；右侧只显示直播圆点。
 - **同台点击收起**：非错误态点击当前频道直接收起抽屉且不重复派发切台；错误态或点击其他频道继续派发 `SelectChannel`。
+- **返回键层级与焦点归还**：返回键依次判定锁屏、更多面板、选台抽屉、节目单抽屉，最后才交还上层导航。关闭选台抽屉后焦点归还频道入口，关闭节目单抽屉后焦点归还“下一档”入口，关闭更多面板后焦点归还打开它的按钮，不落到播放器根节点。
 
 ### 按端屏幕方向与旋转处理（`PlayerOrientationPolicy` / `PlayerTransitionHelper` / `PlayerTransitionAndPipPolicy`）
 

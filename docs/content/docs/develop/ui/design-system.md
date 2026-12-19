@@ -1,160 +1,114 @@
 ---
 title: 视觉基线、焦点体系与浮层共用边界
 linkTitle: 视觉基线与焦点体系
-description: 电视与手机双端共用的主题继承、三层语义色板、材质与安全区、字体与数字排版、焦点四态及播放器浮层边界的现状实现
+description: Cinematic Broadcast 落地后双端界面的纯黑画布、零蓝控件语义、四层语义色、频道身份渐变、焦点四态与浮层安全区现状
 weight: 55
 aliases: ["/docs/develop/ui/design-system"]
 ---
 
-界面采用固定深色主题，所有固定色值由 `colors.xml` 的三层资源承载；字阶、圆角、描边与安全区以 `dimens.xml` 和现有布局、Drawable 的实际引用为准。
+LiveTV 双端界面的现状基线是 Cinematic Broadcast：纯黑画布、控件语义零蓝，频道身份色只来自 `ChannelCardPalette` 的确定性双色渐变。电视端与手机端共用同一组资源定义和部分布局，按端读取各自的语义层。双端入口分流与按键仲裁见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，节目单界面见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。运行期取值集中在[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本页只写符号名与必要的量级。
 
-LiveTV 的视觉资产集中在单一 `app` 模块内，电视端与手机端共用同一组布局、控制器与色值定义。双端入口分流与按键仲裁见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，节目单界面见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
+## 1. 视觉基线与明确不做项
 
-## 1. 设计原则与明确不做项
+Cinematic Broadcast 把内容颜色与控件语义分开。画布用 `cb_canvas` 纯黑；控件语义只用白、炭灰和反色胶囊，蓝色不进入交互强调、焦点、选中、进度或水波纹。`cb_live_red` 只表达正在播放；`cb_progress_fill` 是纯白，`cb_progress_track` 是白色 24% 透明。频道身份色有唯一来源，`ChannelCardPalette.paletteFor(channelId, displayName, category)` 按稳定优先级返回双色渐变端点，首页频道砖与手机抽屉左侧色标共用这一结果，不维护逐频道色表。
 
-- **强调色与焦点框解耦**：`#3B82F6`（`stage_accent`）用于正在播放、已选与主操作；白色 `2dp` 框（`stage_focus_stroke` + `tv_focus_stroke_width` / `stage_focus_stroke_width`）专职表示当前焦点位置。白底主按钮使用白底 `#FFFFFF`，聚焦时采用 `2dp #3B82F6` 高对比焦点框与 `#0B0E14` 深色文字。
-- **固定深色**：应用面向电视与手机播放场景，维持深色主题与暗色表面层级。
-- **低成本伪玻璃替代实时模糊**：视频承载为 `SurfaceView`，由系统独立合成，View 层实时模糊作用不到直播帧；浮层采用深色半透明面板、细描边与渐变 Scrim 表现质感。
-- **明确不做**：不引入 Compose / Material3，不实现浅色主题或动态换肤，不引入多字体包，不使用 `1920×1080` 的 `mpx` 单位，不实现焦点实时小窗预览。
+明确不引入 Compose 与 Material3，不实现浅色主题或动态换肤，不引入多字体包，不使用 `1920×1080` 的 mpx 单位，不实现焦点实时小窗预览。视频承载由系统独立合成，View 层实时模糊作用不到直播帧，所以浮层用深色半透明面板、细描边与渐变 Scrim 表现质感。
 
-## 2. 主题继承链与三层语义色板
+## 2. 四层语义色体系
 
-### 2.1 主题继承与绑定
+### 2.1 主题继承与宿主绑定
 
-| Theme | parent | 绑定宿主 | 关键设定 |
+| 主题 | 父主题 | 绑定宿主 | 关键设定 |
 |---|---|---|---|
-| `Theme.LiveTv` | `Theme.Leanback` | `application` 与桌面入口 `MainActivity` | 深色背景、主文字色、强调色与 Leanback 品牌色 |
-| `Theme.LiveTv.Mobile` | `Theme.AppCompat.NoActionBar` | `MobileMainActivity` | 状态栏透明、深色导航、刘海区域按短边裁切 |
-| `Theme.LiveTv.Player` | `Theme.AppCompat.NoActionBar` | `TvPlayerActivity`、`MobileNativePlayerActivity`、`CctvWebPlayerActivity` | 全屏、黑底、状态栏与导航栏透明、刘海区域按短边裁切 |
+| `Theme.LiveTv` | `Theme.Leanback` | 应用与桌面主入口 | 深色背景、主文字色；品牌色与搜索色写进中立电视语义，不写蓝系字面量 |
+| `Theme.LiveTv.Mobile` | `Theme.AppCompat.NoActionBar` | 手机主入口 | 状态栏透明、深色导航、挖孔区域按短边裁切 |
+| `Theme.LiveTv.Player` | `Theme.AppCompat.NoActionBar` | 三个播放宿主 | 全屏、黑底、状态栏与导航栏透明、挖孔区域按短边裁切 |
 
-绑定来自 Manifest 静态声明，代码中没有 `setTheme` 调用。仓库没有 `attrs.xml` 与自定义语义属性，也没有 MaterialComponents 或 Material3 父链。电视壳与手机壳分别落在 Leanback 与 AppCompat 两条支线上，三个播放壳共用 `Theme.LiveTv.Player`。
+绑定来自 Manifest 静态声明，代码里没有运行时切主题的调用。电视壳与手机壳分别落在 Leanback 与 AppCompat 两条支线，三个播放壳共用 `Theme.LiveTv.Player`。
 
-### 2.2 三层语义色板
+### 2.2 四层语义与蓝语义边界
 
-`colors.xml` 分为三层：`palette_*` 基础色板是唯一承载原始十六进制值的层；`stage_*` 是电视端与手机端共享的中立语义层，只引用基础色板；`mobile_*` / `tv_*` 为按端兼容名，引用 `stage_*` 或基础色板。`accent` 与 `brand_primary` 仅用于图标与 Banner。
+资源按四层组织。`palette_*` 是唯一承载原始色值的底层；`stage_*` 是双端共享的中立语义层；`mobile_*` 与 `tv_*` 是按端的语义名，只服务端侧布局与兼容入口；`cb_*` 是 Cinematic Broadcast 语义层，表达画布、控件、反色与进度。共享代码与共享抽屉引用 `stage_*` 或 `cb_*` 中立名。
 
-| 语义角色 | 共享 / 端语义 token | 基础色板来源 | 当前值 |
+`tv_accent` 解析到 `cb_focus_outline`（白），电视语义控件统一走 `cb_*` 中性名。`stage_accent` 与 `mobile_accent` 指向 `palette_accent`（蓝），供历史共享控件使用；`accent` 与 `brand_primary` 只用于图标与 Banner。白底错误主按钮的蓝框属于历史共享控件，见第 6 节。
+
+| 层 | 命名 | 职责 | 端侧约束 |
 |---|---|---|---|
-| 页面底色 | `stage_bg`、`tv_background`、`mobile_background` | `palette_bg` | `#090B0E` |
-| 卡片面 | `stage_surface`、`tv_card_surface`、`mobile_card_background` | `palette_surface` | `#151A23` |
-| 卡片高亮面 | `stage_surface_elevated`、`tv_card_surface_focused` | `palette_surface_elevated` | `#1E2533` |
-| 伪玻璃抽屉底 | `stage_drawer_bg`、`mobile_drawer_background` | `palette_panel_e60b0d12` | `#E60B0D12` |
-| 抽屉左缘高光边 | `stage_drawer_edge`、`mobile_drawer_edge` | `palette_white_1f` | `#1FFFFFFF` |
-| 抽屉外遮罩 | `stage_drawer_scrim`、`mobile_drawer_scrim` | `palette_black_99` | `#99000000` |
-| 抽屉普通条目底 | `stage_drawer_item_normal`、`mobile_drawer_item_normal` | `palette_white_0d` | `#0DFFFFFF` |
-| 抽屉选中条目底 | `stage_drawer_item_selected`、`stage_accent_soft` | `palette_accent_1f` | `#1F3B82F6` |
-| 抽屉选中条目边 | `stage_drawer_item_selected_stroke`、`stage_accent_outline` | `palette_accent_59` | `#593B82F6` |
-| 抽屉条目文字 | `stage_drawer_item_text` | `palette_text_white_e6` | `#E6FFFFFF` |
-| 抽屉播放标注 | `stage_drawer_playing_accent` | `palette_accent_light` | `#60A5FA` |
-| 悬浮抽屉底渐变 | `cb_drawer_float_bg_start`、`cb_drawer_float_bg_end` | `palette_cb_drawer_float_bg_start`、`palette_cb_drawer_float_bg_end` | `#CC0B0C0F` → `#DB0B0C0F` |
-| 悬浮抽屉上缘微高光 | `cb_drawer_float_rim_top`、`cb_drawer_float_rim_bottom` | `palette_cb_drawer_float_rim_top`、`palette_cb_drawer_float_rim_bottom` | `#29FFFFFF` → `#0AFFFFFF` |
-| 抽屉分段槽底 | `cb_drawer_segment_track` | `palette_cb_drawer_segment_track` | `#CC161619` |
-| 抽屉分段禁用文字 | `cb_drawer_segment_disabled_text` | `palette_cb_drawer_segment_disabled_text` | `#4DFFFFFF` |
-| 主强调色 | `stage_accent`、`tv_accent`、`mobile_accent` | `palette_accent` | `#3B82F6` |
-| 强调金 / 角标 | `stage_accent_gold` | `palette_accent_gold` | `#FBBF24` |
-| 焦点框 | `stage_focus_stroke` | `palette_text_white` | `#FFFFFFFF` |
-| 浅底文字 | `stage_text_on_light` | `palette_text_dark` | `#0B0E14` |
-| 文字主阶 | `stage_text_primary`、`tv_text_primary`、`mobile_text_primary` | `palette_text_primary` | `#F3F6FA` |
-| 文字次阶 | `stage_text_secondary`、`tv_text_secondary`、`mobile_text_secondary` | `palette_text_secondary` | `#B0BACB` |
-| 文字弱阶 | `stage_text_tertiary`、`tv_text_tertiary`、`mobile_text_tertiary` | `palette_text_tertiary` | `#8C98AD` |
-| 浮层胶囊 / 信息面板底 | `stage_overlay_panel_bg` | `palette_panel_cc181818` | `#CC181818` |
-| 浮层细描边 | `stage_hairline` | `palette_white_26` | `#26FFFFFF` |
-| 浮层次级细描边 | `stage_hairline_subtle` | `palette_white_1f` | `#1FFFFFFF` |
-| 动作常态底 | `stage_action_normal`、`tv_action_normal` | `palette_white_1a` | `#1AFFFFFF` |
-| TV 面板遮罩 | `tv_panel_scrim` | `palette_panel_cc0b0d12` | `#CC0B0D12` |
+| 原始色板 | `palette_*` | 唯一承载色值 | 不直接进布局 |
+| 共享语义 | `stage_*` | 双端与共享控件复用 | 共享代码只引用这一层或 `cb_*` |
+| 端语义 | `mobile_*`、`tv_*` | 端侧兼容入口 | 电视端不引用 `mobile_*`，手机端不引用 `tv_*` |
+| 影院语义 | `cb_*` | 画布、控件、反色与进度 | 控件语义零蓝；频道身份色由 `ChannelCardPalette` 单独提供 |
 
-固定色值统一通过资源读取，代码只保留基于 accent 的动态 alpha 派生（如 `ChannelCardPresenter` 与 `MainBrowseFragment` 自绘卡片按分类强调色计算半透明填充与描边）。共享抽屉资源 `bg_player_drawer_item`、`bg_player_drawer_playing_dot` 与手机节目单抽屉项直接使用 `stage_drawer_item_text`、`stage_drawer_playing_accent` 等 `stage_*` 语义名；手机换台抽屉项使用 `cb_drawer_*` 语义名与 `cb_inverse_*` 反色名；`mobile_drawer_playing_accent` 与 `mobile_drawer_item_text` 在仓库中无定义。
+## 3. 频道身份色与浮层材质
 
-## 3. 材质、尺寸与排版基线
+### 3.1 身份色与文字排版
 
-### 3.1 两套材质路径
+`ChannelCardPalette.paletteFor(channelId, displayName, category)` 是频道身份内容的唯一色源：手机首页 16:10 双色渐变砖、电视 16:9 频道砖与手机抽屉左侧 3dp 色标都读它的渐变端点。映射按稳定编号、显示名、分类与默认色板的固定顺序回退，不依赖台标图片，也没有第二套逐频道色表。
 
-- **实时视频上的伪玻璃**：深色半透明面板底由 `stage_drawer_bg`（`#E60B0D12`，约 90% 不透明）、`tv_panel_scrim`（`#CC0B0D12`）与 `stage_overlay_panel_bg`（`#CC181818`）承载；抽屉左缘为 `stage_drawer_edge` 细边，浮层细边使用 `stage_hairline` 与 `stage_hairline_subtle`。顶底过渡使用 `bg_player_top_gradient`、`bg_player_bottom_gradient`、`bg_mobile_top_scrim`、`bg_tv_epg_scrim` 渐变 Scrim。`bg_player_hud_pill` 为 `22dp` 圆角胶囊，`bg_player_info_panel` 为 `12dp` 圆角信息卡，两者共享 `stage_overlay_panel_bg` 与 `stage_hairline_subtle`。手机换台抽屉底板由 `FloatingDrawerSurfaceDrawable` 绘制：圆角矩形填充横向深炭渐变，描边内缩半线宽并自上亮向下暗衰减，轮廓按同一圆角裁剪；Paint 与 RectF 在构造时分配，Shader 仅在尺寸变化时重建。
-- **切台静态过渡遮罩**：`MobilePlayerLoadingOverlay` 对上一台尾帧使用 `PixelCopy` 截取，API 31+ 施加单次 `RenderEffect.createBlurEffect(24f, 24f, CLAMP)`，撤幕时执行 `setRenderEffect(null)`、释放位图并取消计时器与动画；低版本回退纯色遮罩（`palette_black_80` / `palette_black_8c`）。该路径不对直播视频做实时模糊。
+电视标题复用 `ChannelTitlePolicy.normalizeHyphen` 得到 `CCTV-1`、`CCTV-13` 这样的紧凑台号，主标识在频道砖左下以大号粗体显示；台号不启用 tnum，避免把数字字形差异误读为播放状态。数字等宽只用于时间类控件，手机端数字与统计控件使用等宽字体族。字阶走 `stage_text_*` 与 `cb_tv_text_*` 语义档，具体字号见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
-### 3.2 安全区基线
+### 3.2 浮层绘制与安全区
 
-- **TV 端**：Overscan 统一引用 `@dimen/tv_overscan_horizontal`（`48dp`）与 `@dimen/tv_overscan_vertical`（`27dp`），覆盖 `activity_player.xml` 的频道名、广告徽章、状态胶囊、EPG 面板、切台 OSD、`tv_epg_bar` 与错误卡，以及 `dialog_tv_update.xml` 升级弹窗的左右安全边距。选台抽屉在 `TvPlayerActivity` 中按 `maxOf(displayCutout, overscan)` 与底部稳定边距合成内边距；`18dp` 为抽屉标题与列表内部留白，不属于屏幕安全区。
-- **手机端**：通过 `WindowInsets` 与 `displayCutout` 动态补齐顶栏、底栏、锁屏按钮、视频信息、底部组合区、选台抽屉与节目单抽屉的内边距；节目单抽屉与 TV 抽屉宽度均为 `280dp`，横竖屏一致。换台抽屉通过 `MarginLayoutParams` 承担三边外边距（`cb_drawer_float_margin` 叠加系统栏、挖孔与手势区），内容区保持对称基线 padding；宽度按视口、左右安全区与外边距幂等钳制，底板以圆角轮廓裁剪。节目单抽屉保持贴边不透明与独立内部安全区 padding，不套用换台抽屉的外边距。
-- `activity_player.xml` 由 TV 与手机原生播放页共用；`mobile_chrome` 与 `view_tap_catcher` 按端显隐，TV 端保持 `GONE`，不参与 TV 遥控器焦点。
+实时视频上的浮层走伪玻璃路径：深色半透明面板、细描边与顶底渐变 Scrim，不使用 View 层实时模糊。切台过渡对上一台尾帧做一次 `PixelCopy` 截帧与模糊，撤幕时释放位图与效果，低版本回退纯色遮罩。
 
-### 3.3 字体与数字排版
+手机换台抽屉底板由 `FloatingDrawerSurfaceDrawable` 绘制：用 `STROKE` 配 `drawRoundRect` 画圆角轮廓，叠加顶部微高光避免灰角；Paint 与 RectF 在构造时分配，Shader 只在尺寸变化时重建，绘制过程没有逐帧分配。圆角、描边、抽屉宽度与暗幕量级见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
-- 字体使用系统无衬线族；`res/font/` 不存在，`textAppearance` 体系与自定义 `fontFamily` 资源均未建立。
-- TV 端 5 个 EPG 数字控件已设置 `android:fontFeatureSettings="tnum"`：`activity_player.xml` 的 `tv_epg_guide_clock`、`tv_epg_guide_range`、`tv_epg_guide_progress_text`，以及 `view_tv_epg_card.xml` 的 `tv_epg_card_time`、`tv_epg_card_duration`。
-- 手机端 5 处数字或统计控件使用 `android:fontFamily="monospace"`：`view_mobile_player_chrome.xml` 的视频信息、HUD 百分比、EPG 起止时刻、进度剩余分钟，以及 `view_mobile_epg_drawer_item.xml` 的时段行。
+电视内容位置遵守 5% Overscan，覆盖频道名、广告徽章、状态胶囊、EPG 面板与错误卡；播放宿主按端装配抽屉内边距。手机通过稳定的 WindowInsets 填充系统栏、挖孔与手势区域的内边距；节目单抽屉保持贴边不透明与独立内部安全区，与换台抽屉的三边外边距隔离。播放布局由双端共用，手机控制层与触控捕获层按端显隐，电视端保持不可见且不进入遥控器焦点。
 
-### 3.4 字阶、圆角与描边
+## 4. 手机端界面现状
 
-- 字阶由 `dimens.xml` 的 `stage_text_*` 六档承载：`micro` `11sp`、`caption` `12sp`、`body` `13sp`、`subtitle` `14sp`、`title` `16sp`、`headline` `22sp`。布局中的 83 处 `android:textSize` 全部引用上述 dimen，`themes.xml` 的 `WidgetLiveTvHeaderAction` 使用 `stage_text_caption`；`android:textSize` 的 `sp` 字面量为 0。
-- 圆角由 `stage_radius_xs`（`2dp`）、`stage_radius_sm`（`10dp`）、`stage_radius_md`（`12dp`）与 `stage_radius_pill`（`18dp`）四档承载，`tv_card_corner_radius` 指向 `stage_radius_md`。`bg_player_hud_pill` 的 `22dp`、`bg_player_loading_capsule` 的 `20dp` 与 `bg_tv_epg_track` 的 `4dp` 保留几何特例。
-- 常规细描边统一使用 `stage_stroke_thin`（`1dp`），仓库中 `android:width="1px"` 为 0 处；焦点框宽度由 `tv_focus_stroke_width` / `stage_focus_stroke_width`（`2dp`）承载。手机首页的 `bg_mobile_action_button`、`bg_mobile_category_pill`、`bg_mobile_channel_card` 焦点描边仍直接写 `2dp`，TV 与共享抽屉、弹窗按钮走宽度 dimen。
+首页是 `cb_canvas` 纯黑画布，根层叠加氛围光晕；频道砖按 16:10 展示双色渐变。播放页换台侧边栏采用悬浮圆角暗玻璃形态：`cb_drawer_float_margin` 叠加 WindowInsets（系统栏、挖孔、手势）形成三边外边距，圆角 20dp 并带顶部微高光，底板按圆角轮廓裁剪；分段槽固定三项且等宽，没有频道的段保留位置并禁用。
 
-## 4. 焦点分级、四态矩阵与防死锁策略
+频道行左侧 3dp 色标复用 `ChannelCardPalette` 主色；第 2 行节目名由 `CctvEpgRepository.resolveNow` 从内存快照同步读取，零网络与磁盘 I/O，只有正在播放且标题非空时才显示，其他情况收单行，标题过长时单行截断。右侧只有 `cb_live_red` 直播圆点，没有“播放中”文字。节目单抽屉保持贴边不透明的 `bg_cb_drawer_panel`，内部安全区留白独立，与换台抽屉的外边距隔离。画布底部暗幕上限 38%。
 
-### 4.1 分级与四态契约
+## 5. 电视端界面现状
 
-视觉层级按列表项（`LIST_ROW`）、操作按钮（`ACTION`）与主操作（`PRIMARY`）三档组织。各组件按以下四态核对：
+电视端是 `cb_canvas` 纯黑画布，内容位置遵守 5% Overscan。左侧分类轨有三态：未选中为浅灰文字、透明底；选中失焦为中性炭灰透底、白字；D-Pad 聚焦为纯白反色胶囊、黑字。频道砖按 16:9 排版，基准尺寸 313dp × 176dp。焦点用独立的 3dp 白色卡片描边 `tv_card_focus_stroke_width`，配 1.05 缩放（120ms，`AccelerateDecelerateInterpolator`）；EPG 与抽屉保持 2dp 描边，宽度由 `tv_focus_stroke_width` 或 `stage_focus_stroke_width` 承载。顶部白微高光从 14% 衰减到 2%。
 
-| 状态 | 语义 | 视觉契约 |
+播放器覆盖层的控件语义零蓝：紧凑台号换台抽屉、反色聚焦胶囊、广告徽章中性白、进度与加载指示器纯白，只有时间类控件保留 tnum。四态按第 6 节契约切换，播放状态与焦点框独立表达。
+
+## 6. 焦点与四态契约
+
+### 6.1 手机端与共享控件
+
+共享抽屉条目按 Normal、Selected、Focused、Focused + Selected 四态定义：底与描边分别走 `stage_drawer_item_*` 与 `stage_focus_stroke`，焦点框是独立于选中态的 2dp 白色描边。抽屉筛选 Chip 与手机分类胶囊按同一组状态给出底、描边与文字色，聚焦或选中时文字为纯白；频道行聚焦缩放使用共享 `cb_focus_scale`。白底错误主按钮属于历史共享控件：填充白色，聚焦时用蓝系 `stage_accent` 焦点框，宽度由 `stage_focus_stroke_width` 承载，按压时提高填充亮度，文字用 `stage_text_on_light`。
+
+### 6.2 电视端四态
+
+| 状态 | 频道砖与分类轨 | 红点与覆盖层 |
 |---|---|---|
-| Normal | 未聚焦、未选中 | 低存在感常规底；无边框或 `stage_stroke_thin` 淡白边 |
-| Selected / Playing | 已选或正在播放、未聚焦 | 主蓝半透底或蓝边，叠加播放点或主文字高亮 |
-| Focused | 当前焦点、未选 | 微亮底 + `2dp` 白色焦点外框 |
-| Selected / Playing + Focused | 已选或播放中且聚焦 | 保留蓝色语义并叠加 `2dp` 白色焦点外框 |
+| Normal | 低存在感底，无描边或细描边 | 无红点 |
+| Playing / LastPlayed | 常规底，不改焦点外观 | 右上角 `cb_live_red` 红点，独立于父态 |
+| Focused | 3dp 白色 `tv_card_focus_stroke_width` 描边与 1.05 缩放；分类轨为纯白反色胶囊 | 红点按播放状态独立显示 |
+| Playing + Focused | 焦点外观叠加播放态 | 反色底上红点保持 `cb_live_red`，不被父态染色或隐藏 |
 
-白底主按钮例外：`bg_player_error_primary_button` 保留白色填充，聚焦态采用 `2dp #3B82F6` 高对比焦点框，按压态填充 `#E6FFFFFF`，保留深色文字对比度。
+焦点框只表达当前焦点位置，播放状态由红点表达，两者独立切换。电视语义控件不引用 `mobile_*` 或蓝系控件语义；频道身份色属于内容色，按 `ChannelCardPalette` 提供。存在缩放或外描边的卡片与容器，其父容器按需关闭子视图裁剪；滚动列表关闭 padding 裁剪。频道卡的父容器由 Leanback 运行时生成，裁边结果列入真机核验。
 
-### 4.2 关键组件实现
+## 7. 双端边界红线
 
-| 组件 | 当前实现 |
-|---|---|
-| TV 首页频道卡（`ChannelCardPresenter`） | 焦点白框与 `1.05` 缩放（`120ms`，`AccelerateDecelerateInterpolator`）由 `applyFocusState` 按 `card.isFocused` 切换 `bg_tv_card_focused` / `bg_tv_card_normal`；上次播放由模型字段 `lastPlayedChannelId` 驱动 `bg_tv_card_playing` / `bg_tv_card_playing_focused` 与自绘蓝色播放点。Leanback `BrowseItemFocusHighlight.onItemFocused` 会改写 `View.isSelected`，频道卡通过模型字段与该框架状态解耦；`MainBrowseFragment.refreshLastPlayedCards` 通过 `ChannelCardPresenter.updateLastPlayedChannelId` 与 `notifyArrayItemRangeChanged` 只重绑旧/新频道卡片，不重建 Adapter。 |
-| TV 设置行卡（`TvActionCardPresenter`） | 复用 `bg_tv_card_normal` / `bg_tv_card_focused`，焦点监听与绑定阶段按 `card.isFocused` 同步背景。 |
-| TV 紧凑 EPG 卡（`bg_tv_epg_card` / `bg_tv_epg_card_focused`） | 默认态为 `stage_surface` + `stage_stroke_thin` 描边；聚焦为 `bg_tv_epg_card_focused`，使用 `2dp` 白色描边（宽度引用 `tv_focus_stroke_width`）；当前播放档进度线由 `tv_epg_card_progress` 的 `@color/tv_accent` 背景独立表达，与焦点框分离。 |
-| 共享抽屉条目（`bg_player_drawer_item`） | 四态完整：Normal 为 `stage_drawer_item_normal`；Selected 为 `stage_drawer_item_selected` 底 + `1dp` `stage_drawer_item_selected_stroke`；Focused 为 `stage_action_normal` 底 + `2dp` `stage_focus_stroke`；Focused + Selected 为 `stage_drawer_item_selected` 底 + `2dp` `stage_focus_stroke`。 |
-| 手机悬浮换台抽屉（`FloatingDrawerSurfaceDrawable`） | 圆角暗玻璃底板与内缩微高光描边，轮廓裁剪；固定三段槽（全部 / 央视 / 卫视·芒果）等宽排列，无频道的段保留位置并禁用；选中文字为反色，未选中文字为次级灰，禁用文字为 `cb_drawer_segment_disabled_text`。 |
-| 手机换台抽屉频道行（`bg_cb_drawer_item`） | 四态由 `bg_cb_drawer_item_normal`、`bg_cb_drawer_item_playing`、`bg_cb_drawer_item_focused` 与 `bg_cb_drawer_item_playing_focused` 组合；左侧 `3dp` 色标复用 `ChannelCardPalette` 主色，右侧只显示 `cb_live_red` 直播圆点；第 2 行节目名从内存 EPG 读取，空值时隐藏该行。 |
-| 抽屉筛选 Chip（`bg_player_filter_chip` + `selector_player_filter_chip_text`） | 补齐 Focused + Selected 与 Focused 态：复合态使用 `#2EFFFFFF` 底 + `2dp` 白框，Focused 使用 `#12FFFFFF` 底 + `2dp` 白框；Selected 保持 `#2EFFFFFF` 底 + `1dp #59FFFFFF` 边；文字在聚焦或选中时为纯白 `#FFFFFFFF`，默认 `#99FFFFFF`。 |
-| 手机分类胶囊（`bg_mobile_category_pill` + `mobile_category_pill_text`） | 四态定义在 `colors.xml` 相关语义色上：Normal 为 `#12FFFFFF` 底且无描边；Selected 为 `#2EFFFFFF` 底 + `1dp #59FFFFFF` 描边；Focused 为 `#12FFFFFF` 底 + `2dp #59FFFFFF` 描边；Focused + Selected 为 `#2EFFFFFF` 底 + `2dp #FFFFFFFF` 描边。文字在聚焦或选中时为 `#FFFFFFFF`，默认 `#99FFFFFF`。 |
-| 手机错误主按钮（`bg_player_error_primary_button`） | 白底 `#FFFFFF`，聚焦为 `stage_focus_stroke_width` 的 `#3B82F6` 描边，按压为 `#E6FFFFFF` 填充；文字使用 `stage_text_on_light`。 |
-| TV 升级弹窗焦点策略（`TvUpdateFocusPolicy`） | 按当前可见且可聚焦的按钮生成从左到右的顺序与封闭左右邻接；边界按钮对应方向指向自身。强制更新态保留 `laterBtn` 左边界锁；非强更下载后失败重试时，主按钮恢复可聚焦并按当前可见性重建 `nextFocus*`，`laterBtn` 的左右邻接随状态复位。`TvUpdateFocusPolicyTest` 覆盖顺序、强更边界锁、下载单按钮自锁与失败复位。 |
+- 电视端不引用 `mobile_*` 资源或手机策略常量；手机端不引用 `tv_*` 资源或电视策略常量。
+- 共享资源统一用中立 `stage_*` 或 `cb_*` 语义名；`mobile_*` 与 `tv_*` 只出现在端侧布局与兼容入口。
+- 播放器宿主按端装配：电视与手机原生播放页共用宿主基类，设备判定与输入交互留在子类；共用播放布局按端显隐手机控制层与触控捕获层。
+- CCTV WebView 播放壳复用手机控制层与加载遮罩，与原生播放页共享触控外框。
+- 调试源集的浮窗只在 debug 构建中存在，不复用生产资源，也不进入生产布局。
 
-抽屉分段文字选择器包含 `state_enabled="false"` 禁用态，分段槽位同步置 `isEnabled`、`isClickable` 与 `isFocusable` 为否；其余 Drawable 选择器只定义 `state_focused`、`state_pressed`、`state_selected` 或默认分支，仓库没有 `state_checked` 或 `state_activated` 分支。
+## 8. 验证边界
 
-### 4.3 防裁切规范与动效时长
+### 8.1 纯 JVM 静态项
 
-防裁切规范：存在缩放（如频道卡 `tv_card_focus_scale` = `1.05`）或外描边的卡片/容器，其父容器按需设置 `android:clipChildren="false"`；滚动列表保持 `android:clipToPadding="false"`。当前布局中 `clipToPadding="false"` 共 8 处（抽屉列表、分类与频道列表、EPG 抽屉滚动容器），`clipChildren` 尚无显式属性；频道卡父容器由 Leanback 运行时生成，裁边结果列入真机核验。
+- `ChannelCardPaletteTest` 覆盖全量频道、卫星频道与空分类下的双色渐变映射，断言没有第二套色表。
+- `ChannelTitlePolicyTest` 覆盖 `CCTV-2财经` 与 `CCTV - 13 新闻` 的连字符归一与台号拆分。
+- `TvUpdateFocusPolicyTest` 覆盖焦点顺序、强更左边界锁、单按钮自锁与失败复位。
+- 源码守卫断言控件语义零蓝、抽屉色标只引用 `paletteFor`、绑定期间只调用 `resolveNow`、状态选择器顺序正确，以及红点不设置 `duplicateParentState`。
 
-| 动效 / 计时场景 | 常量与归属 | 当前值 |
-|---|---|---|
-| 频道卡焦点缩放与回位 | `ChannelCardPresenter.FOCUS_ANIM_MS` | `120ms` |
-| TV EPG 面板显隐 / TV 抽屉滑动 | `TvEpgGuidePolicy.PANEL_ANIM_MS` / `TvPlayerActivity.DRAWER_ANIM_MS` | `220ms` |
-| 手机抽屉滑动 / 手机 EPG 面板显隐 | `MobilePlayerChromePolicy.DRAWER_ANIM_MS` / `EPG_PANEL_ANIM_MS` | `220ms`（手机自有常量，与 TV 策略解耦） |
-| 手机顶底栏 / 锁屏淡入淡出 | `MobilePlayerChromePolicy.CHROME_FADE_MS` | `150ms` |
-| 手机 HUD 淡出 | `MobilePlayerChromePolicy.HUD_FADE_MS` | `180ms` |
-| 手机控制层自动隐藏 | `MobilePlayerChromePolicy.CHROME_AUTO_HIDE_MS` | `3500ms` |
-| 手机锁屏按钮与 HUD 自动隐藏 | `LOCK_BUTTON_AUTO_HIDE_MS` / `HUD_AUTO_HIDE_DELAY_MS` | `2000ms` / `800ms` |
-| 手机 EPG 局部时钟 | `MobilePlayerChromePolicy.EPG_CLOCK_INTERVAL_MS` | `1000ms` |
-| 加载遮罩淡入淡出 / 呼吸周期 | `MobileLoadingScenePolicy.FADE_DURATION_MS` / `SEGMENT_BREATH_CYCLE_MS` | `200ms` / `900ms` |
-| TV 频道名自动隐藏 / 切台 OSD 停留 | `CHANNEL_NAME_AUTO_HIDE_DELAY_MS` / `ZAP_OSD_MAX_LINGER_MS` | `4000ms` / `2500ms` |
-| TV 连按切台防抖 | `TvZapDebouncePolicy.DEBOUNCE_MS` | `300ms` |
+### 8.2 真机必验项
 
-## 5. 双端与共享边界红线
-
-- TV 端不引用 `mobile_*` 资源或手机策略常量；手机端不引用 `tv_*` 资源或 `TvEpgGuidePolicy` 等 TV 策略常量。
-- 共享资源统一使用中立 `stage_*` 语义名；`mobile_*` / `tv_*` 只保留在端侧布局与兼容入口，共享代码与共享抽屉引用中立名。
-- 播放器宿主隔离：`TvPlayerActivity` 与 `MobileNativePlayerActivity` 继承 `NativePlayerHostActivity`，设备判定与输入交互留在子类；共用 `activity_player.xml` 并按端显隐 `mobile_chrome` 与 `view_tap_catcher`。
-- `CctvWebPlayerActivity` 复用 `MobilePlayerChromeController` 与 `MobilePlayerLoadingOverlay`，与原生播放页共享触控外框与加载遮罩。
-- `app/src/debug/` 的 `PerfDebugHud.kt` 等调试浮窗只存在于 debug 源集，不复用生产资源，也不污染生产布局。
-
-## 6. 真机回归核验项（静态代码无法确认）
-
-1. **TV EPG `tnum` 实际等宽效果**：`tv_epg_guide_clock`、`tv_epg_guide_range`、`tv_epg_guide_progress_text`、`tv_epg_card_time`、`tv_epg_card_duration` 在目标 ROM 字体回退下滚动时数字是否稳定等宽。
-2. **Leanback 频道卡 `1.05` 缩放裁边**：`ChannelCardPresenter` 的缩放与白色焦点框在 Leanback 运行时父容器内是否被裁切。
-3. **TV HUD Overscan 物理边缘安全区**：`channel_name`、`tv_ad_mute_badge`、`status_container` 的 `48dp` / `27dp` 边距与 `TvPlayerActivity.applyOverscanMargins` 在真实电视上的边缘观感与裁边。
-4. **`TvUpdateDialog` 强更 / 失败 D-Pad 路径**：强更态左边界锁、非强更下载→失败→重试的焦点回位，以及全部可见按钮的左右互达。
-5. **极亮画面可读性**：半透面板文字、抽屉播放标注 `stage_drawer_playing_accent`（`#60A5FA`）与主强调色 `#3B82F6` 在深底及亮画面切换下的明度对比度，以及白底错误主按钮的 `2dp #3B82F6` 焦点框与 `#0B0E14` 文字可辨识度。
-6. **`MobilePlayerLoadingOverlay` 低端盒子帧耗**：`PixelCopy` 首帧/切台过渡与 API 31+ `RenderEffect(24f)` 在低端设备上的 GPU / Overdraw 帧耗时，以及低版本纯色遮罩回退表现。
-7. **手机首页与宽屏形态截断**：`item_mobile_channel.xml` 的频道名使用 `stage_text_title`（`16sp`）后的单行/两行截断，以及 `w600dp` 布局中标题与辅助文案按 `stage_text_*` 档位后的溢出和分栏导轨层级。
-8. **手机悬浮换台抽屉**：圆角与描边在视频画布上的灰角残留、三边外边距在挖孔与手势屏上的裁切、分段禁用态对比度，以及同台点击直接收起与错误态继续切台的实际手感。
+1. 电视红点亮画面可辨识度：`cb_live_red` 在极亮与极暗画面下的对比度，以及在 Playing + Focused 反色底上不被父态染色或隐藏。
+2. 电视 EPG 与台号数字排版：时间类控件在目标 ROM 字体回退下滚动时稳定等宽，台号保持非等宽排版。
+3. 电视频道卡 1.05 缩放裁边：白色 3dp 焦点框在 Leanback 运行时父容器内是否被裁切。
+4. 电视 HUD Overscan：频道名、广告徽章、状态胶囊与切台 OSD 的 5% 边距在真实电视上的边缘观感。
+5. 强更与失败重试 D-Pad 路径：边界锁、焦点回位与全部可见按钮的左右互达。
+6. 极亮画面可读性：半透面板文字、纯白进度与加载指示器在亮画面切换下的对比度，以及白底错误主按钮蓝框与深色文字的可辨识度。
+7. 切台过渡帧耗：截帧与模糊在低端设备上的 GPU 与 Overdraw 开销，低版本纯色回退表现。
+8. 手机悬浮换台抽屉：圆角与微高光在视频画布上的灰角残留、三边外边距在挖孔与手势屏上的裁切、禁用态对比度与实际手感。
+9. 手机首页宽屏形态：16:10 砖与标题在宽屏布局下的溢出和分栏层级。

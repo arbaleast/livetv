@@ -79,9 +79,37 @@ aliases: ["/docs/develop/parameters"]
 | 参数常量 | 当前值 | 归属类 / 资源 | 作用说明 |
 |---|---|---|---|
 | `EPG_CLOCK_INTERVAL_MS` | `1000 ms`（1 秒） | `ui/mobile/MobilePlayerChromePolicy` | 融合时间轴与节目单抽屉的进度刷新周期；电视端时钟由 `util/TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS` 管理 |
-| 时间轴进度条高度 | `3 dp` | `res/layout/view_mobile_player_chrome.xml` | `chrome_epg_progress_track` 细进度条高度 |
-| 节目单抽屉宽度 | `280 dp` | `res/layout/view_mobile_player_chrome.xml` | 与右侧选台抽屉保持一致，深黑底 `#E60B0D12` |
+| 时间轴进度条高度 | `2 dp` | `res/values/dimens.xml` 的 `cb_progress_height`、`res/layout/view_mobile_player_chrome.xml` 的 `chrome_epg_progress_track` | 融合时间轴细进度条高度；电视端 `tv_progress_height` 同为 `2 dp` |
+| 节目单抽屉宽度 | `280 dp` | `res/layout/view_mobile_player_chrome.xml` 的 `chrome_epg_drawer_panel` | 右侧贴边不透明节目单抽屉宽度；换台抽屉改用视口钳制宽度，与之不一致 |
 {#mobile-epg-present-param-table .wide}
+
+### 双端视觉与布局阈值
+
+> 本表收录[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})引用的界面 Token 落地值，统一以当前资源定义为准；机制与端侧差异回到该页阅读，真机可读性另行验证。
+
+| Token / 常量 | 当前值 | 归属资源或类 | 作用说明 |
+|---|---|---|---|
+| `tv_overscan_horizontal` / `tv_overscan_vertical` | `48 dp` / `27 dp` | `res/values/dimens.xml` | TV 横竖安全边距基线 |
+| `tv_focus_stroke_width` / `stage_focus_stroke_width` | `2 dp` | `res/values/dimens.xml` | TV EPG、抽屉与共享组件焦点描边 |
+| `tv_card_focus_stroke_width` | `3 dp` | `res/values/dimens.xml` | TV 频道砖独立焦点描边，不改写通用 `2 dp` 档 |
+| `tv_card_focus_scale` / `cb_focus_scale` | `1.05` / `1.04` | `res/values/dimens.xml` | TV 频道砖 / 共享控件聚焦缩放系数 |
+| `cb_drawer_float_margin` | `14 dp` | `res/values/dimens.xml` | 手机悬浮换台抽屉三边外边距基准，叠加稳定系统栏、挖孔与手势区 |
+| `cb_drawer_panel_corner_radius` | `20 dp` | `res/values/dimens.xml` | 手机悬浮换台抽屉圆角 |
+| `cb_drawer_panel_min_width` / `cb_drawer_panel_max_width` | `264 dp` / `328 dp` | `res/values/dimens.xml` | 横屏换台抽屉视口宽度钳制区间 |
+| `cb_drawer_panel_portrait_max_width` | `288 dp` | `res/values/dimens.xml` | 竖屏换台抽屉宽度上限 |
+| `cb_drawer_accent_bar_width` | `3 dp` | `res/values/dimens.xml` | 手机换台频道行左侧身份色标宽度 |
+| `cb_progress_height` / `tv_progress_height` | `2 dp` | `res/values/dimens.xml` | 手机融合时间轴与 TV 进度条高度 |
+| `cb_scrim_top_height` / `cb_scrim_top_height_min` / `cb_scrim_top_max_fraction` | `112 dp` / `96 dp` / `18%` | `res/values/dimens.xml` | 播放器顶部暗幕参考高度、下限与视口上限 |
+| `cb_scrim_bottom_height` / `cb_scrim_bottom_height_min` / `cb_scrim_bottom_max_fraction` | `152 dp` / `140 dp` / `38%` | `res/values/dimens.xml` | 播放器底部暗幕参考高度、下限与视口上限 |
+| `stage_text_micro` / `caption` / `body` / `subtitle` / `title` / `headline` | `11` / `12` / `13` / `14` / `16` / `22 sp` | `res/values/dimens.xml` | 共享字阶六档 |
+| `cb_tv_text_channel_number` / `program_title` / `program_time` / `subtitle` | `34` / `26` / `18` / `15 sp` | `res/values/dimens.xml` | TV 独立字阶四档 |
+| TV 频道砖尺寸 | `313 dp × 176 dp` | `ui/ChannelCardPresenter` | TV 首页双色渐变频道砖固定尺寸，比例 `16:9` |
+| 手机首页频道砖比例 | `16:10` | `ui/mobile/MobileChannelBrickLayout` | 手机双色渐变频道砖容器比例 |
+| `ChannelCardPresenter.FOCUS_ANIM_MS` | `120 ms` | `ui/ChannelCardPresenter` | TV 频道砖焦点缩放与回位时长 |
+| `MobilePlayerChromePolicy.DRAWER_ANIM_MS` / `EPG_PANEL_ANIM_MS` | `220 ms` | `ui/mobile/MobilePlayerChromePolicy` | 手机选台抽屉与节目单面板显隐时长 |
+| `cb_canvas` / `cb_focus_outline` / `cb_live_red` / `cb_progress_fill` | 纯黑 / 纯白 / `#FF453A` / 纯白 | `res/values/colors.xml` | Cinematic Broadcast 画布、焦点、直播红与进度填充语义色 |
+| `tv_accent` | 解析为 `cb_focus_outline`（纯白） | `res/values/colors.xml` | TV 语义强调名，不承担蓝色语义 |
+{#ui-visual-token-table .wide}
 
 ### 央视流本地解密（已落地，参数经真机验证）
 

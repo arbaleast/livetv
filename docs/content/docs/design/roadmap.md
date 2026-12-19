@@ -77,4 +77,4 @@ CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰�
 
 ## 已交付的里程碑
 
-已完成事项按版本归档，不在本页堆叠；可查阅[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})与[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})。
+已完成事项按版本归档，不在本页堆叠；可查阅[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})与[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})。Cinematic Broadcast 双端换肤与手机悬浮换台抽屉已落地，决策与验收口径见[双端视觉重设计提案]({{< relref "/docs/design/cinematic-broadcast-ui-redesign" >}})、[换台侧边栏方案 A]({{< relref "/docs/design/player-channel-drawer-redesign" >}})与[TV Phase 4A 换肤规范]({{< relref "/docs/design/tv-cinematic-broadcast-redesign" >}})。
