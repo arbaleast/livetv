@@ -1,17 +1,24 @@
 package com.livetv.android.media
 
 import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import com.livetv.android.domain.logging.LogSanitizer
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.stream.HeaderHostPolicy
 import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
 
 /**
  * 带 Host 白名单隔离的 `DataSource.Factory`。
@@ -34,10 +41,19 @@ class ScopedHeaderDataSourceFactory(
     private val headers: Map<String, String>,
     private val allowedHostSuffixes: Set<String>,
     private val logSink: LogSink = NoOpLogSink,
+    /**
+     * VOD 专用：强制逐跳 HTTPS，并挂载 URL 安全校验回调。
+     * 默认 `false`，直播/MGTV 行为零回归，仍保留明文回源例外。
+     */
+    private val requireHttps: Boolean = false,
+    private val urlSafetyCheck: ((String) -> Boolean)? = null,
 ) : DataSource.Factory {
 
     override fun createDataSource(): DataSource =
-        ScopedHeaderDataSource(delegate.createDataSource(), headers, allowedHostSuffixes, logSink)
+        ScopedHeaderDataSource(
+            delegate.createDataSource(), headers, allowedHostSuffixes, logSink,
+            requireHttps, urlSafetyCheck,
+        )
 }
 
 @UnstableApi
@@ -46,14 +62,24 @@ private class ScopedHeaderDataSource(
     private val headers: Map<String, String>,
     private val allowedHostSuffixes: Set<String>,
     private val logSink: LogSink,
+    private val requireHttps: Boolean = false,
+    private val urlSafetyCheck: ((String) -> Boolean)? = null,
 ) : DataSource by delegate {
 
     override fun open(dataSpec: DataSpec): Long {
         var spec = dataSpec
         var hops = 0
         while (true) {
+            val currentUrl = spec.uri.toString()
+            // VOD：即使请求头为空也逐跳做 HTTPS 与 URL 安全校验，不直走 DefaultHttpDataSource
+            if (requireHttps && !currentUrl.startsWith("https://", ignoreCase = true)) {
+                throw IOException("VOD media URL must be HTTPS: ${LogSanitizer.sanitizeUrl(currentUrl)}")
+            }
+            if (urlSafetyCheck?.invoke(currentUrl) == false) {
+                throw IOException("VOD media URL rejected by safety policy: ${LogSanitizer.sanitizeUrl(currentUrl)}")
+            }
             val scoped = HeaderHostPolicy.filterHeadersForUrl(
-                url = spec.uri.toString(),
+                url = currentUrl,
                 headers = headers,
                 allowedHostSuffixes = allowedHostSuffixes,
             )
@@ -102,22 +128,14 @@ private class ScopedHeaderDataSource(
      * 避免把源专用请求头带到第三方。
      */
     private fun nextRedirectUrl(spec: DataSpec, error: HttpDataSource.InvalidResponseCodeException): Uri? {
-        if (error.responseCode !in 300..399) return null
-        val location = locationOf(error).orEmpty()
-        if (location.isEmpty()) return null
-        val target = try {
-            URI(spec.uri.toString()).resolve(location).toString()
-        } catch (e: Exception) {
-            return null
-        }
-        if (!target.startsWith("https://", ignoreCase = true) &&
-            !target.startsWith("http://", ignoreCase = true)
-        ) {
-            return null
-        }
-        if (!HeaderHostPolicy.isHostAllowed(target, allowedHostSuffixes, requireHttps = false)) {
-            return null
-        }
+        val target = VodRedirectGuard.resolve(
+            baseUrl = spec.uri.toString(),
+            location = locationOf(error),
+            responseCode = error.responseCode,
+            requireHttps = requireHttps,
+            urlSafetyCheck = urlSafetyCheck,
+            allowedHostSuffixes = allowedHostSuffixes,
+        ) ?: return null
         return Uri.parse(target)
     }
 
@@ -131,4 +149,328 @@ private class ScopedHeaderDataSource(
     private companion object {
         const val MAX_REDIRECTS = 5
     }
+}
+
+/**
+ * 3xx 跳转落点的纯判定逻辑，从 [ScopedHeaderDataSourceFactory.nextRedirectUrl] 抽出。
+ *
+ * 只吃字符串与回调，不依赖 `Uri` / `DataSpec`，便于纯 JVM 单测覆盖 VOD 与直播两条分支：
+ * - VOD（`requireHttps` 或 `urlSafetyCheck` 任一启用）：只按 HTTPS 协议 + URL 安全校验决定，
+ *   不受 Host 白名单阻断（窄 `allowedHeaderHosts` 只决定专用请求头是否附带，旧头在下一跳清空）；
+ * - 直播 / MGTV：保持既有 Host 白名单逻辑，保留明文回源例外，零回归。
+ */
+internal object VodRedirectGuard {
+    fun resolve(
+        baseUrl: String,
+        location: String?,
+        responseCode: Int,
+        requireHttps: Boolean,
+        urlSafetyCheck: ((String) -> Boolean)?,
+        allowedHostSuffixes: Set<String>,
+    ): String? {
+        if (responseCode !in 300..399) return null
+        if (location.isNullOrEmpty()) return null
+        val target = try {
+            URI(baseUrl).resolve(location).toString()
+        } catch (e: Exception) {
+            return null
+        }
+        val isHttps = target.startsWith("https://", ignoreCase = true)
+        if (!isHttps && !target.startsWith("http://", ignoreCase = true)) return null
+        if (requireHttps || urlSafetyCheck != null) {
+            if (requireHttps && !isHttps) return null
+            if (urlSafetyCheck?.invoke(target) == false) return null
+            return target
+        }
+        if (!HeaderHostPolicy.isHostAllowed(target, allowedHostSuffixes, requireHttps = false)) return null
+        return target
+    }
+}
+
+/**
+ * VOD 逐字节 Range 与响应长度计算的纯 Kotlin 辅助（P0-B）。
+ *
+ * 只吃数值与字符串，无 Android `Uri` / `DataSpec` 依赖，便于纯 JVM 单测全覆盖：
+ * Range 头生成、`Content-Range` 解析、`bytesToRead` 计算、读长封顶与响应头清洗。
+ */
+internal object VodHttpRangeCodec {
+    private const val LENGTH_UNSET = C.LENGTH_UNSET.toLong()
+
+    /** 依据 position/length 生成 Range 头；全量请求返回 null。 */
+    fun rangeHeader(position: Long, length: Long): String? {
+        if (position == 0L && length == C.LENGTH_UNSET.toLong()) return null
+        if (position < 0L) return null
+        return if (length == C.LENGTH_UNSET.toLong()) {
+            "bytes=$position-"
+        } else {
+            if (length <= 0L) return null
+            "bytes=$position-${position + length - 1}"
+        }
+    }
+
+    /** 解析 `bytes <start>-<end>/<total>` 的本次响应字节数（end-start+1）；非法返回 null。 */
+    fun contentRangeLength(contentRange: String?): Long? {
+        if (contentRange.isNullOrBlank()) return null
+        val trimmed = contentRange.trim()
+        val body = when {
+            trimmed.startsWith("bytes ", ignoreCase = true) -> trimmed.substring(6)
+            trimmed.startsWith("bytes=", ignoreCase = true) -> trimmed.substring(6)
+            else -> return null
+        }
+        val slash = body.indexOf('/')
+        val span = if (slash >= 0) body.substring(0, slash) else body
+        val dash = span.indexOf('-')
+        if (dash <= 0 || dash == span.length - 1) return null
+        val start = span.substring(0, dash).trim().toLongOrNull() ?: return null
+        val end = span.substring(dash + 1).trim().toLongOrNull() ?: return null
+        if (end < start) return null
+        return end - start + 1
+    }
+
+    /**
+     * 计算实际可读字节数 `bytesToRead`：
+     * - 有 length 上限时取 min(length, 服务端可用字节)；
+     * - 206 用 `Content-Range`/`Content-Length`，200 用 `contentLength - position`；
+     * - 可用字节未知时返回 [C.LENGTH_UNSET]。
+     */
+    fun bytesToRead(
+        responseCode: Int,
+        position: Long,
+        requestedLength: Long,
+        contentLength: Long,
+        contentRange: String?,
+    ): Long {
+        val available: Long = if (responseCode == 206) {
+            contentRangeLength(contentRange) ?: if (contentLength >= 0L) contentLength else LENGTH_UNSET
+        } else {
+            if (contentLength >= 0L) (contentLength - position).coerceAtLeast(0L) else LENGTH_UNSET
+        }
+        return if (requestedLength != LENGTH_UNSET) {
+            if (available == LENGTH_UNSET) requestedLength else minOf(requestedLength, available)
+        } else {
+            available
+        }
+    }
+
+    /** 已知 bytesToRead 时把单次读取长度封顶为剩余量，返回 0 表示流已读尽。 */
+    fun readLength(requested: Int, bytesRead: Long, bytesToRead: Long): Int {
+        if (requested <= 0) return 0
+        if (bytesToRead == LENGTH_UNSET) return requested
+        val remaining = bytesToRead - bytesRead
+        if (remaining <= 0L) return 0
+        return minOf(requested.toLong(), remaining).toInt()
+    }
+
+    /**
+     * 逐字节读取跳过 [bytesToSkip] 字节（200 OK 忽略 Range 时定位到目标偏移）。
+     *
+     * 不依赖 `InputStream.skip()` 的返回值：部分流（如 TLS/缓冲流）的 `skip()` 可能
+     * 返回 0 却未到 EOF，会被误判成越界；这里用 `read()` 实质推进，只有真实 EOF
+     * （read == -1）才返回 false。
+     */
+    fun skipFully(input: InputStream, bytesToSkip: Long): Boolean {
+        if (bytesToSkip <= 0L) return true
+        val buf = ByteArray(4096)
+        var remaining = bytesToSkip
+        while (remaining > 0L) {
+            val chunk = minOf(remaining, buf.size.toLong()).toInt()
+            val read = input.read(buf, 0, chunk)
+            if (read == -1) return false
+            if (read > 0) remaining -= read.toLong()
+        }
+        return true
+    }
+
+    /** 仅 2xx 视为成功，其余（含 3xx / 401 / 403 / 404 / 410 / 429 / 5xx）均须抛异常。 */
+    fun isSuccessStatus(responseCode: Int): Boolean = responseCode in 200..299
+
+    /** 过滤 JDK 状态行产生的 null 键与 null 值，保留原始大小写（Location）。 */
+    fun sanitizeResponseHeaders(raw: Map<String?, List<String>?>?): Map<String, List<String>> {
+        if (raw.isNullOrEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, List<String>>()
+        raw.forEach { (key, value) ->
+            if (key != null && value != null) result[key] = value
+        }
+        return result
+    }
+}
+
+/**
+ * VOD 专用的非自动跟随 `HttpDataSource`（P0-1）。
+ *
+ * `DefaultHttpDataSource` 在 `setAllowCrossProtocolRedirects(false)` 时，底层
+ * `HttpURLConnection` 仍会对**同协议**的 302 自动跟随，绕过外层 [ScopedHeaderDataSource]
+ * 的逐跳 HTTPS + URL 安全校验与请求头清空——恶意源可借同协议跳转把播放会话引到内网。
+ * 本实现显式 `instanceFollowRedirects = false`，让所有 3xx 以
+ * [HttpDataSource.InvalidResponseCodeException]（携带 Location 头）回到外层循环，由
+ * [VodRedirectGuard] 逐跳判定后才决定是否继续，确保每一跳都经过安全校验。
+ *
+ * 只用于 VOD 分支；直播/MGTV 仍用 `DefaultHttpDataSource`，行为零回归。
+ * 连接/读取超时由调用方注入（复用 PlayerManager 既有常量），不在本类写死阈值。
+ */
+@UnstableApi
+internal class VodNonRedirectingHttpDataSourceFactory(
+    private val connectTimeoutMs: Int,
+    private val readTimeoutMs: Int,
+) : HttpDataSource.Factory {
+
+    override fun createDataSource(): HttpDataSource =
+        VodNonRedirectingHttpDataSource(connectTimeoutMs, readTimeoutMs)
+
+    override fun setDefaultRequestProperties(
+        defaultRequestProperties: Map<String, String>,
+    ): HttpDataSource.Factory = this
+}
+
+@UnstableApi
+private class VodNonRedirectingHttpDataSource(
+    private val connectTimeoutMs: Int,
+    private val readTimeoutMs: Int,
+) : HttpDataSource {
+
+    private var connection: HttpURLConnection? = null
+    private var inputStream: InputStream? = null
+    private var uri: Uri? = null
+    private var currentDataSpec: DataSpec? = null
+    private var responseCode = 0
+    private var bytesToRead: Long = C.LENGTH_UNSET.toLong()
+    private var bytesRead: Long = 0L
+    private val requestProperties = HashMap<String, String>()
+
+    override fun setRequestProperty(name: String, value: String) {
+        requestProperties[name] = value
+    }
+
+    override fun clearRequestProperty(name: String) {
+        requestProperties.remove(name)
+    }
+
+    override fun clearAllRequestProperties() {
+        requestProperties.clear()
+    }
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        // 本类不上报传输统计（仅用于 VOD 单段取流），保留空实现满足接口契约。
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        uri = dataSpec.uri
+        currentDataSpec = dataSpec
+        val url = URL(dataSpec.uri.toString())
+        val conn = url.openConnection() as HttpURLConnection
+        connection = conn
+        // P0-1 核心：禁止任何自动跟随，所有 3xx 交给外层 ScopedHeaderDataSource 逐跳校验。
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = readTimeoutMs
+        conn.requestMethod = dataSpec.httpMethodString
+        // 工厂默认头先写，单次请求头后写（优先）。
+        requestProperties.forEach { (name, value) -> conn.setRequestProperty(name, value) }
+        dataSpec.httpRequestHeaders.forEach { (name, value) -> conn.setRequestProperty(name, value) }
+        // 未显式允许 gzip 且调用方未覆盖时，强制 identity，避免解码器与逐字节跳过错位。
+        if (!dataSpec.isFlagSet(DataSpec.FLAG_ALLOW_GZIP) &&
+            conn.requestProperties.keys.none { it.equals("Accept-Encoding", ignoreCase = true) }
+        ) {
+            conn.setRequestProperty("Accept-Encoding", "identity")
+        }
+        // Range：position/length 有界时按字节区间请求；全量请求不加头。
+        VodHttpRangeCodec.rangeHeader(dataSpec.position, dataSpec.length)?.let { range ->
+            conn.setRequestProperty("Range", range)
+        }
+        return try {
+            conn.connect()
+            // P0-D：先用局部变量捕获状态码与消息，close() 会把成员 responseCode 归零；
+            // 异常必须用局部值构造，否则 InvalidResponseCodeException.statusCode 永远是 0。
+            val statusCode = conn.responseCode
+            responseCode = statusCode
+            // P0-A：所有非 2xx（3xx/401/403/404/410/429/5xx）一律抛出，打通快失败与错误映射。
+            if (!VodHttpRangeCodec.isSuccessStatus(statusCode)) {
+                val statusMessage = conn.responseMessage
+                val headerFields = VodHttpRangeCodec.sanitizeResponseHeaders(conn.headerFields)
+                close() // 抛错前断开连接，避免重定向/失败路径泄漏
+                throw HttpDataSource.InvalidResponseCodeException(
+                    statusCode,
+                    statusMessage,
+                    /* cause = */ null,
+                    headerFields,
+                    dataSpec,
+                    ByteArray(0),
+                )
+            }
+            // P0-B：先把流赋给成员，再跳过字节；失败时 close() 能干净关闭 inputStream 与 connection。
+            val input = conn.inputStream
+            inputStream = input
+            // 200 OK 忽略 Range 时，逐字节读取跳过 position；提前 EOF 视为越界。
+            if (statusCode == 200 && dataSpec.position > 0L) {
+                if (!VodHttpRangeCodec.skipFully(input, dataSpec.position)) {
+                    close()
+                    throw DataSourceException(
+                        PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+                    )
+                }
+            }
+            bytesToRead = VodHttpRangeCodec.bytesToRead(
+                responseCode = statusCode,
+                position = if (statusCode == 200) dataSpec.position else 0L,
+                requestedLength = dataSpec.length,
+                contentLength = conn.contentLengthLong,
+                contentRange = conn.getHeaderField("Content-Range"),
+            )
+            bytesRead = 0L
+            bytesToRead
+        } catch (e: HttpDataSource.InvalidResponseCodeException) {
+            throw e // 由外层逐跳判定，不重复包装
+        } catch (e: DataSourceException) {
+            throw e // 位置越界已带 ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE，保留原样
+        } catch (e: IOException) {
+            close() // catch 分支抛错前同样释放连接
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
+                e, dataSpec, HttpDataSource.HttpDataSourceException.TYPE_OPEN,
+            )
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        // P0-B：读长封顶为剩余可读字节，读尽返回 END_OF_INPUT。
+        val capped = VodHttpRangeCodec.readLength(length, bytesRead, bytesToRead)
+        if (capped == 0) return C.RESULT_END_OF_INPUT
+        return try {
+            val stream = inputStream ?: throw IOException("DataSource not opened")
+            val read = stream.read(buffer, offset, capped)
+            if (read > 0) bytesRead += read.toLong()
+            read
+        } catch (e: IOException) {
+            throw HttpDataSource.HttpDataSourceException.createForIOException(
+                e, currentDataSpec ?: uri?.let { DataSpec(it) } ?: DataSpec(Uri.EMPTY),
+                HttpDataSource.HttpDataSourceException.TYPE_READ,
+            )
+        }
+    }
+
+    override fun close() {
+        inputStream?.let { stream ->
+            try {
+                stream.close()
+            } catch (_: IOException) {
+                // 关闭失败不影响播放会话释放。
+            }
+        }
+        inputStream = null
+        connection?.disconnect()
+        connection = null
+        // P0-B：复位全部会话态，避免复用同一 DataSource 时沿用上一次的偏移与计数。
+        bytesToRead = C.LENGTH_UNSET.toLong()
+        bytesRead = 0L
+        responseCode = 0
+        uri = null
+        currentDataSpec = null
+    }
+
+    override fun getUri(): Uri? = uri
+
+    override fun getResponseCode(): Int = responseCode
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        VodHttpRangeCodec.sanitizeResponseHeaders(connection?.headerFields)
 }

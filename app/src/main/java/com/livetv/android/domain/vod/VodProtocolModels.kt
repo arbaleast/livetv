@@ -1,0 +1,80 @@
+package com.livetv.android.domain.vod
+
+import com.livetv.android.domain.stream.StreamResolveError
+
+/**
+ * VOD 方案 B 的通用领域协议（P1 冻结稿）。
+ *
+ * 本文件纯 Kotlin，零 `android.*` / `androidx.*` / `org.json` 依赖，可在 JVM 单测直接执行。
+ * 只保留通用字段，不写入任何特定站点的私有字段；聚合 ID 的提取与映射属于适配器内部实现。
+ */
+
+/** 媒体地址的安全校验结论。 */
+enum class UrlSafetyState { VALIDATED_HTTPS, REJECTED }
+
+/**
+ * 一集的稳定引用。
+ *
+ * 五个字段构成跨进程续播与收藏的稳定定位键；`playPageUrl` 是显式播放页定位，
+ * 保证进程内播放不依赖目录缓存。字段集在 P1/P2 冻结，不得增删。
+ */
+data class VodEpisodeRef(
+    val siteKey: String,
+    val workId: String,
+    val sourceId: String,
+    val episodeId: String,
+    val playPageUrl: String,
+)
+
+/** 一条候选播放线路。只有 `VALIDATED_HTTPS` 的候选会进入播放会话。 */
+data class VodLineCandidate(
+    val url: String,
+    val priority: Int,
+    val headers: Map<String, String> = emptyMap(),
+    val allowedHeaderHosts: Set<String> = emptySet(),
+    val mimeType: String? = null,
+    val urlSafety: UrlSafetyState,
+)
+
+/** 一次解析得到的会话快照。候选线路与有效期均为瞬态，不落盘。 */
+data class VodResolvedSession(
+    val episodeRef: VodEpisodeRef,
+    val candidates: List<VodLineCandidate>,
+    val expiresAtMs: Long? = null,
+    val resolvedAtMs: Long,
+)
+
+/** 解析结果。错误类型沿用直播的七类 [StreamResolveError]，不另建枚举。 */
+sealed interface VodResolveResult {
+    data class Success(val session: VodResolvedSession) : VodResolveResult
+    data class Failure(
+        val error: StreamResolveError,
+        val message: String = "",
+    ) : VodResolveResult
+}
+
+/**
+ * 无状态的站点适配器：只做一次纯解析，不带缓存状态。
+ * 具体站点的聚合 ID 提取、清洗取舍与线路字段映射在此实现。
+ */
+interface VodSourceAdapter {
+    val siteKey: String
+    fun resolve(ref: VodEpisodeRef): VodResolveResult
+}
+
+/**
+ * 带缓存的解析委托。
+ *
+ * `forceRefresh = false` 读取现有缓存；`true` 主动失效并覆盖对应缓存键，
+ * 保证播放期 401/403/410 重解析不会命中刚失败的旧缓存。
+ *
+ * 说明：Kotlin 的 `fun interface` 不允许抽象方法带默认值，故以普通接口提供
+ * 单参数便捷重载 [resolve] 表达「默认非强制刷新」的契约语义；无状态适配器
+ * [VodSourceAdapter] 仍是 `interface`，实现方各自注入。
+ */
+interface VodSourceResolver {
+    fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult
+
+    /** 等价于 `resolve(ref, forceRefresh = false)`。 */
+    fun resolve(ref: VodEpisodeRef): VodResolveResult = resolve(ref, false)
+}

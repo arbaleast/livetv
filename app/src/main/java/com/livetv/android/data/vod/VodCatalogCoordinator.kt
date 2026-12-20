@@ -1,0 +1,273 @@
+package com.livetv.android.data.vod
+
+import com.livetv.android.domain.vod.VodCatalogSnapshot
+import com.livetv.android.domain.vod.VodDetailResult
+import com.livetv.android.domain.vod.VodKeys
+import com.livetv.android.domain.vod.VodLoadError
+import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodWorkDetail
+import com.livetv.android.domain.vod.VodWorkSummary
+
+/**
+ * L1/L2 目录协调器（data/vod，纯内存）。
+ *
+ * L1 按 `siteKey + categoryId + page` 懒加载分页列表，L2 按 `siteKey + workId` 懒加载详情。
+ * 每级带请求世代：过期回包不得写入当前快照或详情缓存。单次请求结果与目录快照分离，
+ * 单页失败只记入 [VodCatalogSnapshot.failedPages]，绝不覆盖或清空已加载的有效页。
+ *
+ * 跨页去重键 `siteKey + workId`，按页码升序遍历，保留首次出现顺序。加载网络抓取由注入的
+ * loader 完成，本类只做内存聚合与世代隔离，不写磁盘、不接真实站点。
+ *
+ * 所有公开方法带 `@Synchronized`：调用方可能在多个后台线程并发投递分页/详情回包。
+ *
+ * @param maxPagesPerCategory 单分类保留的最大内存页数，超限淘汰最旧页。
+ * @param clockMs 单调时钟注入；仅在 `ttlMs != null` 时用于过期淘汰。
+ * @param ttlMs 可选内存过期时长；null 表示不按时间淘汰（默认）。阈值由参数唯一权威表注入。
+ */
+class VodCatalogCoordinator(
+    private val maxPagesPerCategory: Int,
+    private val clockMs: () -> Long = { 0L },
+    private val ttlMs: Long? = null,
+) {
+
+    private data class CategoryState(
+        val snapshot: VodCatalogSnapshot,
+        /** 每页抓取的作品，按页码存放；淘汰最旧页时一起移除。 */
+        val pageWorks: LinkedHashMap<Int, List<VodWorkSummary>>,
+    )
+
+    private data class TimedDetail(val detail: VodWorkDetail, val updatedAt: Long)
+
+    private val categories = HashMap<String, CategoryState>()
+    private val details = HashMap<String, TimedDetail>()
+    private val categoryUpdatedAt = HashMap<String, Long>()
+
+    /** L1 目录加载世代：切分类或刷新递增。 */
+    private val catalogGeneration = HashMap<String, Long>()
+    /** 每键最近一次 L2 世代，供 [currentDetailGeneration] 读取。 */
+    private val detailGeneration = HashMap<String, Long>()
+    /**
+     * 当前活跃的详情世代与目标键。按 siteKey|workId 分桶会让作品 A→B 后 A 的回包仍被视为有效，
+     * 因此改用单一活跃世代：切到另一作品即递增，A 的迟到回包世代过期直接被丢弃。
+     */
+    private var activeDetailKey: String? = null
+    private var activeDetailGeneration: Long = 0L
+
+    /** 同页在途请求去重，避免重复分页任务重复提交同一页。 */
+    private val inFlightPages = HashSet<String>()
+
+    @Synchronized
+    fun currentCatalogGeneration(siteKey: String, categoryId: String): Long =
+        catalogGeneration[VodKeys.categoryKey(siteKey, categoryId)] ?: 0L
+
+    @Synchronized
+    fun nextCatalogGeneration(siteKey: String, categoryId: String): Long {
+        val key = VodKeys.categoryKey(siteKey, categoryId)
+        val next = (catalogGeneration[key] ?: 0L) + 1L
+        catalogGeneration[key] = next
+        return next
+    }
+
+    @Synchronized
+    fun currentDetailGeneration(siteKey: String, workId: String): Long =
+        detailGeneration[VodKeys.workKey(siteKey, workId)] ?: 0L
+
+    @Synchronized
+    fun nextDetailGeneration(siteKey: String, workId: String): Long {
+        val key = VodKeys.workKey(siteKey, workId)
+        activeDetailGeneration++
+        activeDetailKey = key
+        detailGeneration[key] = activeDetailGeneration
+        return activeDetailGeneration
+    }
+
+    /** 尝试占用一次分页请求：同一分类同一页已有在途任务时返回 false。 */
+    @Synchronized
+    fun beginPageLoad(siteKey: String, categoryId: String, page: Int): Boolean {
+        val key = VodKeys.pageKey(siteKey, categoryId, page)
+        return inFlightPages.add(key)
+    }
+
+    /** 分页请求结束（成功或失败）后释放占用。 */
+    @Synchronized
+    fun endPageLoad(siteKey: String, categoryId: String, page: Int) {
+        inFlightPages.remove(VodKeys.pageKey(siteKey, categoryId, page))
+    }
+
+    @Synchronized
+    fun hasInFlightPage(siteKey: String, categoryId: String, page: Int): Boolean =
+        VodKeys.pageKey(siteKey, categoryId, page) in inFlightPages
+
+    /** 把一次分页结果合并进目录快照。世代过期时直接丢弃，返回 null。 */
+    @Synchronized
+    fun applyPageResult(
+        siteKey: String,
+        categoryId: String,
+        result: VodPageResult,
+        generation: Long,
+    ): VodCatalogSnapshot? {
+        val key = VodKeys.categoryKey(siteKey, categoryId)
+        if (generation != (catalogGeneration[key] ?: 0L)) return null
+        val now = clockMs()
+        evictExpiredLocked(now)
+
+        val existing = categories[key]
+        // P1-1：世代切换后的首个成功页必须从干净空页起步，否则刷新世代的第 1 页
+        // 会同旧世代残留的第 2、3 页串在一起。失败页不清空有效页，只记入 failedPages。
+        val generationChanged = existing != null && existing.snapshot.loadGeneration != generation
+        val state = existing ?: CategoryState(
+            snapshot = VodCatalogSnapshot(
+                siteKey = siteKey,
+                categoryId = categoryId,
+                loadedPages = emptySet(),
+                orderedWorks = emptyList(),
+                hasMore = true,
+                failedPages = emptyMap(),
+                loadGeneration = generation,
+            ),
+            pageWorks = LinkedHashMap(),
+        )
+        val startFresh = generationChanged && result is VodPageResult.Success
+        var loadedPages = if (startFresh) emptySet() else state.snapshot.loadedPages
+        var failedPages = if (startFresh) emptyMap() else state.snapshot.failedPages
+        val pageWorks = LinkedHashMap<Int, List<VodWorkSummary>>()
+        if (!startFresh) pageWorks.putAll(state.pageWorks)
+        var hasMore = if (startFresh) true else state.snapshot.hasMore
+
+        when (result) {
+            is VodPageResult.PageError -> {
+                // 只记失败页，绝不覆盖已加载的有效页；世代保持旧值，使后续成功页
+                // 仍能识别到世代切换并清空旧页。
+                failedPages = failedPages + (result.page to result.error)
+            }
+            is VodPageResult.Success -> {
+                loadedPages = loadedPages + result.page
+                failedPages = failedPages - result.page
+                pageWorks[result.page] = result.works
+                // P1-1：仅当本页是当前已加载的最大页时才更新 hasMore，避免乱序重试的
+                // 旧页把「后面是否还有页」标志改错。
+                if (result.page >= (loadedPages.maxOrNull() ?: 0)) {
+                    hasMore = result.hasMore
+                }
+                // 超限先淘汰最旧页
+                while (pageWorks.size > maxPagesPerCategory) {
+                    val oldest = pageWorks.keys.firstOrNull() ?: break
+                    pageWorks.remove(oldest)
+                    loadedPages = loadedPages - oldest
+                }
+            }
+        }
+
+        // 按页码升序遍历，再按 siteKey + workId 去重，保留首次出现顺序；
+        // 防止「第 2 页失败后先加载第 3 页、再重试第 2 页」造成作品顺序倒置。
+        val seen = HashSet<String>()
+        val ordered = ArrayList<VodWorkSummary>()
+        pageWorks.entries.sortedBy { it.key }.forEach { (_, works) ->
+            works.forEach { work ->
+                val dedupKey = VodKeys.workKey(work.siteKey, work.workId)
+                if (seen.add(dedupKey)) ordered += work
+            }
+        }
+
+        val updated = state.snapshot.copy(
+            loadedPages = loadedPages,
+            orderedWorks = ordered,
+            hasMore = hasMore,
+            failedPages = failedPages,
+            // 失败页沿用旧世代值，保证后续成功页仍能触发一次干净起步。
+            loadGeneration = if (result is VodPageResult.Success) generation else state.snapshot.loadGeneration,
+        )
+        categories[key] = CategoryState(updated, pageWorks)
+        categoryUpdatedAt[key] = now
+        return updated
+    }
+
+    @Synchronized
+    fun snapshotOf(siteKey: String, categoryId: String): VodCatalogSnapshot? {
+        val key = VodKeys.categoryKey(siteKey, categoryId)
+        if (isExpiredLocked(categoryUpdatedAt[key], clockMs())) {
+            categories.remove(key)
+            categoryUpdatedAt.remove(key)
+            return null
+        }
+        return categories[key]?.snapshot
+    }
+
+    /**
+     * L2 详情提交：世代过期或与当前活跃作品不符时返回 null（调用方据此区分丢弃与提交）；
+     * [VodDetailResult.Failure] 只返回错误，不覆盖有效详情缓存。
+     */
+    @Synchronized
+    fun applyDetailResult(
+        siteKey: String,
+        workId: String,
+        result: VodDetailResult,
+        generation: Long,
+    ): VodDetailResult? {
+        val key = VodKeys.workKey(siteKey, workId)
+        if (generation != activeDetailGeneration || key != activeDetailKey) return null
+        when (result) {
+            is VodDetailResult.Success -> details[key] = TimedDetail(result.detail, clockMs())
+            is VodDetailResult.Failure -> Unit
+        }
+        return result
+    }
+
+    @Synchronized
+    fun detailOf(siteKey: String, workId: String): VodWorkDetail? {
+        val key = VodKeys.workKey(siteKey, workId)
+        val entry = details[key] ?: return null
+        if (isExpiredLocked(entry.updatedAt, clockMs())) {
+            details.remove(key)
+            return null
+        }
+        return entry.detail
+    }
+
+    /** 显式扫一遍过期项，供调用方在内存紧张时主动回收。 */
+    @Synchronized
+    fun evictExpired() = evictExpiredLocked(clockMs())
+
+    @Synchronized
+    fun invalidateSite(siteKey: String) {
+        val prefix = VodKeys.sitePrefix(siteKey)
+        categories.keys.removeAll { it.startsWith(prefix) }
+        categoryUpdatedAt.keys.removeAll { it.startsWith(prefix) }
+        details.keys.removeAll { it.startsWith(prefix) }
+        catalogGeneration.keys.removeAll { it.startsWith(prefix) }
+        detailGeneration.keys.removeAll { it.startsWith(prefix) }
+        inFlightPages.removeAll { it.startsWith(prefix) }
+        if (activeDetailKey?.startsWith(prefix) == true) {
+            activeDetailKey = null
+            activeDetailGeneration++
+        }
+    }
+
+    @Synchronized
+    fun clearAll() {
+        categories.clear()
+        categoryUpdatedAt.clear()
+        details.clear()
+        catalogGeneration.clear()
+        detailGeneration.clear()
+        inFlightPages.clear()
+        activeDetailKey = null
+        activeDetailGeneration++
+    }
+
+    private fun evictExpiredLocked(now: Long) {
+        val ttl = ttlMs ?: return
+        val expiredCategories = categoryUpdatedAt.filter { (_, ts) -> now - ts >= ttl }.map { it.key }
+        expiredCategories.forEach { key ->
+            categories.remove(key)
+            categoryUpdatedAt.remove(key)
+        }
+        val expiredDetails = details.filter { (_, entry) -> now - entry.updatedAt >= ttl }.map { it.key }
+        expiredDetails.forEach { details.remove(it) }
+    }
+
+    private fun isExpiredLocked(updatedAt: Long?, now: Long): Boolean {
+        val ttl = ttlMs ?: return false
+        return updatedAt != null && now - updatedAt >= ttl
+    }
+}

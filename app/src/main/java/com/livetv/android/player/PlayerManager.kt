@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -43,8 +44,16 @@ import com.livetv.android.media.CctvDecryptDataSourceFactory
 import com.livetv.android.media.CctvNativeDecryptor
 import com.livetv.android.media.NoRetryOnClientErrorPolicy
 import com.livetv.android.media.ScopedHeaderDataSourceFactory
+import com.livetv.android.media.VodNonRedirectingHttpDataSourceFactory
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
+import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodLineCandidate
+import com.livetv.android.domain.vod.VodLineSelectionPolicy
+import com.livetv.android.domain.vod.VodResolveResult
+import com.livetv.android.domain.vod.VodSessionController
+import com.livetv.android.domain.vod.VodSourceResolver
+import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -94,6 +103,13 @@ class PlayerManager(
          * 这类错误重试也不会变好，因此不再走 1500ms / 3000ms 退避，直接换源。
          */
         const val FAST_FAIL_SWITCH_DELAY_MS = 0L
+
+        /**
+         * VOD 会话的快失败集合：在直播 `401 / 403 / 429` 基础上补 `410`（地址过期）。
+         * 注入给 [NoRetryOnClientErrorPolicy] 与 [RetryPolicy] 的会话级判定，直播集合保持不变。
+         */
+        val VOD_FAST_FAIL_HTTP_STATUSES: Set<Int> =
+            RetryPolicy.FAST_FAIL_HTTP_STATUSES + 410
 
         /**
          * Media3 中唯一代表"服务端返回了错误状态码"的错误码
@@ -265,6 +281,19 @@ class PlayerManager(
     /** 当前生效的播放会话（静态频道为 null，动态频道为解析结果）。 */
     private var activeSession: PlaybackSession? = null
 
+    // ---- VOD 方案 B 会话态（仅 playVod 入口写入，直播路径不读）----
+    /** 当前 VOD 单集会话控制器；非 null 表示当前处于 VOD 会话。 */
+    private var vodController: VodSessionController? = null
+    /** 当前 VOD 单集引用与解析委托，供播放期 forceRefresh 重解析使用。 */
+    private var vodRef: VodEpisodeRef? = null
+    private var vodResolver: VodSourceResolver? = null
+    /**
+     * 当前 VOD 线路是否真正进入过 READY（即取到首帧、可采样有效位置）。
+     * 未 READY 时 `currentPosition` 恒为 0，此时采样会把已有续播点清零；
+     * 因此只有 READY 后才允许 `notePosition`。切集/切线/停止时重置。
+     */
+    private var vodCurrentLineReady: Boolean = false
+
     private val adMuteStateMachine = AdMuteStateMachine()
     private val adAudioTapProcessor = AdAudioTapProcessor(adAudioDetector) { signal ->
         retryHandler.post { handleAdAudioSignal(signal) }
@@ -294,6 +323,7 @@ class PlayerManager(
      * @param dynamic 是否为动态会话（动态会话不走主备源切换，只按会话重新解析）
      * @param autoAdvanceOnEnd 播完是否自动续播（4K 点播轮播为 true，其余为 false）
      * @param vodPageUrl 4K 点播当期官方页面 URL，供同实例后台恢复复用；其余为 null
+     * @param isVod 是否为通用 VOD 会话；正常播完不重试、不切线、不复用 [autoAdvanceOnEnd]
      */
     private data class PlaybackSession(
         val url: String,
@@ -305,6 +335,7 @@ class PlayerManager(
         val requiresDecrypt: Boolean = false,
         val autoAdvanceOnEnd: Boolean = false,
         val vodPageUrl: String? = null,
+        val isVod: Boolean = false,
     )
 
     /**
@@ -323,11 +354,16 @@ class PlayerManager(
                 Player.STATE_READY -> {
                     // 点播续播的有效播放时长以进入 READY 起算；直播会话 markReady 只记时点，不启用续播。
                     vodAutoAdvancePolicy.markReady()
+                    // 只有真正进入 READY（取到首帧）后 currentPosition 才可信，才允许采样续播点。
+                    if (activeSession?.isVod == true) vodCurrentLineReady = true
                     dispatch(PlaybackEvent.Ready)
                 }
                 Player.STATE_ENDED -> {
                     val session = activeSession
-                    if (session != null && session.autoAdvanceOnEnd) {
+                    if (session != null && session.isVod) {
+                        // 通用 VOD 单集正常播完：不重试、不切线、不复用直播 autoAdvance 轮播。
+                        vodController?.onEnded()?.let { applyVodDecision(it) }
+                    } else if (session != null && session.autoAdvanceOnEnd) {
                         when (vodAutoAdvancePolicy.evaluateEnd(autoAdvanceOnEnd = true)) {
                             AutoAdvanceDecision.ADVANCE -> advanceToNextVodEpisode()
                             AutoAdvanceDecision.PROTECT -> handlePlaybackError(
@@ -383,6 +419,12 @@ class PlayerManager(
      * @param channel 要播放的频道；为 null 时仅创建播放器不加载媒体。
      */
     fun start(channel: Channel?, reusePageUrl: String? = null) {
+        // start 是新的播放会话入口（即便只创建播放器不加载媒体），也必须清掉上一轮 VOD 会话态；
+        // start(channel) 随后走 switchChannel 再清一次是幂等的。
+        vodController = null
+        vodRef = null
+        vodResolver = null
+        vodCurrentLineReady = false
         if (player == null) {
             hasAppliedVideoEffectsOnce = false
             val renderersFactory = object : DefaultRenderersFactory(appContext) {
@@ -447,6 +489,10 @@ class PlayerManager(
         currentChannel = null
         retryState = RetryPolicy.RetryState()
         activeSession = null
+        vodController = null
+        vodRef = null
+        vodResolver = null
+        vodCurrentLineReady = false
         CctvNativeDecryptor.releaseNativeThreadContext()
         if (!resolutionExecutor.isShutdown) {
             resolutionExecutor.execute { streamCoordinator.resetSession() }
@@ -634,6 +680,11 @@ class PlayerManager(
         vodAutoAdvancePolicy.reset()
         currentChannel = channel
         activeSession = null
+        // 切入直播频道即退出 VOD 会话，避免旧 VOD 控制器被错误处理分支读到。
+        vodController = null
+        vodRef = null
+        vodResolver = null
+        vodCurrentLineReady = false
         val generation = generationGate.next()
         // 开启性能会话：世代号与解析代际号同源，切台后的迟到回调按世代号被 Recorder 丢弃。
         // startSession 会自动把上一会话记为 aborted。
@@ -701,6 +752,232 @@ class PlayerManager(
                 applySessionResolution(channel, resolution, PlaybackEvent.Retry)
             }
         }
+    }
+
+    // ---------------- 通用 VOD（方案 B）会话入口 ----------------
+
+    /**
+     * 播放一集 VOD（方案 B 通用入口，与直播 [switchChannel] 完全隔离）。
+     *
+     * - 解析走注入的 [VodSourceResolver]（内部可带缓存），首播 `forceRefresh=false`；
+     * - 线路游标、失败去重、切线与重解析裁决全部交给 [VodSessionController]，本类只执行决策；
+     * - 两级世代：会话世代由 [generationGate] 管理（切集/stop 销毁旧控制器），
+     *   加载世代由控制器管理（同集切线/重解析校验异步回包）。
+     *
+     * @param ref 单集稳定引用
+     * @param resolver 解析委托（用合成 Fake 适配器即可在 JVM/真机验证，无需真实站点）
+     * @param startPositionMs 起播位置；null 表示从头播放
+     */
+    fun playVod(
+        ref: VodEpisodeRef,
+        resolver: VodSourceResolver,
+        startPositionMs: Long? = null,
+    ) {
+        retryHandler.removeCallbacksAndMessages(null)
+        volumeFadeRunnable = null
+        resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
+        vodAutoAdvancePolicy.reset()
+        // VOD 不占用直播频道槽位：currentChannel 置空，直播重试分支不会误触发。
+        currentChannel = null
+        activeSession = null
+        vodController = null
+        vodCurrentLineReady = false
+        vodRef = ref
+        vodResolver = resolver
+        val generation = generationGate.next()
+        perfTraceId = perfRecorder.startSession(generation.toLong(), PerfEngine.NATIVE, ref.episodeId)
+        perfRecorder.markResolveStart(perfTraceId)
+        player?.let {
+            it.volume = AdMuteStateMachine.VOLUME_FULL
+            it.stop()
+            it.clearMediaItems()
+        }
+        dispatch(PlaybackEvent.SwitchChannel)
+        resolutionExecutor.execute {
+            // 解析委托来自外部注入，任何未捕获异常都必须转成 Failure，
+            // 否则播放线程异常终止会让播放器永久停在 Loading。
+            val result = runCatching { resolver.resolve(ref, forceRefresh = false) }
+                .getOrElse { e ->
+                    VodResolveResult.Failure(
+                        com.livetv.android.domain.stream.StreamResolveError.NETWORK_ERROR,
+                        e.message.orEmpty(),
+                    )
+                }
+            retryHandler.post {
+                if (!generationGate.isCurrent(generation) || vodResolver !== resolver) return@post
+                when (result) {
+                    is VodResolveResult.Failure ->
+                        dispatch(PlaybackEvent.Fatal(mapResolveError(
+                            com.livetv.android.domain.stream.StreamResolveResult.Failure(result.error, result.message)
+                        )))
+
+                    is VodResolveResult.Success -> {
+                        val controller = VodSessionController(
+                            result.session.candidates,
+                            sessionGeneration = generation.toLong(),
+                        )
+                        vodController = controller
+                        applyVodDecision(controller.initial(startPositionMs))
+                    }
+                }
+            }
+        }
+    }
+
+    /** 执行一条 VOD 会话决策（**必须在主线程**）。 */
+    private fun applyVodDecision(decision: VodSessionController.Decision) {
+        val controller = vodController ?: return
+        if (!generationGate.isCurrent(controller.sessionGeneration.toInt())) return
+        when (decision) {
+            is VodSessionController.Decision.PlayLine -> {
+                if (!controller.isLoadCurrent(decision.loadGeneration)) return
+                val candidate = decision.candidate
+                val url = VodLineSelectionPolicy.addressOf(candidate)
+                if (url == null) {
+                    dispatch(PlaybackEvent.Fatal(PlaybackError.SourceParsing))
+                    return
+                }
+                activeSession = PlaybackSession(
+                    url = url,
+                    headers = candidate.headers,
+                    mimeType = candidate.mimeType,
+                    allowedHeaderHosts = candidate.allowedHeaderHosts,
+                    expiresAtMs = null,
+                    dynamic = false, // VOD 错误走独立分支，不进直播 streamCoordinator
+                    isVod = true,
+                )
+                retryState = RetryPolicy.onChannelSwitched(1)
+                logSink.i(LogTag.PLAYER) {
+                    "VOD 线路就绪：url=${LogSanitizer.sanitizeUrl(url)} " +
+                        "loadGen=${decision.loadGeneration} ${LogSanitizer.sanitizeHeaders(candidate.headers)}"
+                }
+                perfRecorder.markStreamReady(perfTraceId, url, candidate.headers)
+                prepareVod(url, decision.startPositionMs)
+            }
+
+            is VodSessionController.Decision.ReResolve -> {
+                if (!controller.isLoadCurrent(decision.loadGeneration)) return
+                val ref = vodRef ?: return
+                val resolver = vodResolver ?: return
+                val generation = controller.sessionGeneration.toInt()
+                // P0-2：捕获发起重解析时的加载世代，回包到达时再校验，避免退避/重解析期间
+                // 已切线或已再次重解析，迟到回包沿用已过期的 controller 覆写新线路。
+                val expectedLoadGen = decision.loadGeneration
+                dispatch(PlaybackEvent.Retry)
+                resolutionExecutor.execute {
+                    val result = runCatching { resolver.resolve(ref, forceRefresh = true) }
+                        .getOrElse { e ->
+                            VodResolveResult.Failure(
+                                com.livetv.android.domain.stream.StreamResolveError.NETWORK_ERROR,
+                                e.message.orEmpty(),
+                            )
+                        }
+                    retryHandler.post {
+                        if (!generationGate.isCurrent(generation) || vodController !== controller ||
+                            !controller.isLoadCurrent(expectedLoadGen)
+                        ) return@post
+                        applyVodDecision(controller.onReResolveResult(result))
+                    }
+                }
+            }
+
+            is VodSessionController.Decision.Fatal ->
+                dispatch(PlaybackEvent.Fatal(mapResolveError(
+                    com.livetv.android.domain.stream.StreamResolveResult.Failure(decision.error)
+                )))
+
+            VodSessionController.Decision.Ended -> Unit // 正常播完：不重试、不切线、不自动连播
+        }
+    }
+
+    /**
+     * 用一条 VOD 线路准备播放，并在续播位置已知时从第 [startPositionMs] 毫秒起播。
+     *
+     * 桥接层先把 Media3 的 `C.TIME_UNSET`（Long.MIN_VALUE + 1）与
+     * `C.TIME_END_OF_SOURCE`（Long.MIN_VALUE）归一为 null，再交给控制器夹紧；
+     * 时长未知（null）时不夹紧、不做减法。
+     */
+    private fun prepareVod(url: String, startPositionMs: Long?, isRetry: Boolean = false) {
+        val exoPlayer = player ?: return
+        // 每次准备新线路都会重新进入连接阶段，先清掉上一条线路的 READY 标记，
+        // 避免连接期失败时用旧标记采样出 0 覆盖续播点。
+        vodCurrentLineReady = false
+        val mediaSource = buildMediaSource(url, null)
+        val durationMs: Long? = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+        val position = VodSessionController.clampResumePosition(startPositionMs ?: 0L, durationMs)
+        if (startPositionMs == null) {
+            exoPlayer.setMediaSource(mediaSource)
+        } else {
+            exoPlayer.setMediaSource(mediaSource, position)
+        }
+        exoPlayer.playWhenReady = true
+        exoPlayer.prepare()
+        // 首次起播不误发 Retry：切集已经发过 SwitchChannel，重复 Retry 会污染事件序列。
+        if (isRetry) dispatch(PlaybackEvent.Retry)
+    }
+
+    /** VOD 播放错误处理：采样续播点后交给控制器裁决，本类只执行。 */
+    private fun handleVodPlaybackError(mapped: PlaybackError, generation: Int) {
+        val controller = vodController ?: return
+        if (!generationGate.isCurrent(generation)) return
+        // 只有当前线路进入过 READY 才采样位置：连接阶段 currentPosition 恒为 0，
+        // 若此时 notePosition(0) 会把切集/上次失败保存的续播点清零。
+        // 额外允许 currentPosition > 0 作为兜底（某些引擎在 BUFFERING 前已推进位置）。
+        val ready = vodCurrentLineReady
+        player?.currentPosition?.let { pos ->
+            if (ready || pos > 0L) controller.notePosition(pos)
+        }
+        val failedUrl = activeSession?.url.orEmpty()
+        when (mapped) {
+            is PlaybackError.HttpStatus -> when (mapped.code) {
+                401, 403, 410 -> applyVodDecision(controller.onForbidden(failedUrl))
+                429 -> applyVodDecision(controller.onRateLimited())
+                404 -> applyVodDecision(controller.onLineFailure(failedUrl, StreamResolveError.HTTP_NOT_FOUND))
+                else -> vodLineFailureOrRetry(mapped, controller, failedUrl, StreamResolveError.NETWORK_ERROR)
+            }
+
+            is PlaybackError.Network, is PlaybackError.Timeout ->
+                vodLineFailureOrRetry(mapped, controller, failedUrl, StreamResolveError.NETWORK_ERROR)
+
+            is PlaybackError.SourceParsing ->
+                applyVodDecision(controller.onLineFailure(failedUrl, StreamResolveError.PARSE_ERROR))
+
+            is PlaybackError.Unknown ->
+                applyVodDecision(controller.onLineFailure(failedUrl, StreamResolveError.NETWORK_ERROR))
+        }
+    }
+
+    /** 单线可重试错误先走 [RetryPolicy] 退避，耗尽后沿游标切下一线路。 */
+    private fun vodLineFailureOrRetry(
+        mapped: PlaybackError,
+        controller: VodSessionController,
+        failedUrl: String,
+        resolveError: StreamResolveError,
+    ) {
+        when (val outcome = RetryPolicy.onFailure(retryState, mapped)) {
+            is RetryPolicy.RetryOutcome.Retry -> {
+                retryState = retryState.copy(retryCount = retryState.retryCount + 1)
+                scheduleVodReload(outcome.delayMs)
+            }
+
+            is RetryPolicy.RetryOutcome.SwitchSource, RetryPolicy.RetryOutcome.Fatal ->
+                applyVodDecision(controller.onLineFailure(failedUrl, resolveError))
+        }
+    }
+
+    /** 同一线路退避后重连；世代号与控制器身份双校验，切集后迟到任务被丢弃。 */
+    private fun scheduleVodReload(delayMs: Long) {
+        val controller = vodController ?: return
+        val generation = controller.sessionGeneration.toInt()
+        val url = activeSession?.url ?: return
+        // 捕获投递时刻的加载世代，回包时拿它跟"当前值"比较；
+        // 原实现拿 controller.loadGeneration 跟自己比恒为 true，退避期间切线/重解析后迟到任务会覆盖新线路。
+        val expectedLoadGen = controller.loadGeneration
+        retryHandler.postDelayed({
+            if (!generationGate.isCurrent(generation) || vodController !== controller) return@postDelayed
+            if (!controller.isLoadCurrent(expectedLoadGen)) return@postDelayed
+            prepareVod(url, controller.resumePositionMs, isRetry = true)
+        }, delayMs)
     }
 
     /** 把一次会话解析结果应用到播放器（**必须在主线程**）。 */
@@ -849,25 +1126,38 @@ class PlayerManager(
      * - Host 白名单：动态会话的专用请求头只允许出现在白名单域名上，
      *   并阻断跨协议跳转；静态频道保持原有"工厂默认属性"行为，零回归。
      */
-    private fun buildMediaSource(url: String, channel: Channel): MediaSource {
+    private fun buildMediaSource(url: String, channel: Channel?): MediaSource {
         val session = activeSession
-        val headers = session?.headers ?: channel.headers
+        val headers = session?.headers ?: channel?.headers ?: emptyMap()
         val allowedHosts = session?.allowedHeaderHosts ?: emptySet()
         val mimeType = session?.mimeType
         val baseFactory = DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(CONNECT_TIMEOUT_MS)
             .setReadTimeoutMs(READ_TIMEOUT_MS)
-        val httpFactory: DataSource.Factory = if (allowedHosts.isEmpty()) {
-            baseFactory
-                .setAllowCrossProtocolRedirects(true)
-                .setDefaultRequestProperties(headers)
-        } else {
+        // VOD 会话即使无请求头也走 ScopedHeaderDataSourceFactory：强制 HTTPS + 逐跳 URL 安全校验，
+        // 不放宽 MGTV 明文回源例外；直播路径保持原有分支不变，零回归。
+        val isVod = session?.isVod == true
+        val httpFactory: DataSource.Factory = if (isVod || allowedHosts.isNotEmpty()) {
+            // P0-1：VOD 分支用非自动跟随的 HttpDataSource，所有 3xx 都回到
+            // ScopedHeaderDataSource 逐跳 HTTPS + URL 安全校验；直播/MGTV 仍用
+            // DefaultHttpDataSource（同协议 302 由底层跟随），行为零回归。
+            val delegate: HttpDataSource.Factory = if (isVod) {
+                VodNonRedirectingHttpDataSourceFactory(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+            } else {
+                baseFactory.setAllowCrossProtocolRedirects(false)
+            }
             ScopedHeaderDataSourceFactory(
-                delegate = baseFactory.setAllowCrossProtocolRedirects(false),
+                delegate = delegate,
                 headers = headers,
                 allowedHostSuffixes = allowedHosts,
                 logSink = logSink,
+                requireHttps = isVod,
+                urlSafetyCheck = if (isVod) { { candidateUrl -> VodUrlSafetyPolicy.isAllowed(candidateUrl) } } else null,
             )
+        } else {
+            baseFactory
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(headers)
         }
         // 央视 cdrm 直播：在分片字节进入 Media3 前套一层本地解密。
         // native 不可用时 DataSource 自动透传原始分片，不影响其它来源。
@@ -885,7 +1175,8 @@ class PlayerManager(
             .setUri(Uri.parse(url))
             .apply { mimeType?.let { setMimeType(it) } }
             .build()
-        return ProgressiveMediaSourceFactoryHolder.create(dataSourceFactory, mediaItem)
+        val fastFailStatuses = if (isVod) VOD_FAST_FAIL_HTTP_STATUSES else RetryPolicy.FAST_FAIL_HTTP_STATUSES
+        return ProgressiveMediaSourceFactoryHolder.create(dataSourceFactory, mediaItem, fastFailStatuses)
     }
 
     // ---------------- 错误与重试调度 ----------------
@@ -904,6 +1195,11 @@ class PlayerManager(
                 403 -> perfRecorder.addSelfHeal(perfTraceId, SelfHealEvent.HTTP_403)
                 429 -> perfRecorder.addSelfHeal(perfTraceId, SelfHealEvent.HTTP_429)
             }
+        }
+        // VOD 会话：错误交给 VodSessionController 决定切线/重解析/终态，与直播重试策略完全隔离。
+        if (activeSession?.isVod == true && vodController != null) {
+            handleVodPlaybackError(mapped, generationGate.current())
+            return
         }
         if (mapped is PlaybackError.HttpStatus && activeSession?.dynamic == true) {
             val channel = currentChannel
@@ -1043,6 +1339,8 @@ class PlayerManager(
         retryState = RetryPolicy.onSuccess(retryState)
         // 起播成功：重置动态会话的 403 刷新预算，长播数小时后再次到期仍可刷新一次
         resolutionExecutor.execute { streamCoordinator.onPlaybackRecovered() }
+        // VOD 会话：复位单次重解析预算并清零单线退避计数。
+        vodController?.markRecovered()
     }
 
     /**
@@ -1178,8 +1476,9 @@ class PlayerManager(
         fun create(
             dataSourceFactory: DataSource.Factory,
             mediaItem: MediaItem,
+            fastFailStatuses: Set<Int> = RetryPolicy.FAST_FAIL_HTTP_STATUSES,
         ): MediaSource = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory)
-            .setLoadErrorHandlingPolicy(NoRetryOnClientErrorPolicy())
+            .setLoadErrorHandlingPolicy(NoRetryOnClientErrorPolicy(fastFailStatuses = fastFailStatuses))
             .createMediaSource(mediaItem)
     }
 }

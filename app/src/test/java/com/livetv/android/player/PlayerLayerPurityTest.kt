@@ -95,4 +95,51 @@ class PlayerLayerPurityTest {
             }
         }
     }
+
+    @Test
+    fun `domain vod layer stays free of android and json dependencies`() {
+        // VOD 方案 B 的领域模型 / 策略 / 状态机必须是纯 Kotlin，
+        // 保证 P1/P2 用例可在 JVM 直接回归，且不被 Android 生命周期绑架。
+        val domainVodDir = File("src/main/java/com/livetv/android/domain/vod")
+        assertTrue("domain/vod 目录应存在", domainVodDir.isDirectory)
+        val files = domainVodDir.listFiles()?.filter { it.isFile && it.name.endsWith(".kt") }.orEmpty()
+        assertTrue("domain/vod 应至少有一个源文件", files.isNotEmpty())
+        val forbidden = listOf("import android.", "import androidx.", "import org.json")
+        files.forEach { file ->
+            val source = file.readText(Charsets.UTF_8)
+            forbidden.forEach { token ->
+                assertFalse("${file.name} 不应引用 $token", source.contains(token))
+            }
+        }
+    }
+
+    @Test
+    fun `live modules do not depend on vod packages`() {
+        // 直播核心链路（domain/stream、data/cctv、data/mgtv 与 player 纯策略层）不得引入 VOD 包，
+        // 保证方案 B 与直播目录/流解析零耦合，直播模块零回归。
+        // PlayerManager 是唯一的宿主桥接层，允许同时容纳两条链路，故排除在断言之外。
+        val vodImports = listOf("import com.livetv.android.domain.vod", "import com.livetv.android.data.vod")
+        val liveDirs = listOf(
+            "src/main/java/com/livetv/android/domain/stream",
+            "src/main/java/com/livetv/android/data/cctv",
+            "src/main/java/com/livetv/android/data/mgtv",
+        )
+        liveDirs.forEach { dirName ->
+            val dir = File(dirName)
+            if (!dir.isDirectory) return@forEach
+            dir.listFiles()?.filter { it.isFile && it.name.endsWith(".kt") }.orEmpty().forEach { file ->
+                val source = file.readText(Charsets.UTF_8)
+                vodImports.forEach { token ->
+                    assertFalse("直播模块 ${file.name} 不应引入 VOD 包 $token", source.contains(token))
+                }
+            }
+        }
+        // player 包只检查纯策略文件（不含桥接层 PlayerManager）。
+        pureFiles.forEach { fileName ->
+            val source = sourceOf(fileName)
+            vodImports.forEach { token ->
+                assertFalse("$fileName 不应引入 VOD 包 $token", source.contains(token))
+            }
+        }
+    }
 }

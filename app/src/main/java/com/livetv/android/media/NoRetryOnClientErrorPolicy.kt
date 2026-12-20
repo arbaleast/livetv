@@ -22,11 +22,16 @@ import com.livetv.android.player.RetryPolicy
 @UnstableApi
 class NoRetryOnClientErrorPolicy(
     private val delegate: LoadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(),
+    /**
+     * 命中最快失败的 HTTP 状态码集合。默认沿用直播的 `401 / 403 / 429`，零回归；
+     * VOD 会话注入含 `410` 的集合，让过期地址在 Media3 底层也立即放弃重试。
+     */
+    private val fastFailStatuses: Set<Int> = RetryPolicy.FAST_FAIL_HTTP_STATUSES,
 ) : LoadErrorHandlingPolicy {
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val status = findHttpStatus(loadErrorInfo.exception)
-        if (status != null && RetryPolicy.isFastFailHttpStatus(status)) {
+        if (status != null && status in fastFailStatuses) {
             return C.TIME_UNSET
         }
         return delegate.getRetryDelayMsFor(loadErrorInfo)

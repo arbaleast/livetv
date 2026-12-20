@@ -1,8 +1,13 @@
 package com.livetv.android.util
 
+import androidx.media3.datasource.DefaultHttpDataSource
+import com.livetv.android.media.NoRetryOnClientErrorPolicy
+import com.livetv.android.media.ScopedHeaderDataSourceFactory
+import com.livetv.android.player.RetryPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -137,25 +142,41 @@ class TvThemeGuardTest {
     }
 
     @Test
-    fun `ac2 shared host zero diff and mobile token definitions untouched`() {
-        val forbidden = listOf(
+    fun `ac2a shared player host keeps zero diff`() {
+        val sharedHost = listOf(
             "app/src/main/res/layout/view_tv_epg_drawer.xml",
             "app/src/main/res/layout/activity_mobile_main.xml",
             "app/src/main/res/layout/view_mobile_player_chrome.xml",
             "app/src/main/res/drawable/bg_player_drawer_item.xml",
             "app/src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt",
             "app/src/main/java/com/livetv/android/ui/tv/TvPlayerActivity.kt",
-            "app/src/main/java/com/livetv/android/ui/mobile/",
-            "app/src/main/java/com/livetv/android/media/",
             "app/src/main/java/com/livetv/android/webplayer/",
             "app/src/debug/",
         )
-        val mobileUpdateDialog = "app/src/main/java/com/livetv/android/ui/mobile/MobileUpdateDialog.kt"
-        val changed = git("diff", "--name-only")
-        val untracked = git("ls-files", "--others", "--exclude-standard")
-        assertEquals(emptyList<String>(), (changed + untracked).filter { path ->
-            path != mobileUpdateDialog && forbidden.any { path == it || path.startsWith(it) }
-        })
+        val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
+            .filter { path -> sharedHost.any { path == it || path.startsWith(it) } }
+        assertEquals(emptyList<String>(), touched)
+    }
+
+    @Test
+    fun `ac2b media directory allows only the two vod hooks`() {
+        val mediaRoot = "app/src/main/java/com/livetv/android/media/"
+        val allowList = setOf(
+            "${mediaRoot}NoRetryOnClientErrorPolicy.kt",
+            "${mediaRoot}ScopedHeaderDataSourceFactory.kt",
+        )
+        val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
+            .filter { it.startsWith(mediaRoot) }
+        assertEquals(emptyList<String>(), touched.filterNot { it in allowList })
+    }
+
+    @Test
+    fun `ac2c mobile theme token definitions untouched`() {
+        val mobileRoot = "app/src/main/java/com/livetv/android/ui/mobile/"
+        val mobileUpdateDialog = "${mobileRoot}MobileUpdateDialog.kt"
+        val touchedMobile = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
+            .filter { it.startsWith(mobileRoot) && it != mobileUpdateDialog }
+        assertEquals(emptyList<String>(), touchedMobile)
         val colors = source("src/main/res/values/colors.xml")
         for (definition in listOf(
             "<color name=\"stage_accent\">@color/palette_accent</color>",
@@ -171,6 +192,30 @@ class TvThemeGuardTest {
         assertTrue(adapter.contains("private val mobileStyle: Boolean = false"))
         assertTrue(adapter.contains("if (mobileStyle)"))
         assertTrue(adapter.contains("ItemMobilePlayerDrawerChannelBinding.inflate"))
+    }
+
+    @Test
+    fun `ac2d default no retry policy keeps live fast fail set without 410`() {
+        val policy = NoRetryOnClientErrorPolicy()
+        val field = NoRetryOnClientErrorPolicy::class.java.getDeclaredField("fastFailStatuses")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val statuses = field.get(policy) as Set<Int>
+        assertEquals(RetryPolicy.FAST_FAIL_HTTP_STATUSES, statuses)
+        assertFalse("直播默认集合不得含 410", 410 in statuses)
+    }
+
+    @Test
+    fun `ac2e default scoped header factory keeps live passthrough`() {
+        val factory = ScopedHeaderDataSourceFactory(
+            DefaultHttpDataSource.Factory(), emptyMap(), emptySet(),
+        )
+        val httpsField = ScopedHeaderDataSourceFactory::class.java.getDeclaredField("requireHttps")
+        httpsField.isAccessible = true
+        assertEquals(false, httpsField.get(factory))
+        val checkField = ScopedHeaderDataSourceFactory::class.java.getDeclaredField("urlSafetyCheck")
+        checkField.isAccessible = true
+        assertNull(checkField.get(factory))
     }
 
     @Test
