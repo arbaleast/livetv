@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_surface_regular" />
+            <stroke
+                android:width="@dimen/stage_stroke_thin"
+                android:color="@color/cb_drawer_glass_edge" />
+            <corners android:radius="@dimen/cb_pill_corner_radius" />
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/bg_cb_inverse_button_focused"
+        android:state_focused="true" />
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_inverse_button_pressed" />
+            <corners android:radius="@dimen/cb_pill_corner_radius" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_inverse_surface" />
+            <corners android:radius="@dimen/cb_pill_corner_radius" />
+        </shape>
+    </item>
+</selector>

@@ -25,7 +25,11 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@color/mobile_background</item>
         <item name="android:textColorPrimary">@color/mobile_text_primary</item>
-        <item name="colorAccent">@color/mobile_accent</item>
+        <item name="colorAccent">@color/cb_focus_outline</item>
+        <item name="colorControlActivated">@color/cb_progress_fill</item>
+        <item name="colorControlNormal">@color/cb_progress_track</item>
+        <item name="android:colorControlActivated">@color/cb_progress_fill</item>
+        <item name="android:colorControlNormal">@color/cb_progress_track</item>
         <item name="colorPrimary">@color/mobile_background</item>
         <item name="android:windowLightStatusBar">false</item>
         <!-- 挖孔屏：让内容延伸到短边（横屏时即左右两侧），由代码再按 displayCutout 补安全区 -->
@@ -51,7 +55,11 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
-        <item name="colorAccent">@color/mobile_accent</item>
+        <item name="colorAccent">@color/cb_focus_outline</item>
+        <item name="colorControlActivated">@color/cb_progress_fill</item>
+        <item name="colorControlNormal">@color/cb_progress_track</item>
+        <item name="android:colorControlActivated">@color/cb_progress_fill</item>
+        <item name="android:colorControlNormal">@color/cb_progress_track</item>
     </style>
 
     <!-- TV 播放器专用：只替换隐式系统控件 tint 来源，不改播放逻辑或手机/WebView 主题。 -->

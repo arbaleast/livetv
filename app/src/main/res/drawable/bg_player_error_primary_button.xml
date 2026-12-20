@@ -1,17 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#26000000">
+    android:color="@color/cb_soft_button_bg">
     <item>
         <selector>
-            <item android:state_focused="true">
-                <shape android:shape="rectangle">
-                    <solid android:color="#FFFFFF" />
-                    <corners android:radius="@dimen/stage_radius_pill" />
-                    <stroke
-                        android:width="@dimen/stage_focus_stroke_width"
-                        android:color="@color/stage_accent" />
-                </shape>
-            </item>
+            <item
+                android:drawable="@drawable/bg_cb_inverse_button_focused"
+                android:state_focused="true" />
             <item android:state_pressed="true">
                 <shape android:shape="rectangle">
                     <solid android:color="@color/palette_text_white_e6" />
@@ -20,7 +14,7 @@
             </item>
             <item>
                 <shape android:shape="rectangle">
-                    <solid android:color="#FFFFFF" />
+                    <solid android:color="@color/cb_inverse_surface" />
                     <corners android:radius="@dimen/stage_radius_pill" />
                 </shape>
             </item>

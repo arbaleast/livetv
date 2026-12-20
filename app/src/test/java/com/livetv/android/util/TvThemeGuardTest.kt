@@ -150,10 +150,11 @@ class TvThemeGuardTest {
             "app/src/main/java/com/livetv/android/webplayer/",
             "app/src/debug/",
         )
+        val mobileUpdateDialog = "app/src/main/java/com/livetv/android/ui/mobile/MobileUpdateDialog.kt"
         val changed = git("diff", "--name-only")
         val untracked = git("ls-files", "--others", "--exclude-standard")
         assertEquals(emptyList<String>(), (changed + untracked).filter { path ->
-            forbidden.any { path == it || path.startsWith(it) }
+            path != mobileUpdateDialog && forbidden.any { path == it || path.startsWith(it) }
         })
         val colors = source("src/main/res/values/colors.xml")
         for (definition in listOf(

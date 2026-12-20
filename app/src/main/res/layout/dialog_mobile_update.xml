@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="@dimen/cb_drawer_panel_portrait_max_width"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_mobile_update_dialog"
+    android:orientation="vertical"
+    android:padding="@dimen/cb_drawer_float_margin">
+
+    <TextView
+        android:id="@+id/mobile_update_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:textColor="@color/cb_on_dark_text"
+        android:textSize="@dimen/stage_text_title"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/mobile_update_size"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/cb_drawer_row_gap"
+        android:textColor="@color/cb_drawer_text_secondary"
+        android:textSize="@dimen/stage_text_caption" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="140dp"
+        android:layout_marginTop="@dimen/cb_drawer_float_margin"
+        android:focusable="false">
+
+        <TextView
+            android:id="@+id/mobile_update_changelog"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/cb_drawer_text_primary"
+            android:textSize="@dimen/stage_text_body" />
+    </ScrollView>
+
+    <ProgressBar
+        android:id="@+id/mobile_update_progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/cb_progress_height"
+        android:layout_marginTop="@dimen/cb_drawer_float_margin"
+        android:max="100"
+        android:progressDrawable="@drawable/bg_mobile_update_progress"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/mobile_update_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/cb_drawer_float_margin"
+        android:textColor="@color/cb_drawer_text_secondary"
+        android:textSize="@dimen/stage_text_caption"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/cb_drawer_float_margin"
+        android:gravity="end"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/mobile_update_negative"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/cb_inverse_button_height"
+            android:layout_marginEnd="@dimen/cb_drawer_row_gap"
+            android:background="@drawable/bg_mobile_update_secondary_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="@dimen/cb_inverse_button_min_width"
+            android:textColor="@color/color_mobile_update_secondary_text"
+            android:textSize="@dimen/stage_text_body" />
+
+        <TextView
+            android:id="@+id/mobile_update_neutral"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/cb_inverse_button_height"
+            android:layout_marginEnd="@dimen/cb_drawer_row_gap"
+            android:background="@drawable/bg_mobile_update_secondary_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="@dimen/cb_inverse_button_min_width"
+            android:textColor="@color/color_mobile_update_secondary_text"
+            android:textSize="@dimen/stage_text_body" />
+
+        <TextView
+            android:id="@+id/mobile_update_primary"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/cb_inverse_button_height"
+            android:background="@drawable/bg_mobile_update_primary_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="@dimen/cb_inverse_button_min_width"
+            android:textColor="@color/color_mobile_update_primary_text"
+            android:textSize="@dimen/stage_text_body" />
+    </LinearLayout>
+</LinearLayout>

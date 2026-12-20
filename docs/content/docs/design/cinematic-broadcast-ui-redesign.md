@@ -5,8 +5,9 @@ description: 以全屏视频与排版为主角的双端极简直播视觉提案�
 weight: 24
 ---
 
-> [!NOTE] 状态：主体方案已分阶段落地并完成验收
-> 本文保留 Cinematic Broadcast 的原始提案目标、模块边界与验收口径；手机端暗幕、三钮与更多面板、首页渐变砖与悬浮换台抽屉，以及电视端 Phase 4A 换肤均已落地。现行取值以[界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})和[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，电视端决策依据见[TV 端双色渐变砖与播放器去蓝换肤设计规范（Phase 4A）]({{< relref "/docs/design/tv-cinematic-broadcast-redesign" >}})，手机换台抽屉决策依据见[播放页悬浮圆角暗玻璃换台侧边栏设计规范（方案 A）]({{< relref "/docs/design/player-channel-drawer-redesign" >}})。
+> [!NOTE] 状态：主体方案与 Phase 4B-1 零蓝收口均已落地并完成验收
+> 本文保留 Cinematic Broadcast 的原始提案目标、模块边界与验收口径；手机端暗幕、三钮与更多面板、首页渐变砖与悬浮换台抽屉，电视端 Phase 4A 换肤与 Phase 4B-1 零蓝收口均已落地。Phase 4B-4 的 TV 全屏 Hero 替换 Leanback 骨架正式延期，本轮未改电视端代码与资源。
+> 现行取值以[界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})和[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，电视端决策依据见[TV 端双色渐变砖与播放器去蓝换肤设计规范（Phase 4A）]({{< relref "/docs/design/tv-cinematic-broadcast-redesign" >}})，手机换台抽屉决策依据见[播放页悬浮圆角暗玻璃换台侧边栏设计规范（方案 A）]({{< relref "/docs/design/player-channel-drawer-redesign" >}})。
 
 ## 落地取值对照
 
@@ -16,6 +17,10 @@ weight: 24
 | TV 频道砖比例与焦点 | 16:10、2 dp 白框、台号启用等宽数字 | 16:9（`313 dp × 176 dp`）、3 dp 白框、台号不启用 `tnum` |
 | TV 频道砖焦点抬升 | 1.05 至 1.06 倍 | 1.05 倍 |
 | 手机换台抽屉 | 贴边竖向面板 | 悬浮圆角暗玻璃底板，三边外边距叠加稳定系统栏、挖孔与手势区 |
+
+Phase 4B-1 完成双端控件语义的零蓝收口，四项改动均已落地。手机 `Theme.LiveTv.Mobile` 与 `Theme.LiveTv.Player` 的 `colorAccent` 取 `cb_focus_outline`，系统控件着色取 `cb_progress_fill` 与 `cb_progress_track`，不引用 `tv_*`。手机升级弹窗换用 `dialog_mobile_update.xml` 及三份深炭背景，卡底、文字、进度与反色按钮全部走 `cb_*` 语义，不写十六进制色值和 `sp` 字号，下载、安装与取消回调沿用既有业务入口。白底错误主按钮的蓝焦点环移除，改用 `cb_focus_outline` 与 `cb_surface_deep` 的中性高对比焦点。蓝系零引用 drawable 资源已删除，控件语义没有蓝系入口。
+
+Phase 4B-4 的 TV 全屏 Hero 替换 Leanback 骨架正式延期。该方案依赖目标 TV 真机的 GPU、内存与 PixelCopy 采样结果，采样完成后另案评估。本轮未改电视端代码与资源，电视端现状仍以 Phase 4A 换肤为准。
 
 ## 1. 重设计动机与定位
 

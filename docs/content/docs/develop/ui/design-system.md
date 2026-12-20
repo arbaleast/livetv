@@ -26,11 +26,13 @@ Cinematic Broadcast 把内容颜色与控件语义分开。画布用 `cb_canvas`
 
 绑定来自 Manifest 静态声明，代码里没有运行时切主题的调用。电视壳与手机壳分别落在 Leanback 与 AppCompat 两条支线，三个播放壳共用 `Theme.LiveTv.Player`。
 
+手机 `Theme.LiveTv.Mobile` 与播放 `Theme.LiveTv.Player` 的 `colorAccent` 取 `cb_focus_outline`，系统控件着色 `colorControlActivated` 与 `colorControlNormal` 分别取 `cb_progress_fill` 与 `cb_progress_track`。两套主题都不引用 `tv_*`。电视主题走 `tv_*` 语义，与手机主题各自独立。
+
 ### 2.2 四层语义与蓝语义边界
 
 资源按四层组织。`palette_*` 是唯一承载原始色值的底层；`stage_*` 是双端共享的中立语义层；`mobile_*` 与 `tv_*` 是按端的语义名，只服务端侧布局与兼容入口；`cb_*` 是 Cinematic Broadcast 语义层，表达画布、控件、反色与进度。共享代码与共享抽屉引用 `stage_*` 或 `cb_*` 中立名。
 
-`tv_accent` 解析到 `cb_focus_outline`（白），电视语义控件统一走 `cb_*` 中性名。`stage_accent` 与 `mobile_accent` 指向 `palette_accent`（蓝），供历史共享控件使用；`accent` 与 `brand_primary` 只用于图标与 Banner。白底错误主按钮的蓝框属于历史共享控件，见第 6 节。
+`tv_accent` 解析到 `cb_focus_outline`（白），电视语义控件统一走 `cb_*` 中性名。`stage_accent` 与 `mobile_accent` 指向 `palette_accent`（蓝），定义仍存在，但不用于控件语义；`accent` 与 `brand_primary` 只用于图标与 Banner。
 
 | 层 | 命名 | 职责 | 端侧约束 |
 |---|---|---|---|
@@ -61,6 +63,8 @@ Cinematic Broadcast 把内容颜色与控件语义分开。画布用 `cb_canvas`
 
 频道行左侧 3dp 色标复用 `ChannelCardPalette` 主色；第 2 行节目名由 `CctvEpgRepository.resolveNow` 从内存快照同步读取，零网络与磁盘 I/O，只有正在播放且标题非空时才显示，其他情况收单行，标题过长时单行截断。右侧只有 `cb_live_red` 直播圆点，没有“播放中”文字。节目单抽屉保持贴边不透明的 `bg_cb_drawer_panel`，内部安全区留白独立，与换台抽屉的外边距隔离。画布底部暗幕上限 38%。
 
+手机升级弹窗用 `dialog_mobile_update.xml` 布局，背景由 `bg_mobile_update_dialog.xml`、`bg_mobile_update_progress.xml` 与 `bg_mobile_update_secondary_button.xml` 承载。卡底与次按钮为深炭 `cb_surface_deep`，主文字为纯白 `cb_on_dark_text`，次级文字为浅灰 `cb_drawer_text_secondary`；进度填充为纯白 `cb_progress_fill`，轨道为暗透 `cb_progress_track`；主按钮为白底反色 `cb_inverse_surface`。弹窗不写十六进制色值与 `sp` 字号，颜色与尺寸全部走语义资源，下载、安装与取消回调沿用既有业务入口。
+
 ## 5. 电视端界面现状
 
 电视端是 `cb_canvas` 纯黑画布，内容位置遵守 5% Overscan。左侧分类轨有三态：未选中为浅灰文字、透明底；选中失焦为中性炭灰透底、白字；D-Pad 聚焦为纯白反色胶囊、黑字。频道砖按 16:9 排版，基准尺寸 313dp × 176dp。焦点用独立的 3dp 白色卡片描边 `tv_card_focus_stroke_width`，配 1.05 缩放（120ms，`AccelerateDecelerateInterpolator`）；EPG 与抽屉保持 2dp 描边，宽度由 `tv_focus_stroke_width` 或 `stage_focus_stroke_width` 承载。顶部白微高光从 14% 衰减到 2%。
@@ -71,7 +75,7 @@ Cinematic Broadcast 把内容颜色与控件语义分开。画布用 `cb_canvas`
 
 ### 6.1 手机端与共享控件
 
-共享抽屉条目按 Normal、Selected、Focused、Focused + Selected 四态定义：底与描边分别走 `stage_drawer_item_*` 与 `stage_focus_stroke`，焦点框是独立于选中态的 2dp 白色描边。抽屉筛选 Chip 与手机分类胶囊按同一组状态给出底、描边与文字色，聚焦或选中时文字为纯白；频道行聚焦缩放使用共享 `cb_focus_scale`。白底错误主按钮属于历史共享控件：填充白色，聚焦时用蓝系 `stage_accent` 焦点框，宽度由 `stage_focus_stroke_width` 承载，按压时提高填充亮度，文字用 `stage_text_on_light`。
+共享抽屉条目按 Normal、Selected、Focused、Focused + Selected 四态定义：底与描边分别走 `stage_drawer_item_*` 与 `stage_focus_stroke`，焦点框是独立于选中态的 2dp 白色描边。抽屉筛选 Chip 与手机分类胶囊按同一组状态给出底、描边与文字色，聚焦或选中时文字为纯白；频道行聚焦缩放使用共享 `cb_focus_scale`。白底错误主按钮填充纯白，聚焦时用 `cb_focus_outline` 与 `cb_surface_deep` 组成的中性高对比焦点框，宽度由 `stage_focus_stroke_width` 承载，按压时提高填充亮度，文字用 `stage_text_on_light`。
 
 ### 6.2 电视端四态
 
@@ -108,7 +112,7 @@ Cinematic Broadcast 把内容颜色与控件语义分开。画布用 `cb_canvas`
 3. 电视频道卡 1.05 缩放裁边：白色 3dp 焦点框在 Leanback 运行时父容器内是否被裁切。
 4. 电视 HUD Overscan：频道名、广告徽章、状态胶囊与切台 OSD 的 5% 边距在真实电视上的边缘观感。
 5. 强更与失败重试 D-Pad 路径：边界锁、焦点回位与全部可见按钮的左右互达。
-6. 极亮画面可读性：半透面板文字、纯白进度与加载指示器在亮画面切换下的对比度，以及白底错误主按钮蓝框与深色文字的可辨识度。
+6. 极亮画面可读性：半透面板文字、纯白进度与加载指示器在亮画面切换下的对比度，以及白底错误主按钮中性高对比焦点框与深色文字的可辨识度。
 7. 切台过渡帧耗：截帧与模糊在低端设备上的 GPU 与 Overdraw 开销，低版本纯色回退表现。
 8. 手机悬浮换台抽屉：圆角与微高光在视频画布上的灰角残留、三边外边距在挖孔与手势屏上的裁切、禁用态对比度与实际手感。
 9. 手机首页宽屏形态：16:10 砖与标题在宽屏布局下的溢出和分栏层级。
