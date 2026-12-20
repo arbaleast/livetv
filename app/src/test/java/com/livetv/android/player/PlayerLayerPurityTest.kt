@@ -114,6 +114,23 @@ class PlayerLayerPurityTest {
     }
 
     @Test
+    fun `domain vod ui reducer layer stays free of android dependencies`() {
+        // P5-1 纯 UI 归约层放在 domain/vod/ui 独立纯包子目录，必须与领域层一样零 Android 依赖。
+        // 采用递归目录断言，防止后续新增纯层文件绕过检查。
+        val domainVodUiDir = File("src/main/java/com/livetv/android/domain/vod/ui")
+        assertTrue("domain/vod/ui 目录应存在", domainVodUiDir.isDirectory)
+        val files = domainVodUiDir.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }.toList()
+        assertTrue("domain/vod/ui 应至少有一个源文件", files.isNotEmpty())
+        val forbidden = listOf("import android.", "import androidx.", "import org.json", "androidx.media3")
+        files.forEach { file ->
+            val source = file.readText(Charsets.UTF_8)
+            forbidden.forEach { token ->
+                assertFalse("${file.name} 不应引用 $token", source.contains(token))
+            }
+        }
+    }
+
+    @Test
     fun `live modules do not depend on vod packages`() {
         // 直播核心链路（domain/stream、data/cctv、data/mgtv 与 player 纯策略层）不得引入 VOD 包，
         // 保证方案 B 与直播目录/流解析零耦合，直播模块零回归。

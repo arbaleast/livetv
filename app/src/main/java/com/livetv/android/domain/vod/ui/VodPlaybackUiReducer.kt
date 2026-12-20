@@ -1,0 +1,178 @@
+package com.livetv.android.domain.vod.ui
+
+import com.livetv.android.domain.stream.StreamResolveError
+
+/**
+ * L3 VOD 播放页归约器（P5-1 冻结稿，纯 Kotlin，零 Android 依赖）。
+ *
+ * 只消费底层播放事件与状态，不维护播放会话事实；会话世代、线路游标、重解析预算与播放器
+ * 生命周期仍归属 P1/P3。播放就绪与首帧呈现分离，首帧或音频轨就绪事件必须关联当前会话世代，
+ * 迟到事件直接丢弃。播完态不触发重试或切线。
+ */
+
+/** L3 播控展示态。 */
+enum class VodPlaybackViewState {
+    /** 起播或切集加载遮罩。 */
+    LOADING,
+
+    /** 正常播放。 */
+    PLAYING,
+
+    /** 首帧之后的轻量重缓冲提示。 */
+    REBUFFERING,
+
+    /** 后台重试或重解析期间的轻量弱提示。 */
+    RETRYING,
+
+    /** 致命错误，附手动重试。 */
+    FATAL,
+
+    /** 正常播完态操作区。 */
+    ENDED,
+}
+
+/** L3 归约状态。 */
+data class VodPlaybackUiState(
+    val sessionGeneration: Long,
+    val view: VodPlaybackViewState,
+    /** 首帧或音频轨就绪是否已呈现，仅当前会话有效。 */
+    val firstFrameShown: Boolean,
+    /** 底层就绪是否已记录（与首帧分离）。 */
+    val readyRecorded: Boolean,
+    val fatalError: StreamResolveError?,
+    /** 进度条是否可用（未知时长降级为不可拖动）。 */
+    val seekEnabled: Boolean,
+    /** 当前位置与总时长（未知时长以 null 表示）。 */
+    val positionMs: Long?,
+    val durationMs: Long?,
+)
+
+/** L3 播放事件（只消费状态，不触发重试决策）。 */
+sealed interface VodPlaybackEvent {
+    /** 起播或切集加载。 */
+    data class LoadStarted(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 底层就绪态：只记录，不清除首屏遮罩。 */
+    data class Ready(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 首帧呈现或音频轨就绪兜底：清除首屏遮罩。 */
+    data class FirstFrame(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 首帧之后的缓冲。 */
+    data class Buffering(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 后台单线退避或重解析与切线期间的弱提示。 */
+    data class Retrying(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 致命错误。 */
+    data class Fatal(val sessionGeneration: Long, val error: StreamResolveError) : VodPlaybackEvent
+
+    /** 播放结束（仅 VOD 路径触发）。 */
+    data class Ended(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 进度与时长更新（已知时长下 Seek 按当前时长夹紧）。 */
+    data class Progress(val sessionGeneration: Long, val positionMs: Long, val durationMs: Long?) : VodPlaybackEvent
+}
+
+object VodPlaybackUiReducer {
+
+    /** 未知时长以 null 表示，由宿主把 Media3 的未知时长常量归一后再传入。 */
+    fun initial(sessionGeneration: Long): VodPlaybackUiState = VodPlaybackUiState(
+        sessionGeneration = sessionGeneration,
+        view = VodPlaybackViewState.LOADING,
+        firstFrameShown = false,
+        readyRecorded = false,
+        fatalError = null,
+        seekEnabled = false,
+        positionMs = null,
+        durationMs = null,
+    )
+
+    /** 丢判断言：事件世代与当前会话世代不一致时，除 LoadStarted 外一律丢弃。 */
+    private fun isStale(state: VodPlaybackUiState, event: VodPlaybackEvent): Boolean =
+        event !is VodPlaybackEvent.LoadStarted && event.sessionGenerationOf() != state.sessionGeneration
+
+    private fun VodPlaybackEvent.sessionGenerationOf(): Long = when (this) {
+        is VodPlaybackEvent.LoadStarted -> sessionGeneration
+        is VodPlaybackEvent.Ready -> sessionGeneration
+        is VodPlaybackEvent.FirstFrame -> sessionGeneration
+        is VodPlaybackEvent.Buffering -> sessionGeneration
+        is VodPlaybackEvent.Retrying -> sessionGeneration
+        is VodPlaybackEvent.Fatal -> sessionGeneration
+        is VodPlaybackEvent.Ended -> sessionGeneration
+        is VodPlaybackEvent.Progress -> sessionGeneration
+    }
+
+    /** 归约播放事件。切集或退出后上一会话的迟到事件一律丢弃，不提前清除新会话遮罩。 */
+    fun reduce(state: VodPlaybackUiState, event: VodPlaybackEvent): VodPlaybackUiState {
+        if (isStale(state, event)) return state
+        return when (event) {
+            is VodPlaybackEvent.LoadStarted -> initial(event.sessionGeneration)
+
+            is VodPlaybackEvent.Ready -> state.copy(readyRecorded = true)
+
+            is VodPlaybackEvent.FirstFrame -> state.copy(
+                firstFrameShown = true,
+                view = if (state.view == VodPlaybackViewState.LOADING) VodPlaybackViewState.PLAYING else state.view,
+            )
+
+            is VodPlaybackEvent.Buffering -> state.copy(
+                view = if (state.firstFrameShown) VodPlaybackViewState.REBUFFERING else state.view,
+            )
+
+            is VodPlaybackEvent.Retrying -> state.copy(view = VodPlaybackViewState.RETRYING)
+
+            is VodPlaybackEvent.Fatal -> state.copy(
+                view = VodPlaybackViewState.FATAL,
+                fatalError = event.error,
+            )
+
+            is VodPlaybackEvent.Ended -> state.copy(view = VodPlaybackViewState.ENDED)
+
+            is VodPlaybackEvent.Progress -> state.copy(
+                positionMs = event.positionMs,
+                durationMs = event.durationMs,
+                seekEnabled = event.durationMs != null && event.durationMs > 0L,
+            )
+        }
+    }
+
+    /** 已知时长下把 Seek 目标位置夹紧到 [0, duration]，未知时长不产生有效位置。 */
+    fun clampSeek(positionMs: Long, durationMs: Long?): Long? {
+        if (durationMs == null || durationMs <= 0L) return null
+        return positionMs.coerceIn(0L, durationMs)
+    }
+}
+
+/** 播完态操作。 */
+enum class VodEndedAction { NEXT_EPISODE, REPLAY, BACK }
+
+object VodEndedPolicy {
+    /** 有下一集提供下一集、重播、返回；末集只提供重播、返回。 */
+    fun actions(hasNext: Boolean): List<VodEndedAction> =
+        if (hasNext) {
+            listOf(VodEndedAction.NEXT_EPISODE, VodEndedAction.REPLAY, VodEndedAction.BACK)
+        } else {
+            listOf(VodEndedAction.REPLAY, VodEndedAction.BACK)
+        }
+
+    /** 播完态绝不进入错误态，也不触发自动重试或切线。 */
+    fun neverAutoAdvance(): Boolean = false
+}
+
+/** 用户可见重试文案映射：只做可读化呈现，不新增错误语义。 */
+object VodRetryTextPolicy {
+    fun textFor(error: StreamResolveError?): String = when (error) {
+        StreamResolveError.HTTP_RATE_LIMITED -> "请求过于频繁，请稍后再试"
+        StreamResolveError.HTTP_FORBIDDEN -> "当前线路不可用，可尝试切换线路"
+        StreamResolveError.HTTP_NOT_FOUND -> "片源已失效，可尝试切换线路"
+        StreamResolveError.NETWORK_ERROR -> "网络连接异常，请检查网络后重试"
+        StreamResolveError.UNSUPPORTED_SOURCE -> "暂无可用线路，可尝试切换"
+        StreamResolveError.PARSE_ERROR -> "片源解析失败，可尝试切换线路"
+        StreamResolveError.AUTH_UNAVAILABLE -> "当前内容暂不可用"
+        null -> "播放失败，请重试"
+    }
+
+    /** 后台重试期间的非阻断弱提示。 */
+    fun retryingHint(): String = "正在尝试其他线路，可继续操作"
+}
