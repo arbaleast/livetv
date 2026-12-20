@@ -370,6 +370,9 @@ class PlayerManager(
                     if (session != null && session.isVod) {
                         // 通用 VOD 单集正常播完：不重试、不切线、不复用直播 autoAdvance 轮播。
                         vodController?.onEnded()?.let { applyVodDecision(it) }
+                        // 增量播完事件：仅 VOD 会话派发，宿主据此进入播完态操作区；
+                        // 直播路径永不进入本分支，零回归。
+                        dispatch(PlaybackEvent.Ended)
                     } else if (session != null && session.autoAdvanceOnEnd) {
                         when (vodAutoAdvancePolicy.evaluateEnd(autoAdvanceOnEnd = true)) {
                             AutoAdvanceDecision.ADVANCE -> advanceToNextVodEpisode()

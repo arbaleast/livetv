@@ -1,6 +1,7 @@
 package com.livetv.android.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -163,5 +164,35 @@ class PlaybackReducerTest {
         val state = PlaybackReducer.reduce(error, PlaybackEvent.Retry)
 
         assertEquals(PlaybackState.Error(PlaybackError.Timeout, fatal = true), state)
+    }
+
+    @Test
+    fun `ended keeps playing state unchanged`() {
+        val state = PlaybackReducer.reduce(PlaybackState.Playing, PlaybackEvent.Ended)
+
+        assertEquals(PlaybackState.Playing, state)
+    }
+
+    @Test
+    fun `ended does not enter error from playing state`() {
+        val state = PlaybackReducer.reduce(PlaybackState.Playing, PlaybackEvent.Ended)
+
+        assertTrue(state !is PlaybackState.Error)
+    }
+
+    @Test
+    fun `ended keeps error state unchanged so live path stays untouched`() {
+        val error = PlaybackState.Error(PlaybackError.Timeout, fatal = false)
+
+        val state = PlaybackReducer.reduce(error, PlaybackEvent.Ended)
+
+        assertEquals(error, state)
+    }
+
+    @Test
+    fun `ended keeps idle state unchanged`() {
+        val state = PlaybackReducer.reduce(PlaybackState.Idle, PlaybackEvent.Ended)
+
+        assertEquals(PlaybackState.Idle, state)
     }
 }

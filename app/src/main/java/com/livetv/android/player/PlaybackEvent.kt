@@ -46,4 +46,12 @@ sealed interface PlaybackEvent {
 
     /** 播放器已释放，回到空闲态。 */
     data object Released : PlaybackEvent
+
+    /**
+     * 单集正常播完（仅 VOD 会话派发，直播路径永不派发）。
+     *
+     * 只作为一次性播完信号交给宿主进入播完态操作区；不改变播放状态，
+     * 不触发重试、切线或直播自动连播。
+     */
+    data object Ended : PlaybackEvent
 }

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 作品卡片：海报按图片策略逐跳校验后加载，失败回落占位图；标题两行截断。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodWorkItemRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/stage_surface"
+    android:orientation="vertical"
+    android:padding="6dp">
+
+    <ImageView
+        android:id="@+id/vodWorkPoster"
+        android:layout_width="match_parent"
+        android:layout_height="180dp"
+        android:contentDescription="作品海报"
+        android:scaleType="centerCrop"
+        android:src="@drawable/vod_poster_placeholder" />
+
+    <TextView
+        android:id="@+id/vodWorkTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="2"
+        android:paddingTop="6dp"
+        android:textColor="@color/stage_text_primary"
+        android:textSize="13sp" />
+</LinearLayout>

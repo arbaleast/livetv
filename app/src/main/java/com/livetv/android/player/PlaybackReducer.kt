@@ -72,6 +72,10 @@ object PlaybackReducer {
                 PlaybackState.Loading
         }
 
+        // 播完只由宿主消费为播完态操作区，不改变播放状态本身：
+        // 不进入 Error/Fatal，也不复用直播的重试或连播转换；直播路径永不派发本事件。
+        PlaybackEvent.Ended -> current
+
         PlaybackEvent.Released -> PlaybackState.Idle
     }
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 剧集格：当前选中态由 @color/stage_drawer_item_selected 语义色表达，不写死十六进制。 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodEpisodeText"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/stage_action_normal"
+    android:ellipsize="end"
+    android:gravity="center"
+    android:maxLines="1"
+    android:padding="10dp"
+    android:textColor="@color/stage_text_primary"
+    android:textSize="13sp" />

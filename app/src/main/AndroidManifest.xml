@@ -60,6 +60,22 @@
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.LiveTv.Player" />
 
+        <!-- VOD 独立领域（方案 B）：三层手机端宿主，均不对外导出，不设桌面入口 -->
+        <activity
+            android:name=".ui.vod.VodCatalogActivity"
+            android:exported="false"
+            android:theme="@style/Theme.LiveTv.Mobile" />
+        <activity
+            android:name=".ui.vod.VodDetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.LiveTv.Mobile" />
+        <activity
+            android:name=".ui.vod.VodPlayerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@style/Theme.LiveTv.Mobile" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
