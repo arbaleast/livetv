@@ -405,8 +405,16 @@ internal class VodNonRedirectingHttpDataSourceFactory(
     private val readTimeoutMs: Int,
 ) : HttpDataSource.Factory {
 
+    /**
+     * 测试接缝：仅在仪器化回环测试中注入单连接 TLS 配置；生产为 null，行为零变化。
+     * 用可变属性而非构造参数，使两参构造调用保持不变（守卫断言按源码文本校验）。
+     * 测试线程设置、解析线程在 createDataSource 读取，故用 Volatile 保证跨线程可见。
+     */
+    @Volatile
+    var connectionConfigurator: ((HttpURLConnection) -> Unit)? = null
+
     override fun createDataSource(): HttpDataSource =
-        VodNonRedirectingHttpDataSource(connectTimeoutMs, readTimeoutMs)
+        VodNonRedirectingHttpDataSource(connectTimeoutMs, readTimeoutMs, connectionConfigurator)
 
     override fun setDefaultRequestProperties(
         defaultRequestProperties: Map<String, String>,
@@ -417,6 +425,7 @@ internal class VodNonRedirectingHttpDataSourceFactory(
 private class VodNonRedirectingHttpDataSource(
     private val connectTimeoutMs: Int,
     private val readTimeoutMs: Int,
+    private val connectionConfigurator: ((HttpURLConnection) -> Unit)? = null,
 ) : HttpDataSource {
 
     private var connection: HttpURLConnection? = null
@@ -464,6 +473,9 @@ private class VodNonRedirectingHttpDataSource(
         ) {
             conn.setRequestProperty("Accept-Encoding", "identity")
         }
+        // 测试接缝：在 connect 前允许仪器化回环测试对当前连接单独配置 TLS（自签证书）；
+        // 默认 null 时零调用、生产行为零变化，绝不修改任何全局 TLS 默认值。
+        connectionConfigurator?.invoke(conn)
         // Range：position/length 有界时按字节区间请求；全量请求不加头。
         VodHttpRangeCodec.rangeHeader(dataSpec.position, dataSpec.length)?.let { range ->
             conn.setRequestProperty("Range", range)

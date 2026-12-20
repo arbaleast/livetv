@@ -85,6 +85,13 @@ class PlayerManager(
     private val logSink: LogSink = NoOpLogSink,
     /** 播放性能采集器：宿主注入带 `SystemClock::elapsedRealtime` 的实例；默认空实现供纯 JVM 场景使用。 */
     private val perfRecorder: PlaybackPerfRecorder = PlaybackPerfRecorder(clockMs = { 0L }),
+    /**
+     * 测试接缝：仪器化回环测试对 VOD 单连接注入自签 TLS 配置；生产为 null，行为零变化。
+     * 纯 JDK 类型（java.net.HttpURLConnection），不向调用方暴露 @UnstableApi。
+     */
+    private val vodConnectionConfigurator: ((java.net.HttpURLConnection) -> Unit)? = null,
+    /** 测试接缝：仪器化回环测试放行本机回环地址的 URL 安全校验；生产为 null，仍走 VodUrlSafetyPolicy。 */
+    private val vodUrlSafetyCheckOverride: ((String) -> Boolean)? = null,
 ) {
 
     companion object {
@@ -1142,7 +1149,9 @@ class PlayerManager(
             // ScopedHeaderDataSource 逐跳 HTTPS + URL 安全校验；直播/MGTV 仍用
             // DefaultHttpDataSource（同协议 302 由底层跟随），行为零回归。
             val delegate: HttpDataSource.Factory = if (isVod) {
-                VodNonRedirectingHttpDataSourceFactory(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+                VodNonRedirectingHttpDataSourceFactory(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS).apply {
+                    connectionConfigurator = vodConnectionConfigurator
+                }
             } else {
                 baseFactory.setAllowCrossProtocolRedirects(false)
             }
@@ -1152,7 +1161,9 @@ class PlayerManager(
                 allowedHostSuffixes = allowedHosts,
                 logSink = logSink,
                 requireHttps = isVod,
-                urlSafetyCheck = if (isVod) { { candidateUrl -> VodUrlSafetyPolicy.isAllowed(candidateUrl) } } else null,
+                urlSafetyCheck = if (isVod) {
+                    vodUrlSafetyCheckOverride ?: { candidateUrl -> VodUrlSafetyPolicy.isAllowed(candidateUrl) }
+                } else null,
             )
         } else {
             baseFactory

@@ -37,6 +37,7 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     splits {
@@ -104,4 +105,9 @@ dependencies {
     // Android 的 android.jar 里 org.json.* 只是抛 "not mocked" 的 Stub，
     // 纯 JVM 单测必须引入真实实现，否则 ChannelJsonParser 无法被测试。
     testImplementation("org.json:json:20231013")
+
+    // 仪器化集成测试（app/src/androidTest）：仅官方 androidx.test 三件套，不引入第三方 HTTP/TLS/Mock 库
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
