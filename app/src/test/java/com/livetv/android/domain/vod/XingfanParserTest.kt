@@ -1,0 +1,155 @@
+package com.livetv.android.domain.vod
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 全部使用脱敏合成 HTML，不含任何真实抓包正文或第三方流地址。 */
+class XingfanParserTest {
+
+    private fun card(path: String, title: String, poster: String): String =
+        """<div class="proto-rim group"><a href="$path" title="$title"><img src="$poster"/></a></div>"""
+
+    @Test
+    fun `category page parses four column cards and paging link`() {
+        val html = listOf(
+            card("/dianshiju/shanhe/", "山河", "https://post.example.test/a.jpg"),
+            card("/xijupian/gongfu2026/", "功夫2026", "https://post.example.test/b.jpg"),
+            card("/dongman/xingchen/", "星辰", "https://post.example.test/c.jpg"),
+            card("/zongyi/huaxin/", "华心", "https://post.example.test/d.jpg"),
+            """<a href="/dianshiju/index-2.html">下一页</a>""",
+        ).joinToString("\n")
+        val result = XingfanParser.parseCategoryPage(html, "xingfan", "dianshiju", 1)
+        assertTrue(result is VodPageResult.Success)
+        val success = result as VodPageResult.Success
+        assertEquals(4, success.works.size)
+        assertTrue(success.hasMore)
+        val gongfu = success.works.first { it.workId == "gongfu2026" }
+        assertEquals("功夫2026", gongfu.title)
+        assertEquals("https://www.xingfan.cc/xijupian/gongfu2026/", gongfu.detailPageUrl)
+        assertEquals("https://post.example.test/b.jpg", gongfu.posterUrl)
+    }
+
+    @Test
+    fun `category page on last page has no more and dedupes slug`() {
+        val html = card("/dianshiju/shanhe/", "山河", "https://post.example.test/a.jpg") +
+            card("/dianshiju/shanhe/", "山河重复", "https://post.example.test/a2.jpg")
+        val result = XingfanParser.parseCategoryPage(html, "xingfan", "dianshiju", 106) as VodPageResult.Success
+        assertEquals(1, result.works.size)
+        assertFalse(result.hasMore)
+    }
+
+    @Test
+    fun `category page empty and malformed cards degrade without exception`() {
+        val empty = XingfanParser.parseCategoryPage("<div class=\"empty\">暂无</div>", "xingfan", "dongman", 1)
+        assertTrue(empty is VodPageResult.Success)
+        assertTrue((empty as VodPageResult.Success).works.isEmpty())
+        assertFalse(empty.hasMore)
+
+        val malformed = """<div class="proto-rim group"><a href="/dongman/x/"></a></div>"""
+        val result = XingfanParser.parseCategoryPage(malformed, "xingfan", "dongman", 1) as VodPageResult.Success
+        assertTrue(result.works.isEmpty())
+    }
+
+    @Test
+    fun `detail page extracts episodes with lossless ref and synopsis`() {
+        val html = """
+            <div class="desc">功夫2026是一部讲述武术传承与门派纷争的电视剧，主角历经磨砺终成一代宗师。</div>
+            <div class="vod_play_list">
+              <a href="/xijupian/gongfu2026/1-1.html">第1集</a>
+              <a href="/xijupian/gongfu2026/1-2.html" title="第2集">第2集</a>
+              <a href="/xijupian/gongfu2026/1-1.html">第1集重复</a>
+            </div>
+        """.trimIndent()
+        val result = XingfanParser.parseDetailPage(
+            html, "xingfan", "gongfu2026", "https://www.xingfan.cc/xijupian/gongfu2026/",
+        )
+        assertTrue(result is VodDetailResult.Success)
+        val detail = (result as VodDetailResult.Success).detail
+        assertEquals("gongfu2026", detail.workId)
+        assertTrue(detail.synopsis.length >= 8)
+        assertEquals(2, detail.episodes.size)
+        val first = detail.episodes.first { it.ref.episodeId == "1-1" }
+        assertEquals("第1集", first.title)
+        assertEquals("xingfan", first.ref.siteKey)
+        assertEquals("gongfu2026", first.ref.workId)
+        assertEquals("1", first.ref.sourceId)
+        assertEquals("https://www.xingfan.cc/xijupian/gongfu2026/1-1.html", first.ref.playPageUrl)
+    }
+
+    @Test
+    fun `detail page without desc fails parse and without episodes still succeeds`() {
+        val noDesc = XingfanParser.parseDetailPage(
+            """<a href="/x/1-1.html">第1集</a>""", "xingfan", "x", "https://www.xingfan.cc/x/",
+        )
+        assertTrue(noDesc is VodDetailResult.Failure)
+
+        val noEpisodes = """<div class="desc">这是一部空有简介却没有任何选集链接的影视作品测试样本内容</div>"""
+        val result = XingfanParser.parseDetailPage(
+            noEpisodes, "xingfan", "x", "https://www.xingfan.cc/x/",
+        ) as VodDetailResult.Success
+        assertTrue(result.detail.episodes.isEmpty())
+    }
+
+    @Test
+    fun `play page extracts aggregate id and rejects malformed inline object`() {
+        val valid = """
+            <script>var zanpiancms_player={"player":"/","url":"CMjg0NjVfMG1hYw==",
+            "next":"","name":"juhe","apiurl":"//new.playerla.com/parse?id="};</script>
+        """.trimIndent()
+        assertEquals("CMjg0NjVfMG1hYw==", XingfanParser.parseAggregateId(valid))
+        assertNull(XingfanParser.parseAggregateId("<html>无播放器</html>"))
+        assertNull(XingfanParser.parseAggregateId("var zanpiancms_player={bad;"))
+    }
+
+    private fun line(
+        url: String,
+        priority: Int,
+        signed: Boolean = false,
+        clean: String = "https://back.playerla.com/s/mjplay/api/clean.m3u8?url=x",
+    ) = XingfanParser.XingfanLineEntry(
+        url = url,
+        cleanUrl = clean,
+        smartUrl = "https://smart.example.test/x.m3u8",
+        priority = priority,
+        skipCleaner = false,
+        groupCode = "lzm3u8",
+        signed = signed,
+    )
+
+    @Test
+    fun `selectLines filters signed and non https and keeps cleanUrl out of address`() {
+        val entries = listOf(
+            line("https://v1.example.test/a.m3u8", 20),
+            line("https://v2.example.test/b.m3u8", 19, signed = true),
+            line("http://v3.example.test/c.m3u8", 18),
+            line("https://v4.example.test/d.m3u8", 17),
+        )
+        val selected = XingfanParser.selectLines(entries)
+        assertEquals(2, selected.size)
+        assertEquals("https://v1.example.test/a.m3u8", selected[0].url)
+        assertEquals(20, selected[0].priority)
+        assertEquals("https://v4.example.test/d.m3u8", selected[1].url)
+        // cleanUrl 指回挑战主机却不影响直连选择；地址只取 url 字段
+        assertFalse(selected.any { it.url.contains("back.playerla.com") })
+        assertFalse(selected.any { it.url.contains("smart.example.test") })
+        assertEquals(UrlSafetyState.VALIDATED_HTTPS, selected[0].urlSafety)
+    }
+
+    @Test
+    fun `selectLines stable on equal priority and empty input`() {
+        val entries = listOf(
+            line("https://v1.example.test/a.m3u8", 10),
+            line("https://v2.example.test/b.m3u8", 10),
+        )
+        val selected = XingfanParser.selectLines(entries)
+        assertEquals(2, selected.size)
+        assertEquals("https://v1.example.test/a.m3u8", selected[0].url)
+        assertEquals("https://v2.example.test/b.m3u8", selected[1].url)
+        assertTrue(XingfanParser.selectLines(emptyList()).isEmpty())
+        assertTrue(XingfanParser.selectLines(listOf(line("ftp://v.example.test/x", 30))).isEmpty())
+    }
+}
