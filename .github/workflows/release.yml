@@ -236,6 +236,28 @@ jobs:
           }));
           ' "$METADATA_FILE" "$TAG_NAME" "$MIN_SDK" "$SIZE_BYTES" "$SHA256" "$MANIFEST_FILE"
 
+      - name: Sync Manifest to config/update.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 把已校验的清单写回仓库，由 Workers 静态资源部署发布到清单主源，
+          # 避免发版后主源仍停留在旧版本。tag push 与 main 上的 dispatch 都同步。
+          case "$GITHUB_REF" in
+            refs/tags/*|refs/heads/main) ;;
+            *) echo "::warning::Unexpected ref $GITHUB_REF; skip manifest sync."; exit 0 ;;
+          esac
+          if ! cmp -s release-assets/update.json config/update.json; then
+            cp release-assets/update.json config/update.json
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add config/update.json
+            git commit -m "chore(release): sync update.json manifest [skip ci]"
+            git push origin HEAD:main
+            echo "Synced config/update.json to main; Workers deploy will pick it up."
+          else
+            echo "config/update.json already matches generated manifest; nothing to sync."
+          fi
+
       - name: Clean Up Keystore
         if: always()
         run: rm -f "$GITHUB_WORKSPACE/release.keystore"

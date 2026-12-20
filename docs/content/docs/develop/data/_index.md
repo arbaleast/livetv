@@ -115,7 +115,7 @@ flowchart TD
 - 清单候选：生产默认链依次为自有主源、三个公共代理拼接的 GitHub Release 清单、GitHub 清单直连。Debug 人工覆写只访问覆写地址，不混入公网候选。
 - 安装包候选：本地测试地址保持原顺序并去重。公网场景先放自定义非 GitHub 直连源，再放内置代理与清单已有加速源，裸 GitHub 直连统一垫底。重复代理前缀会折叠，不生成双层代理。
 - 响应守卫：清单与安装包都拦截 `text/html`、`application/xhtml+xml` 和 HTML 正文前缀。安装包写入临时文件前还要校验 `PK\x03\x04` 本地文件头；大小不符、下载超限或 SHA-256 不符都会切换下一个源。
-- 发版契约：Release 工作流在签名校验通过后，从构建元数据读取版本、从实际 APK 计算大小与摘要，生成 `update.json`，并把清单与 APK 一起上传为 Release 资产。
+- 发版契约：Release 工作流在签名校验通过后，从构建元数据读取版本、从实际 APK 计算大小与摘要，生成 `update.json`，并把清单与 APK 一起上传为 Release 资产。清单同时写回仓库的 `config/update.json`，由 Workers 静态资源部署发布到清单主源地址，保证发版后客户端立即读到新版本；不再依赖人工同步 CDN。
 
 ```mermaid
 flowchart TD
