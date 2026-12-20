@@ -111,7 +111,13 @@ class VodMediaHooksTest {
         // P0-B：identity、Range 头、200 跳字节、读长封顶
         assertTrue(scoped.contains("\"Accept-Encoding\", \"identity\""))
         assertTrue(scoped.contains("VodHttpRangeCodec.rangeHeader(dataSpec.position, dataSpec.length)"))
-        assertTrue(scoped.contains("VodHttpRangeCodec.bytesToRead("))
+        // open() 改走严格结构化解析：传真实 dataSpec.position，对非法 206 显式抛错
+        assertTrue(scoped.contains("VodHttpRangeCodec.resolveBytesToRead("))
+        assertTrue(scoped.contains("requestedPosition = dataSpec.position"))
+        assertTrue(scoped.contains("is VodHttpRangeCodec.RangeResolution.Invalid"))
+        assertTrue(scoped.contains("Invalid HTTP range response:"))
+        assertTrue(scoped.contains("close() // 分支拒绝前先断开连接、释放流"))
+        assertTrue(scoped.contains("PlaybackException.ERROR_CODE_IO_UNSPECIFIED"))
         assertTrue(scoped.contains("VodHttpRangeCodec.readLength(length, bytesRead, bytesToRead)"))
         assertTrue(scoped.contains("dataSpec.position > 0L"))
         // skipFully 替代 input.skip()：真实 EOF 才算越界，杜绝 skip() 返回 0 的误判
