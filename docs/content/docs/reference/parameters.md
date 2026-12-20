@@ -40,6 +40,23 @@ aliases: ["/docs/develop/parameters"]
 | **手动调音覆盖冷却期** | `30000 ms`（30 秒） | `player/AdMuteStateMachine` | 用户手动按音量键后立即恢复声音，且 30 秒内或切台前不再自动静音 |
 {#native-playback-threshold-table .wide}
 
+### 应用更新清单与下载
+
+| 参数 / 规则 | 当前设定值 | 归属类 / 工作流 | 作用说明 |
+|---|---|---|---|
+| **清单主源** | `https://release.arbaleast.top/update.json` | `ReleaseMirrorPolicy` | 生产默认主源；Debug 人工覆写只访问覆写地址 |
+| **清单候选链** | 主源、三个公共代理拼接的 GitHub 清单、GitHub 清单直连 | `ReleaseMirrorPolicy` | 共五级去重候选；任一源失败或返回 HTML 假响应就切下一个 |
+| **APK 候选顺序** | 自定义非 GitHub 直连源、内置代理与清单加速源、裸 GitHub 直连 | `ReleaseMirrorPolicy` | 裸 GitHub 直连垫底；本地测试地址保持原序且不混入公网源 |
+| **清单连接 / 读取超时** | `3000 ms` / `3000 ms` | `AppUpdateHttpClient` | 清单请求与响应读取上限 |
+| **APK 连接 / 读取超时** | `5000 ms` / `15000 ms` | `AppUpdateHttpClient` | 安装包流式下载上限 |
+| **清单体积上限** | `64 KB` | `AppUpdateHttpClient` | 超过上限或不完整即失败 |
+| **APK 体积上限** | `256 MB` | `AppUpdateManifestParser` / `AppUpdateHttpClient` | 清单声明值与实际读取字节都受此上限约束 |
+| **重定向上限** | `3` 跳 | `AppUpdateHttpClient` | 仅处理 `301`、`302`、`307`、`308`，禁止 HTTPS 降级到 HTTP |
+| **自动检查冷却** | `24 小时` | `AppUpdatePolicy` | 非手动检查按上次成功检查时间节流 |
+| **响应守卫** | HTML Content-Type、HTML 正文前缀、`PK\x03\x04` ZIP 魔数 | `ReleaseResponsePolicy` | 拦截假 200 与非 APK 响应，失败即切源 |
+| **发版清单产物** | `update.json` | `.github/workflows/release.yml` | 签名校验后按构建元数据与实际 APK 生成，随 APK 上传 Release |
+{#app-update-threshold-table .wide}
+
 ### 央视网页容器（`webplayer/`）与双端交互浮层
 
 | 参数常量 | 当前设定值 | 归属类 | 作用说明 |

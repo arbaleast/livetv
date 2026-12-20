@@ -24,6 +24,7 @@ import com.livetv.android.data.mgtv.SharedPrefsMgtvDeviceId
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdatePreferenceStore
 import com.livetv.android.data.update.HttpUrlConnectionAppUpdateClient
+import com.livetv.android.data.update.ReleaseMirrorPolicy
 import com.livetv.android.domain.perf.PerfDebugBridge
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.repository.ChannelCatalogStore
@@ -194,7 +195,8 @@ class LiveTvApplication : Application() {
     }
 
     /**
-     * 应用内更新协调器：默认 URL 为空，支持 Debug 实时覆盖 URL、24h 冷却、多镜像流式下载与 SHA-256 校验。
+     * 应用内更新协调器：默认主源为 release.arbaleast.top，支持 Debug 实时覆写、24h 冷却、
+     * 清单/APK 多源降级、响应防劫持与 SHA-256 校验。
      */
     val appUpdateCoordinator: AppUpdateCoordinator by lazy {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -247,8 +249,7 @@ class LiveTvApplication : Application() {
         const val LOADING_COPY_CACHE_FILE = "loading_copy_cache.json"
         const val UPDATES_CACHE_DIR = "updates"
         const val DEFAULT_LOADING_TIPS_URL =
-            "https://ff951e3c-livetv.3309839520.workers.dev/loading-tips.json"
-        const val DEFAULT_UPDATE_MANIFEST_URL =
-            "https://ff951e3c-livetv.3309839520.workers.dev/update.json"
+            "https://release.arbaleast.top/loading-tips.json"
+        const val DEFAULT_UPDATE_MANIFEST_URL = ReleaseMirrorPolicy.PRIMARY_MANIFEST_URL
     }
 }

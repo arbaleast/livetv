@@ -98,7 +98,7 @@ class AppUpdateCoordinatorTest {
 
     @Test
     fun `primary failure or truncated stream falls back to mirror, reports progress, verifies sha256, and reuses cached apk`() {
-        val payload = ByteArray(64 * 1024) { (it % 127).toByte() }
+        val payload = apkPayload(64 * 1024) { (it % 127).toByte() }
         val sha256 = sha256Hex(payload)
         val updatesDir = File(tempFolder.root, "updates")
         val prefs = InMemoryUpdatePrefs()
@@ -163,7 +163,7 @@ class AppUpdateCoordinatorTest {
 
     @Test
     fun `sha256 mismatch cleans tmp file and reports failure`() {
-        val payload = "corrupted-apk-bytes".toByteArray(StandardCharsets.UTF_8)
+        val payload = "corrupted-apk-bytes".toByteArray(StandardCharsets.UTF_8).withApkMagic()
         val wrongSha = "b".repeat(64)
         val updatesDir = File(tempFolder.root, "updates")
 
@@ -199,7 +199,7 @@ class AppUpdateCoordinatorTest {
 
     @Test
     fun `primary 500 falls back to mirror and sizeBytes mismatch cleans tmp`() {
-        val payload = ByteArray(16 * 1024) { 7 }
+        val payload = apkPayload(16 * 1024) { 7 }
         val sha = sha256Hex(payload)
         val updatesDir = File(tempFolder.root, "fallback_500")
 
@@ -297,14 +297,14 @@ class AppUpdateCoordinatorTest {
 
     @Test
     fun `cancelDownload aborts stream and deletes tmp file`() {
-        val payload = ByteArray(128 * 1024) { 1 }
+        val payload = apkPayload(128 * 1024) { 1 }
         val sha = sha256Hex(payload)
         val updatesDir = File(tempFolder.root, "updates")
 
         val started = CountDownLatch(1)
         val server = BinaryMockServer { _ ->
             started.countDown()
-            BinaryResponse.SlowTrickle(totalSize = payload.size.toLong(), chunk = ByteArray(1024) { 1 })
+            BinaryResponse.SlowTrickle(totalSize = payload.size.toLong(), chunk = apkPayload(1024) { 1 })
         }
         server.use { srv ->
             val manifest = AppUpdateManifest(
@@ -394,11 +394,194 @@ class AppUpdateCoordinatorTest {
         assertTrue(newerApk.exists())
     }
 
+    @Test
+    fun `manifest 500 and html fake 200 fall through to the next candidate`() {
+        val sha = "c".repeat(64)
+        val validJson = """
+            {"schemaVersion":1,"versionCode":2,"versionName":"1.1.0","minSdk":28,"apkUrl":"https://cdn.example.com/a.apk","sizeBytes":100,"sha256":"$sha"}
+        """.trimIndent()
+        val attempts = AtomicInteger(0)
+        val requestedUrls = mutableListOf<String>()
+        val scriptedClient = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult {
+                requestedUrls.add(url)
+                return when (attempts.incrementAndGet()) {
+                    1 -> ManifestFetchResult.Failed("http 500")
+                    2 -> ManifestFetchResult.Success("<!DOCTYPE html><html>error</html>")
+                    else -> ManifestFetchResult.Success(validJson)
+                }
+            }
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult = ApkDownloadResult.Failed("unused")
+        }
+
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "manifest_fallback"),
+            httpClient = scriptedClient,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { ReleaseMirrorPolicy.PRIMARY_MANIFEST_URL },
+            executor = directExecutor,
+        )
+
+        val states = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = true) { states.add(it) }
+
+        assertEquals(3, attempts.get())
+        assertEquals(
+            ReleaseMirrorPolicy.buildManifestCandidateUrls(ReleaseMirrorPolicy.PRIMARY_MANIFEST_URL)
+                .take(3),
+            requestedUrls,
+        )
+        assertTrue(states.last() is AppUpdateCoordinator.State.Available)
+    }
+
+    @Test
+    fun `html and non-zip apk sources are skipped before a verified mirror succeeds`() {
+        val payload = apkPayload(16 * 1024) { 9 }
+        val sha = sha256Hex(payload)
+        val attempts = AtomicInteger(0)
+
+        BinaryMockServer { path ->
+            when (path) {
+                "/html.apk" -> BinaryResponse.Full(
+                    code = 200,
+                    body = "<!DOCTYPE html><html>404</html>".toByteArray(StandardCharsets.UTF_8),
+                    contentType = "text/html; charset=utf-8",
+                )
+                "/nonzip.apk" -> BinaryResponse.Full(
+                    code = 200,
+                    body = ByteArray(payload.size) { 3 },
+                    contentType = "application/octet-stream",
+                )
+                "/good.apk" -> {
+                    attempts.incrementAndGet()
+                    BinaryResponse.Full(code = 200, body = payload, contentType = "application/vnd.android.package-archive")
+                }
+                else -> BinaryResponse.Full(code = 404, body = ByteArray(0))
+            }
+        }.use { srv ->
+            val manifest = AppUpdateManifest(
+                schemaVersion = 1,
+                versionCode = 7,
+                versionName = "1.5.0",
+                minSdk = 28,
+                forceUpdate = false,
+                changelog = "",
+                apkUrl = "${srv.baseUrl}/html.apk",
+                mirrors = listOf("${srv.baseUrl}/nonzip.apk", "${srv.baseUrl}/good.apk"),
+                sizeBytes = payload.size.toLong(),
+                sha256 = sha,
+            )
+            val coordinator = AppUpdateCoordinator(
+                currentVersionCode = 1,
+                deviceSdk = 30,
+                updatesDir = File(tempFolder.root, "apk_fallback"),
+                httpClient = HttpUrlConnectionAppUpdateClient(),
+                preferenceStore = InMemoryUpdatePrefs(),
+                manifestUrlProvider = { "" },
+                executor = directExecutor,
+            )
+
+            val states = mutableListOf<AppUpdateCoordinator.State>()
+            coordinator.startDownload(manifest) { states.add(it) }
+
+            assertTrue(states.last() is AppUpdateCoordinator.State.ReadyToInstall)
+            assertEquals(1, attempts.get())
+            val ready = states.last() as AppUpdateCoordinator.State.ReadyToInstall
+            assertEquals(sha, sha256Hex(ready.apkFile.readBytes()))
+        }
+    }
+
+    @Test
+    fun `cancelled download stops immediately without trying the next mirror`() {
+        val requestedUrls = mutableListOf<String>()
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult = ManifestFetchResult.Failed("unused")
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult {
+                requestedUrls.add(url)
+                cancelSignal.set(true)
+                return ApkDownloadResult.Cancelled
+            }
+        }
+        val canonical = "https://github.com/arbaleast/livetv/releases/download/v1/livetv.apk"
+        val manifest = AppUpdateManifest(
+            schemaVersion = 1,
+            versionCode = 8,
+            versionName = "1.6.0",
+            minSdk = 28,
+            forceUpdate = false,
+            changelog = "",
+            apkUrl = canonical,
+            mirrors = listOf("https://mirror.example.com/livetv.apk"),
+            sizeBytes = 100L,
+            sha256 = "d".repeat(64),
+        )
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "cancel_no_switch"),
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "" },
+            executor = directExecutor,
+        )
+
+        val states = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.startDownload(manifest) { states.add(it) }
+
+        assertEquals(1, requestedUrls.size)
+        assertEquals("https://mirror.example.com/livetv.apk", requestedUrls.first())
+        assertTrue(states.last() is AppUpdateCoordinator.State.Idle)
+    }
+
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
+    private fun apkPayload(size: Int, fill: (Int) -> Byte): ByteArray =
+        ByteArray(size) { index ->
+            when (index) {
+                0 -> 0x50.toByte()
+                1 -> 0x4B.toByte()
+                2 -> 0x03.toByte()
+                3 -> 0x04.toByte()
+                else -> fill(index)
+            }
+        }
+
+    private fun ByteArray.withApkMagic(): ByteArray {
+        val copy = copyOf()
+        if (copy.size >= 4) {
+            copy[0] = 0x50.toByte()
+            copy[1] = 0x4B.toByte()
+            copy[2] = 0x03.toByte()
+            copy[3] = 0x04.toByte()
+        }
+        return copy
+    }
+
     private sealed interface BinaryResponse {
-        data class Full(val code: Int, val body: ByteArray) : BinaryResponse
+        data class Full(
+            val code: Int,
+            val body: ByteArray,
+            val contentType: String? = null,
+        ) : BinaryResponse
         data class Truncated(val code: Int, val declaredLength: Long, val partialBody: ByteArray) : BinaryResponse
         data class Redirect(val code: Int, val location: String) : BinaryResponse
         data class SlowTrickle(val totalSize: Long, val chunk: ByteArray) : BinaryResponse
@@ -438,7 +621,9 @@ class AppUpdateCoordinatorTest {
                     val out = s.getOutputStream()
                     when (val resp = responder(path)) {
                         is BinaryResponse.Full -> {
-                            val head = "HTTP/1.1 ${resp.code} OK\r\nContent-Length: ${resp.body.size}\r\nConnection: close\r\n\r\n"
+                            val contentTypeHeader = resp.contentType?.let { "Content-Type: $it\r\n" }.orEmpty()
+                            val head = "HTTP/1.1 ${resp.code} OK\r\n$contentTypeHeader" +
+                                "Content-Length: ${resp.body.size}\r\nConnection: close\r\n\r\n"
                             out.write(head.toByteArray(StandardCharsets.ISO_8859_1))
                             out.write(resp.body)
                             out.flush()

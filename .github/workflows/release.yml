@@ -134,6 +134,108 @@ jobs:
           mkdir -p release-assets
           cp "$APK_PATH" "release-assets/livetv-${TAG_NAME}-release.apk"
 
+      - name: Generate update.json Manifest
+        shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="${GITHUB_REF_NAME}"
+          if [ -n "${INPUT_TAG:-}" ]; then
+            TAG_NAME="$INPUT_TAG"
+          fi
+
+          APK_DIR="app/build/outputs/apk/release"
+          METADATA_FILE="$APK_DIR/output-metadata.json"
+          RELEASE_APK="release-assets/livetv-${TAG_NAME}-release.apk"
+          MANIFEST_FILE="release-assets/update.json"
+
+          if [ ! -f "$RELEASE_APK" ]; then
+            echo "::error::Staged release APK not found at $RELEASE_APK"
+            exit 1
+          fi
+          if [ ! -f "$METADATA_FILE" ]; then
+            echo "::error::Missing build metadata at $METADATA_FILE"
+            exit 1
+          fi
+
+          # minSdk 取 app/build.gradle.kts 的真实值（当前 defaultConfig.minSdk = 28），禁止硬编码。
+          MIN_SDK="$(node -e '
+          const fs = require("fs");
+          const src = fs.readFileSync(process.argv[1], "utf8");
+          const m = src.match(/minSdk\s*=\s*(\d+)/) || src.match(/minSdkVersion\s*\(\s*(\d+)\s*\)/);
+          if (!m) {
+            console.error("minSdk not found in " + process.argv[1]);
+            process.exit(1);
+          }
+          process.stdout.write(m[1]);
+          ' app/build.gradle.kts)"
+
+          SIZE_BYTES="$(stat -c %s "$RELEASE_APK")"
+          SHA256="$(sha256sum "$RELEASE_APK" | cut -d ' ' -f1 | tr '[:upper:]' '[:lower:]')"
+          echo "Manifest inputs: tag=$TAG_NAME minSdk=$MIN_SDK sizeBytes=$SIZE_BYTES sha256=$SHA256"
+
+          node -e '
+          const fs = require("fs");
+          const meta = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+          const els = (meta.elements || []).filter(
+            (e) => typeof e.outputFile === "string" && /-release\.apk$/.test(e.outputFile)
+          );
+          if (els.length !== 1) {
+            console.error("expected exactly one release element in metadata, got " + els.length);
+            process.exit(1);
+          }
+          // versionCode / versionName 来自同一次构建的 output-metadata.json，与 APK 一致。
+          const versionCode = Number(els[0].versionCode);
+          const versionName = String(els[0].versionName || "").trim();
+          if (!Number.isInteger(versionCode) || versionCode <= 0 || versionName.length === 0) {
+            console.error("invalid versionCode/versionName in metadata: " + JSON.stringify(els[0]));
+            process.exit(1);
+          }
+          const tag = process.argv[2];
+          const apkUrl = "https://github.com/arbaleast/livetv/releases/download/" + tag + "/livetv-" + tag + "-release.apk";
+          const mirrors = [
+            "https://gh-proxy.com/" + apkUrl,
+            "https://ghfast.top/" + apkUrl,
+            "https://ghproxy.net/" + apkUrl,
+          ];
+          const manifest = {
+            schemaVersion: 1,
+            versionCode: versionCode,
+            versionName: versionName,
+            minSdk: Number(process.argv[3]),
+            forceUpdate: false,
+            changelog: [],
+            apkUrl: apkUrl,
+            mirrors: mirrors,
+            sizeBytes: Number(process.argv[4]),
+            sha256: process.argv[5].toLowerCase(),
+          };
+          const out = process.argv[6];
+          fs.writeFileSync(out, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+          // 回读校验：JSON.parse 必须成功，且关键字段非空/合法。
+          const parsed = JSON.parse(fs.readFileSync(out, "utf8"));
+          if (parsed.schemaVersion !== 1) throw new Error("schemaVersion must be 1");
+          const required = ["versionCode", "versionName", "minSdk", "apkUrl", "sizeBytes", "sha256"];
+          for (const key of required) {
+            const value = parsed[key];
+            if (value === undefined || value === null || value === "") throw new Error("empty field: " + key);
+            if (typeof value === "number" && !Number.isFinite(value)) throw new Error("invalid number: " + key);
+          }
+          if (!Number.isInteger(parsed.versionCode) || parsed.versionCode <= 0) throw new Error("bad versionCode");
+          if (!Number.isInteger(parsed.minSdk) || parsed.minSdk <= 0) throw new Error("bad minSdk");
+          if (!Number.isInteger(parsed.sizeBytes) || parsed.sizeBytes <= 0) throw new Error("bad sizeBytes");
+          if (!/^[0-9a-f]{64}$/.test(parsed.sha256)) throw new Error("bad sha256");
+          if (!Array.isArray(parsed.mirrors) || parsed.mirrors.length !== 3) throw new Error("bad mirrors");
+          console.log("Generated " + out + " " + JSON.stringify({
+            versionCode: parsed.versionCode,
+            versionName: parsed.versionName,
+            minSdk: parsed.minSdk,
+            sizeBytes: parsed.sizeBytes,
+          }));
+          ' "$METADATA_FILE" "$TAG_NAME" "$MIN_SDK" "$SIZE_BYTES" "$SHA256" "$MANIFEST_FILE"
+
       - name: Clean Up Keystore
         if: always()
         run: rm -f "$GITHUB_WORKSPACE/release.keystore"
@@ -146,4 +248,5 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/*.apk
+            release-assets/update.json
             app/build/outputs/apk/release/output-metadata.json

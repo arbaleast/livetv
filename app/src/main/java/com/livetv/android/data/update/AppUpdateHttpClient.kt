@@ -61,12 +61,18 @@ class HttpUrlConnectionAppUpdateClient(
             onFailure = { ManifestFetchResult.Failed(it) },
             onCancelled = { ManifestFetchResult.Failed("cancelled") },
         ) { connection ->
+            if (ReleaseResponsePolicy.isHtmlContentType(connection.contentType)) {
+                return@executeWithRedirects ManifestFetchResult.Failed("html manifest response")
+            }
             val len = connection.contentLengthLong
             if (len > MAX_MANIFEST_BYTES) {
                 return@executeWithRedirects ManifestFetchResult.Failed("manifest exceeds 64KB")
             }
             val body = connection.inputStream?.use { readCappedString(it, MAX_MANIFEST_BYTES) }
                 ?: return@executeWithRedirects ManifestFetchResult.Failed("manifest exceeds 64KB")
+            if (ReleaseResponsePolicy.looksLikeHtmlBody(body.take(HTML_BODY_PREFIX_CHARS))) {
+                return@executeWithRedirects ManifestFetchResult.Failed("html manifest response")
+            }
             ManifestFetchResult.Success(body)
         }
     }
@@ -96,6 +102,9 @@ class HttpUrlConnectionAppUpdateClient(
             onFailure = { ApkDownloadResult.Failed(it) },
             onCancelled = { ApkDownloadResult.Cancelled },
         ) { connection ->
+            if (ReleaseResponsePolicy.isHtmlContentType(connection.contentType)) {
+                return@executeWithRedirects ApkDownloadResult.Failed("html apk response")
+            }
             val contentLength = connection.contentLengthLong
             if (contentLength > 0L && (contentLength > AppUpdateManifestParser.MAX_APK_BYTES || contentLength != expectedSizeBytes)) {
                 return@executeWithRedirects ApkDownloadResult.Failed("unexpected content-length: $contentLength")
@@ -105,6 +114,7 @@ class HttpUrlConnectionAppUpdateClient(
             var totalRead = 0L
             val buffer = ByteArray(16 * 1024)
             var lastReportedPercent = -1
+            var apkMagicChecked = false
 
             connection.inputStream.use { input ->
                 FileOutputStream(destTmpFile).use { fos ->
@@ -114,6 +124,12 @@ class HttpUrlConnectionAppUpdateClient(
                         }
                         val read = input.read(buffer)
                         if (read <= 0) break
+                        if (!apkMagicChecked) {
+                            if (!ReleaseResponsePolicy.isValidApkMagic(buffer, read)) {
+                                return@executeWithRedirects ApkDownloadResult.Failed("invalid apk magic")
+                            }
+                            apkMagicChecked = true
+                        }
                         totalRead += read
                         if (totalRead > AppUpdateManifestParser.MAX_APK_BYTES || totalRead > expectedSizeBytes) {
                             return@executeWithRedirects ApkDownloadResult.Failed("downloaded bytes exceed expected size")
@@ -242,6 +258,7 @@ class HttpUrlConnectionAppUpdateClient(
         const val APK_READ_TIMEOUT_MS = 15_000
         const val MAX_MANIFEST_BYTES = 64 * 1024
         const val MAX_REDIRECTS = 3
+        private const val HTML_BODY_PREFIX_CHARS = 256
 
         private val REDIRECT_CODES = setOf(301, 302, 307, 308)
     }

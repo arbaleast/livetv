@@ -35,7 +35,7 @@ flowchart TD
     CctvPlay --> Fallback["手机 4K 轮播 / 原生失效 → CctvWebPlayerActivity 兜底（电视 1–17 始终原生）"]
 ```
 
-除此之外，首页启动后还有一条独立的后台支线：`AppUpdateCoordinator` 拉取更新清单做版本号比对，有新版本时在电视端弹出 `TvUpdateDialog`、在手机端弹出 `MobileUpdateDialog`。
+除此之外，首页启动后还有一条独立的后台支线：`AppUpdateCoordinator` 按候选源拉取更新清单，做版本号比对和下载校验。清单走自有主源与 GitHub Release 镜像，安装包优先走加速源，裸 GitHub 直连垫底；有新版本时在电视端弹出 `TvUpdateDialog`、在手机端弹出 `MobileUpdateDialog`。
 
 ## 源码包结构地图
 
@@ -49,7 +49,7 @@ app/src/main/java/com/livetv/android/
 ├── data/                         # 数据获取与解析层
 │   ├── cctv/                     # 读取随包 assets/cctv_channels.json 静态名录、本地 MD5 鉴权选源与央视 EPG 节目单抓取缓存
 │   ├── mgtv/                     # MGTV 在线目录抓取、本地 MD5 签名、白盒选源与流地址解析
-│   └── update/                   # 应用内更新清单解析、镜像回退下载与策略判定
+│   └── update/                   # 应用内更新清单解析、多源降级下载、响应守卫与策略判定
 ├── player/                       # 播放状态机与策略层：除 PlayerManager.kt 外全部为纯 Kotlin（重试、切台、错误归约、广告静音状态机）
 ├── media/                        # Media3 扩展与端侧模型：ScopedHeaderDataSourceFactory、CCTV wasm 分片解密 DataSource、Anime4K GLSL 超分特效、sherpa-onnx 广告语音检测
 ├── webplayer/                    # 手机端 CCTV 隔离 WebView 引擎：资源拦截、内存 LRU 缓存、1-Slot 预热、2 秒保活与跨引擎尾帧抓拍

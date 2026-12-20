@@ -80,6 +80,12 @@ class AppUpdateCoordinator(
         if (!checkInFlight.compareAndSet(false, true)) {
             return
         }
+        val candidateUrls = ReleaseMirrorPolicy.buildManifestCandidateUrls(url)
+        if (candidateUrls.isEmpty()) {
+            checkInFlight.set(false)
+            if (manual) postState(onState, State.NotConfigured)
+            return
+        }
 
         if (manual) {
             postState(onState, State.Checking)
@@ -88,40 +94,47 @@ class AppUpdateCoordinator(
         executor.execute {
             try {
                 cleanupOldFiles()
-                when (val fetch = httpClient.fetchManifest(url)) {
-                    is ManifestFetchResult.Success -> {
-                        val manifest = AppUpdateManifestParser.parse(fetch.body)
-                        if (manifest == null) {
-                            logSink.w(LogTag.HTTP) { "invalid update manifest ignored" }
-                            postState(onState, State.Failed(reason = "更新清单格式无效", manual = manual))
+                var lastFailure = "更新检查失败"
+                for ((index, candidateUrl) in candidateUrls.withIndex()) {
+                    when (val fetch = httpClient.fetchManifest(candidateUrl)) {
+                        is ManifestFetchResult.Success -> {
+                            val manifest = AppUpdateManifestParser.parse(fetch.body)
+                            if (manifest == null) {
+                                lastFailure = "更新清单格式无效"
+                                logSink.w(LogTag.HTTP) { "manifest candidate ${index + 1}/${candidateUrls.size} invalid" }
+                                continue
+                            }
+                            preferenceStore.setLastUpdateCheckMs(nowMs())
+                            val decision = AppUpdatePolicy.evaluate(
+                                manifest = manifest,
+                                currentVersionCode = currentVersionCode,
+                                deviceSdk = deviceSdk,
+                                ignoredVersionCode = preferenceStore.getIgnoredUpdateVersionCode(),
+                                manual = manual,
+                            )
+                            when (decision) {
+                                is AppUpdatePolicy.Decision.Available -> {
+                                    postState(onState, State.Available(decision.manifest))
+                                }
+                                AppUpdatePolicy.Decision.UpToDate,
+                                AppUpdatePolicy.Decision.SdkTooLow,
+                                -> {
+                                    if (manual) postState(onState, State.UpToDate)
+                                }
+                                AppUpdatePolicy.Decision.Ignored -> Unit
+                            }
                             return@execute
                         }
-                        preferenceStore.setLastUpdateCheckMs(nowMs())
-                        val decision = AppUpdatePolicy.evaluate(
-                            manifest = manifest,
-                            currentVersionCode = currentVersionCode,
-                            deviceSdk = deviceSdk,
-                            ignoredVersionCode = preferenceStore.getIgnoredUpdateVersionCode(),
-                            manual = manual,
-                        )
-                        when (decision) {
-                            is AppUpdatePolicy.Decision.Available -> {
-                                postState(onState, State.Available(decision.manifest))
+
+                        is ManifestFetchResult.Failed -> {
+                            lastFailure = fetch.reason
+                            logSink.d(LogTag.HTTP) {
+                                "manifest candidate ${index + 1}/${candidateUrls.size} failed: ${fetch.reason}"
                             }
-                            AppUpdatePolicy.Decision.UpToDate,
-                            AppUpdatePolicy.Decision.SdkTooLow,
-                            -> {
-                                if (manual) postState(onState, State.UpToDate)
-                            }
-                            AppUpdatePolicy.Decision.Ignored -> Unit
                         }
                     }
-
-                    is ManifestFetchResult.Failed -> {
-                        logSink.d(LogTag.HTTP) { "update check failed: ${fetch.reason}" }
-                        postState(onState, State.Failed(reason = fetch.reason, manual = manual))
-                    }
                 }
+                postState(onState, State.Failed(reason = lastFailure, manual = manual))
             } finally {
                 checkInFlight.set(false)
             }
@@ -155,7 +168,7 @@ class AppUpdateCoordinator(
                     runCatching { targetApk.delete() }
                 }
 
-                val urls = manifest.candidateUrls
+                val urls = ReleaseMirrorPolicy.buildApkCandidateUrls(manifest.candidateUrls)
                 var lastFailure = "download failed"
                 for ((index, url) in urls.withIndex()) {
                     if (cancelSignal.get()) {

@@ -17,7 +17,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 | 频道目录 | `Channel`、`ChannelCategory` | 随包 assets 静态名录 + MGTV 在线目录 | `CompositeCatalogCoordinator`、`ChannelCatalogMerger` | `ChannelCatalogStore` 进程内快照 |
 | 直播流 | `ResolvedStream`、`StreamResolveResult` | MGTV 本地签名选源 + CCTV DN 鉴权 | `StreamRefreshCoordinator`、`SessionGenerationGate` | 会话缓存 + 匿名设备标识 |
 | 节目单 | `CctvEpgProgram`、`CctvEpgResolution` | CCTV JSONP 接口 | `CctvEpgRepository` | `CctvEpgStore` 内存缓存 |
-| 应用更新 | `AppUpdateManifest`、决策四态 | 更新清单接口 + APK 镜像 | `AppUpdateCoordinator`、`AppUpdatePolicy` | 私有目录文件 + 偏好 |
+| 应用更新 | `AppUpdateManifest`、决策四态 | 自有清单主源、GitHub Release 清单镜像与 APK 加速源 | `AppUpdateCoordinator`、`AppUpdatePolicy`、`ReleaseMirrorPolicy`、`ReleaseResponsePolicy` | 私有目录文件 + 偏好 |
 | 日志与标识 | `LogTag`、`LogSink`、`LogSanitizer` | 端侧采集与脱敏 | 无状态输出 | 匿名设备标识持久化 |
 
 > [!IMPORTANT]
@@ -106,27 +106,32 @@ flowchart TD
 
 ## 应用更新数据
 
-更新链路先校验清单再决定是否升级，下载时逐镜像回退并边下边校验摘要。
+应用更新先按候选源拉取清单，再按加速源优先顺序下载安装包。响应防劫持、包大小与摘要校验贯穿两段。
 
-**结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策——可升级、已是最新、已忽略、系统版本过低。清单只接受 https 地址，http 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
+**结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策：可升级、已是最新、已忽略、系统版本过低。`ReleaseMirrorPolicy` 生成清单与安装包候选链，`ReleaseResponsePolicy` 判别 HTML 假响应与 APK 魔数。清单只接受 HTTPS 地址，HTTP 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
 
 **处理**。检查与下载分两段：
+
+- 清单候选：生产默认链依次为自有主源、三个公共代理拼接的 GitHub Release 清单、GitHub 清单直连。Debug 人工覆写只访问覆写地址，不混入公网候选。
+- 安装包候选：本地测试地址保持原顺序并去重。公网场景先放自定义非 GitHub 直连源，再放内置代理与清单已有加速源，裸 GitHub 直连统一垫底。重复代理前缀会折叠，不生成双层代理。
+- 响应守卫：清单与安装包都拦截 `text/html`、`application/xhtml+xml` 和 HTML 正文前缀。安装包写入临时文件前还要校验 `PK\x03\x04` 本地文件头；大小不符、下载超限或 SHA-256 不符都会切换下一个源。
+- 发版契约：Release 工作流在签名校验通过后，从构建元数据读取版本、从实际 APK 计算大小与摘要，生成 `update.json`，并把清单与 APK 一起上传为 Release 资产。
 
 ```mermaid
 flowchart TD
     Start["首页检查更新"] --> Check["AppUpdateCoordinator.checkForUpdates"]
     Check --> Guard{"冷却期内 / 已在途？"}
     Guard -- "是" --> Skip["跳过本次检查"]
-    Guard -- "否" --> Manifest["取清单并校验 AppUpdateManifest<br/>仅 HTTPS · 校验包大小与摘要格式"]
+    Guard -- "否" --> Manifest["按 ReleaseMirrorPolicy 顺序取清单<br/>拦截 HTML 假响应 · 校验 AppUpdateManifest"]
 
     Manifest --> Eval["AppUpdatePolicy.evaluate<br/>按固定顺序四态判定"]
     Eval --> EndState["已是最新 / 系统版本过低 / 已忽略"]
     Eval --> Upgradable["可升级"]
 
-    Upgradable -- "用户确认" --> Dl["startDownload"]
+    Upgradable -- "用户确认" --> Dl["startDownload<br/>按加速源优先顺序生成候选链"]
     Dl --> Reuse{"已有校验通过的旧包？"}
     Reuse -- "是" --> Ready["待安装"]
-    Reuse -- "否" --> Mirror["逐镜像调用 downloadApk<br/>限重定向 · 禁降级 · 边下边算 SHA-256"]
+    Reuse -- "否" --> Mirror["逐源调用 downloadApk<br/>拦截 HTML 与非 ZIP 魔数 · 禁降级 · 边下边算 SHA-256"]
 
     Mirror -- "校验通过并改名" --> Ready
     Mirror -- "失败" --> HasNext{"还有备用镜像？"}
@@ -134,7 +139,7 @@ flowchart TD
     HasNext -- "否" --> Fail["全部镜像失败报错"]
 ```
 
-四态按固定顺序判定：版本不高于当前即最新，系统版本低于下限即不兼容，非手动检查且命中冷却与忽略条件即忽略，其余才可升级。下载先复用已校验的旧包，否则逐个镜像尝试，成功即改名待安装，全部失败才报错；下载限制重定向跳数、禁止 https 降级到 http，且边下边算摘要。
+四态按固定顺序判定：版本不高于当前即最新，系统版本低于下限即不兼容，非手动检查且命中冷却与忽略条件即忽略，其余才可升级。下载先复用已校验的旧包，否则逐个候选源尝试，成功即改名待安装，全部失败才报错。下载限制重定向跳数，禁止 HTTPS 降级到 HTTP，并校验 ZIP 魔数、包大小与摘要。用户取消时立即停止，不继续切换候选源。
 
 **存储**。APK 与临时文件落在应用私有更新目录，校验通过才改名保留；上次检查时间与忽略版本经偏好接口持久化。残留临时文件和旧版本包会定期清理，用户清缓存会取消下载并清空目录。
 
@@ -166,7 +171,7 @@ flowchart TD
 | 频道目录 | `CompositeCatalogCoordinatorTest`、`ChannelCatalogMergerTest`、`ChannelCatalogStoreTest`、`CctvCatalogSourceGuardTest` |
 | 直播流 | `StreamRefreshCoordinatorTest`、`HeaderHostPolicyTest`、`MgtvSourceSelectorTest`、`CctvDnStreamResolverTest` |
 | 节目单 | `CctvEpgRepositoryTest`、`CctvEpgScheduleTest`、`CctvEpgStoreTest`、`CctvEpgParserTest` |
-| 应用更新 | `AppUpdateCoordinatorTest`、`AppUpdatePolicyAndParserTest` |
+| 应用更新 | `AppUpdateCoordinatorTest`、`AppUpdatePolicyAndParserTest`、`ReleaseMirrorPolicyTest`、`ReleaseResponsePolicyTest` |
 | 日志与标识 | `LogSanitizerTest` |
 
 把要验证的类别对应类名填入 `--tests` 后运行：
@@ -176,6 +181,8 @@ flowchart TD
   --tests "*CompositeCatalogCoordinatorTest" \
   --tests "*CctvEpgRepositoryTest" \
   --tests "*AppUpdateCoordinatorTest" \
+  --tests "*ReleaseMirrorPolicyTest" \
+  --tests "*ReleaseResponsePolicyTest" \
   --tests "*LogSanitizerTest" \
   --console=plain --no-daemon
 ```
