@@ -196,20 +196,40 @@ internal object VodRedirectGuard {
 internal object VodHttpRangeCodec {
     private const val LENGTH_UNSET = C.LENGTH_UNSET.toLong()
 
-    /** 依据 position/length 生成 Range 头；全量请求返回 null。 */
-    fun rangeHeader(position: Long, length: Long): String? {
-        if (position == 0L && length == C.LENGTH_UNSET.toLong()) return null
-        if (position < 0L) return null
-        return if (length == C.LENGTH_UNSET.toLong()) {
-            "bytes=$position-"
-        } else {
-            if (length <= 0L) return null
-            "bytes=$position-${position + length - 1}"
-        }
+    /** 结构化 `Content-Range` 区间：`bytes <start>-<end>/<total或*>`。 */
+    data class ContentRange(val start: Long, val end: Long, val total: Long?)
+
+    /**
+     * 可读字节数解析结果。
+     *
+     * 显式区分「未知长度（[Valid] 且 bytesToRead == [C.LENGTH_UNSET]）」与
+     * 「206 响应非法（[Invalid]）」——后者必须抛错拒绝，不能被 `read()` 当成
+     * 未知长度合法流继续读取错位字节。
+     */
+    sealed interface RangeResolution {
+        data class Valid(val bytesToRead: Long) : RangeResolution
+        data class Invalid(val reason: String) : RangeResolution
     }
 
-    /** 解析 `bytes <start>-<end>/<total>` 的本次响应字节数（end-start+1）；非法返回 null。 */
-    fun contentRangeLength(contentRange: String?): Long? {
+    /** 依据 position/length 生成 Range 头；全量请求返回 null。溢出时把终点封顶到 [Long.MAX_VALUE]。 */
+    fun rangeHeader(position: Long, length: Long): String? {
+        if (position < 0L) return null
+        if (length == LENGTH_UNSET) {
+            return if (position == 0L) null else "bytes=$position-"
+        }
+        if (length <= 0L) return null
+        // position + length - 1 可能溢出为负：先比较，再安全求和，保证 end >= position。
+        val end = if (length - 1L > Long.MAX_VALUE - position) Long.MAX_VALUE else position + length - 1L
+        return "bytes=$position-$end"
+    }
+
+    /**
+     * 严格解析 `bytes <start>-<end>/<total或*>`：
+     * - 要求 start >= 0、end >= start；
+     * - total 非空时要求 total > 0 且 end < total；
+     * - 溢出保护：end - start == [Long.MAX_VALUE] 时区间长度会溢出，视为非法。
+     */
+    fun parseContentRange(contentRange: String?): ContentRange? {
         if (contentRange.isNullOrBlank()) return null
         val trimmed = contentRange.trim()
         val body = when {
@@ -218,20 +238,91 @@ internal object VodHttpRangeCodec {
             else -> return null
         }
         val slash = body.indexOf('/')
-        val span = if (slash >= 0) body.substring(0, slash) else body
+        val span: String
+        val total: Long?
+        if (slash >= 0) {
+            span = body.substring(0, slash)
+            val totalText = body.substring(slash + 1).trim()
+            if (totalText == "*") {
+                total = null
+            } else {
+                total = totalText.toLongOrNull() ?: return null
+                if (total <= 0L) return null
+            }
+        } else {
+            span = body
+            total = null
+        }
         val dash = span.indexOf('-')
         if (dash <= 0 || dash == span.length - 1) return null
         val start = span.substring(0, dash).trim().toLongOrNull() ?: return null
         val end = span.substring(dash + 1).trim().toLongOrNull() ?: return null
-        if (end < start) return null
-        return end - start + 1
+        if (start < 0L || end < start) return null
+        if (total != null && end >= total) return null
+        // end - start 落在 [0, Long.MAX_VALUE]，不会溢出；等于 MAX 时 +1 会翻转成负数。
+        if (end - start == Long.MAX_VALUE) return null
+        return ContentRange(start, end, total)
+    }
+
+    /** 便捷入口：返回 Content-Range 的本次字节数（end-start+1）；非法返回 null。 */
+    fun contentRangeLength(contentRange: String?): Long? {
+        val parsed = parseContentRange(contentRange) ?: return null
+        return parsed.end - parsed.start + 1
     }
 
     /**
-     * 计算实际可读字节数 `bytesToRead`：
-     * - 有 length 上限时取 min(length, 服务端可用字节)；
-     * - 206 用 `Content-Range`/`Content-Length`，200 用 `contentLength - position`；
-     * - 可用字节未知时返回 [C.LENGTH_UNSET]。
+     * 结构化解析实际可读字节数，显式区分未知长度与非法 206 响应。
+     * - 206 且 Content-Range 非空：必须可解析、起点等于请求位置、长度与 Content-Length 一致；
+     * - 206 且无 Content-Range：仅零起点可采信 Content-Length，非零点视为非法；
+     * - 200 等其他状态：按 contentLength - requestedPosition 计算，越过末尾视为非法。
+     */
+    fun resolveBytesToRead(
+        responseCode: Int,
+        requestedPosition: Long,
+        requestedLength: Long,
+        contentLength: Long,
+        contentRange: String?,
+    ): RangeResolution {
+        val available: Long
+        if (responseCode == 206) {
+            if (!contentRange.isNullOrBlank()) {
+                val parsed = parseContentRange(contentRange)
+                    ?: return RangeResolution.Invalid("malformed Content-Range")
+                if (parsed.start != requestedPosition) {
+                    return RangeResolution.Invalid("Content-Range start mismatch")
+                }
+                val rangeLen = parsed.end - parsed.start + 1
+                if (contentLength >= 0L && contentLength != rangeLen) {
+                    return RangeResolution.Invalid("Content-Length mismatch Content-Range")
+                }
+                available = rangeLen
+            } else {
+                if (requestedPosition > 0L) {
+                    return RangeResolution.Invalid("missing Content-Range for offset 206")
+                }
+                available = if (contentLength >= 0L) contentLength else LENGTH_UNSET
+            }
+        } else {
+            if (contentLength >= 0L) {
+                if (requestedPosition > contentLength) {
+                    return RangeResolution.Invalid("requested position beyond Content-Length")
+                }
+                available = (contentLength - requestedPosition).coerceAtLeast(0L)
+            } else {
+                available = LENGTH_UNSET
+            }
+        }
+        val capped = if (requestedLength != LENGTH_UNSET) {
+            if (available == LENGTH_UNSET) requestedLength else minOf(requestedLength, available)
+        } else {
+            available
+        }
+        return RangeResolution.Valid(capped)
+    }
+
+    /**
+     * 便捷入口（测试/兼容）：按既有宽松语义返回实际可读字节数。
+     * 生产决策请走 [resolveBytesToRead]，以区分未知长度与非法响应（本入口不抛错）。
      */
     fun bytesToRead(
         responseCode: Int,
@@ -409,13 +500,26 @@ private class VodNonRedirectingHttpDataSource(
                     )
                 }
             }
-            bytesToRead = VodHttpRangeCodec.bytesToRead(
+            // 传入真实 dataSpec.position（不再对 206 写成 0L）：非法 206 必须显式抛错，
+            // 不能退化为 LENGTH_UNSET 被 read() 当成未知长度合法流继续读错位字节。
+            bytesToRead = when (val resolution = VodHttpRangeCodec.resolveBytesToRead(
                 responseCode = statusCode,
-                position = if (statusCode == 200) dataSpec.position else 0L,
+                requestedPosition = dataSpec.position,
                 requestedLength = dataSpec.length,
                 contentLength = conn.contentLengthLong,
                 contentRange = conn.getHeaderField("Content-Range"),
-            )
+            )) {
+                is VodHttpRangeCodec.RangeResolution.Invalid -> {
+                    close() // 分支拒绝前先断开连接、释放流
+                    throw HttpDataSource.HttpDataSourceException(
+                        IOException("Invalid HTTP range response: ${resolution.reason}"),
+                        dataSpec,
+                        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                        HttpDataSource.HttpDataSourceException.TYPE_OPEN,
+                    )
+                }
+                is VodHttpRangeCodec.RangeResolution.Valid -> resolution.bytesToRead
+            }
             bytesRead = 0L
             bytesToRead
         } catch (e: HttpDataSource.InvalidResponseCodeException) {
