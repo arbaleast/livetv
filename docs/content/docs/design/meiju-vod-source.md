@@ -18,6 +18,7 @@ weight: 32
 | 抓包正文留存 | 详情页、播放页、播放器页三份 HTML 存于临时目录 `.tmp/har-recon/`，未入库 | 提取播放器参数、选集链接与播放器脚本 |
 | 在线复核（目标站详情与播放页） | `https://www.xingfan.cc/xijupian/gongfu2026/` 与 `/xijupian/gongfu2026/1-1.html` 均返回 HTTP/2 200、`server: nginx`、`cf-mitigated` 为空；播放页内联对象给出聚合 id `CMjg0NjVfMG1hYw==` | 目标站当前可达，聚合 id 可从静态 HTML 提取，无需执行脚本 |
 | 在线复核（目标站列表与跨栏目） | `/dianying/`（13578 部、末页 `index-566.html`）、`/dianshiju/`（末页 `index-579.html`）、`/xijupian/`（2534 部、末页 `index-106.html`）、`/dongman/`（末页 `index-5.html`）均为单页 24 部、`a.proto-rim.group` 网格卡片与 `/<栏目>/index-N.html` 分页模板；`/zongyi/` 共用同一模板，上游当前精选 0 部 | 多栏目共用同一列表卡片、分页与播放器模板，全量电影入口应指向 `/dianying/` |
+| 在线复核（目标站站内搜索） | `GET /search/?wd=<UTF-8 编码关键词>`（“指环王” 9 条、“隐瞒” 3 条、单字“人” 3390 条、无效词 0 条）与路径分页 `/search/<编码关键词>-2.html`、`/search/?wd=<编码关键词>&cid=1` 均直连返回 HTTP/2 200、`server: nginx`、`cf-mitigated` 为空，无挑战或频控；`?page=2` 查询参数被服务端忽略 | 站内搜索可原生直连且支持单字检索，翻页必须走路径模板，结果页使用独立 `a.rim-card` 卡片结构 |
 | 在线复核（聚合接口） | 播放器页 `https://new.playerla.com/parse?id=...` 返回 HTTP 200；`back.playerla.com/s/mjplay/api/hub/resolve` 在终端代理出口与真机常规网络均返回 HTTP 403 与 `cf-mitigated: challenge`；`new.playerla.com/api/hub/resolve` 在两种网络下均返回 HTTP 200 与线路 JSON | 聚合路径存在挑战差异，但目标站样本存在原生可达的合法解析路径 |
 
 > [!NOTE] 口径
@@ -33,6 +34,7 @@ weight: 32
 |---|---|---|
 | 分类入口 | 站点根路径实测给出电视剧（`/dianshiju/`）、电影（`/dianying/`，13578 部、末页 `index-566.html`）、动漫（`/dongman/`）、综艺（`/zongyi/`，当前 0 部）四大主栏目及子栏目（如喜剧片 `/xijupian/` 共 2534 部、末页 `index-106.html`） | 四大主栏目分类路径与展示名 |
 | 列表页 | 网格容器内每张卡片外层即 `<a href="/<子栏目>/<标识>/" class="proto-rim group">`（单页 24 张），海报在 `img src`（部分条目可为空串），纯片名在卡片主标题段落与 `img alt`，地区/年份/更新状态位于独立子节点；分页链接形如 `/<栏目>/index-2.html`，首页不带编号 | 列表字段映射与翻页规则已有实证 |
+| 站内搜索页 | 首页请求 `GET /search/?wd=<UTF-8 URL 编码关键词>`（支持单字检索，可选分类筛选 `&cid=1/2/3`），第 N 页（`N >= 2`）走路径分页 `/search/<UTF-8 URL 编码关键词>-<N>.html`；`<main>` 内卡片为 `a.rim-card`（单页 20 张），无隐藏列表视图，详情 `href` 与列表页一致 | 站内搜索请求、路径分页与结果卡片映射规则 |
 | 详情页 | `#hero-section` 含首个 `h1` 纯片名、主海报 `img.mxu-ar23-cover`（另有 `og:image` 与背景图）、元信息标签与“立即播放”按钮；`#playlist` 含 `data-tab-target="detail_line_N"` 源切换按钮与对应 `#detail_line_N` 面板内的 `a.episode-link` 选集链接 | 剧集元数据、可读源名与选集链接边界 |
 | 播放页 | 内联对象 `zanpiancms_player` 给出 `url`（聚合 id）、`name`（`juhe`）、`apiurl`（`//new.playerla.com/parse?id=`）；`guestPayload` 给出 `vod_id`、`sid`、`pid`、`title`、`part`、`pic`、`play_url`、`type` | 聚合 id 与可映射为领域条目的最小字段集 |
 
@@ -43,6 +45,7 @@ weight: 32
 - **目录页网格与隐藏列表视图隔离**：列表页同时输出 `viewMode==='grid'`（24 张 `a.proto-rim.group` 网格卡片）与紧随其后的隐藏 `viewMode==='list'`（24 条无 `proto-rim` 的列表项，内含片名与地区、年份、状态拼接文本）。解析器必须以完整的 `<a ... class="...proto-rim...">...</a>` 标签为卡片边界（兼容属性顺序）或限定在网格容器内，禁止在 `class=` 属性位置切片导致丢卡并跨入隐藏列表视图引发图文错位；纯片名从主标题段落提取（回退 `img alt`），地区、年份、更新状态独立提取不拼入标题；海报读取 `img src`（兼容 `data-original` 与 `data-src`），空串留空由界面降级占位图。
 - **详情页主海报优先级**：优先提取 `#hero-section` 内的 2:3 竖版封面 `img.mxu-ar23-cover`，次选 `<meta property="og:image">`；禁止按泛 `object-cover` 抓取整页首个图片，否则会误抓顶部导航「近期热播」下拉框中的推荐缩略图。
 - **详情页播放源名与选集隔离**：播放源按钮位于 `#playlist` 内 `data-tab-group="detail-lines"` 下的 `data-tab-target="detail_line_N"`，按钮文本即对应源的可读名称（如“云播”）；选集链接必须严格限定在各 `<div id="detail_line_N">` 面板内的 `a.episode-link` 节点提取，禁止全页扫描 `.html` 链接，以隔离 `#hero-section` 的“立即播放”按钮与 `#playlist` 顶部的“进入播放页”按钮。热播剧集头部可能标注总集数，实际可播集数以对应源面板内的 `a.episode-link` 为准。
+- **站内搜索协议与结果页 DOM 边界**：第 1 页使用 `GET /search/?wd=<UTF-8 URL 编码关键词>`，第 N 页（`N >= 2`）必须使用路径分页模板 `/search/<UTF-8 URL 编码关键词>-<N>.html`（服务端忽略 `?page=N` 查询参数）；支持单字检索且原生直连返回 200，无 Cloudflare 挑战；关键词包含 `/` 或 `-` 等路径敏感字符时须在路径段完成百分号编码转义。结果页不复用目录页的 `a.proto-rim.group`，也不含隐藏 `viewMode==='list'` 视图，所有结果卡片集中于 `<main>` 内的 `<a href="/<子栏目>/<标识>/" class="rim-card ...">`（单页 20 条，详情 `href` 与目录页同构）。总结果数位于页面顶部摘要（“找到 N 个结果”）与 `<main>` 区块头（“共 N 个”），下一页链接位于 `.pagination-wrap` 下的 `li.next > a`（末页或空结果时 `.pagination-wrap` 为空）；纯片名优先取 `img alt`，或提取标题段落 `<p>` 并去除命中关键词的高亮 `<span>` 标签；分类角标取 `.vtag`，年份副信息取后续年份段落；海报读取 `img src`，空串 `src=""` 留空由界面降级占位图；空结果页 `<main>` 内无任何 `a.rim-card` 节点。
 
 > [!NOTE] 合规边界
 > 游客态可读取数据不等于获得在应用中二次分发或播放的授权。内容访问、播放使用、分发与再传播三项授权需另行确认，未确认前不接入真实内容。

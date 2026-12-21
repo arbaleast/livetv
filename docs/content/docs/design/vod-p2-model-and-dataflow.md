@@ -125,6 +125,7 @@ object VodEpisodeOrdering {
 | 级别 | 触发时机 | 输入 | 输出 |
 |---|---|---|---|
 | L1 分类与分页列表 | 打开分类、翻页 | `siteKey`、`categoryId`、页码 | `VodPageResult` |
+| L1.5 站内搜索与分页 | 提交关键词、搜索结果翻页 | `siteKey`、规范化关键词 `query`、页码 | `VodSearchPageResult` |
 | L2 作品详情与选集 | 打开具体作品 | `siteKey`、`workId` | `VodDetailResult` |
 | L3 播放会话解析 | 点击具体剧集 | `VodEpisodeRef` | P1 `VodResolveResult` |
 
@@ -175,7 +176,27 @@ sealed interface VodDetailResult {
     data class Success(val detail: VodWorkDetail) : VodDetailResult
     data class Failure(val error: VodLoadError) : VodDetailResult
 }
+
+sealed interface VodSearchPageResult {
+    data class Success(
+        val page: Int,
+        val works: List<VodWorkSummary>,
+        val hasMore: Boolean,
+        val totalCount: Int? = null,
+    ) : VodSearchPageResult
+
+    data class PageError(
+        val page: Int,
+        val error: VodLoadError,
+    ) : VodSearchPageResult
+}
 ```
+
+站内搜索与分页契约：
+
+- 内容适配器与加载层（如 `VodContentAdapter` / `XingfanCatalogLoader`）提供按关键词与页码检索的方法 `searchPage(query: String, page: Int): VodSearchPageResult`，直接复用 `VodWorkSummary` 实体与 `VodLoadError` 错误语义，不另起平行作品模型。
+- 空白关键词在发起网络请求前直接拦截；`page == 1` 返回 `Success` 且 `works` 为空、`hasMore == false` 时进入无结果空态；`page > 1` 失败返回 `PageError(page, error)` 时保留已加载结果并允许尾部局部重试；`totalCount` 在上游页面可解析时透出，缺失时置空。
+- 关键词变更递增搜索加载世代，旧关键词的迟到回包按世代丢弃，绝不污染当前搜索结果列表。
 
 分页语义约定：
 
@@ -198,6 +219,7 @@ L2 详情链路对称：`VodDetailResult.Success` 更新详情缓存，`Failure`
 | 级别 | 请求身份 | 世代边界 | 过期处理 |
 |---|---|---|---|
 | L1 | `siteKey + categoryId + page` | 目录加载世代，切分类或刷新递增 | 过期回包不得写入当前快照 |
+| L1.5 | `siteKey + query + page` | 搜索加载世代，更换关键词或重新搜索递增 | 旧关键词迟到回包不得写入当前结果列表 |
 | L2 | `siteKey + workId` | 详情请求世代，快速切换作品时递增 | 作品 A 的迟到回包不得覆盖作品 B 的页面状态 |
 | L3 | `VodEpisodeRef` | P1 会话世代与加载世代，由解析委托与 `VodSessionController` 管理 | 过期结果不得提交到当前播放会话 |
 
@@ -217,6 +239,7 @@ V1 的 VOD 数据只驻留进程内存与随包只读配置，不新增磁盘表
 | 分页列表快照 | 各分类已加载页的有序缓存，键 `siteKey + categoryId + page` | 无 | 目录缓存协调器 | 不保留 | 按页数与 TTL 淘汰，按站点失效，阈值见参数表 |
 | 作品详情缓存 | `workId` 到 `VodWorkDetail` 的缓存，键 `siteKey + workId` | 无 | 详情缓存协调器 | 不保留 | 按 TTL 淘汰，页失败不写缓存 |
 | 播放会话缓存 | P1 `VodResolvedSession` 按 `VodEpisodeRef` 稳定键缓存 | 无 | 会话缓存协调器 | 不保留 | `forceRefresh` 主动失效，TTL 到期淘汰，阈值见参数表 |
+| 影视搜索历史 | 最近搜索关键词有序列表 | 独立轻量本地偏好存储（与直播偏好隔离） | VOD 搜索历史存储 | 保留 | 按规范化关键词去重并最新置顶，限定最大条数，支持单条删除与一键清空，不落盘流地址或播放定位 |
 | 续播进度、收藏、观看历史 | V1 无 | 无 | P3/P5 后置 | 不保留 | 只预留 `siteKey + workId + sourceId + episodeId` 稳定键，不建表 |
 
 ### 3.2 禁止落盘项
@@ -285,6 +308,7 @@ VOD 两侧与[架构红线]({{< relref "/docs/develop/architecture" >}})一致�
 | 8 | 缓存命中、淘汰与主动失效 | 命中未过期缓存；超限按最旧页淘汰；`forceRefresh` 覆盖旧会话 |
 | 9 | 三套独立策略逐跳复检 | media、header、image 三策略在 3xx 后各自复检；image 策略不绑定静态 CDN 白名单 |
 | 10 | 纯度守卫 | `domain/vod/` 零 Android、Media3、`org.json` 依赖，直播模块零侵入 |
+| 11 | 站内搜索结果态、世代隔离与历史规约 | 空关键词不发请求，`page == 1` 空列表进空态，`page > 1` 失败保留旧结果；更换关键词丢弃旧世代回包；搜索历史去重、最新置顶、超上限淘汰与一键清空 |
 
 ## 7. 门禁与边界声明
 
