@@ -36,9 +36,11 @@ data class VodWorkSummary(
     val title: String,
     val posterUrl: String,
     val detailPageUrl: String,
+    val badgeText: String = "",
+    val subtitle: String = "",
 )
 
-/** 详情容器视图。`episodes` 为有序剧集。 */
+/** 详情容器视图。`episodes` 为有序剧集，`sourceNames` 保持页面源顺序映射可读源名。 */
 data class VodWorkDetail(
     val siteKey: String,
     val workId: String,
@@ -46,6 +48,8 @@ data class VodWorkDetail(
     val posterUrl: String,
     val synopsis: String,
     val episodes: List<VodEpisode>,
+    val metaTags: List<String> = emptyList(),
+    val sourceNames: Map<String, String> = emptyMap(),
 )
 
 /** 剧集：只留标题与引用，站点/作品/源/集/播放页定位统一由 [ref] 承载。 */

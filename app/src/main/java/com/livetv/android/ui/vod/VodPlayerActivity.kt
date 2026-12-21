@@ -11,6 +11,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.livetv.android.LiveTvApplication
+import com.livetv.android.R
 import com.livetv.android.databinding.ActivityVodPlayerBinding
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.perf.PlaybackPerfRecorder
@@ -273,7 +274,7 @@ class VodPlayerActivity : AppCompatActivity() {
 
     private fun syncPlayPauseIcon(isPlaying: Boolean) {
         binding.vodPlayPause.setImageResource(
-            if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play,
         )
     }
 

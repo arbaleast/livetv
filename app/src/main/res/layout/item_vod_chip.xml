@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD 分类与多源胶囊项：复用共享 cb 胶囊样式，外层 48dp 触控热区 + 内层 34dp 视觉胶囊。 -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodChipRoot"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/mobile_home_touch_target_min"
+    android:layout_marginEnd="8dp"
+    android:clickable="true"
+    android:focusable="true">
+
+    <TextView
+        android:id="@+id/vodChipText"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/mobile_home_category_pill_visual_height"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_cb_category_chip"
+        android:duplicateParentState="true"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:paddingStart="16dp"
+        android:paddingTop="@dimen/mobile_home_category_pill_vertical_padding"
+        android:paddingEnd="16dp"
+        android:paddingBottom="@dimen/mobile_home_category_pill_vertical_padding"
+        android:textColor="@color/color_cb_category_text"
+        android:textSize="@dimen/stage_text_subtitle" />
+</FrameLayout>

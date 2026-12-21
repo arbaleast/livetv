@@ -1,13 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 剧集格：当前选中态由 @color/stage_drawer_item_selected 语义色表达，不写死十六进制。 -->
+<!-- VOD L2 选集格：stage_radius_sm 圆角暗玻璃常态 + 纯白反色高对比选中态 + 充足触控高度。 -->
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/vodEpisodeText"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/stage_action_normal"
+    android:background="@drawable/bg_vod_episode_cell"
+    android:clickable="true"
     android:ellipsize="end"
+    android:focusable="true"
     android:gravity="center"
     android:maxLines="1"
-    android:padding="10dp"
-    android:textColor="@color/stage_text_primary"
-    android:textSize="13sp" />
+    android:minHeight="44dp"
+    android:paddingStart="8dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="10dp"
+    android:textColor="@color/color_vod_episode_text"
+    android:textSize="@dimen/stage_text_body" />

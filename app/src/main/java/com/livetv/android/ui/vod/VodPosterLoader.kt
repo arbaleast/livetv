@@ -34,18 +34,26 @@ class VodPosterLoader(
     private val tokenSeq = AtomicLong(0L)
 
     /** 发起一次加载；调用方须在主线程调用，并在列表项回收时调用 [cancel]。 */
-    fun load(url: String, view: ImageView) {
+    fun load(url: String, view: ImageView, onResult: ((Boolean) -> Unit)? = null) {
         val token = Token(tokenSeq.incrementAndGet())
         view.setTag(token)
         view.setImageResource(placeholderRes)
-        if (url.isBlank()) return
+        if (url.isBlank()) {
+            onResult?.invoke(false)
+            return
+        }
         io.execute {
             val bitmap = runCatching { fetchChecked(url) }.getOrNull()
             main.post {
                 // tag 仍是本次 token 才回写；已被取消或复用给别的作品则丢弃本次结果。
                 if (view.tag === token) {
-                    if (bitmap != null) view.setImageBitmap(bitmap)
-                    else view.setImageResource(placeholderRes)
+                    if (bitmap != null) {
+                        view.setImageBitmap(bitmap)
+                        onResult?.invoke(true)
+                    } else {
+                        view.setImageResource(placeholderRes)
+                        onResult?.invoke(false)
+                    }
                 }
             }
         }

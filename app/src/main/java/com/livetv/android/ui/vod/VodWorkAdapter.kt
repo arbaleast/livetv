@@ -1,6 +1,7 @@
 package com.livetv.android.ui.vod
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -10,8 +11,8 @@ import com.livetv.android.databinding.ItemVodWorkBinding
 import com.livetv.android.domain.vod.VodWorkSummary
 
 /**
- * L1 作品卡片列表（ui/vod）。海报经 [VodPosterLoader] 隔离加载并在回收时取消；
- * 只在点击时把作品摘要交给宿主， Adapter 自身不持有网络或业务状态。
+ * L1 作品卡片列表（ui/vod）。海报锁定 2:3 竖版比例并经 [VodPosterLoader] 隔离加载；
+ * 纯片名、状态角标与弱化副信息分槽渲染，回收时取消离屏请求并恢复深炭占位图。
  */
 class VodWorkAdapter(
     private val posterLoader: VodPosterLoader,
@@ -42,6 +43,15 @@ class VodWorkAdapter(
     inner class WorkHolder(val binding: ItemVodWorkBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(work: VodWorkSummary) {
             binding.vodWorkTitle.text = work.title
+            val hasBadge = work.badgeText.isNotBlank()
+            binding.vodWorkBadge.visibility = if (hasBadge) View.VISIBLE else View.GONE
+            binding.vodWorkPosterScrim.visibility = if (hasBadge) View.VISIBLE else View.GONE
+            binding.vodWorkBadge.text = work.badgeText
+
+            val hasSubtitle = work.subtitle.isNotBlank()
+            binding.vodWorkSubtitle.visibility = if (hasSubtitle) View.VISIBLE else View.GONE
+            binding.vodWorkSubtitle.text = work.subtitle
+
             posterLoader.load(work.posterUrl, binding.vodWorkPoster)
             binding.root.setOnClickListener {
                 val pos = bindingAdapterPosition

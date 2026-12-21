@@ -28,7 +28,7 @@ object XingfanSiteProfile {
     const val IMAGE_URL_POLICY: String = "vod-image-redirect-checked"
 
     const val CATEGORY_TV: String = "dianshiju"
-    const val CATEGORY_MOVIE: String = "xijupian"
+    const val CATEGORY_MOVIE: String = "dianying"
     const val CATEGORY_ANIME: String = "dongman"
     const val CATEGORY_VARIETY: String = "zongyi"
 

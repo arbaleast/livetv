@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD 海报卡片底板：深炭底 + 暗玻璃细描边 + stage_radius_md 圆角。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/cb_surface_deep" />
+    <stroke
+        android:width="@dimen/stage_stroke_thin"
+        android:color="@color/cb_drawer_glass_edge" />
+    <corners android:radius="@dimen/stage_radius_md" />
+</shape>

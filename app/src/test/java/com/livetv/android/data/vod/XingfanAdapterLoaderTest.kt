@@ -195,5 +195,8 @@ class XingfanAdapterLoaderTest {
         )
         assertEquals("https://www.xingfan.cc/dianshiju/index-2.html", XingfanSiteProfile.pageUrl("dianshiju", 2))
         assertEquals("https://www.xingfan.cc/dianshiju/", XingfanSiteProfile.pageUrl("dianshiju", 1))
+        assertEquals("dianying", XingfanSiteProfile.CATEGORY_MOVIE)
+        assertEquals("https://www.xingfan.cc/dianying/", XingfanSiteProfile.pageUrl(XingfanSiteProfile.CATEGORY_MOVIE, 1))
+        assertEquals("https://www.xingfan.cc/dianying/index-2.html", XingfanSiteProfile.pageUrl(XingfanSiteProfile.CATEGORY_MOVIE, 2))
     }
 }

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD 选集格背景：stage_radius_sm 圆角，常态暗玻璃，选中为纯白反色高对比态。 -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/stage_hairline">
+    <item>
+        <selector>
+            <item
+                android:state_focused="true"
+                android:state_selected="true">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/cb_inverse_surface" />
+                    <stroke
+                        android:width="@dimen/stage_focus_stroke_width"
+                        android:color="@color/cb_focus_outline" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
+                </shape>
+            </item>
+            <item android:state_selected="true">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/cb_inverse_surface" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
+                </shape>
+            </item>
+            <item android:state_focused="true">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/cb_surface_elevated" />
+                    <stroke
+                        android:width="@dimen/stage_focus_stroke_width"
+                        android:color="@color/cb_focus_outline" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
+                </shape>
+            </item>
+            <item android:state_pressed="true">
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/cb_surface_elevated" />
+                    <stroke
+                        android:width="@dimen/stage_stroke_thin"
+                        android:color="@color/cb_drawer_glass_edge" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
+                </shape>
+            </item>
+            <item>
+                <shape android:shape="rectangle">
+                    <solid android:color="@color/cb_surface_regular" />
+                    <stroke
+                        android:width="@dimen/stage_stroke_thin"
+                        android:color="@color/cb_drawer_glass_edge" />
+                    <corners android:radius="@dimen/stage_radius_sm" />
+                </shape>
+            </item>
+        </selector>
+    </item>
+</ripple>

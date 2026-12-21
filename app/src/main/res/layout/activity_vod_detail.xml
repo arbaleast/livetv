@@ -1,129 +1,324 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  VOD L2 详情页。海报隔离加载、来源切换、剧集列表与加载/失败态均为声明式控件；
-  业务状态由 VodDetailUiReducer 归约，跨页世代丢弃由 VodCatalogCoordinator 保证。
+  VOD L2 作品详情与选集页（Cinematic Broadcast 视觉规格）。
+  纯黑画布 + 顶部海报氛围光晕融黑 + 左 2:3 竖版圆角海报与右侧信息图文分栏 + 独立反色立即播放 CTA +
+  单源自动隐藏播放源区 + 4/6 列均匀间距圆角选集网格。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/vodDetailRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/stage_bg"
-    android:orientation="vertical">
+    android:background="@color/cb_canvas">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="12dp">
-
-        <ImageButton
-            android:id="@+id/vodDetailBack"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:background="@color/stage_action_normal"
-            android:contentDescription="返回"
-            android:src="@android:drawable/ic_menu_revert" />
-
-        <TextView
-            android:id="@+id/vodDetailTitle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:paddingStart="12dp"
-            android:textColor="@color/stage_text_primary"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-
+    <!-- 顶部氛围光晕背板与融黑渐变 -->
     <FrameLayout
+        android:id="@+id/vodDetailAmbient"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="340dp"
+        android:clipChildren="true"
+        android:clipToPadding="true">
 
-        <androidx.core.widget.NestedScrollView
-            android:id="@+id/vodDetailScroll"
+        <View
             android:layout_width="match_parent"
-            android:layout_height="match_parent">
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_home_hero_fallback" />
 
+        <ImageView
+            android:id="@+id/vodDetailAmbientPoster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0.4"
+            android:contentDescription="@null"
+            android:importantForAccessibility="no"
+            android:scaleType="centerCrop"
+            android:visibility="gone" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_home_hero_dim" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/mobile_home_hero_top_scrim_height"
+            android:layout_gravity="top"
+            android:background="@drawable/bg_home_hero_top_scrim" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_home_ambient_fade" />
+    </FrameLayout>
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/vodDetailScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:overScrollMode="never">
+
+        <LinearLayout
+            android:id="@+id/vodDetailContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="28dp">
+
+            <!-- 顶栏：圆形暗玻璃返回按钮 -->
             <LinearLayout
+                android:id="@+id/vodDetailHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="12dp">
+                android:gravity="center_vertical"
+                android:minHeight="@dimen/mobile_home_touch_target_min"
+                android:orientation="horizontal"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp">
 
-                <ImageView
-                    android:id="@+id/vodDetailPoster"
+                <ImageButton
+                    android:id="@+id/vodDetailBack"
+                    android:layout_width="@dimen/mobile_home_touch_target_min"
+                    android:layout_height="@dimen/mobile_home_touch_target_min"
+                    android:background="@drawable/bg_home_icon_button"
+                    android:contentDescription="返回"
+                    android:padding="12dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_player_back" />
+            </LinearLayout>
+
+            <!-- Hero 图文分栏：左 2:3 竖版圆角海报 + 右侧片名、元信息胶囊与独立主操作按钮 -->
+            <LinearLayout
+                android:id="@+id/vodDetailHeroSplit"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="top"
+                android:orientation="horizontal"
+                android:paddingTop="4dp"
+                android:paddingBottom="18dp">
+
+                <com.livetv.android.ui.vod.VodPosterFrameLayout
+                    android:id="@+id/vodDetailPosterFrame"
+                    android:layout_width="118dp"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_vod_poster_card">
+
+                    <ImageView
+                        android:id="@+id/vodDetailPoster"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="作品海报"
+                        android:scaleType="centerCrop"
+                        android:src="@drawable/vod_poster_placeholder" />
+                </com.livetv.android.ui.vod.VodPosterFrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp">
+
+                    <TextView
+                        android:id="@+id/vodDetailTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:maxLines="2"
+                        android:textColor="@color/cb_on_dark_text"
+                        android:textSize="@dimen/stage_text_headline"
+                        android:textStyle="bold" />
+
+                    <HorizontalScrollView
+                        android:id="@+id/vodDetailMetaScroll"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:scrollbars="none"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:id="@+id/vodDetailMetaContainer"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal" />
+                    </HorizontalScrollView>
+
+                    <TextView
+                        android:id="@+id/vodDetailPlayPrimary"
+                        android:layout_width="wrap_content"
+                        android:layout_height="@dimen/cb_inverse_button_height"
+                        android:layout_marginTop="16dp"
+                        android:background="@drawable/bg_cb_inverse_button"
+                        android:clickable="true"
+                        android:drawableStart="@drawable/ic_player_play"
+                        android:drawablePadding="6dp"
+                        android:drawableTint="@color/cb_inverse_text"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minWidth="@dimen/cb_inverse_button_min_width"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="20dp"
+                        android:text="立即播放"
+                        android:textColor="@color/cb_inverse_text"
+                        android:textSize="@dimen/stage_text_subtitle"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 剧情简介暗玻璃卡片 -->
+            <LinearLayout
+                android:id="@+id/vodDetailSynopsisCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="18dp"
+                android:background="@drawable/bg_vod_panel"
+                android:orientation="vertical"
+                android:padding="14dp"
+                android:visibility="gone">
+
+                <TextView
                     android:layout_width="match_parent"
-                    android:layout_height="240dp"
-                    android:contentDescription="作品海报"
-                    android:scaleType="centerCrop"
-                    android:src="@drawable/vod_poster_placeholder" />
+                    android:layout_height="wrap_content"
+                    android:text="剧情简介"
+                    android:textColor="@color/cb_drawer_text_tertiary"
+                    android:textSize="@dimen/stage_text_caption"
+                    android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/vodDetailSynopsis"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:lineSpacingExtra="4dp"
-                    android:paddingTop="12dp"
-                    android:textColor="@color/stage_text_secondary"
-                    android:textSize="13sp" />
+                    android:paddingTop="6dp"
+                    android:textColor="@color/cb_drawer_text_secondary"
+                    android:textSize="@dimen/stage_text_body" />
+            </LinearLayout>
+
+            <!-- 多源播放源区：仅 sources.size > 1 时显示，单源整块 GONE 杜绝空白标题 -->
+            <LinearLayout
+                android:id="@+id/vodSourceSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                android:orientation="vertical"
+                android:visibility="gone">
 
                 <TextView
+                    android:id="@+id/vodSourceHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingTop="16dp"
                     android:text="播放源"
-                    android:textColor="@color/stage_text_primary"
-                    android:textSize="15sp"
+                    android:textColor="@color/cb_on_dark_text"
+                    android:textSize="@dimen/stage_text_title"
                     android:textStyle="bold" />
 
                 <HorizontalScrollView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:paddingTop="4dp"
                     android:scrollbars="none">
 
                     <LinearLayout
                         android:id="@+id/vodSourceTabs"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:paddingTop="8dp" />
+                        android:orientation="horizontal" />
                 </HorizontalScrollView>
+            </LinearLayout>
 
-                <TextView
+            <!-- 选集区：单源时右侧轻量展示「源名 · 共 N 集」 -->
+            <LinearLayout
+                android:id="@+id/vodEpisodeSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:paddingTop="16dp"
-                    android:text="选集"
-                    android:textColor="@color/stage_text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingBottom="12dp">
+
+                    <TextView
+                        android:id="@+id/vodEpisodeHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="选集"
+                        android:textColor="@color/cb_on_dark_text"
+                        android:textSize="@dimen/stage_text_title"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/vodEpisodeSummary"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:paddingStart="10dp"
+                        android:textColor="@color/cb_drawer_text_tertiary"
+                        android:textSize="@dimen/stage_text_caption"
+                        android:visibility="gone" />
+                </LinearLayout>
 
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/vodEpisodeRecycler"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:nestedScrollingEnabled="false" />
+                    android:nestedScrollingEnabled="false"
+                    android:overScrollMode="never" />
             </LinearLayout>
-        </androidx.core.widget.NestedScrollView>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 
-        <ProgressBar
-            android:id="@+id/vodDetailLoading"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:visibility="gone" />
+    <ProgressBar
+        android:id="@+id/vodDetailLoading"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_gravity="center"
+        android:indeterminate="true"
+        android:indeterminateTint="@color/cb_on_dark_text"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/vodDetailHintContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_vod_panel"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="20dp"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/vodDetailHint"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:textColor="@color/stage_text_secondary"
-            android:textSize="14sp"
+            android:gravity="center"
+            android:textColor="@color/cb_drawer_text_secondary"
+            android:textSize="@dimen/stage_text_subtitle" />
+
+        <TextView
+            android:id="@+id/vodDetailRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/cb_inverse_button_height"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_cb_inverse_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="@dimen/cb_inverse_button_min_width"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="重试"
+            android:textColor="@color/cb_inverse_text"
+            android:textSize="@dimen/stage_text_body"
+            android:textStyle="bold"
             android:visibility="gone" />
-    </FrameLayout>
-</LinearLayout>
+    </LinearLayout>
+</FrameLayout>

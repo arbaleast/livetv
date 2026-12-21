@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD 详情页元信息小胶囊：展示年份、地区、类型或更新状态。 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodMetaChipText"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="6dp"
+    android:background="@drawable/bg_vod_meta_chip"
+    android:ellipsize="end"
+    android:maxLines="1"
+    android:paddingStart="10dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="10dp"
+    android:paddingBottom="4dp"
+    android:textColor="@color/cb_drawer_text_secondary"
+    android:textSize="@dimen/stage_text_micro" />

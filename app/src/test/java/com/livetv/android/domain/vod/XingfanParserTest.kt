@@ -218,4 +218,147 @@ class XingfanParserTest {
         assertTrue(XingfanParser.selectLines(emptyList()).isEmpty())
         assertTrue(XingfanParser.selectLines(listOf(line("ftp://v.example.test/x", 30))).isEmpty())
     }
+
+    @Test
+    fun `category page parses 24 real grid cards and isolates hidden list view`() {
+        val gridCards = (1..24).joinToString("\n") { i ->
+            val attrs = if (i % 2 == 0) {
+                """class="proto-rim group" href="/guocanju/show$i/""""
+            } else {
+                """href="/guocanju/show$i/" class="proto-rim group""""
+            }
+            val imgSrc = if (i == 1) "" else "https://post.example.test/cover-$i.jpg"
+            """
+            <a $attrs>
+              <div class="overflow-hidden mxu-ar-23 relative">
+                <img src="$imgSrc" alt="样例剧$i" class="w-full h-full object-cover">
+              </div>
+              <div class="p-2.5">
+                <p class="text-xs font-bold text-white/85 truncate mb-1">样例剧$i</p>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] px-2 py-1 rounded-md bg-white/5 text-white/35">大陆</span>
+                  <span class="text-xs text-white/40">2026</span>
+                </div>
+                <div class="flex items-center justify-between gap-2 mt-1">
+                  <p class="text-[11px] text-white/55 truncate">全${i}集</p>
+                </div>
+              </div>
+            </a>
+            """.trimIndent()
+        }
+        // 紧随其后的隐藏 list 视图：拼入了地区/年份/类型/集数，不得污染网格卡片与海报。
+        val hiddenList = """
+            <div x-show="viewMode==='list'" x-cloak data-infinite-root>
+              <a href="/guocanju/show1/" class="flex items-center gap-4">
+                <img src="https://post.example.test/wrong-list.jpg" alt="样例剧1">
+                <div>样例剧1 大陆 · 2026 · 国产剧 全24集</div>
+              </a>
+            </div>
+            <a href="/dianshiju/index-2.html">下一页</a>
+        """.trimIndent()
+        // 顶部视图切换按钮同样包含 viewMode==='grid' / 'list'，不得误截断到按钮区。
+        val viewToggleButtons = """
+            <button :class="viewMode==='grid' ? 'on' : 'off'">网格</button>
+            <button :class="viewMode==='list' ? 'on' : 'off'">列表</button>
+        """.trimIndent()
+        val html = """$viewToggleButtons<div x-show="viewMode==='grid'" data-infinite-root>$gridCards</div>$hiddenList"""
+
+        val result = XingfanParser.parseCategoryPage(html, "xingfan", "dianshiju", 1) as VodPageResult.Success
+        assertEquals(24, result.works.size)
+        assertTrue(result.hasMore)
+
+        val first = result.works[0]
+        assertEquals("show1", first.workId)
+        assertEquals("样例剧1", first.title)
+        assertEquals("", first.posterUrl)
+        assertEquals("全1集", first.badgeText)
+        assertEquals("大陆 · 2026", first.subtitle)
+
+        val last = result.works[23]
+        assertEquals("show24", last.workId)
+        assertEquals("样例剧24", last.title)
+        assertEquals("https://post.example.test/cover-24.jpg", last.posterUrl)
+        assertEquals("全24集", last.badgeText)
+        assertEquals("大陆 · 2026", last.subtitle)
+    }
+
+    @Test
+    fun `detail page prefers mxu-ar23-cover and never grabs navbar thumbnail`() {
+        val html = """
+            <header>
+              <img src="https://post.example.test/nav-hot-thumb.jpg" alt="热门推荐" class="w-10 h-14 object-cover">
+            </header>
+            <meta property="og:image" content="https://post.example.test/og-backdrop.jpg" />
+            <section id="hero-section">
+              <div class="proto-rim relative z-10">
+                <img src="https://post.example.test/poster-23.jpg" alt="规范片名" class="w-full block mxu-ar23-cover">
+              </div>
+              <h1>规范片名</h1>
+              <span class="vtag">国产剧</span>
+              <span class="vtag">悬疑</span>
+              <span class="text-xs mxu-text-lavender">2026 · 大陆 · 24集 · 45</span>
+              <span class="text-xs font-700 text-green-400">热播中</span>
+            </section>
+            <h3>剧情简介</h3>
+            <p>这是一段满足长度要求的脱敏测试剧情简介正文内容。</p>
+        """.trimIndent()
+
+        val detail = (XingfanParser.parseDetailPage(
+            html, "xingfan", "sample2026", "https://www.xingfan.cc/guocanju/sample2026/",
+        ) as VodDetailResult.Success).detail
+        assertEquals("规范片名", detail.title)
+        assertEquals("https://post.example.test/poster-23.jpg", detail.posterUrl)
+        assertTrue(detail.metaTags.containsAll(listOf("2026", "大陆", "24集", "国产剧", "悬疑", "热播中")))
+        assertFalse(detail.metaTags.contains("45"))
+
+        // 无 mxu-ar23-cover 且无 og:image 时，不得误抓顶部导航的 object-cover 缩略图，应优雅降级空串。
+        val noCover = """
+            <header><img src="https://post.example.test/nav-hot-thumb.jpg" class="w-10 h-14 object-cover"></header>
+            <section id="hero-section"><h1>无图作品</h1></section>
+        """.trimIndent()
+        val noCoverDetail = (XingfanParser.parseDetailPage(
+            noCover, "xingfan", "nocover", "https://www.xingfan.cc/guocanju/nocover/",
+        ) as VodDetailResult.Success).detail
+        assertEquals("", noCoverDetail.posterUrl)
+    }
+
+    @Test
+    fun `detail page isolates hero play cta and parses multi source names and episodes`() {
+        val html = """
+            <section id="hero-section">
+              <h1>双源样本</h1>
+              <a href="/guocanju/dual2026/1-1.html" class="grad-btn btn-neon">立即播放</a>
+            </section>
+            <section id="playlist">
+              <button type="button" data-tab-group="detail-lines" data-tab-target="detail_line_1">云播</button>
+              <button type="button" data-tab-group="detail-lines" data-tab-target="detail_line_2">备用线</button>
+              <a href="/guocanju/dual2026/1-1.html" class="glass">进入播放页</a>
+              <div id="detail_line_1">
+                <div id="detail_grid_1">
+                  <a href="/guocanju/dual2026/1-1.html" class="episode-link">第01集</a>
+                  <a href="/guocanju/dual2026/1-2.html" class="episode-link">第02集</a>
+                </div>
+              </div>
+              <div id="detail_line_2">
+                <div id="detail_grid_2">
+                  <a href="/guocanju/dual2026/2-1.html" class="episode-link">第01集</a>
+                </div>
+              </div>
+            </section>
+        """.trimIndent()
+
+        val detail = (XingfanParser.parseDetailPage(
+            html, "xingfan", "dual2026", "https://www.xingfan.cc/guocanju/dual2026/",
+        ) as VodDetailResult.Success).detail
+        assertEquals(listOf("1", "2"), detail.sourceNames.keys.toList())
+        assertEquals("云播", detail.sourceNames["1"])
+        assertEquals("备用线", detail.sourceNames["2"])
+        assertEquals(3, detail.episodes.size)
+        assertEquals("第01集", detail.episodes[0].title)
+        assertEquals("1", detail.episodes[0].ref.sourceId)
+        assertEquals("第02集", detail.episodes[1].title)
+        assertEquals("第01集", detail.episodes[2].title)
+        assertEquals("2", detail.episodes[2].ref.sourceId)
+        assertFalse(detail.episodes.any { it.title == "立即播放" || it.title == "进入播放页" })
+    }
 }

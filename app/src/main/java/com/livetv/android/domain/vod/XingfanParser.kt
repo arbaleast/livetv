@@ -1,14 +1,16 @@
 package com.livetv.android.domain.vod
 
 /**
- * xingfan.cc 模板纯解析器（方案 B V1，P5-2A-1）。
+ * xingfan.cc 模板纯解析器（方案 B V1）。
  *
  * 本文件只做字符串解析与纯策略，零 Android、零 JSON 库依赖：`org.json` 解包严格留在
  * `data/vod` 层，解包后的线路条目以 [XingfanLineEntry] 形式喂给 [selectLines]。
  *
- * 解析对象来自脱敏合成 HTML：列表卡片 `proto-rim group`、详情选集链接、播放页内联
- * `zanpiancms_player`。所有地址由调用方按 [VodUrlSafetyPolicy] 校验，本文件不信任
- * 任何输入 URL 的合法性，只负责结构化提取。
+ * 解析对象遵循真实模板 DOM 边界：
+ * - 目录页以完整 `<a ... class="...proto-rim...">...</a>` 卡片为边界并隔离隐藏 `viewMode==='list'` 视图；
+ * - 详情页主海报优先 `img.mxu-ar23-cover`，次选 `og:image`，不误抓顶部导航缩略图；
+ * - 详情页选集严格限定在 `#detail_line_N` 面板内的 `a.episode-link`，并提取可读源名，隔离主操作区「立即播放」；
+ * - 播放页提取内联 `zanpiancms_player` 聚合 id。
  */
 object XingfanParser {
 
@@ -23,112 +25,192 @@ object XingfanParser {
         val signed: Boolean,
     )
 
-    private val CARD_SPLIT_RE = Regex("""class="[^"]*proto-rim[^"]*""")
-    private val CARD_LINK_RE = Regex(
-        """<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>""",
-        RegexOption.DOT_MATCHES_ALL,
+    private val FLAGS = setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+
+    private val GRID_ANCHOR_CARD_RE = Regex(
+        """<a\b([^>]*\bclass=["'][^"']*proto-rim[^"']*["'][^>]*)>(.*?)</a>""",
+        FLAGS,
     )
-    private val IMG_SRC_RE = Regex("""<(?:img|data)[^>]+(?:src|data-original)="([^"]+)"[^>]*>""")
-    private val TITLE_ATTR_RE = Regex("""title="([^"]+)"""")
+    private val LEGACY_DIV_CARD_RE = Regex(
+        """<div\b[^>]*\bclass=["'][^"']*proto-rim[^"']*["'][^>]*>(.*?)</div>""",
+        FLAGS,
+    )
+    private val CARD_LINK_RE = Regex("""<a\b([^>]*)>(.*?)</a>""", FLAGS)
+    private val HREF_ATTR_RE = Regex("""\bhref=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val TITLE_ATTR_RE = Regex("""\btitle=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val ALT_ATTR_RE = Regex("""\balt=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val IMG_TAG_RE = Regex("""<(?:img|data)\b([^>]*)>""", RegexOption.IGNORE_CASE)
+    private val DATA_ORIGINAL_RE = Regex("""\bdata-original=["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val DATA_SRC_RE = Regex("""\bdata-src=["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val SRC_ATTR_RE = Regex("""\bsrc=["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+    private val CARD_TITLE_P_RE = Regex(
+        """<p\b[^>]*\bclass=["'][^"']*font-bold[^"']*["'][^>]*>(.*?)</p>""",
+        FLAGS,
+    )
+    private val CARD_BADGE_P_RE = Regex(
+        """<p\b[^>]*\bclass=["'][^"']*text-white/55[^"']*["'][^>]*>(.*?)</p>""",
+        FLAGS,
+    )
+    private val CARD_REGION_SPAN_RE = Regex(
+        """<span\b[^>]*\bclass=["'][^"']*bg-white/5[^"']*["'][^>]*>(.*?)</span>""",
+        FLAGS,
+    )
+    private val CARD_YEAR_SPAN_RE = Regex(
+        """<span\b[^>]*\bclass=["'][^"']*text-white/40[^"']*["'][^>]*>(.*?)</span>""",
+        FLAGS,
+    )
     private val PAGING_RE = Regex("""index-(\d+)\.html""")
     private val DESC_RE = Regex(
-        """(?:class="[^"]*(?:desc|intro|content)[^"]*"[^>]*>)(.*?)</(?:div|p)>""",
-        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        """(?:class=["'][^"']*(?:desc|intro|content)[^"']*["'][^>]*>)(.*?)</(?:div|p)>""",
+        FLAGS,
     )
-    // 真实详情页模板：标题在首个 h1；简介锚定「剧情简介」小标题后的首个 p；
-    // 主海报取 og:image 或带 object-cover 的 img，避免误取侧边栏推荐缩略图。
-    private val H1_RE = Regex(
-        """<h1[^>]*>(.*?)</h1>""",
-        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    private val HERO_SECTION_RE = Regex(
+        """<section\b[^>]*\bid=["']hero-section["'][^>]*>(.*?)</section>""",
+        FLAGS,
     )
+    private val H1_RE = Regex("""<h1\b[^>]*>(.*?)</h1>""", FLAGS)
     private val SYNOPSIS_ANCHOR_RE = Regex(
         """剧情简介\s*</h[1-6]>\s*<p[^>]*>(.*?)</p>""",
-        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+        FLAGS,
     )
     private val META_RE = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE)
     private val OG_IMAGE_CONTENT_RE = Regex("""content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-    private val COVER_IMG_RE = Regex(
-        """<img[^>]*class="[^"]*object-cover[^"]*"[^>]*>""",
+    private val HERO_COVER_IMG_RE = Regex(
+        """<img\b[^>]*\bclass=["'][^"']*mxu-ar23-cover[^"']*["'][^>]*>""",
         RegexOption.IGNORE_CASE,
     )
-    private val EPISODE_RE = Regex(
-        """<a[^>]+href="([^"]+\.html)"[^>]*>(.*?)</a>""",
-        RegexOption.DOT_MATCHES_ALL,
+    private val HERO_VTAG_RE = Regex(
+        """<span\b[^>]*\bclass=["'][^"']*\bvtag\b[^"']*["'][^>]*>(.*?)</span>""",
+        FLAGS,
     )
-    private val ZANPIAN_RE = Regex(
-        """var\s+zanpiancms_player\s*=\s*(\{.*?\})\s*;""",
-        RegexOption.DOT_MATCHES_ALL,
+    private val HERO_META_LINE_RE = Regex(
+        """<span\b[^>]*\bclass=["'][^"']*mxu-text-lavender[^"']*["'][^>]*>(.*?)</span>""",
+        FLAGS,
     )
+    private val HERO_STATUS_RE = Regex(
+        """<span\b[^>]*\bclass=["'][^"']*text-green-400[^"']*["'][^>]*>(.*?)</span>""",
+        FLAGS,
+    )
+    private val SOURCE_TAB_RE = Regex(
+        """<button\b[^>]*\bdata-tab-target=["']detail_line_(\d+)["'][^>]*>(.*?)</button>""",
+        FLAGS,
+    )
+    private val DETAIL_LINE_START_RE = Regex(
+        """<div\b[^>]*\bid=["']detail_line_(\d+)["'][^>]*>""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val EPISODE_LINK_ANCHOR_RE = Regex(
+        """<a\b([^>]*\bclass=["'][^"']*\bepisode-link\b[^"']*["'][^>]*)>(.*?)</a>""",
+        FLAGS,
+    )
+    private val LEGACY_PLAYLIST_DIV_RE = Regex(
+        """<div\b[^>]*\bclass=["'][^"']*vod_play_list[^"']*["'][^>]*>(.*?)</div>""",
+        FLAGS,
+    )
+    private val EPISODE_RE = Regex("""<a\b([^>]*\bhref=["'][^"']+\.html["'][^>]*)>(.*?)</a>""", FLAGS)
+    private val ZANPIAN_RE = Regex("""var\s+zanpiancms_player\s*=\s*(\{.*?\})\s*;""", RegexOption.DOT_MATCHES_ALL)
     private val JSON_URL_RE = Regex(""""url"\s*:\s*"([^"]+)"""")
 
     private val TAG_RE = Regex("<[^>]+>")
     private val SLUG_RE = Regex("""/([a-zA-Z0-9_-]+)/?$""")
     private val EPISODE_ID_RE = Regex("""(\d+)-(\d+)\.html""")
+    private val BARE_RUNTIME_RE = Regex("""^\d{1,3}$""")
+    private val CTA_LABELS = setOf("立即播放", "进入播放页")
 
-    /** 分类页：解析卡片与分页链接；字段名缺失或残缺卡片跳过，不抛异常。 */
+    /** 分类页：解析网格卡片与分页链接；隔离隐藏列表视图，字段残缺跳过不抛异常。 */
     fun parseCategoryPage(
         html: String,
         siteKey: String,
         categoryId: String,
         page: Int,
     ): VodPageResult {
+        val gridScope = isolateGridScope(html)
         val works = LinkedHashMap<String, VodWorkSummary>()
-        val starts = CARD_SPLIT_RE.findAll(html).mapNotNull { it.range.first }.toList()
-        for (index in starts.indices) {
-            val from = starts[index]
-            val to = starts.getOrNull(index + 1) ?: html.length
-            if (to <= from) continue
-            val card = html.substring(from, to)
-            val link = CARD_LINK_RE.find(card) ?: continue
-            val detailPath = link.g(1)
-            val workId = detailPath.toWorkId() ?: continue
-            val attrTitle = TITLE_ATTR_RE.find(link.value)?.g(1)?.let { cleanText(it) }
-            val inlineTitle = cleanText(link.g(2))
-            val title = if (!attrTitle.isNullOrBlank()) attrTitle else inlineTitle
-            if (title.isBlank()) continue
-            val poster = IMG_SRC_RE.find(card)?.g(1).orEmpty()
-            val detailUrl = detailPath.toAbsolute(siteKey)
-            works.putIfAbsent(
-                workId,
-                VodWorkSummary(siteKey, workId, categoryId, title, poster, detailUrl),
-            )
+
+        val anchorCards = GRID_ANCHOR_CARD_RE.findAll(gridScope).toList()
+        if (anchorCards.isNotEmpty()) {
+            for (match in anchorCards) {
+                val attrs = match.g(1)
+                val body = match.g(2)
+                val detailPath = HREF_ATTR_RE.find(attrs)?.g(1) ?: continue
+                val workId = detailPath.toWorkId() ?: continue
+                val title = extractCardTitle(attrs, body)
+                if (title.isBlank()) continue
+                val poster = extractFirstImageSrc(body)
+                val badge = CARD_BADGE_P_RE.find(body)?.let { cleanText(it.g(1)) }.orEmpty()
+                val subtitle = extractCardSubtitle(body)
+                works.putIfAbsent(
+                    workId,
+                    VodWorkSummary(
+                        siteKey = siteKey,
+                        workId = workId,
+                        categoryId = categoryId,
+                        title = title,
+                        posterUrl = poster,
+                        detailPageUrl = detailPath.toAbsolute(siteKey),
+                        badgeText = badge,
+                        subtitle = subtitle,
+                    ),
+                )
+            }
+        } else {
+            // 兼容既有脱敏合成单测中的 <div class="proto-rim group"><a href="...">...</a></div> 结构。
+            for (divMatch in LEGACY_DIV_CARD_RE.findAll(gridScope)) {
+                val card = divMatch.g(1)
+                val link = CARD_LINK_RE.find(card) ?: continue
+                val attrs = link.g(1)
+                val body = link.g(2)
+                val detailPath = HREF_ATTR_RE.find(attrs)?.g(1) ?: continue
+                val workId = detailPath.toWorkId() ?: continue
+                val title = extractCardTitle(attrs, body)
+                if (title.isBlank()) continue
+                val poster = extractFirstImageSrc(card)
+                works.putIfAbsent(
+                    workId,
+                    VodWorkSummary(
+                        siteKey = siteKey,
+                        workId = workId,
+                        categoryId = categoryId,
+                        title = title,
+                        posterUrl = poster,
+                        detailPageUrl = detailPath.toAbsolute(siteKey),
+                    ),
+                )
+            }
         }
+
         val maxPaging = PAGING_RE.findAll(html).mapNotNull { it.g(1).toIntOrNull() }.maxOrNull()
         val hasMore = maxPaging != null && maxPaging > page
         return VodPageResult.Success(page, works.values.toList(), hasMore)
     }
 
-    /** 详情页：解析简介、海报、选集与带 slug 的播放页定位，产出 VodWorkDetail。 */
+    /** 详情页：解析规范片名、主海报、元信息、简介、可读源名与按源隔离的选集列表。 */
     fun parseDetailPage(
         html: String,
         siteKey: String,
         workId: String,
         detailPageUrl: String,
     ): VodDetailResult {
-        val title = extractTitle(html)
+        val heroScope = HERO_SECTION_RE.find(html)?.g(1)
+        val title = extractTitle(heroScope ?: html, html)
         if (title.isBlank()) return VodDetailResult.Failure(VodLoadError.PARSE)
-        val poster = extractPoster(html)
+        val poster = extractPoster(heroScope, html)
         val synopsis = extractSynopsis(html)
+        val metaTags = extractMetaTags(heroScope)
+        val sourceNames = extractSourceNames(html)
+        val episodes = extractEpisodes(html, siteKey, workId)
 
-        val episodes = LinkedHashMap<String, VodEpisode>()
-        for (link in EPISODE_RE.findAll(html)) {
-            val path = link.g(1)
-            if (!path.endsWith(".html")) continue
-            val epMatch = EPISODE_ID_RE.find(path) ?: continue
-            val episodeId = "${epMatch.g(1)}-${epMatch.g(2)}"
-            val label = cleanText(link.g(2))
-            if (label.isBlank()) continue
-            val ref = VodEpisodeRef(
+        return VodDetailResult.Success(
+            VodWorkDetail(
                 siteKey = siteKey,
                 workId = workId,
-                sourceId = epMatch.groupValues[1],
-                episodeId = episodeId,
-                playPageUrl = path.toAbsolute(siteKey),
-            )
-            episodes.putIfAbsent(episodeId, VodEpisode(label, ref))
-        }
-        return VodDetailResult.Success(
-            VodWorkDetail(siteKey, workId, title, poster, synopsis, episodes.values.toList()),
+                title = title,
+                posterUrl = poster,
+                synopsis = synopsis,
+                episodes = episodes,
+                metaTags = metaTags,
+                sourceNames = sourceNames,
+            ),
         )
     }
 
@@ -139,54 +221,11 @@ object XingfanParser {
     }
 
     /**
-     * 详情标题：真实模板取首个 h1；兼容旧模板的 `desc/intro/content` 容器。
-     * h1 命中但内容为空时继续回退，避免空标题误判为解析失败。
-     */
-    private fun extractTitle(html: String): String {
-        val fromH1 = H1_RE.findAll(html).map { cleanText(it.g(1)) }.firstOrNull { it.isNotBlank() }
-        if (!fromH1.isNullOrBlank()) return fromH1
-        return DESC_RE.find(html)?.let { cleanText(it.g(1)) }.orEmpty()
-    }
-
-    /**
-     * 详情简介：真实模板锚定「剧情简介」小标题后的首个 p，兼容多行、嵌套标签、
-     * HTML 实体与空白；缺省或过短时回退旧模板 DESC_RE。清洗后不保留任何标签。
-     */
-    private fun extractSynopsis(html: String): String {
-        val anchored = SYNOPSIS_ANCHOR_RE.find(html)?.let { cleanText(it.g(1)) }
-        if (!anchored.isNullOrBlank() && anchored.length >= 8) return anchored
-        return DESC_RE.findAll(html).map { cleanText(it.g(1)) }
-            .firstOrNull { it.length >= 8 }.orEmpty()
-    }
-
-    /**
-     * 详情主海报：优先 og:image，其次带 `object-cover` 的主图，最后回退首个 img。
-     * 真实模板首个 img 是侧边栏推荐缩略图，直接取首个会拿错海报。
-     */
-    private fun extractPoster(html: String): String {
-        val og = META_RE.findAll(html)
-            .firstOrNull { it.value.contains("og:image", ignoreCase = true) }
-            ?.let { OG_IMAGE_CONTENT_RE.find(it.value)?.g(1) }
-        if (!og.isNullOrBlank()) return og
-        val cover = COVER_IMG_RE.find(html)?.let { IMG_SRC_RE.find(it.value)?.g(1) }
-        if (!cover.isNullOrBlank()) return cover
-        return IMG_SRC_RE.find(html)?.g(1).orEmpty()
-    }
-
-    /** groupValues 非空分组访问器：避免 MatchResult 可空链上直接下标访问。 */
-    private fun MatchResult.g(index: Int): String = groupValues[index]
-
-    /**
      * 线路选择纯策略。只接收已解包条目：
      * - 过滤 signed（需客户端 JS 签名的组），不参与选择；
-     * - cleanUrl 一律不作为播放地址（其指向 back.playerla.com 挑战路径），本阶段只取
-     *   `lines[].url` 直连；即便 cleanUrl 为空也不影响直连选择；
-     * - 忽略 smartUrl（本阶段不接入）；
-     * - 仅保留通过 [VodUrlSafetyPolicy] 的 HTTPS `url`，按 priority 降序稳定排序；
-     * - skipCleaner 仅作兼容标记，不改变直连选择。
-     *
-     * 挑战路径过滤体现在“地址只取 url 字段、永不取 cleanUrl/smartUrl”，而不是丢弃整条
-     * 线路——样本内每条线路的 cleanUrl 都指向挑战主机，按 cleanUrl 丢弃将得到空列表。
+     * - cleanUrl 一律不作为播放地址（指向挑战路径），只取 `lines[].url` 直连；
+     * - 忽略 smartUrl；
+     * - 仅保留通过 [VodUrlSafetyPolicy] 的 HTTPS `url`，按 priority 降序稳定排序。
      */
     fun selectLines(entries: List<XingfanLineEntry>): List<VodLineCandidate> =
         entries.asSequence()
@@ -204,6 +243,198 @@ object XingfanParser {
                 )
             }
             .toList()
+
+    /**
+     * 若页面同时包含 `x-show="viewMode==='grid'"` 与 `x-show="viewMode==='list'"` 两个内容容器，
+     * 严格截取 grid 到 list 区间，避开页面顶部同样含 `viewMode==='grid'/'list'` 的切换按钮。
+     */
+    private fun isolateGridScope(html: String): String {
+        val gridMarker = """x-show="viewMode==='grid'""""
+        val listMarker = """x-show="viewMode==='list'""""
+        val gridIdx = html.indexOf(gridMarker)
+        val listIdx = html.indexOf(listMarker)
+        return when {
+            gridIdx >= 0 && listIdx > gridIdx -> html.substring(gridIdx, listIdx)
+            listIdx > 0 -> html.substring(0, listIdx)
+            else -> html
+        }
+    }
+
+    /** 卡片纯片名：优先 a[title]，其次主标题段落 font-bold，再其次 img[alt]，不拼接副信息。 */
+    private fun extractCardTitle(anchorAttrs: String, body: String): String {
+        TITLE_ATTR_RE.find(anchorAttrs)?.g(1)?.let { cleanText(it) }?.takeIf { it.isNotBlank() }?.let { return it }
+        CARD_TITLE_P_RE.find(body)?.g(1)?.let { cleanText(it) }?.takeIf { it.isNotBlank() }?.let { return it }
+        IMG_TAG_RE.find(body)?.g(1)?.let { ALT_ATTR_RE.find(it)?.g(1) }
+            ?.let { cleanText(it) }?.takeIf { it.isNotBlank() }?.let { return it }
+        // 仅当卡片内不含嵌套容器标签时才接受纯文本回退，避免拼接地区/年份/状态。
+        val hasNestedBlock = body.contains("<div", ignoreCase = true) ||
+            body.contains("<p", ignoreCase = true) ||
+            body.contains("<span", ignoreCase = true)
+        return if (hasNestedBlock) "" else cleanText(body)
+    }
+
+    /** 提取卡片弱化副信息（地区 · 年份）。 */
+    private fun extractCardSubtitle(body: String): String {
+        val parts = LinkedHashSet<String>()
+        CARD_REGION_SPAN_RE.find(body)?.g(1)?.let { cleanText(it) }?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+        CARD_YEAR_SPAN_RE.find(body)?.g(1)?.let { cleanText(it) }?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+        return parts.joinToString(" · ")
+    }
+
+    /** 从首个 <img> 提取海报地址，优先 data-original / data-src，其次 src；空串直接返回空串。 */
+    private fun extractFirstImageSrc(fragment: String): String {
+        val imgAttrs = IMG_TAG_RE.find(fragment)?.g(1) ?: return ""
+        DATA_ORIGINAL_RE.find(imgAttrs)?.g(1)?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+        DATA_SRC_RE.find(imgAttrs)?.g(1)?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+        return SRC_ATTR_RE.find(imgAttrs)?.g(1)?.trim().orEmpty()
+    }
+
+    /** 详情标题：优先 #hero-section 首个 h1，回退整页首个 h1，最后兼容旧模板 desc 容器。 */
+    private fun extractTitle(primaryScope: String, fullHtml: String): String {
+        H1_RE.findAll(primaryScope).map { cleanText(it.g(1)) }.firstOrNull { it.isNotBlank() }?.let { return it }
+        if (primaryScope !== fullHtml) {
+            H1_RE.findAll(fullHtml).map { cleanText(it.g(1)) }.firstOrNull { it.isNotBlank() }?.let { return it }
+        }
+        return DESC_RE.find(fullHtml)?.let { cleanText(it.g(1)) }.orEmpty()
+    }
+
+    /** 详情简介：锚定「剧情简介」小标题后的首个 p，缺省时回退旧模板 DESC_RE。 */
+    private fun extractSynopsis(html: String): String {
+        val anchored = SYNOPSIS_ANCHOR_RE.find(html)?.let { cleanText(it.g(1)) }
+        if (!anchored.isNullOrBlank() && anchored.length >= 8) return anchored
+        return DESC_RE.findAll(html).map { cleanText(it.g(1)) }
+            .firstOrNull { it.length >= 8 }.orEmpty()
+    }
+
+    /**
+     * 详情主海报：优先 #hero-section 内的 2:3 竖版主图 `img.mxu-ar23-cover`，
+     * 次选 `<meta property="og:image">`。绝不使用泛 `object-cover` 回退，避免抓到顶部导航缩略图。
+     */
+    private fun extractPoster(heroScope: String?, fullHtml: String): String {
+        val coverScope = heroScope ?: fullHtml
+        HERO_COVER_IMG_RE.find(coverScope)?.let { extractFirstImageSrc(it.value) }
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        val og = META_RE.findAll(fullHtml)
+            .firstOrNull { it.value.contains("og:image", ignoreCase = true) }
+            ?.let { OG_IMAGE_CONTENT_RE.find(it.value)?.g(1)?.trim() }
+        if (!og.isNullOrBlank()) return og
+        return ""
+    }
+
+    /** 详情元信息胶囊：提取年份、地区、类型、集数与状态并去重，过滤裸时长数字。 */
+    private fun extractMetaTags(heroScope: String?): List<String> {
+        if (heroScope.isNullOrBlank()) return emptyList()
+        val tags = LinkedHashSet<String>()
+        HERO_META_LINE_RE.find(heroScope)?.g(1)?.let { cleanText(it) }?.split("·")?.forEach { raw ->
+            val token = raw.trim()
+            if (token.isNotBlank() && !BARE_RUNTIME_RE.matches(token)) tags.add(token)
+        }
+        HERO_VTAG_RE.findAll(heroScope).forEach { match ->
+            val token = cleanText(match.g(1))
+            if (token.isNotBlank()) tags.add(token)
+        }
+        HERO_STATUS_RE.find(heroScope)?.g(1)?.let { cleanText(it) }?.takeIf { it.isNotBlank() }?.let {
+            tags.add(it)
+        }
+        return tags.take(6)
+    }
+
+    /** 提取 `#playlist` 中 `data-tab-target="detail_line_N"` 按钮的可读源名（保持页面源顺序）。 */
+    private fun extractSourceNames(html: String): Map<String, String> {
+        val result = LinkedHashMap<String, String>()
+        for (match in SOURCE_TAB_RE.findAll(html)) {
+            val sourceId = match.g(1)
+            val name = cleanText(match.g(2))
+            if (sourceId.isNotBlank() && name.isNotBlank()) {
+                result.putIfAbsent(sourceId, name)
+            }
+        }
+        return result
+    }
+
+    /**
+     * 选集提取：
+     * 1. 存在 `#detail_line_N` 面板时，逐面板只采集 `a.episode-link`；
+     * 2. 无面板但存在 `a.episode-link` 时，只采集 `a.episode-link`；
+     * 3. 兼容旧合成模板 `vod_play_list`，过滤主操作区「立即播放」「进入播放页」。
+     */
+    private fun extractEpisodes(html: String, siteKey: String, workId: String): List<VodEpisode> {
+        val episodes = LinkedHashMap<String, VodEpisode>()
+        val panelStarts = DETAIL_LINE_START_RE.findAll(html).toList()
+        if (panelStarts.isNotEmpty()) {
+            val playlistEnd = html.indexOf("</section>", panelStarts.first().range.first)
+                .takeIf { it > 0 } ?: html.length
+            for (index in panelStarts.indices) {
+                val panel = panelStarts[index]
+                val from = panel.range.first
+                val to = panelStarts.getOrNull(index + 1)?.range?.first ?: playlistEnd
+                if (to <= from) continue
+                val panelHtml = html.substring(from, to)
+                val panelSourceId = panel.g(1)
+                collectEpisodeLinks(
+                    anchors = EPISODE_LINK_ANCHOR_RE.findAll(panelHtml),
+                    siteKey = siteKey,
+                    workId = workId,
+                    fallbackSourceId = panelSourceId,
+                    out = episodes,
+                )
+            }
+            return episodes.values.toList()
+        }
+
+        val episodeLinks = EPISODE_LINK_ANCHOR_RE.findAll(html).toList()
+        if (episodeLinks.isNotEmpty()) {
+            collectEpisodeLinks(
+                anchors = episodeLinks.asSequence(),
+                siteKey = siteKey,
+                workId = workId,
+                fallbackSourceId = null,
+                out = episodes,
+            )
+            return episodes.values.toList()
+        }
+
+        val legacyScope = LEGACY_PLAYLIST_DIV_RE.find(html)?.g(1) ?: html
+        collectEpisodeLinks(
+            anchors = EPISODE_RE.findAll(legacyScope),
+            siteKey = siteKey,
+            workId = workId,
+            fallbackSourceId = null,
+            out = episodes,
+        )
+        return episodes.values.toList()
+    }
+
+    private fun collectEpisodeLinks(
+        anchors: Sequence<MatchResult>,
+        siteKey: String,
+        workId: String,
+        fallbackSourceId: String?,
+        out: LinkedHashMap<String, VodEpisode>,
+    ) {
+        for (link in anchors) {
+            val attrs = link.g(1)
+            val path = HREF_ATTR_RE.find(attrs)?.g(1) ?: continue
+            if (!path.endsWith(".html")) continue
+            val epMatch = EPISODE_ID_RE.find(path) ?: continue
+            val label = cleanText(link.g(2))
+            if (label.isBlank() || label in CTA_LABELS) continue
+            val sourceId = fallbackSourceId ?: epMatch.g(1)
+            val episodeId = "${epMatch.g(1)}-${epMatch.g(2)}"
+            val dedupeKey = "$sourceId:$episodeId"
+            val ref = VodEpisodeRef(
+                siteKey = siteKey,
+                workId = workId,
+                sourceId = sourceId,
+                episodeId = episodeId,
+                playPageUrl = path.toAbsolute(siteKey),
+            )
+            out.putIfAbsent(dedupeKey, VodEpisode(label, ref))
+        }
+    }
+
+    /** groupValues 非空分组访问器：避免 MatchResult 可空链上直接下标访问。 */
+    private fun MatchResult.g(index: Int): String = groupValues[index]
 
     private fun cleanText(raw: String): String =
         TAG_RE.replace(raw, " ")

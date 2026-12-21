@@ -1,20 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 作品卡片：海报按图片策略逐跳校验后加载，失败回落占位图；标题两行截断。 -->
+<!-- VOD L1 作品卡片：严格 2:3 竖版圆角海报 + 状态角标 + 纯片名（最多 2 行）+ 弱化副信息。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/vodWorkItemRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/stage_surface"
-    android:orientation="vertical"
-    android:padding="6dp">
+    android:background="@android:color/transparent"
+    android:clickable="true"
+    android:focusable="true"
+    android:orientation="vertical">
 
-    <ImageView
-        android:id="@+id/vodWorkPoster"
+    <com.livetv.android.ui.vod.VodPosterFrameLayout
+        android:id="@+id/vodWorkPosterFrame"
         android:layout_width="match_parent"
-        android:layout_height="180dp"
-        android:contentDescription="作品海报"
-        android:scaleType="centerCrop"
-        android:src="@drawable/vod_poster_placeholder" />
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_vod_poster_card">
+
+        <ImageView
+            android:id="@+id/vodWorkPoster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="作品海报"
+            android:scaleType="centerCrop"
+            android:src="@drawable/vod_poster_placeholder" />
+
+        <View
+            android:id="@+id/vodWorkPosterScrim"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_gravity="bottom"
+            android:background="@drawable/bg_vod_poster_scrim" />
+
+        <TextView
+            android:id="@+id/vodWorkBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="6dp"
+            android:background="@drawable/bg_vod_badge"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="2dp"
+            android:textColor="@color/cb_on_dark_text"
+            android:textSize="@dimen/stage_text_micro"
+            android:visibility="gone" />
+    </com.livetv.android.ui.vod.VodPosterFrameLayout>
 
     <TextView
         android:id="@+id/vodWorkTitle"
@@ -23,6 +55,18 @@
         android:ellipsize="end"
         android:maxLines="2"
         android:paddingTop="6dp"
-        android:textColor="@color/stage_text_primary"
-        android:textSize="13sp" />
+        android:textColor="@color/cb_on_dark_text"
+        android:textSize="@dimen/stage_text_body"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/vodWorkSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:paddingTop="2dp"
+        android:textColor="@color/cb_drawer_text_tertiary"
+        android:textSize="@dimen/stage_text_micro"
+        android:visibility="gone" />
 </LinearLayout>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD 海报角标：暗玻璃半透底 + 细描边。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/cb_hero_badge_surface" />
+    <stroke
+        android:width="@dimen/stage_stroke_thin"
+        android:color="@color/cb_drawer_glass_edge" />
+    <corners android:radius="@dimen/stage_radius_sm" />
+</shape>

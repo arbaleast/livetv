@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  VOD 海报降级占位。图片策略独立标识 @string/... 由 VodPosterLoader 复用 domain 校验；
-  本占位不含任何远端地址，加载失败或离屏取消时必定回落到它，避免空 ImageView 闪烁。
--->
+<!-- VOD 海报深炭圆角占位图：只读复用既有 cb_* 与 stage_radius_md Token。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="@color/stage_surface_elevated" />
+    <solid android:color="@color/cb_surface_regular" />
     <stroke
-        android:width="1dp"
-        android:color="@color/stage_hairline" />
-    <corners android:radius="4dp" />
+        android:width="@dimen/stage_stroke_thin"
+        android:color="@color/cb_drawer_glass_edge" />
+    <corners android:radius="@dimen/stage_radius_md" />
 </shape>
