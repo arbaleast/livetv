@@ -1,0 +1,16 @@
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:6
+#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example.invalid/ncat22/fixture.key"
+#EXTINF:6.0,
+https://media.example.invalid/live/ncat22/segment_0001.ts
+#EXTINF:6.0,
+http://media.example.invalid/ncat22/segment_http.ts
+#EXTINF:6.0,
+https://127.0.0.1/ncat22/segment_loopback.ts
+#EXTINF:6.0,
+https://192.0.2.10/ncat22/segment_reserved.ts
+#EXT-X-MAP:URI="https://media.example.invalid/live/ncat22/init.mp4"
+#EXTINF:6.0,
+segment_relative_ok.ts
+#EXT-X-ENDLIST

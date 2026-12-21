@@ -1,0 +1,264 @@
+package com.livetv.android.data.vod
+
+import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodUrlSafetyPolicy
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Ncat22ParserTest {
+
+    private fun fixture(name: String): String =
+        File("src/test/resources/vod/ncat22/$name").readText(Charsets.UTF_8)
+
+    @Test
+    fun `catalog parses three channels and skips duplicate or invalid card paths`() {
+        val cases = listOf(
+            Triple("catalog_movie_hot.html", "movie", "ncat_movie_1001"),
+            Triple("catalog_tv_hot.html", "tv", "ncat_tv_2001"),
+            Triple("catalog_anime_hot.html", "anime", "ncat_anime_3001"),
+        )
+        for ((file, categoryId, expectedWorkId) in cases) {
+            val page = Ncat22Parser.parseCatalogPage(
+                html = fixture(file),
+                siteKey = Ncat22SiteProfile.SITE_KEY,
+                categoryId = categoryId,
+                baseUrl = Ncat22SiteProfile.BASE_URL,
+            )
+            assertTrue(page.works.isNotEmpty())
+            assertEquals(expectedWorkId, page.works.first().workId)
+            assertEquals(categoryId, page.works.first().categoryId)
+            assertEquals("ncat22", page.works.first().siteKey)
+            assertTrue(page.works.first().detailPageUrl.startsWith("https://www.ncat22.com/detail/"))
+            assertFalse(page.works.any { it.workId.contains('/') || it.workId.contains('%') })
+            assertFalse(page.works.any { it.workId == "bad%2Fid" })
+            assertFalse(page.hasMore)
+            assertEquals(null, page.nextPageCursor)
+        }
+
+        val movie = Ncat22Parser.parseCatalogPage(
+            html = fixture("catalog_movie_hot.html"),
+            siteKey = Ncat22SiteProfile.SITE_KEY,
+            categoryId = "movie",
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
+        assertEquals(2, movie.works.size)
+        assertEquals(listOf("ncat_movie_1001", "ncat_movie_1002"), movie.works.map { it.workId })
+        assertTrue(movie.works[0].posterUrl.startsWith("https://img.example.invalid/"))
+        assertTrue("reserved IPv4 poster must not survive", movie.works[1].posterUrl.isEmpty())
+        assertEquals("合成电影一", movie.works[0].title)
+        assertEquals(2, movie.skippedCardCount)
+        assertEquals(1, movie.rejectedPosterCount)
+    }
+
+    @Test
+    fun `detail extracts source and episode ids from paths and stays stable on reorder`() {
+        val first = Ncat22Parser.parseDetailPage(
+            html = fixture("detail_multi_source.html"),
+            requestedVodId = "ncat_movie_1001",
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
+        assertTrue(first is Ncat22DetailResult.Success)
+        val detail = (first as Ncat22DetailResult.Success).detail
+        assertEquals("ncat_movie_1001", detail.vodId)
+        assertEquals("合成多线路影片", detail.title)
+        assertEquals("这是合成剧情简介，仅用于离线解析夹具。", detail.synopsis)
+        assertTrue(detail.posterUrl.startsWith("https://img.example.invalid/poster/"))
+        assertEquals(listOf("src_main", "src_backup"), detail.sources.map { it.sourceId })
+        assertEquals(listOf("prov_main", "prov_backup"), detail.sources.map { it.providerId })
+        assertEquals(listOf("主线A", "备用B"), detail.sources.map { it.displayName })
+        assertEquals("合成清晰度", detail.sources[0].subLabel)
+        assertEquals("2集", detail.sources[0].episodeCountLabel)
+
+        val mainEpisodes = detail.sources[0].episodes
+        assertEquals(listOf("ep_01", "ep_02"), mainEpisodes.map { it.ref.episodeId })
+        assertEquals(listOf("第01集", "第02集"), mainEpisodes.map { it.title })
+        assertTrue(mainEpisodes.all { it.ref.sourceId == "src_main" })
+        assertTrue(mainEpisodes.all { it.ref.workId == "ncat_movie_1001" })
+        assertTrue(mainEpisodes.all { it.ref.providerId == "prov_main" })
+        assertTrue(mainEpisodes.all { it.ref.playPageUrl == "/play/ncat_movie_1001-src_main-ep_01.html" || it.ref.playPageUrl == "/play/ncat_movie_1001-src_main-ep_02.html" })
+        assertEquals(listOf("ep_02"), detail.sources[1].episodes.map { it.ref.episodeId })
+
+        val reordered = Ncat22Parser.parseDetailPage(
+            html = fixture("detail_reordered.html"),
+            requestedVodId = "ncat_movie_1001",
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
+        assertTrue(reordered is Ncat22DetailResult.Success)
+        val second = (reordered as Ncat22DetailResult.Success).detail
+        assertEquals(listOf("src_backup", "src_main"), second.sources.map { it.sourceId })
+        assertEquals(
+            mapOf("src_backup" to listOf("ep_02"), "src_main" to listOf("ep_02")),
+            second.sources.associate { it.sourceId to it.episodes.map { ep -> ep.ref.episodeId } },
+        )
+        val originalMain02 = detail.sources.first { it.sourceId == "src_main" }.episodes.last()
+        val reorderedMain02 = second.sources.first { it.sourceId == "src_main" }.episodes.single()
+        assertEquals(originalMain02.ref, reorderedMain02.ref)
+    }
+
+    @Test
+    fun `detail rejects missing title and mismatched source episode paths`() {
+        val missingTitle = Ncat22Parser.parseDetailPage(
+            html = "<html><body><a class=\"source-item\">x</a></body></html>",
+            requestedVodId = "ncat_movie_1001",
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
+        assertEquals(
+            Ncat22DetailResult.Failure(VodSiteError.ContractMismatch(com.livetv.android.domain.vod.VodRequestStage.DETAIL, "title")),
+            missingTitle,
+        )
+
+        val wrongVodPath = Ncat22Parser.parseDetailPage(
+            html = """
+                <html><body><h1>x</h1>
+                <a class="source-item" data-source-id="src_a" data-provider-id="prov_a" href="/play/ncat_movie_1001-src_a-ep_01.html">
+                <span class="label">A</span></a>
+                <a class="episode-item" href="/play/other_vod-src_a-ep_01.html">x</a>
+                </body></html>
+            """.trimIndent(),
+            requestedVodId = "ncat_movie_1001",
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
+        assertEquals(
+            Ncat22DetailResult.Failure(VodSiteError.ContractMismatch(com.livetv.android.domain.vod.VodRequestStage.DETAIL, "episode.vodId")),
+            wrongVodPath,
+        )
+    }
+
+    @Test
+    fun `playback page accepts inline playSource and rejects missing or malformed source`() {
+        val parsed = Ncat22Parser.parsePlaybackPage(
+            html = fixture("play_inline.html"),
+            vodId = "ncat_movie_1001",
+            sourceId = "src_main",
+            episodeId = "ep_01",
+        )
+        assertTrue(parsed is Ncat22PlaybackParseResult.Success)
+        val page = (parsed as Ncat22PlaybackParseResult.Success).page
+        assertEquals("ncat_movie_1001", page.vodId)
+        assertEquals("src_main", page.sourceId)
+        assertEquals("ep_01", page.episodeId)
+        assertTrue(page.src.endsWith(".m3u8?token=fixture-token-0001&expires=0"))
+        assertEquals("application/x-mpegURL", page.contentType)
+        assertTrue(VodUrlSafetyPolicy.isAllowed(page.src))
+
+        val missing = Ncat22Parser.parsePlaybackPage(
+            html = fixture("play_missing_source.html"),
+            vodId = "ncat_movie_1001",
+            sourceId = "src_main",
+            episodeId = "ep_01",
+        )
+        assertEquals(
+            Ncat22PlaybackParseResult.Failure(
+                VodSiteError.ContractMismatch(com.livetv.android.domain.vod.VodRequestStage.PLAYBACK_PAGE, "playSource"),
+            ),
+            missing,
+        )
+        val malformed = Ncat22Parser.parsePlaybackPage(
+            html = fixture("play_malformed_source.html"),
+            vodId = "ncat_movie_1001",
+            sourceId = "src_main",
+            episodeId = "ep_01",
+        )
+        assertEquals(
+            Ncat22PlaybackParseResult.Failure(
+                VodSiteError.ContractMismatch(com.livetv.android.domain.vod.VodRequestStage.PLAYBACK_PAGE, "playSource.src"),
+            ),
+            malformed,
+        )
+    }
+
+    @Test
+    fun `playback page never executes obfuscated script or bypasses geo block`() {
+        val obfuscated = Ncat22Parser.parsePlaybackPage(
+            html = fixture("play_obfuscated.html"),
+            vodId = "ncat_movie_1001",
+            sourceId = "src_main",
+            episodeId = "ep_01",
+        )
+        assertTrue(obfuscated is Ncat22PlaybackParseResult.Success)
+        val page = (obfuscated as Ncat22PlaybackParseResult.Success).page
+        assertEquals("https://media.example.invalid/live/ncat22/obfuscated.m3u8?token=fixture-token-0002", page.src)
+        assertEquals("application/x-mpegURL", page.contentType)
+        assertFalse(page.src.contains("debugger"))
+        assertFalse(page.src.contains("atob"))
+
+        val blocked = Ncat22Parser.parsePlaybackPage(
+            html = fixture("play_geo_blocked.html"),
+            vodId = "ncat_movie_1001",
+            sourceId = "src_main",
+            episodeId = "ep_01",
+        )
+        assertEquals(Ncat22PlaybackParseResult.Failure(VodSiteError.GeoOrRoleBlocked), blocked)
+    }
+
+    @Test
+    fun `search page extracts token and parses cards but rejects missing token`() {
+        val parsed = Ncat22Parser.parseSearchPage(
+            html = fixture("search_with_token.html"),
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
+        assertTrue(parsed is Ncat22SearchParseResult.Success)
+        val page = (parsed as Ncat22SearchParseResult.Success).page
+        assertEquals("fixture-token-0001", page.token)
+        assertEquals("fixture-token-0001", page.tToken)
+        assertEquals(listOf("ncat_search_3001", "ncat_search_3002"), page.works.map { it.workId })
+        assertEquals("search", page.works.first().categoryId)
+        assertEquals("ncat22", page.works.first().siteKey)
+        assertFalse(page.hasMore)
+        assertTrue(page.works.first().detailPageUrl.startsWith("https://www.ncat22.com/detail/"))
+
+        val missing = Ncat22Parser.parseSearchPage(
+            html = fixture("search_missing_token.html"),
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
+        assertEquals(
+            Ncat22SearchParseResult.Failure(
+                VodSiteError.ContractMismatch(com.livetv.android.domain.vod.VodRequestStage.CATALOG, "t"),
+            ),
+            missing,
+        )
+    }
+
+    @Test
+    fun `playlist resolves relative and absolute safe URLs and preserves key map discontinuity`() {
+        val clean = Ncat22Parser.parsePlaylist(
+            playlistText = fixture("playlist_clean.m3u8"),
+            finalPlaylistUrl = "https://media.example.invalid/live/ncat22/index.m3u8",
+        )
+        assertEquals(
+            listOf(
+                "https://media.example.invalid/live/ncat22/segment_0001.ts",
+                "https://media.example.invalid/live/ncat22/segment_0002.ts?token=fixture-token-0001",
+            ),
+            clean.segmentUrls,
+        )
+        assertFalse(clean.segments[0].discontinuityBefore)
+        assertTrue(clean.segments[1].discontinuityBefore)
+        assertFalse(clean.hasUnsupportedEncryption)
+        assertFalse(clean.hasRejected)
+        assertTrue(clean.keyUrls.isEmpty())
+
+        val mixed = Ncat22Parser.parsePlaylist(
+            playlistText = fixture("playlist_mixed.m3u8"),
+            finalPlaylistUrl = "https://media.example.invalid/live/ncat22/index.m3u8",
+        )
+        assertEquals(
+            listOf(
+                "https://media.example.invalid/live/ncat22/segment_0001.ts",
+                "https://media.example.invalid/live/ncat22/segment_relative_ok.ts",
+            ),
+            mixed.segmentUrls,
+        )
+        assertEquals(listOf("https://keys.example.invalid/ncat22/fixture.key"), mixed.keyUrls)
+        assertEquals(listOf("https://media.example.invalid/live/ncat22/init.mp4"), mixed.mapUrls)
+        assertTrue(mixed.hasUnsupportedEncryption)
+        assertTrue(mixed.hasRejected)
+        assertTrue(mixed.errors.any { it is VodSiteError.ContractMismatch })
+        assertEquals(3, mixed.errors.count { it is VodSiteError.TlsOrSafetyReject })
+        assertTrue(mixed.errors.any { it is VodSiteError.TlsOrSafetyReject && it.reason == "playlist URI rejected" })
+        assertFalse(mixed.allUrls.any { it.startsWith("http://") || it.contains("127.0.0.1") || it.contains("192.0.2.") })
+    }
+}
