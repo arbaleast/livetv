@@ -156,6 +156,22 @@ aliases: ["/docs/develop/parameters"]
 | `VDN_ENDPOINT` | `https://vdn.apps.cntv.cn/api/getHttpVideoInfo.do` | `data/cctv/CctvVod4kResolver` | 点播页 guid 换流接口，仅校验 `ack == "yes"`；通道取 `hls_h5e_url` 优先、`hls_enc_url` 次之，不校验 `play_channel` |
 {#cctv-4k-vod-param-table .wide}
 
+### VOD 海报缓存与 L1 目录兜底快照
+
+> 本表参数来自 [VOD P2 模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}}) 的编码落地，阈值集中在 `ui/vod/VodHostWiring`；生产门控关闭时不创建缓存实例、不读写磁盘目录。
+
+| 参数常量 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| `CATALOG_MEMORY_TTL_MS` | `300_000 ms`（5 分钟） | `ui/vod/VodHostWiring` | L1 目录与 L2 详情进程内内存缓存有效期，到期按未命中处理 |
+| `SNAPSHOT_TTL_MS` | `30 分钟`（`1_800_000 ms`） | `ui/vod/VodHostWiring` | L1 分类第 1 页磁盘兜底快照有效期，仅用于冷启动与弱网即时展示 |
+| `SNAPSHOT_CACHE_DIR` | `cacheDir/vod_snapshots/` | `ui/vod/VodHostWiring` / `data/vod/VodCatalogSnapshotStore` | 兜底快照私有缓存目录，按 `siteKey + categoryId` 分文件原子写盘，仅存轻量摘要 |
+| `POSTER_MEMORY_MAX_BYTES` | `min(32 MB, maxMemory / 8)` | `ui/vod/VodHostWiring` / `ui/vod/VodPosterCaches` | 海报解码位图内存 LRU 上限，按规范化 `posterUrl` 分键，低内存回调清空 |
+| `POSTER_DISK_MAX_BYTES` / `POSTER_DISK_LOW_WATER_BYTES` | `64 MB` 淘汰至 `56 MB` | `ui/vod/VodHostWiring` / `data/vod/VodPosterDiskCache` | 海报磁盘字节缓存容量水位，超限按写入时间淘汰（FIFO，不因读取续期） |
+| `POSTER_DISK_TTL_MS` | `7 天` | `ui/vod/VodHostWiring` / `data/vod/VodPosterDiskCache` | 海报磁盘条目有效期（按写入时间计算），过期或时钟回拨自动删除 |
+| `POSTER_CACHE_DIR` | `cacheDir/vod_posters/` | `ui/vod/VodHostWiring` / `data/vod/VodPosterDiskCache` | 海报磁盘缓存私有目录，文件名为规范化 URL 的 `SHA-256` 十六进制，原子写盘 |
+| `POSTER_FAILURE_COOLDOWN_MS` | `60_000 ms`（60 秒） | `ui/vod/VodHostWiring` / `data/vod/VodPosterFailureCooldown` | 海报命中 `403` / `410` 或解码异常清条目后的会话内冷却时长，防止死循环重拉 |
+{#vod-cache-param-table .wide}
+
 ### 播放性能监测与 Debug 工具（仅 Debug 包）
 
 > 本表参数来自[播放性能监测与 Debug 工具设计]({{< relref "/docs/design/playback-perf-debug" >}})的编码落地，仅 Debug 包生效；Release 包桥接恒为 `NONE`、无 HUD、无日志环形缓冲，零调试残留。

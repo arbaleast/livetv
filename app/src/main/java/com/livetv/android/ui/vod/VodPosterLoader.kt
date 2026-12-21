@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.ImageView
 import com.livetv.android.R
+import com.livetv.android.data.vod.VodPosterCacheKey
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -16,11 +17,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 海报隔离加载器（ui/vod，图片策略独立通道，P5-2A-2）。
+ * 海报隔离加载器（ui/vod，图片策略独立通道）。
  *
- * 与直播 / 播放器的网络与线程池完全隔离：独立固定线程池 + 主线程回写。每跳重定向都做
- * HTTPS 主机校验（复用 [VodUrlSafetyPolicy]），3xx 手动跟随且不继承任何媒体请求头；
- * 任一环节失败、超大响应或离屏取消都回落到占位图，绝不让半张图或空 ImageView 泄漏到界面。
+ * 与直播 / 播放器的网络与线程池完全隔离：独立固定线程池 + 主线程回写。取图顺序固定为
+ * 内存 LRU、磁盘 LRU、网络；缓存命中同样先过 [VodUrlSafetyPolicy] 的地址校验，
+ * 网络路径每跳重定向都做 HTTPS 主机校验，3xx 手动跟随且不继承任何媒体请求头。
+ *
+ * 自愈：磁盘条目解码失败即删除并回源；回源遇到 403 / 410 或字节无法解码则清条目并进入会话内
+ * 短冷却，冷却期内不再回源，直接用占位图。任一环节失败、超大响应或离屏取消都回落占位图，
+ * 绝不让半张图或空 ImageView 泄漏到界面。
  *
  * 离屏取消采用 token 标记：列表项复用时先 cancel 旧 token，回写时比对 tag，过期任务直接丢弃。
  */
@@ -31,19 +36,40 @@ class VodPosterLoader(
 ) {
     private data class Token(val id: Long)
 
+    private data class Fetched(val bytes: ByteArray?, val status: Int)
+
     private val tokenSeq = AtomicLong(0L)
 
-    /** 发起一次加载；调用方须在主线程调用，并在列表项回收时调用 [cancel]。 */
-    fun load(url: String, view: ImageView, onResult: ((Boolean) -> Unit)? = null) {
+    /**
+     * 发起一次加载；调用方须在主线程调用，并在列表项回收时调用 [cancel]。
+     * [targetWidthPx] / [targetHeightPx] 为卡片 2:3 目标尺寸，大于 0 时按其采样解码；
+     * 否则退回按最大边长采样。
+     */
+    fun load(
+        url: String,
+        view: ImageView,
+        targetWidthPx: Int = 0,
+        targetHeightPx: Int = 0,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) {
         val token = Token(tokenSeq.incrementAndGet())
         view.setTag(token)
-        view.setImageResource(placeholderRes)
-        if (url.isBlank()) {
+        if (url.isBlank() || !VodUrlSafetyPolicy.isAllowed(url)) {
+            view.setImageResource(placeholderRes)
             onResult?.invoke(false)
             return
         }
+        val caches = VodPosterCaches.get(view.context)
+        val key = VodPosterCacheKey.normalize(url)
+        val cached = caches.memory.get(key)
+        if (cached != null && !cached.isRecycled && cached.width >= targetWidthPx) {
+            view.setImageBitmap(cached)
+            onResult?.invoke(true)
+            return
+        }
+        view.setImageResource(placeholderRes)
         io.execute {
-            val bitmap = runCatching { fetchChecked(url) }.getOrNull()
+            val bitmap = runCatching { resolve(caches, url, key, targetWidthPx, targetHeightPx) }.getOrNull()
             main.post {
                 // tag 仍是本次 token 才回写；已被取消或复用给别的作品则丢弃本次结果。
                 if (view.tag === token) {
@@ -64,16 +90,46 @@ class VodPosterLoader(
         view.setTag(null)
     }
 
-    /** 页面销毁时关闭独立线程池，避免线程泄漏。 */
+    /** 页面销毁时关闭独立线程池，避免线程泄漏。缓存由进程级持有者保留。 */
     fun shutdown() {
         io.shutdown()
     }
 
+    private fun resolve(caches: VodPosterCaches, url: String, key: String, tw: Int, th: Int): Bitmap? {
+        var bitmap: Bitmap? = null
+        val onDisk = caches.disk.get(url)
+        if (onDisk != null) {
+            bitmap = decodeSampled(onDisk, tw, th)
+            if (bitmap == null) caches.disk.remove(url)
+        }
+        if (bitmap == null && !caches.cooldown.isCoolingDown(key)) {
+            val fetched = fetchChecked(url)
+            val bytes = fetched.bytes
+            when {
+                bytes != null -> {
+                    bitmap = decodeSampled(bytes, tw, th)
+                    if (bitmap != null) {
+                        caches.disk.put(url, bytes)
+                    } else {
+                        caches.disk.remove(url)
+                        caches.cooldown.markFailed(key)
+                    }
+                }
+                fetched.status == 403 || fetched.status == 410 -> {
+                    caches.disk.remove(url)
+                    caches.cooldown.markFailed(key)
+                }
+            }
+        }
+        if (bitmap != null) caches.memory.put(key, bitmap)
+        return bitmap
+    }
+
     /** 逐跳校验的取图：每跳都过 [VodUrlSafetyPolicy]，不跟随自动重定向。 */
-    private fun fetchChecked(url: String): Bitmap? {
+    private fun fetchChecked(url: String): Fetched {
         var current = url
         repeat(VodHostWiring.POSTER_MAX_REDIRECTS + 1) {
-            if (!VodUrlSafetyPolicy.isAllowed(current)) return null
+            if (!VodUrlSafetyPolicy.isAllowed(current)) return Fetched(null, -1)
             val connection = URL(current).openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
             connection.connectTimeout = CONNECT_TIMEOUT_MS
@@ -83,19 +139,18 @@ class VodPosterLoader(
                 val status = connection.responseCode
                 if (status in 300..399) {
                     val location = connection.getHeaderField("Location")
-                    if (location.isNullOrBlank()) return null
+                    if (location.isNullOrBlank()) return Fetched(null, status)
                     // 相对重定向按当前 URL 解析成绝对地址，下一跳重新校验主机。
                     current = URL(URL(current), location).toString()
                     return@repeat
                 }
-                if (status !in 200..299) return null
-                val bytes = readCapped(connection.inputStream)
-                return decodeSampled(bytes)
+                if (status !in 200..299) return Fetched(null, status)
+                return Fetched(readCapped(connection.inputStream), status)
             } finally {
                 connection.disconnect()
             }
         }
-        return null
+        return Fetched(null, -1)
     }
 
     /** 按字节上限读取，超限直接放弃，避免超大图造成 OOM。 */
@@ -113,15 +168,28 @@ class VodPosterLoader(
         return out.toByteArray()
     }
 
-    /** 先读边界再按 2 的幂采样，控制解码峰值内存。 */
-    private fun decodeSampled(bytes: ByteArray): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-        val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
-        var sample = 1
-        while (maxEdge / sample > VodHostWiring.POSTER_TARGET_EDGE_PX) sample *= 2
-        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+    /** 先读边界再按 2 的幂采样；有卡片目标尺寸时保证解码结果不小于目标，否则按最大边长封顶。 */
+    private fun decodeSampled(bytes: ByteArray, targetWidthPx: Int, targetHeightPx: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            if (targetWidthPx > 0 && targetHeightPx > 0) {
+                while (bounds.outWidth / (sample * 2) >= targetWidthPx &&
+                    bounds.outHeight / (sample * 2) >= targetHeightPx
+                ) {
+                    sample *= 2
+                }
+            } else {
+                val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxEdge / sample > VodHostWiring.POSTER_TARGET_EDGE_PX) sample *= 2
+            }
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+        } catch (_: OutOfMemoryError) {
+            null
+        }
     }
 
     private companion object {

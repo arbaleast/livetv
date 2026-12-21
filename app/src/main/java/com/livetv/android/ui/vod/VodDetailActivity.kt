@@ -126,6 +126,8 @@ class VodDetailActivity : AppCompatActivity() {
             binding.vodDetailTitle.text = canonicalTitle
             val canonicalPoster = detail.posterUrl.ifBlank { work.posterUrl }
             bindPoster(canonicalPoster)
+            // 规范海报同步回写 L1 内存摘要，返回列表后不再显示旧缩略图。
+            VodHostWiring.catalogCoordinator.overrideWorkPoster(work.siteKey, work.workId, detail.posterUrl)
             renderMetaTags(detail.metaTags)
         } else {
             renderMetaTags(emptyList())

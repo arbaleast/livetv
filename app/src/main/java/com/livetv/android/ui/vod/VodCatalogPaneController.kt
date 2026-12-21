@@ -4,6 +4,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -12,7 +14,9 @@ import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.databinding.ViewVodCatalogPaneBinding
 import com.livetv.android.domain.vod.VodCategory
 import com.livetv.android.domain.vod.VodLoadError
+import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodWorkSummary
+import com.livetv.android.domain.vod.ui.VodCatalogCachePolicy
 import com.livetv.android.domain.vod.ui.VodCatalogGenerationPolicy
 import com.livetv.android.domain.vod.ui.VodCatalogUiInput
 import com.livetv.android.domain.vod.ui.VodCatalogUiReducer
@@ -49,6 +53,7 @@ class VodCatalogPaneController(
             ?: XingfanSiteProfile.CATEGORIES.first()
     private var activeGeneration: Long = 0L
     private var loadJob: Job? = null
+    private var snapshotJob: Job? = null
     private var pullDistance: Int = 0
     private var attached: Boolean = false
     private val baseRecyclerBottomPx: Int = binding.vodWorkRecycler.paddingBottom
@@ -66,6 +71,13 @@ class VodCatalogPaneController(
         attached = true
         binding.vodPaneTopScrim.visibility = if (showTopScrim) View.VISIBLE else View.GONE
         val spanCount = resolveSpanCount()
+        workAdapter.posterTargetWidthPx = hostActivity.resources.displayMetrics.widthPixels / spanCount
+        hostActivity.lifecycle.addObserver(object : DefaultLifecycleObserver {
+            override fun onResume(owner: LifecycleOwner) {
+                // L2 回写了规范海报后，返回列表时从内存快照重绘，不发请求。
+                if (attached) render()
+            }
+        })
         binding.vodWorkRecycler.layoutManager = GridLayoutManager(hostActivity, spanCount)
         binding.vodWorkRecycler.adapter = workAdapter
         binding.vodWorkRecycler.addItemDecoration(
@@ -125,6 +137,9 @@ class VodCatalogPaneController(
                 Toast.LENGTH_SHORT,
             ).show()
         }
+        // 手动 / 下拉刷新直接走网络，绕过旧快照并以新结果覆盖内存与磁盘。
+        cancelJobs()
+        VodHostWiring.catalogCoordinator.endPageLoad(siteKey, currentCategory.categoryId, 1)
         loadPage(1)
     }
 
@@ -136,6 +151,8 @@ class VodCatalogPaneController(
     fun release() {
         loadJob?.cancel()
         loadJob = null
+        snapshotJob?.cancel()
+        snapshotJob = null
         posterLoader.shutdown()
     }
 
@@ -165,11 +182,64 @@ class VodCatalogPaneController(
     private fun selectCategory(category: VodCategory) {
         currentCategory = category
         buildCategoryTabs()
-        // 切分类只推进站点级单调世代，不清整站缓存：目标分类在首个成功页按世代重建。
-        activeGeneration = VodCatalogGenerationPolicy.beginReload(
-            generationOps, siteKey, category.categoryId,
+        val siteKeyNow = siteKey
+        val memoryFresh = VodCatalogCachePolicy.isMemoryFresh(
+            VodHostWiring.catalogCoordinator.snapshotOf(siteKeyNow, category.categoryId)?.loadedPages,
         )
-        loadPage(1)
+        when (VodCatalogCachePolicy.entryPlan(memoryFresh, forceRefresh = false)) {
+            VodCatalogCachePolicy.EntryPlan.USE_MEMORY -> {
+                // 内存短 TTL 命中：沿用该分类当前世代，不发请求。
+                cancelJobs()
+                activeGeneration = VodHostWiring.catalogCoordinator
+                    .currentCatalogGeneration(siteKeyNow, category.categoryId)
+                render()
+            }
+            else -> loadFromSnapshotThenRefresh(category)
+        }
+    }
+
+    private fun cancelJobs() {
+        loadJob?.cancel()
+        loadJob = null
+        snapshotJob?.cancel()
+        snapshotJob = null
+    }
+
+    /**
+     * 内存未命中：先读磁盘兜底快照即时展示，再递增世代发后台刷新覆盖；
+     * 快照缺失、过期或损坏则直接走网络。切分类只推进站点级单调世代，不清整站缓存。
+     */
+    private fun loadFromSnapshotThenRefresh(category: VodCategory) {
+        cancelJobs()
+        val categoryId = category.categoryId
+        val snapshotGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
+        activeGeneration = snapshotGeneration
+        // 取消是异步的，这里主动释放该页占用，避免 A → B → A 快速切换时被旧任务的占用拦住。
+        VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, 1)
+        if (!VodHostWiring.catalogCoordinator.beginPageLoad(siteKey, categoryId, 1)) return
+        render()
+        snapshotJob = hostActivity.lifecycleScope.launch {
+            val snap = try {
+                withContext(Dispatchers.IO) {
+                    runCatching { VodHostWiring.snapshotStore(hostActivity).load(siteKey, categoryId) }.getOrNull()
+                }
+            } finally {
+                if (snapshotGeneration == VodHostWiring.catalogCoordinator.currentCatalogGeneration(siteKey, categoryId)) {
+                    VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, 1)
+                }
+            }
+            if (snapshotGeneration != activeGeneration || categoryId != currentCategory.categoryId) return@launch
+            if (snap != null) {
+                VodHostWiring.catalogCoordinator.applyPageResult(
+                    siteKey, categoryId,
+                    VodPageResult.Success(snap.page, snap.works, snap.hasMore),
+                    snapshotGeneration,
+                )
+                // 快照只用于即时展示，随即递增世代发后台刷新并覆盖。
+                activeGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
+            }
+            loadPage(1)
+        }
     }
 
     private fun loadPage(page: Int) {
@@ -179,16 +249,30 @@ class VodCatalogPaneController(
         render()
         loadJob?.cancel()
         loadJob = hostActivity.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                VodHostWiring.catalogLoader.loadPage(categoryId, page)
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    VodHostWiring.catalogLoader.loadPage(categoryId, page)
+                }
+                if (generation != activeGeneration || categoryId != currentCategory.categoryId) return@launch
+                val applied = VodHostWiring.catalogCoordinator.applyPageResult(siteKey, categoryId, result, generation)
+                if (generation == VodHostWiring.catalogCoordinator.currentCatalogGeneration(siteKey, categoryId)) {
+                    VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page)
+                }
+                render()
+                if (applied != null && page == 1 && result is VodPageResult.Success) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            VodHostWiring.snapshotStore(hostActivity)
+                                .save(siteKey, categoryId, 1, result.works, result.hasMore)
+                        }
+                    }
+                }
+            } finally {
+                // 仅在仍属该分类最新世代时释放在途占用，避免旧协程异步取消误清后续新世代的加载态。
+                if (generation == VodHostWiring.catalogCoordinator.currentCatalogGeneration(siteKey, categoryId)) {
+                    VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page)
+                }
             }
-            if (generation != activeGeneration) {
-                VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page)
-                return@launch
-            }
-            VodHostWiring.catalogCoordinator.applyPageResult(siteKey, categoryId, result, generation)
-            VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page)
-            render()
         }
     }
 

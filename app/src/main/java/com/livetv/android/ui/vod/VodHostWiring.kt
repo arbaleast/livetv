@@ -1,7 +1,9 @@
 package com.livetv.android.ui.vod
 
+import android.content.Context
 import android.os.SystemClock
 import com.livetv.android.data.vod.VodCatalogCoordinator
+import com.livetv.android.data.vod.VodCatalogSnapshotStore
 import com.livetv.android.data.vod.VodSessionCacheResolver
 import com.livetv.android.data.vod.XingfanCatalogLoader
 import com.livetv.android.data.vod.XingfanSiteProfile
@@ -9,6 +11,7 @@ import com.livetv.android.data.vod.XingfanSourceAdapter
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.vod.VodSourceResolver
 import com.livetv.android.domain.vod.VodSiteProfileValidator
+import java.io.File
 
 /**
  * VOD 宿主进程级装配（ui/vod，方案 B 独立领域，P5-2A-2）。
@@ -43,10 +46,53 @@ object VodHostWiring {
     /** 海报解码目标最大边长（像素），按 2 的幂采样。 */
     const val POSTER_TARGET_EDGE_PX: Int = 720
 
+    /** L1 / L2 内存缓存有效期，到期后按未命中处理。 */
+    const val CATALOG_MEMORY_TTL_MS: Long = 300_000L
+
+    /** L1 磁盘兜底快照有效期，仅用于冷启动与弱网即时展示。 */
+    const val SNAPSHOT_TTL_MS: Long = 30L * 60L * 1000L
+
+    /** 海报内存 LRU 绝对上限，实际取其与 `maxMemory / 8` 的较小者。 */
+    const val POSTER_MEMORY_MAX_BYTES: Long = 32L * 1024L * 1024L
+
+    /** 海报磁盘 LRU 上限；超限按写入时间从旧到新淘汰至低水位。 */
+    const val POSTER_DISK_MAX_BYTES: Long = 64L * 1024L * 1024L
+
+    /** 海报磁盘淘汰后的低水位。 */
+    const val POSTER_DISK_LOW_WATER_BYTES: Long = 56L * 1024L * 1024L
+
+    /** 海报磁盘条目有效期。 */
+    const val POSTER_DISK_TTL_MS: Long = 7L * 24L * 60L * 60L * 1000L
+
+    /** 海报命中 403 / 410 或解码异常后的会话内冷却时长。 */
+    const val POSTER_FAILURE_COOLDOWN_MS: Long = 60_000L
+
+    /** 海报磁盘缓存目录名（位于应用私有 cacheDir 下）。 */
+    const val POSTER_CACHE_DIR: String = "vod_posters"
+
+    /** 目录兜底快照目录名（位于应用私有 cacheDir 下）。 */
+    const val SNAPSHOT_CACHE_DIR: String = "vod_snapshots"
+
     /** 目录 / 详情内存协调器（进程内单例，L1 与 L2 共享快照）。 */
     val catalogCoordinator: VodCatalogCoordinator by lazy {
-        VodCatalogCoordinator(maxPagesPerCategory = MAX_PAGES_PER_CATEGORY)
+        VodCatalogCoordinator(
+            maxPagesPerCategory = MAX_PAGES_PER_CATEGORY,
+            clockMs = { SystemClock.elapsedRealtime() },
+            ttlMs = CATALOG_MEMORY_TTL_MS,
+        )
     }
+
+    @Volatile
+    private var snapshotStoreInstance: VodCatalogSnapshotStore? = null
+
+    /** L1 兜底快照存储；首次由已通过门控的 VOD 页面按需创建，门控关闭时永不调用。 */
+    fun snapshotStore(context: Context): VodCatalogSnapshotStore =
+        snapshotStoreInstance ?: synchronized(this) {
+            snapshotStoreInstance ?: VodCatalogSnapshotStore(
+                dir = File(context.applicationContext.cacheDir, SNAPSHOT_CACHE_DIR),
+                ttlMs = SNAPSHOT_TTL_MS,
+            ).also { snapshotStoreInstance = it }
+        }
 
     /** 目录 / 详情 HTML 取数（合成 fixture 可在单测注入）。 */
     val catalogLoader: XingfanCatalogLoader by lazy {

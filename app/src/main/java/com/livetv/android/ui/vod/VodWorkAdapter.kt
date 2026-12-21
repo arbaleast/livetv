@@ -19,6 +19,9 @@ class VodWorkAdapter(
     private val onClick: (VodWorkSummary) -> Unit,
 ) : ListAdapter<VodWorkSummary, VodWorkAdapter.WorkHolder>(Diff) {
 
+    /** 卡片海报目标宽度（像素），由宿主按 3 列 / 5 列网格设置；高度按 2:3 推导，0 表示未设置。 */
+    var posterTargetWidthPx: Int = 0
+
     private object Diff : DiffUtil.ItemCallback<VodWorkSummary>() {
         override fun areItemsTheSame(oldItem: VodWorkSummary, newItem: VodWorkSummary): Boolean =
             oldItem.siteKey == newItem.siteKey && oldItem.workId == newItem.workId
@@ -52,7 +55,8 @@ class VodWorkAdapter(
             binding.vodWorkSubtitle.visibility = if (hasSubtitle) View.VISIBLE else View.GONE
             binding.vodWorkSubtitle.text = work.subtitle
 
-            posterLoader.load(work.posterUrl, binding.vodWorkPoster)
+            val targetW = posterTargetWidthPx
+            posterLoader.load(work.posterUrl, binding.vodWorkPoster, targetW, targetW * 3 / 2)
             binding.root.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))

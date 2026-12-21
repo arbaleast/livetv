@@ -233,6 +233,32 @@ class VodCatalogCoordinator(
         return entry.detail
     }
 
+    /**
+     * L2 详情返回规范 `posterUrl` 后回写所有已缓存目录页里的同一作品摘要，避免列表继续显示旧缩略图。
+     * 只改海报地址，不动页码、顺序与世代；空地址或无匹配返回 false。
+     */
+    @Synchronized
+    fun overrideWorkPoster(siteKey: String, workId: String, posterUrl: String): Boolean {
+        if (posterUrl.isBlank()) return false
+        val prefix = VodKeys.sitePrefix(siteKey)
+        var changed = false
+        fun patch(work: VodWorkSummary): VodWorkSummary =
+            if (work.workId == workId && work.posterUrl != posterUrl) {
+                changed = true
+                work.copy(posterUrl = posterUrl)
+            } else {
+                work
+            }
+        for (key in categories.keys.filter { it.startsWith(prefix) }) {
+            val state = categories[key] ?: continue
+            state.pageWorks.replaceAll { _, works -> works.map(::patch) }
+            categories[key] = state.copy(
+                snapshot = state.snapshot.copy(orderedWorks = state.snapshot.orderedWorks.map(::patch)),
+            )
+        }
+        return changed
+    }
+
     /** 显式扫一遍过期项，供调用方在内存紧张时主动回收。 */
     @Synchronized
     fun evictExpired() = evictExpiredLocked(clockMs())

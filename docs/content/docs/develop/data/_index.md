@@ -170,7 +170,7 @@ flowchart TD
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
-| VOD 影视内容 | 目录 / 详情 / 线路会话快照、世代与在途标记 | 无 | `VodCatalogCoordinator` / `VodSessionCacheResolver` | 不保留 | 进程结束即丢失，冷启动从站点画像重新组装 |
+| VOD 影视内容 | 目录 / 详情 / 线路会话快照、世代与在途标记、海报内存 LRU 与失败冷却 | 私有缓存目录 `cacheDir/vod_snapshots/`（L1 第 1 页轻量兜底快照）与 `cacheDir/vod_posters/`（海报字节缓存，不含流地址与原始 HTML） | `VodCatalogCoordinator` / `VodSessionCacheResolver` / `VodCatalogSnapshotStore` / `VodPosterDiskCache` | 仅可重建的目录快照与海报磁盘缓存保留；会话与内存态不保留 | 内存按短 TTL 与 LRU 淘汰；磁盘快照按 TTL 过期自清，海报按写入时间淘汰（FIFO，不因读取续期）并带 TTL，门控关闭零读写 |
 {#storage-boundary-table .wide}
 
 ## 改完跑哪些单测
