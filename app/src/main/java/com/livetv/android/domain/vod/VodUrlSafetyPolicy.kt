@@ -1,6 +1,8 @@
 package com.livetv.android.domain.vod
 
+import java.net.InetAddress
 import java.net.URI
+import java.util.Locale
 
 /**
  * 媒体地址安全校验（P1 冻结，纯 Kotlin）。
@@ -32,6 +34,32 @@ object VodUrlSafetyPolicy {
         val host = extractHost(uri)?.lowercase()?.trimEnd('.') ?: return false
         if (host.isEmpty()) return false
         return !isBlockedHost(host)
+    }
+
+    /**
+     * 校验字面主机名是否属于安全范围，不触发 DNS。
+     * 供站点配置检查、HTTP 重定向守卫与 [DnsPinnedSocketConnector] 共用。
+     */
+    fun isAllowedHost(host: String): Boolean {
+        val normalized = host.trim()
+            .removePrefix("[")
+            .removeSuffix("]")
+            .trimEnd('.')
+            .lowercase(Locale.US)
+        if (normalized.isEmpty()) return false
+        return !isBlockedHost(normalized)
+    }
+
+    /**
+     * 校验 DNS 解析后的地址。任一保留/特殊网段或非 4/16 字节地址均拒绝。
+     */
+    fun isAllowedResolvedAddress(address: InetAddress): Boolean {
+        val bytes = address.address
+        return when (bytes.size) {
+            4 -> !isBlockedIpv4Bytes(bytes.map { it.toInt() and 0xff })
+            16 -> !isBlockedIpv6Bytes(bytes)
+            else -> false
+        }
     }
 
     /**
@@ -100,10 +128,16 @@ object VodUrlSafetyPolicy {
         return part.all { it.isDigit() }
     }
 
-    /** IPv4 保留段：未指定 0/8、私有 10/8、回环 127/8、172.16/12、192.168/16、链路本地 169.254/16。 */
+    /**
+     * IPv4 保留/特殊段：
+     * 未指定 0/8、私有 10/8、回环 127/8、172.16/12、192.168/16、链路本地 169.254/16；
+     * 共享地址 100.64/10、IETF 协议 192.0.0/24、文档 192.0.2/24、基准测试 198.18/15、
+     * 文档 198.51.100/24 与 203.0.113/24、组播 224/4、保留 240/4（含 255.255.255.255）。
+     */
     private fun isBlockedIpv4Bytes(o: List<Int>): Boolean {
         val a = o[0]
         val b = o[1]
+        val c = o[2]
         return when {
             a == 0 -> true
             a == 10 -> true
@@ -111,6 +145,12 @@ object VodUrlSafetyPolicy {
             a == 172 && b in 16..31 -> true
             a == 192 && b == 168 -> true
             a == 169 && b == 254 -> true
+            a == 100 && b in 64..127 -> true
+            a == 192 && b == 0 && (c == 0 || c == 2) -> true
+            a == 198 && (b == 18 || b == 19) -> true
+            a == 198 && b == 51 && c == 100 -> true
+            a == 203 && b == 0 && c == 113 -> true
+            a >= 224 -> true
             else -> false
         }
     }
@@ -180,6 +220,23 @@ object VodUrlSafetyPolicy {
         if (b0 == 0xfc || b0 == 0xfd) return true
         // fe80::/10（链路本地）：首字节 0xfe 且次字节高 2 位为 10
         if (b0 == 0xfe && ((b[1].toInt() and 0xff) and 0xc0) == 0x80) return true
+        // 2001:db8::/32（文档与示例）
+        if (b0 == 0x20 && (b[1].toInt() and 0xff) == 0x01 &&
+            (b[2].toInt() and 0xff) == 0x0d && (b[3].toInt() and 0xff) == 0xb8
+        ) return true
+        // 2001::/32（Teredo）
+        if (b0 == 0x20 && (b[1].toInt() and 0xff) == 0x01 &&
+            (b[2].toInt() and 0xff) == 0x00 && (b[3].toInt() and 0xff) == 0x00
+        ) return true
+        // 2002::/16（6to4）
+        if (b0 == 0x20 && (b[1].toInt() and 0xff) == 0x02) return true
+        // 64:ff9b::/96（NAT64 保留前缀）
+        if ((b[0].toInt() and 0xff) == 0x00 &&
+            (b[1].toInt() and 0xff) == 0x64 &&
+            (b[2].toInt() and 0xff) == 0xff &&
+            (b[3].toInt() and 0xff) == 0x9b &&
+            b.copyOfRange(4, 12).all { it == 0.toByte() }
+        ) return true
         // IPv4 兼容：前 12 字节全零（且非全零地址，全零已在上面拒绝），尾 4 字节复走 IPv4 判定，
         // 例如 ::127.0.0.1（parser 会展开为 ::7f00:1，字节形态仍是前 12 零 + 7f000001）。
         if (b.take(12).all { it == 0.toByte() } && b.drop(12).any { it != 0.toByte() }) {

@@ -15,8 +15,9 @@ enum class UrlSafetyState { VALIDATED_HTTPS, REJECTED }
 /**
  * 一集的稳定引用。
  *
- * 五个字段构成跨进程续播与收藏的稳定定位键；`playPageUrl` 是显式播放页定位，
- * 保证进程内播放不依赖目录缓存。字段集在 P1/P2 冻结，不得增删。
+ * 既有五个字段保持原位置以兼容既有调用与续播定位；`providerId` 带默认值追加在末尾，
+ * 让多站聚合身份在 A0-1 先可表达，不改变旧站点构造。`playPageUrl` 仍为显式播放页定位，
+ * 保证进程内播放不依赖目录缓存。
  */
 data class VodEpisodeRef(
     val siteKey: String,
@@ -24,6 +25,7 @@ data class VodEpisodeRef(
     val sourceId: String,
     val episodeId: String,
     val playPageUrl: String,
+    val providerId: String = "",
 )
 
 /** 一条候选播放线路。只有 `VALIDATED_HTTPS` 的候选会进入播放会话。 */

@@ -52,4 +52,21 @@ object VodSiteProfileValidator {
         }
         return Result.Accepted
     }
+
+    /** 校验失败时抛出异常的类型；用于启动/注册表构建期 fail-fast。 */
+    class RejectedException(val reason: String) : IllegalArgumentException("VodSiteProfile rejected: $reason")
+
+    /**
+     * 严格校验：未登记的新 parserVersion 或任一策略 ID 立即抛错，禁止回退星帆策略。
+     */
+    fun requireAccepted(profile: VodSiteProfile, registry: Registry): VodSiteProfile =
+        when (val result = validate(profile, registry)) {
+            Result.Accepted -> profile
+            is Result.Rejected -> throw RejectedException(result.reason)
+        }
+
+    fun requireAllAccepted(
+        profiles: List<VodSiteProfile>,
+        registry: Registry,
+    ): List<VodSiteProfile> = profiles.map { requireAccepted(it, registry) }
 }
