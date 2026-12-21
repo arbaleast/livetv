@@ -6,13 +6,18 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import android.widget.GridLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
@@ -54,7 +59,21 @@ internal class MobilePlayerChromeController(
     initialPlaying: Boolean = true,
     initialAdAutoMuteEnabled: Boolean = false,
     private val currentProgramProvider: ((Channel) -> String?)? = null,
+    private val mode: ChromeMode = ChromeMode.LIVE,
+    private val vodCallbacks: VodCallbacks? = null,
 ) {
+
+    /**
+     * VOD 模式轻量展示与交互回调（纯基本类型，零 `domain/vod/` 领域依赖）。
+     */
+    interface VodCallbacks {
+        fun onPrevEpisode() {}
+        fun onNextEpisode() {}
+        fun onSeekTo(positionMs: Long) {}
+        fun onPrepareDrawer(requestedTabIndex: Int? = null) {}
+        fun onSelectDrawerPrimaryTab(tabIndex: Int) {}
+        fun onSelectEpisodeSegment(segmentIndex: Int) {}
+    }
 
     /**
      * 外框回调。
@@ -134,6 +153,17 @@ internal class MobilePlayerChromeController(
 
     private val epgPanelBaseTop = binding.chromeEpgPanel.paddingTop
     private val epgPanelBaseBottom = binding.chromeEpgPanel.paddingBottom
+    private val vodSeekBaseTop = binding.chromeVodSeekPanel.paddingTop
+    private val vodSeekBaseBottom = binding.chromeVodSeekPanel.paddingBottom
+    private val playPauseBaseMarginStart =
+        (binding.chromePlayPause.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
+
+    /** VOD 模式运行态（轻量展示数据，零领域耦合）。 */
+    private var vodSeekingByUser = false
+    private var vodDurationMs: Long? = null
+    private var vodErrorSecondaryVisible: Boolean = false
+    private var vodErrorSecondaryTabIndex: Int = 1
+    private var pendingVodDrawerTabIndex: Int? = null
 
     /** systemBars + displayCutout 统一安全区缓存，供底栏与融合 EPG 信息条幂等恢复。 */
     private var safeLeftPx = 0
@@ -271,6 +301,30 @@ internal class MobilePlayerChromeController(
         binding.chromeMoreBtnContainer.visibility = moreVisibility
         binding.chromeMorePanel.visibility = View.GONE
         binding.chromeMoreScrim.visibility = View.GONE
+        if (mode == ChromeMode.VOD) {
+            val ctx = binding.chromeRoot.context
+            binding.chromeTitle.maxWidth = Int.MAX_VALUE
+            binding.chromeSubtitle.visibility = View.GONE
+            binding.chromeLiveBadge.visibility = View.GONE
+            binding.chromeFavorite.visibility = View.GONE
+            binding.chromePip.visibility = View.GONE
+            binding.chromePrev.visibility = View.GONE
+            binding.chromeNext.visibility = View.GONE
+            binding.chromeVodNextEpisode.visibility = View.GONE
+            (binding.chromePlayPause.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                if (lp.marginStart != 0) {
+                    lp.marginStart = 0
+                    binding.chromePlayPause.layoutParams = lp
+                }
+            }
+            binding.chromeEpgPanel.visibility = View.GONE
+            binding.chromeMoreIndicator.visibility = View.GONE
+            binding.chromeDrawerSegmentContainer.visibility = View.GONE
+            binding.chromeChannelsLabel.setText(R.string.vod_action_episodes)
+            binding.chromeChannels.contentDescription = ctx.getString(R.string.vod_action_episodes)
+            binding.chromeErrorChannels.visibility = View.GONE
+            binding.chromeVodSeekPanel.visibility = View.GONE
+        }
         reflowMorePanelGrid()
     }
 
@@ -379,7 +433,11 @@ internal class MobilePlayerChromeController(
         binding.chromeWebControls.setOnClickListener { callbacks.onToggleWebControls() }
 
         binding.chromePrev.setOnClickListener {
-            callbacks.onAction(PlayerAction.SwitchChannel(direction = -1))
+            if (mode == ChromeMode.VOD) {
+                vodCallbacks?.onPrevEpisode()
+            } else {
+                callbacks.onAction(PlayerAction.SwitchChannel(direction = -1))
+            }
             rescheduleAutoHideIfNeeded()
         }
         binding.chromePlayPause.setOnClickListener {
@@ -387,7 +445,11 @@ internal class MobilePlayerChromeController(
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeNext.setOnClickListener {
-            callbacks.onAction(PlayerAction.SwitchChannel(direction = 1))
+            if (mode == ChromeMode.VOD) {
+                vodCallbacks?.onNextEpisode()
+            } else {
+                callbacks.onAction(PlayerAction.SwitchChannel(direction = 1))
+            }
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeReload.setOnClickListener {
@@ -438,10 +500,59 @@ internal class MobilePlayerChromeController(
         binding.chromeLock.setOnClickListener { toggleScreenLock() }
 
         binding.chromeErrorRetry.setOnClickListener { callbacks.onAction(PlayerAction.Reload) }
-        binding.chromeErrorChannels.setOnClickListener { openDrawer() }
+        binding.chromeErrorChannels.setOnClickListener {
+            if (mode == ChromeMode.VOD) {
+                openVodDrawerOnTab(vodErrorSecondaryTabIndex)
+            } else {
+                openDrawer()
+            }
+        }
         binding.chromeDrawerScrim.setOnClickListener { closeDrawer() }
         binding.chromeEpgNextBtn.setOnClickListener { openEpgDrawer() }
         binding.chromeEpgDrawerScrim.setOnClickListener { closeEpgDrawer(restoreControls = true) }
+        if (mode == ChromeMode.VOD) {
+            bindVodSeekBarListener()
+            binding.chromeVodNextEpisode.setOnClickListener {
+                vodCallbacks?.onNextEpisode()
+                rescheduleAutoHideIfNeeded()
+            }
+            binding.chromeDrawerVodTabEpisodes.setOnClickListener {
+                vodCallbacks?.onSelectDrawerPrimaryTab(0)
+            }
+            binding.chromeDrawerVodTabLines.setOnClickListener {
+                vodCallbacks?.onSelectDrawerPrimaryTab(1)
+            }
+        }
+    }
+
+    private fun bindVodSeekBarListener() {
+        binding.chromeVodSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    val duration = vodDurationMs
+                    if (duration != null && duration > 0L) {
+                        binding.chromeVodPosition.text = formatVodTime(progress.toLong())
+                    }
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                vodSeekingByUser = true
+                stateMachine.enterBrowsing()
+                rescheduleAutoHideIfNeeded()
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                vodSeekingByUser = false
+                stateMachine.exitBrowsing()
+                val duration = vodDurationMs
+                if (duration != null && duration > 0L) {
+                    val target = (seekBar?.progress?.toLong() ?: 0L).coerceIn(0L, duration)
+                    vodCallbacks?.onSeekTo(target)
+                }
+                rescheduleAutoHideIfNeeded()
+            }
+        })
     }
 
     fun applyCutoutInsets(windowInsets: WindowInsetsCompat) {
@@ -544,6 +655,12 @@ internal class MobilePlayerChromeController(
             epgPanelBaseTop,
             horizontalMarginPx + safeRightPx,
             epgPanelBaseBottom,
+        )
+        binding.chromeVodSeekPanel.setPadding(
+            horizontalMarginPx + safeLeftPx,
+            vodSeekBaseTop,
+            horizontalMarginPx + safeRightPx,
+            vodSeekBaseBottom,
         )
     }
 
@@ -688,6 +805,189 @@ internal class MobilePlayerChromeController(
         binding.chromeTitle.text = title
     }
 
+    /** VOD 模式多集副标（单集传 null 或空串时隐藏）。 */
+    fun setSubtitle(subtitle: String?) {
+        if (subtitle.isNullOrBlank()) {
+            binding.chromeSubtitle.text = ""
+            binding.chromeSubtitle.visibility = View.GONE
+        } else {
+            binding.chromeSubtitle.text = subtitle
+            binding.chromeSubtitle.visibility = View.VISIBLE
+        }
+    }
+
+    /** VOD 模式右上角抽屉入口显隐与文案（多集显「选集」、单集多线显「线路」、单集单线隐藏）。 */
+    fun setVodDrawerEntry(visible: Boolean, label: String) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeChannels.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible && label.isNotBlank()) {
+            binding.chromeChannelsLabel.text = label
+            binding.chromeChannels.contentDescription = label
+        }
+    }
+
+    /** VOD 模式右侧抽屉顶部「选集 | 线路」主切换胶囊（单线或单集时隐藏切换条）。 */
+    fun setVodDrawerPrimaryTabs(showSwitcher: Boolean, activeTabIndex: Int) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeDrawerSegmentContainer.visibility = View.GONE
+        binding.chromeDrawerVodTabsContainer.visibility = if (showSwitcher) View.VISIBLE else View.GONE
+        val episodesSelected = activeTabIndex == 0
+        binding.chromeDrawerVodTabEpisodes.isSelected = episodesSelected
+        binding.chromeDrawerVodTabEpisodesLabel.typeface =
+            if (episodesSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        val linesSelected = activeTabIndex == 1
+        binding.chromeDrawerVodTabLines.isSelected = linesSelected
+        binding.chromeDrawerVodTabLinesLabel.typeface =
+            if (linesSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+
+    /** VOD 模式错误卡次按钮配置（多线时显示「切换线路」并直达线路 Tab）。 */
+    fun setVodErrorSecondaryAction(visible: Boolean, label: String?, openTabIndex: Int) {
+        if (mode != ChromeMode.VOD) return
+        vodErrorSecondaryVisible = visible
+        vodErrorSecondaryTabIndex = openTabIndex
+        if (!label.isNullOrBlank()) {
+            binding.chromeErrorChannels.text = label
+        }
+        binding.chromeErrorChannels.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    /** VOD 模式从指定 Tab 打开右侧抽屉（例如错误态点击「切换线路」）。 */
+    fun openVodDrawerOnTab(tabIndex: Int) {
+        if (mode != ChromeMode.VOD) return
+        if (stateMachine.state.isErrorVisible) {
+            hideError()
+        }
+        pendingVodDrawerTabIndex = tabIndex
+        openDrawer()
+    }
+
+    /** VOD 模式底栏左下「下一集」纯白无框图标显隐（单集或末集隐藏，LIVE 模式恒不可见）。 */
+    fun setVodNextEpisodeVisible(visible: Boolean) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeVodNextEpisode.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    /** VOD 模式进度条与左右时长刷新（未知时长禁用拖动并隐藏总时长）。 */
+    fun setVodProgress(positionMs: Long?, durationMs: Long?) {
+        if (mode != ChromeMode.VOD) return
+        vodDurationMs = durationMs
+        if (durationMs != null && durationMs > 0L && positionMs != null) {
+            binding.chromeVodSeekBar.isEnabled = true
+            val maxProgress = durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (binding.chromeVodSeekBar.max != maxProgress) {
+                binding.chromeVodSeekBar.max = maxProgress
+            }
+            if (!vodSeekingByUser) {
+                binding.chromeVodSeekBar.progress = positionMs.coerceIn(0L, maxProgress.toLong()).toInt()
+                binding.chromeVodPosition.text = formatVodTime(positionMs)
+            }
+            binding.chromeVodDuration.text = formatVodTime(durationMs)
+            binding.chromeVodDuration.visibility = View.VISIBLE
+        } else {
+            binding.chromeVodSeekBar.isEnabled = false
+            binding.chromeVodSeekBar.progress = 0
+            binding.chromeVodPosition.text = positionMs?.let { formatVodTime(it) } ?: "--:--"
+            binding.chromeVodDuration.text = ""
+            binding.chromeVodDuration.visibility = View.GONE
+        }
+    }
+
+    /** VOD 模式绑定右侧选集/线路抽屉单列适配器（由调用方注入，保持控制器零 VOD 领域耦合）。 */
+    fun setVodDrawerAdapter(adapter: RecyclerView.Adapter<*>) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeDrawerList.adapter = adapter
+    }
+
+    /** VOD 模式绑定抽屉顶部 20 集动态分段胶囊；空列表时隐藏分段条（`<= 20` 集单列或线路页）。 */
+    fun setVodDrawerSegments(labels: List<String>, activeIndex: Int) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeDrawerSegmentContainer.visibility = View.GONE
+        if (labels.isEmpty()) {
+            binding.chromeDrawerVodSegments.visibility = View.GONE
+            binding.chromeDrawerVodSegmentsRow.removeAllViews()
+            return
+        }
+        binding.chromeDrawerVodSegments.visibility = View.VISIBLE
+        val row = binding.chromeDrawerVodSegmentsRow
+        row.removeAllViews()
+        val ctx = binding.chromeRoot.context
+        val res = ctx.resources
+        val density = res.displayMetrics.density
+        val pillHeightPx = (28 * density).roundToInt()
+        val padHPx = (12 * density).roundToInt()
+        val gapPx = (4 * density).roundToInt()
+        val textSizePx = res.getDimension(R.dimen.stage_text_caption)
+        var activeView: View? = null
+
+        labels.forEachIndexed { index, label ->
+            val selected = index == activeIndex
+            val pill = TextView(ctx).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, textSizePx)
+                setTextColor(ContextCompat.getColorStateList(ctx, R.color.color_cb_drawer_segment_text))
+                setBackgroundResource(R.drawable.bg_cb_drawer_segment_item)
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                maxLines = 1
+                setPadding(padHPx, 0, padHPx, 0)
+                isSelected = selected
+                isClickable = true
+                isFocusable = true
+                contentDescription = label
+                setOnClickListener {
+                    if (!isSelected) {
+                        vodCallbacks?.onSelectEpisodeSegment(index)
+                    }
+                }
+            }
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, pillHeightPx).apply {
+                if (index > 0) marginStart = gapPx
+            }
+            row.addView(pill, lp)
+            if (selected) activeView = pill
+        }
+        activeView?.let { target ->
+            binding.chromeDrawerVodSegments.post {
+                val targetX = (target.left - (binding.chromeDrawerVodSegments.width - target.width) / 2)
+                    .coerceAtLeast(0)
+                binding.chromeDrawerVodSegments.smoothScrollTo(targetX, 0)
+            }
+        }
+    }
+
+    /** VOD 模式滚动右侧抽屉至指定位置并刷新上下渐变。 */
+    fun scrollVodDrawerToPosition(position: Int) {
+        if (mode != ChromeMode.VOD || !isDrawerOpen) return
+        binding.chromeDrawerEmpty.visibility = View.GONE
+        binding.chromeDrawerList.visibility = View.VISIBLE
+        if (position >= 0) {
+            drawerFadeSuppressed = true
+            binding.chromeDrawerList.post {
+                val lm = binding.chromeDrawerList.layoutManager as? LinearLayoutManager
+                lm?.scrollToPositionWithOffset(position, 0)
+                    ?: binding.chromeDrawerList.scrollToPosition(position)
+                binding.chromeDrawerList.post { updateDrawerFades() }
+            }
+        } else {
+            drawerFadeSuppressed = false
+            binding.chromeDrawerList.post { updateDrawerFades() }
+        }
+    }
+
+    private fun formatVodTime(ms: Long): String {
+        val totalSeconds = ms.coerceAtLeast(0L) / 1000L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0L) {
+            "%d:%02d:%02d".format(hours, minutes, seconds)
+        } else {
+            "%02d:%02d".format(minutes, seconds)
+        }
+    }
+
     fun setLiveBadgeVisible(visible: Boolean) {
         binding.chromeLiveBadge.visibility = if (visible) View.VISIBLE else View.GONE
     }
@@ -716,6 +1016,7 @@ internal class MobilePlayerChromeController(
             hideViewImmediately(binding.chromeEpgDrawerPanel)
             hideViewImmediately(binding.chromeMorePanel)
             hideViewImmediately(binding.chromeMoreScrim)
+            hideViewImmediately(binding.chromeVodSeekPanel)
             hideViewImmediately(binding.chromeTopScrim)
             hideViewImmediately(binding.chromeBottomScrim)
             hideViewImmediately(binding.chromeVideoInfo)
@@ -872,6 +1173,7 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeEpgDrawerPanel)
         hideViewImmediately(binding.chromeMorePanel)
         hideViewImmediately(binding.chromeMoreScrim)
+        hideViewImmediately(binding.chromeVodSeekPanel)
         hideViewImmediately(binding.chromeTopScrim)
         hideViewImmediately(binding.chromeBottomScrim)
         // 切台世代推进后清空面板数据与时钟，避免新台沿用旧台列表被误展开
@@ -1020,6 +1322,9 @@ internal class MobilePlayerChromeController(
         val st = stateMachine.state
         setViewVisible(binding.chromeTopBar, st.topBarVisible, animate)
         setViewVisible(binding.chromeBottomBar, st.bottomBarVisible, animate)
+        if (mode == ChromeMode.VOD) {
+            setViewVisible(binding.chromeVodSeekPanel, st.bottomBarVisible, animate)
+        }
         setViewVisible(binding.chromeLock, st.lockButtonVisible, animate)
         val showPanel = shouldShowEpgPanel()
         if (showPanel) {
@@ -1188,6 +1493,9 @@ internal class MobilePlayerChromeController(
         }
         if (prevBottom && !next.bottomBarVisible) {
             fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
+            if (mode == ChromeMode.VOD) {
+                fadeOutToGone(binding.chromeVodSeekPanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
+            }
         }
         if (prevLock && !next.lockButtonVisible) {
             fadeOutToGone(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
@@ -1232,6 +1540,9 @@ internal class MobilePlayerChromeController(
             binding.chromeEpgDrawerPanel.translationX = 0f
             fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
             fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
+            if (mode == ChromeMode.VOD) {
+                fadeOutToGone(binding.chromeVodSeekPanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
+            }
             fadeInView(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
             handler.postDelayed(autoHideLockRunnable, MobilePlayerChromePolicy.LOCK_BUTTON_AUTO_HIDE_MS)
             showHudText(binding.chromeRoot.context.getString(R.string.player_locked_hint))
@@ -1302,7 +1613,7 @@ internal class MobilePlayerChromeController(
         binding.chromeHudIcon.setImageResource(
             when (icon) {
                 HudIcon.BRIGHTNESS -> R.drawable.ic_player_brightness
-                HudIcon.VOLUME -> R.drawable.ic_player_volume
+                HudIcon.VOLUME -> if (clamped == 0) R.drawable.ic_player_volume_off else R.drawable.ic_player_volume
             },
         )
         binding.chromeHudProgress.progress = clamped
@@ -1345,6 +1656,9 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeEpgDrawerPanel)
         hideViewImmediately(binding.chromeMorePanel)
         hideViewImmediately(binding.chromeMoreScrim)
+        if (mode == ChromeMode.VOD) {
+            binding.chromeErrorChannels.visibility = if (vodErrorSecondaryVisible) View.VISIBLE else View.GONE
+        }
         binding.chromeEpgDrawerPanel.translationX = 0f
         if (!isScreenLocked && !isDrawerOpen && !isEpgDrawerOpen) {
             showControls(animate = true)
@@ -1375,10 +1689,19 @@ internal class MobilePlayerChromeController(
 
         fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
         fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        if (mode == ChromeMode.VOD) {
+            fadeOutToGone(binding.chromeVodSeekPanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        }
         fadeOutToGone(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
 
         updateFloatingDrawerLayout()
-        renderDrawerData(scrollToCurrent = true)
+        if (mode == ChromeMode.VOD) {
+            val requested = pendingVodDrawerTabIndex
+            pendingVodDrawerTabIndex = null
+            vodCallbacks?.onPrepareDrawer(requested)
+        } else {
+            renderDrawerData(scrollToCurrent = true)
+        }
 
         binding.chromeDrawerScrim.animate().cancel()
         binding.chromeDrawerScrim.alpha = 0f
@@ -1886,11 +2209,13 @@ internal class MobilePlayerChromeController(
         binding.chromeEpgPanel.animate().cancel()
         binding.chromeMorePanel.animate().cancel()
         binding.chromeMoreScrim.animate().cancel()
+        binding.chromeVodSeekPanel.animate().cancel()
         binding.chromeTopScrim.animate().cancel()
         binding.chromeBottomScrim.animate().cancel()
     }
 
     companion object {
+        private const val VOD_DISABLED_ICON_ALPHA = 0.35f
         private const val MIN_TOUCH_TARGET_DP = 48
         private const val DRAWER_WIDTH_DP = 280
         private const val DRAWER_STABLE_BOTTOM_MARGIN_DP = 8

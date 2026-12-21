@@ -401,4 +401,58 @@ class VodUiReducerTest {
         )
         assertEquals(VodBackAction.EXIT_PLAYER_TO_DETAIL, endedExit.action)
     }
+
+    // ------------------------------------------------------------------
+    // 9. L3 锁屏防误触、返回拦截优先级与手势互斥
+    // ------------------------------------------------------------------
+    @Test
+    fun `screen lock hides controls and drawers blocks gestures and intercepts back before drawers`() {
+        var s = VodPlaybackUiReducer.initial(5L)
+        s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.OpenEpisodeDrawer(5L, 1))
+        assertTrue(s.episodeDrawerOpen)
+
+        // 锁定屏幕：立即关闭抽屉、隐藏顶底栏，保留解锁按钮可见
+        s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.ToggleScreenLock(5L))
+        assertTrue(s.screenLocked)
+        assertFalse(s.controlsVisible)
+        assertFalse(s.episodeDrawerOpen)
+        assertTrue(s.lockButtonVisible)
+
+        // 锁定态屏蔽开抽屉与展开顶底栏
+        val triedDrawer = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.OpenLineDrawer(5L, 0))
+        assertFalse(triedDrawer.lineDrawerOpen)
+        val triedControls = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.ControlsVisibility(5L, true))
+        assertFalse(triedControls.controlsVisible)
+
+        // 锁定态单击仅切换解锁钮显隐
+        s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.SingleTapWhileLocked(5L))
+        assertFalse(s.lockButtonVisible)
+        s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.SingleTapWhileLocked(5L))
+        assertTrue(s.lockButtonVisible)
+
+        // 返回键优先级：锁屏拦截 > 关抽屉 > 退回详情
+        val blockedBack = VodBackStackPolicy.resolve(
+            VodBackLayer.L3_PLAYER,
+            episodePanelOpen = true,
+            controlLayerOpen = true,
+            ended = false,
+            linePanelOpen = false,
+            screenLocked = true,
+        )
+        assertEquals(VodBackAction.BLOCKED_BY_LOCK, blockedBack.action)
+
+        // 锁屏手势互斥：拦截双击/Seek/亮度/音量，单击仅用于切换解锁钮
+        assertTrue(VodMobileGesturePolicy.isBlockedByLock(true, VodMobileGesture.DOUBLE_TAP))
+        assertTrue(VodMobileGesturePolicy.isBlockedByLock(true, VodMobileGesture.BRIGHTNESS_SWIPE))
+        assertTrue(VodMobileGesturePolicy.isBlockedByLock(true, VodMobileGesture.VOLUME_SWIPE))
+        assertTrue(VodMobileGesturePolicy.isBlockedByLock(true, VodMobileGesture.SEEK_DRAG))
+        assertFalse(VodMobileGesturePolicy.isBlockedByLock(true, VodMobileGesture.SINGLE_TAP))
+        assertTrue(VodMobileGesturePolicy.tapOnlyTogglesUnlock(true, VodMobileGesture.SINGLE_TAP))
+
+        // 解锁后恢复控制层与锁屏钮
+        s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.ToggleScreenLock(5L))
+        assertFalse(s.screenLocked)
+        assertTrue(s.controlsVisible)
+        assertTrue(s.lockButtonVisible)
+    }
 }

@@ -77,12 +77,28 @@ class VodVisualGuardTest {
     }
 
     @Test
-    fun `catalog and detail layouts follow cinematic broadcast canvas radius and ratio spec`() {
+    fun `catalog search and detail layouts follow cinematic broadcast canvas radius and ratio spec`() {
         val catalogLayout = readFile("src/main/res/layout/activity_vod_catalog.xml")
         assertTrue("L1 根画布应使用 cb_canvas", catalogLayout.contains("@color/cb_canvas"))
-        assertTrue("L1 返回钮应复用圆形暗玻璃按钮", catalogLayout.contains("@drawable/bg_home_icon_button"))
-        assertTrue("L1 返回图标应使用 ic_player_back", catalogLayout.contains("@drawable/ic_player_back"))
+        assertFalse("L1 作为一级并列页不应保留次级返回钮", catalogLayout.contains("vodCatalogBack"))
+        assertTrue("L1 顶栏应与首页同构包含「直播 | 影视」标签", catalogLayout.contains("vodTabLive") && catalogLayout.contains("vodTabVod") && catalogLayout.contains("@drawable/bg_vod_tab_indicator"))
+        assertTrue("L1 顶栏右侧应提供圆形暗玻璃搜索钮", catalogLayout.contains("vodCatalogSearch") && catalogLayout.contains("@drawable/bg_home_icon_button") && catalogLayout.contains("@drawable/ic_home_search"))
         assertTrue("L1 应包含顶部氛围融黑层", catalogLayout.contains("@drawable/bg_home_ambient_fade"))
+        assertTrue("L1 独立目录页应复用 view_vod_catalog_pane", catalogLayout.contains("@layout/view_vod_catalog_pane"))
+
+        val paneLayout = readFile("src/main/res/layout/view_vod_catalog_pane.xml")
+        assertTrue("L1 分页视图应包含顶部轻量暗幕与分类网格",
+            paneLayout.contains("@drawable/bg_home_hero_top_scrim") &&
+                paneLayout.contains("vodCategoryTabs") &&
+                paneLayout.contains("vodWorkRecycler"))
+
+        val searchLayout = readFile("src/main/res/layout/activity_vod_search.xml")
+        assertTrue("L1.5 根画布应使用 cb_canvas", searchLayout.contains("@color/cb_canvas"))
+        assertTrue("L1.5 应包含圆形返回钮与暗玻璃胶囊搜索框", searchLayout.contains("vodSearchBack") && searchLayout.contains("@drawable/bg_vod_search_pill"))
+        assertTrue("L1.5 应包含搜索历史区与结果网格", searchLayout.contains("vodSearchHistorySection") && searchLayout.contains("vodSearchRecycler"))
+        val searchPill = readFile("src/main/res/drawable/bg_vod_search_pill.xml")
+        assertTrue("搜索胶囊应使用 cb_surface_regular、cb_drawer_glass_edge 与 stage_radius_pill",
+            searchPill.contains("@color/cb_surface_regular") && searchPill.contains("@color/cb_drawer_glass_edge") && searchPill.contains("@dimen/stage_radius_pill"))
 
         val workItem = readFile("src/main/res/layout/item_vod_work.xml")
         assertTrue("L1 卡片应使用 2:3 竖版海报容器", workItem.contains("VodPosterFrameLayout"))
@@ -113,39 +129,75 @@ class VodVisualGuardTest {
         assertTrue("L2 单源时必须隐藏 vodSourceSection", detailKt.contains("binding.vodSourceSection.visibility = View.GONE"))
         assertTrue("L2 多源时必须映射可读 sourceNames", detailKt.contains("detail?.sourceNames") || detailKt.contains("sourceNames[sourceId]"))
 
+        val paneKt = readFile("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
+        assertTrue("L1 手机竖屏应为 3 列网格", paneKt.contains("SPAN_COMPACT = 3"))
+        assertTrue("L1 宽屏应为 5 列网格", paneKt.contains("SPAN_WIDE = 5"))
+        assertTrue("L1 网格应附加均匀间距装饰器", paneKt.contains("VodGridSpacingDecoration"))
+        assertTrue("L1 控制器应暴露刷新当前栏目能力", paneKt.contains("fun refreshCurrentCategory("))
+
         val catalogKt = readFile("src/main/java/com/livetv/android/ui/vod/VodCatalogActivity.kt")
-        assertTrue("L1 手机竖屏应为 3 列网格", catalogKt.contains("SPAN_COMPACT = 3"))
-        assertTrue("L1 宽屏应为 5 列网格", catalogKt.contains("SPAN_WIDE = 5"))
-        assertTrue("L1 网格应附加均匀间距装饰器", catalogKt.contains("VodGridSpacingDecoration"))
+        assertTrue("L1 独立页应委托 VodCatalogPaneController", catalogKt.contains("VodCatalogPaneController("))
     }
 
     @Test
-    fun `player layout follows cinematic broadcast top bar entries capsule and drawers spec`() {
+    fun `player layout reuses shared mobile player chrome in vod mode without transitional drawables`() {
         val playerLayout = readFile("src/main/res/layout/activity_vod_player.xml")
         assertTrue("L3 根画布应使用 cb_canvas", playerLayout.contains("@color/cb_canvas"))
         assertTrue("L3 PlayerView 应关闭自带 controller", playerLayout.contains("app:use_controller=\"false\""))
-        assertTrue("L3 顶栏应复用轻量融黑层", playerLayout.contains("@drawable/bg_home_hero_top_scrim"))
-        assertTrue("L3 返回钮应复用圆形暗玻璃按钮", playerLayout.contains("@drawable/bg_home_icon_button"))
-        assertTrue("L3 返回图标应使用 ic_player_back", playerLayout.contains("@drawable/ic_player_back"))
-        assertTrue("L3 顶栏应有主片名与集数副标", playerLayout.contains("vodWorkTitle") && playerLayout.contains("vodEpisodeSubtitle"))
-        assertTrue("L3 底栏应承载渐隐暗幕与暗玻璃播控条", playerLayout.contains("@drawable/scrim_cb_bottom") && playerLayout.contains("@drawable/bg_vod_control_bar"))
-        assertTrue("L3 应有选集入口且默认隐藏防单集死按钮", playerLayout.contains("vodEpisodeEntry") && playerLayout.contains("android:visibility=\"gone\""))
-        assertTrue("L3 应有线路入口且默认隐藏防单线死按钮", playerLayout.contains("vodLineEntry"))
-        assertTrue("L3 应有全屏横竖屏切换按钮且使用 ic_player_rotate", playerLayout.contains("vodFullscreenEntry") && playerLayout.contains("@drawable/ic_player_rotate"))
-        assertFalse("L3 不得暴露 Media3 上一集/下一集寻址按钮", playerLayout.contains("ic_player_prev") || playerLayout.contains("ic_player_next") || playerLayout.contains("exo_prev") || playerLayout.contains("exo_next"))
+        assertTrue(
+            "L3 必须直接 <include> 共享 view_mobile_player_chrome",
+            playerLayout.contains("layout=\"@layout/view_mobile_player_chrome\""),
+        )
+        assertFalse("L3 严禁保留底部大灰框 bg_vod_control_bar", playerLayout.contains("bg_vod_control_bar"))
+        assertFalse("废弃的 bg_vod_control_bar.xml 应已删除", File("src/main/res/drawable/bg_vod_control_bar.xml").exists())
+        assertFalse("过渡的 bg_vod_drawer_panel.xml 应已删除", File("src/main/res/drawable/bg_vod_drawer_panel.xml").exists())
+        assertFalse("过渡的 bg_vod_hud_progress.xml 应已删除", File("src/main/res/drawable/bg_vod_hud_progress.xml").exists())
         assertTrue("L3 首帧后缓冲应为轻量暗玻璃胶囊", playerLayout.contains("vodBufferCapsule") && playerLayout.contains("@drawable/bg_vod_buffer_capsule"))
         assertTrue("L3 缓冲胶囊应靠上避开字幕区", playerLayout.contains("vodBufferCapsule") && playerLayout.contains("android:layout_gravity=\"top|center_horizontal\""))
-        assertTrue("L3 选集与线路抽屉应复用暗玻璃面板材质", playerLayout.contains("vodEpisodeDrawer") && playerLayout.contains("vodLineDrawer") && playerLayout.contains("@drawable/bg_vod_drawer_panel"))
 
-        val drawerPanel = readFile("src/main/res/drawable/bg_vod_drawer_panel.xml")
-        assertTrue("L3 抽屉面板应使用 cb_more_panel_bg、cb_drawer_glass_edge 与 stage_radius_md",
-            drawerPanel.contains("@color/cb_more_panel_bg") && drawerPanel.contains("@color/cb_drawer_glass_edge") && drawerPanel.contains("@dimen/stage_radius_md"))
+        val drawerItemLayout = readFile("src/main/res/layout/item_vod_drawer_episode.xml")
+        assertTrue("VOD 选集抽屉项应复用直播暗玻璃材质 bg_cb_drawer_item", drawerItemLayout.contains("@drawable/bg_cb_drawer_item"))
+        assertTrue("VOD 选集抽屉项应保持 >=48dp 触控高度", drawerItemLayout.contains("@dimen/cb_drawer_item_height"))
+        assertTrue("VOD 选集抽屉项应使用中性左侧竖白条与右侧白点",
+            drawerItemLayout.contains("@drawable/bg_vod_drawer_accent_bar") &&
+                drawerItemLayout.contains("@drawable/bg_vod_drawer_playing_dot"))
+        assertFalse("VOD 选集抽屉项不得触碰 bg_player_drawer_item", drawerItemLayout.contains("bg_player_drawer_item"))
+
+        val chromeLayout = readFile("src/main/res/layout/view_mobile_player_chrome.xml")
+        assertTrue("共享外框应包含独立上下渐变暗幕", chromeLayout.contains("@drawable/scrim_cb_top") && chromeLayout.contains("@drawable/scrim_cb_bottom"))
+        assertTrue("共享外框应提供 VOD 同行时间轴、抽屉选集/线路主切换、分段与条件下一集槽位",
+            chromeLayout.contains("@+id/chrome_drawer_vod_tabs_container") &&
+                chromeLayout.contains("@+id/chrome_drawer_vod_segments") &&
+                chromeLayout.contains("@+id/chrome_vod_seek_panel") &&
+                chromeLayout.contains("@+id/chrome_vod_next_episode"))
+        assertFalse("状态已合入右上角胶囊，进度条下方不应保留 chrome_vod_status_info", chromeLayout.contains("@+id/chrome_vod_status_info"))
+        assertFalse("VOD 线路已并入右侧抽屉，不应保留独立 chrome_vod_more_panel", chromeLayout.contains("@+id/chrome_vod_more_panel"))
+        val seekBlock = chromeLayout.substringAfter("@+id/chrome_vod_seek_panel").substringBefore("<!-- 底栏")
+        assertTrue("VOD 时间轴应采用横向同行排布并启用 tnum 防秒数跳动",
+            seekBlock.contains("android:orientation=\"horizontal\"") &&
+                seekBlock.contains("android:fontFeatureSettings=\"tnum\""))
+        val pillLabelBlock = chromeLayout.substringAfter("@+id/chrome_channels_label").substringBefore("/>")
+        assertTrue("右上角状态胶囊应限制单行与最大宽度防止竖屏被挤压",
+            pillLabelBlock.contains("android:singleLine=\"true\"") &&
+                pillLabelBlock.contains("android:maxWidth="))
 
         val playerKt = readFile("src/main/java/com/livetv/android/ui/vod/VodPlayerActivity.kt")
-        assertTrue("L3 宿主应复用 PlayerManager 手动切线与线路快照", playerKt.contains("playerManager.switchVodLine(") && playerKt.contains("playerManager.currentVodLines()"))
-        assertTrue("L3 宿主应处理 WindowInsets 与横竖屏配置变更", playerKt.contains("WindowInsetsCompat") && playerKt.contains("override fun onConfigurationChanged"))
-        assertTrue("L3 宿主应单击显隐与空闲自动隐藏播控", playerKt.contains("toggleControls") && playerKt.contains("CONTROLS_AUTO_HIDE_MS"))
-        assertTrue("L3 宿主返回应走 VodBackStackPolicy 先关抽屉", playerKt.contains("fun handleBack") && playerKt.contains("VodBackStackPolicy.resolve"))
+        assertTrue("L3 宿主应以 ChromeMode.VOD 驱动共享 MobilePlayerChromeController",
+            playerKt.contains("MobilePlayerChromeController(") &&
+                playerKt.contains("ChromeMode.VOD") &&
+                playerKt.contains("PlayerChromeCapabilities.VOD"))
+        assertTrue("L3 宿主应默认按传感器横屏进场", playerKt.contains("ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE"))
+        assertTrue("L3 宿主应复用 VodDrawerChunkPolicy 与 VodDrawerEpisodeAdapter",
+            playerKt.contains("VodDrawerChunkPolicy") && playerKt.contains("VodDrawerEpisodeAdapter"))
+        assertTrue("L3 宿主应合并状态至右上角胶囊并条件显隐下一集",
+            playerKt.contains("formatTopCapsuleLabel(") && playerKt.contains("setVodNextEpisodeVisible("))
+        assertTrue("L3 宿主应复用 PlayerManager 手动切线与线路快照",
+            playerKt.contains("playerManager.switchVodLine(") && playerKt.contains("playerManager.currentVodLines()"))
+        assertTrue("L3 宿主应复用 PlayerTouchGestureMath 处理亮度与音量手势", playerKt.contains("PlayerTouchGestureMath"))
+        assertTrue("L3 宿主应处理 WindowInsets 与横竖屏配置变更",
+            playerKt.contains("chrome.applyCutoutInsets(") && playerKt.contains("override fun onConfigurationChanged"))
+        assertTrue("L3 宿主返回应走 VodBackStackPolicy 先拦截锁屏再关抽屉与更多面板",
+            playerKt.contains("fun handleBack") && playerKt.contains("VodBackStackPolicy.resolve"))
     }
 
     private companion object {

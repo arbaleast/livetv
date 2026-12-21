@@ -5,17 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.GestureDetector
-import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.SeekBar
+import android.view.ViewConfiguration
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -26,11 +22,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.recyclerview.widget.GridLayoutManager
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
 import com.livetv.android.databinding.ActivityVodPlayerBinding
-import com.livetv.android.databinding.ItemVodEpisodeBinding
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.perf.PlaybackPerfRecorder
 import com.livetv.android.domain.stream.StreamResolveError
@@ -40,10 +34,10 @@ import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodBackAction
 import com.livetv.android.domain.vod.ui.VodBackLayer
 import com.livetv.android.domain.vod.ui.VodBackStackPolicy
+import com.livetv.android.domain.vod.ui.VodDrawerChunkPolicy
+import com.livetv.android.domain.vod.ui.VodDrawerTab
 import com.livetv.android.domain.vod.ui.VodEndedAction
 import com.livetv.android.domain.vod.ui.VodEndedPolicy
-import com.livetv.android.domain.vod.ui.VodMobileGesture
-import com.livetv.android.domain.vod.ui.VodMobileGesturePolicy
 import com.livetv.android.domain.vod.ui.VodPlaybackEvent
 import com.livetv.android.domain.vod.ui.VodPlaybackUiReducer
 import com.livetv.android.domain.vod.ui.VodPlaybackUiState
@@ -51,53 +45,54 @@ import com.livetv.android.domain.vod.ui.VodPlaybackViewState
 import com.livetv.android.domain.vod.ui.VodRetryTextPolicy
 import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlaybackState
+import com.livetv.android.player.PlayerAction
 import com.livetv.android.player.PlayerEvent
 import com.livetv.android.player.PlayerManager
 import com.livetv.android.player.PlayerManagerListener
+import com.livetv.android.ui.mobile.ChromeMode
+import com.livetv.android.ui.mobile.MobilePlayerChromeController
+import com.livetv.android.ui.mobile.PlayerChromeCapabilities
+import com.livetv.android.util.PlayerTouchGestureMath
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 /**
- * L3 VOD 播放页（ui/vod，Cinematic Broadcast 视觉规格）。
+ * L3 VOD 播放页（ui/vod，共享 [MobilePlayerChromeController] 的 [ChromeMode.VOD]）。
  *
- * 会话世代、重解析、切线与播放器生命周期严格归属 P1/P3（[PlayerManager]）；
- * 本页只消费状态快照、归约 [VodPlaybackUiReducer] 展示态、并直接复用
- * [PlayerManager.currentVodLines] / [PlayerManager.switchVodLine] 完成播中切线。
- * 顶栏与底栏共享显隐态与自动隐藏计时；竖屏底部升起、横屏右侧滑入暗玻璃抽屉，旋转期间不断流。
+ * 默认传感器横屏进场（旋转钮可不断流切换竖屏），顶底栏、上下暗幕、锁屏、亮度/音量 HUD
+ * 与右侧悬浮暗玻璃抽屉（顶部「选集 | 线路」胶囊切换）统一复用共享外框；进度条下方展示轻量
+ * 无边框状态信息行（如「线路 3 · 第02集」），切集/切线/重试时同步刷新。
  */
 class VodPlayerActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityVodPlayerBinding
+    private lateinit var chrome: MobilePlayerChromeController
     private lateinit var work: VodWorkSummary
     private lateinit var ordered: List<VodEpisode>
     private lateinit var playerManager: PlayerManager
     private lateinit var gestureDetector: GestureDetector
 
-    private val drawerEpisodeAdapter: VodEpisodeAdapter by lazy {
-        VodEpisodeAdapter { episode ->
-            val idx = ordered.indexOfFirst { it.ref == episode.ref }
-            if (idx >= 0) moveToEpisode(idx)
+    private val audioManager: AudioManager? by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
+    private val drawerAdapter: VodDrawerEpisodeAdapter by lazy {
+        VodDrawerEpisodeAdapter { targetIndex ->
+            handleDrawerRowClick(targetIndex)
         }
     }
-    private var episodeSpacingDecoration: VodGridSpacingDecoration? = null
 
     private var currentIndex: Int = 0
+    private var activeDrawerTab: VodDrawerTab = VodDrawerTab.EPISODES
+    private var selectedSegmentIndex: Int = 0
     private var sessionGeneration: Long = 0L
     private var state: VodPlaybackUiState = VodPlaybackUiReducer.initial(0L)
+    private var lastRenderedView: VodPlaybackViewState? = null
     private var progressJob: Job? = null
-    private var autoHideJob: Job? = null
-    private var seekingByUser = false
-    private var fullscreen = false
+    private var fullscreen = true
 
-    private var safeLeftPx = 0
-    private var safeTopPx = 0
-    private var safeRightPx = 0
-    private var safeBottomPx = 0
-
-    /** 当前活跃会话的有序候选线路快照与索引（直接源自 PlayerManager）。 */
     private var lineCandidates: List<VodLineCandidate> = emptyList()
     private var activeLineIndex: Int = -1
 
@@ -105,15 +100,13 @@ class VodPlayerActivity : AppCompatActivity() {
         override fun onRenderedFirstFrame() {
             dispatch(VodPlaybackEvent.FirstFrame(sessionGeneration))
             syncVodLinesFromManager()
-            scheduleAutoHide()
+            syncHeaderAndTransport()
+            chrome.markPlaybackReady()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
-                Player.STATE_ENDED -> {
-                    cancelAutoHide()
-                    dispatch(VodPlaybackEvent.Ended(sessionGeneration))
-                }
+                Player.STATE_ENDED -> dispatch(VodPlaybackEvent.Ended(sessionGeneration))
                 Player.STATE_BUFFERING -> dispatch(VodPlaybackEvent.Buffering(sessionGeneration))
                 Player.STATE_READY -> {
                     syncVodLinesFromManager()
@@ -132,12 +125,11 @@ class VodPlayerActivity : AppCompatActivity() {
                 PlaybackState.Buffering -> dispatch(VodPlaybackEvent.Buffering(sessionGeneration))
                 PlaybackState.Playing, PlaybackState.Paused -> {
                     dispatch(VodPlaybackEvent.Ready(sessionGeneration))
-                    syncPlayPauseIcon(state.isPlaying)
-                    if (state.isPlaying) scheduleAutoHide() else cancelAutoHide()
+                    chrome.updatePlayPause(isPaused = !state.isPlaying)
+                    chrome.setPlaying(state.isPlaying)
                 }
                 is PlaybackState.Error -> {
                     if (playback.fatal) {
-                        cancelAutoHide()
                         dispatch(
                             VodPlaybackEvent.Fatal(
                                 sessionGeneration,
@@ -172,10 +164,74 @@ class VodPlayerActivity : AppCompatActivity() {
             0
         }
 
+        if (savedInstanceState == null) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
         binding = ActivityVodPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        fullscreen = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        fullscreen = savedInstanceState == null ||
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         applySystemBars(fullscreen)
+
+        chrome = MobilePlayerChromeController(
+            binding = binding.vodChrome,
+            capabilities = PlayerChromeCapabilities.VOD,
+            callbacks = object : MobilePlayerChromeController.Callbacks {
+                override fun onAction(action: PlayerAction) {
+                    when (action) {
+                        PlayerAction.PlayPause -> playerManager.togglePlayPause()
+                        PlayerAction.Reload -> playCurrent()
+                        else -> Unit
+                    }
+                }
+
+                override fun onBack() = handleBack()
+
+                override fun onRotate() = toggleFullscreen()
+
+                override fun onEnterPip() = Unit
+            },
+            mode = ChromeMode.VOD,
+            vodCallbacks = object : MobilePlayerChromeController.VodCallbacks {
+                override fun onNextEpisode() {
+                    if (VodDrawerChunkPolicy.shouldShowNextEpisode(ordered.size, currentIndex)) {
+                        moveToEpisode(currentIndex + 1)
+                    }
+                }
+
+                override fun onSeekTo(positionMs: Long) {
+                    val clamped = VodPlaybackUiReducer.clampSeek(positionMs, state.durationMs) ?: return
+                    (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
+                }
+
+                override fun onPrepareDrawer(requestedTabIndex: Int?) {
+                    syncVodLinesFromManager()
+                    val plan = VodDrawerChunkPolicy.resolveDrawerHeader(ordered.size, lineCandidates.size)
+                    activeDrawerTab = when {
+                        requestedTabIndex == TAB_LINES && lineCandidates.size > 1 -> VodDrawerTab.LINES
+                        requestedTabIndex == TAB_EPISODES && ordered.size > 1 -> VodDrawerTab.EPISODES
+                        else -> plan.defaultTab
+                    }
+                    renderDrawerContent(resetToActiveChunk = true)
+                }
+
+                override fun onSelectDrawerPrimaryTab(tabIndex: Int) {
+                    val nextTab = if (tabIndex == TAB_LINES) VodDrawerTab.LINES else VodDrawerTab.EPISODES
+                    if (nextTab == VodDrawerTab.LINES && lineCandidates.size <= 1) return
+                    if (nextTab == VodDrawerTab.EPISODES && ordered.size <= 1) return
+                    if (nextTab == activeDrawerTab) return
+                    activeDrawerTab = nextTab
+                    renderDrawerContent(resetToActiveChunk = true)
+                }
+
+                override fun onSelectEpisodeSegment(segmentIndex: Int) {
+                    selectedSegmentIndex = segmentIndex
+                    renderDrawerContent(resetToActiveChunk = false)
+                }
+            },
+        )
+        chrome.setVodDrawerAdapter(drawerAdapter)
+
         applyWindowInsets()
 
         val logSink = (application as? LiveTvApplication)?.logSink ?: NoOpLogSink
@@ -203,10 +259,8 @@ class VodPlayerActivity : AppCompatActivity() {
             },
         )
 
-        setupDrawers()
-        bindControls()
+        bindEndedActions()
         bindGestures()
-        renderHeader()
         playCurrent()
         startProgressLoop()
     }
@@ -216,7 +270,7 @@ class VodPlayerActivity : AppCompatActivity() {
         fullscreen = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         applySystemBars(fullscreen)
         ViewCompat.requestApplyInsets(binding.vodPlayerRoot)
-        positionDrawersForOrientation()
+        chrome.onConfigurationChangedForEpgGuide()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -237,122 +291,39 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun applyWindowInsets() {
-        val topBaseStart = binding.vodTopBar.paddingStart
-        val topBaseTop = binding.vodTopBar.paddingTop
-        val topBaseEnd = binding.vodTopBar.paddingEnd
-        val topBaseBottom = binding.vodTopBar.paddingBottom
-        val bottomBaseStart = binding.vodControlBar.paddingStart
-        val bottomBaseTop = binding.vodControlBar.paddingTop
-        val bottomBaseEnd = binding.vodControlBar.paddingEnd
-        val bottomBaseBottom = binding.vodControlBar.paddingBottom
-
         ViewCompat.setOnApplyWindowInsetsListener(binding.vodPlayerRoot) { _, insets ->
-            val safe = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
-            )
-            safeLeftPx = safe.left
-            safeTopPx = safe.top
-            safeRightPx = safe.right
-            safeBottomPx = safe.bottom
-
-            binding.vodTopBar.setPaddingRelative(
-                topBaseStart + safe.left,
-                topBaseTop + safe.top,
-                topBaseEnd + safe.right,
-                topBaseBottom,
-            )
-            binding.vodControlBar.setPaddingRelative(
-                bottomBaseStart + safe.left,
-                bottomBaseTop,
-                bottomBaseEnd + safe.right,
-                bottomBaseBottom + safe.bottom,
-            )
-            positionDrawersForOrientation()
+            chrome.applyCutoutInsets(insets)
             insets
         }
         ViewCompat.requestApplyInsets(binding.vodPlayerRoot)
     }
 
-    private fun setupDrawers() {
-        binding.vodDrawerEpisodeRecycler.adapter = drawerEpisodeAdapter
-        positionDrawersForOrientation()
-    }
-
-    /** 顶栏纯片名与集数副标：多集呈现「作品名 · 第NN集」，单集电影仅展示片名。 */
-    private fun renderHeader() {
-        binding.vodWorkTitle.text = work.title
-        val episodeTitle = if (ordered.size > 1) ordered.getOrNull(currentIndex)?.title.orEmpty() else ""
-        if (episodeTitle.isNotBlank()) {
-            binding.vodEpisodeSubtitle.text = "· $episodeTitle"
-            binding.vodEpisodeSubtitle.visibility = View.VISIBLE
-        } else {
-            binding.vodEpisodeSubtitle.text = ""
-            binding.vodEpisodeSubtitle.visibility = View.GONE
-        }
-    }
-
-    private fun bindControls() {
-        binding.vodPlayerBack.setOnClickListener { handleBack() }
-        binding.vodPlayPause.setOnClickListener {
-            playerManager.togglePlayPause()
-            scheduleAutoHide()
-        }
-        binding.vodSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = Unit
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                seekingByUser = true
-                if (VodMobileGesturePolicy.controlAutoHidePaused(VodMobileGesture.SEEK_DRAG)) {
-                    cancelAutoHide()
-                }
-            }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                seekingByUser = false
-                val duration = state.durationMs
-                if (duration != null && duration > 0L) {
-                    val target = VodPlaybackUiReducer.clampSeek(
-                        seekBar?.progress?.toLong() ?: 0L,
-                        duration,
-                    ) ?: 0L
-                    (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(target)
-                }
-                scheduleAutoHide()
-            }
-        })
-        binding.vodEpisodeEntry.setOnClickListener { openEpisodeDrawer() }
-        binding.vodLineEntry.setOnClickListener { openLineDrawer() }
-        binding.vodFullscreenEntry.setOnClickListener { toggleFullscreen() }
+    private fun bindEndedActions() {
         binding.vodNextEpisode.setOnClickListener { moveToEpisode(currentIndex + 1) }
         binding.vodReplay.setOnClickListener { playCurrent() }
         binding.vodBackToDetail.setOnClickListener { finish() }
-        binding.vodErrorRetry.setOnClickListener { playCurrent() }
-        binding.vodErrorSwitchLine.setOnClickListener { openLineDrawer() }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun bindGestures() {
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        val edgeExclusionPx = EDGE_EXCLUSION_DP * resources.displayMetrics.density
+
         gestureDetector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: MotionEvent): Boolean = true
 
                 override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    if (VodMobileGesturePolicy.isBlockedByPanel(
-                            VodPlaybackUiReducer.isDrawerOpen(state),
-                            VodMobileGesture.SINGLE_TAP,
-                        )
-                    ) {
-                        return true
-                    }
-                    toggleControls()
+                    if (state.view == VodPlaybackViewState.ENDED) return true
+                    if (chrome.isDrawerOpen) return true
+                    chrome.toggleControls()
                     return true
                 }
 
                 override fun onDoubleTap(e: MotionEvent): Boolean {
-                    if (VodMobileGesturePolicy.isBlockedByPanel(
-                            VodPlaybackUiReducer.isDrawerOpen(state),
-                            VodMobileGesture.DOUBLE_TAP,
-                        )
+                    if (chrome.isScreenLocked || chrome.isDrawerOpen || chrome.isMorePanelOpen ||
+                        state.view == VodPlaybackViewState.ENDED
                     ) {
                         return true
                     }
@@ -361,34 +332,218 @@ class VodPlayerActivity : AppCompatActivity() {
                 }
             },
         )
-        binding.vodPlayerView.setOnTouchListener { _, event ->
-            if (VodPlaybackUiReducer.isDrawerOpen(state)) return@setOnTouchListener true
+
+        var downX = 0f
+        var downY = 0f
+        var dragMode = DragMode.NONE
+        var dragEligible = false
+        var startBrightness = PlayerTouchGestureMath.DEFAULT_BRIGHTNESS
+        var startVolume = 0
+        var maxVolume = 1
+
+        binding.vodPlayerView.setOnTouchListener { view, event ->
             gestureDetector.onTouchEvent(event)
+            if (chrome.isScreenLocked || chrome.isDrawerOpen || chrome.isMorePanelOpen ||
+                state.view == VodPlaybackViewState.ENDED
+            ) {
+                dragMode = DragMode.NONE
+                return@setOnTouchListener true
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    dragMode = DragMode.NONE
+                    dragEligible = !PlayerTouchGestureMath.isInEdgeExclusionZone(
+                        xPx = downX,
+                        viewWidthPx = view.width,
+                        edgeExclusionPx = edgeExclusionPx,
+                    )
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    if (!dragEligible) return@setOnTouchListener true
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (dragMode == DragMode.NONE && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
+                        if (downX < view.width / 2f) {
+                            dragMode = DragMode.BRIGHTNESS
+                            startBrightness = window.attributes.screenBrightness
+                        } else {
+                            dragMode = DragMode.VOLUME
+                            maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
+                            startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                        }
+                    }
+                    when (dragMode) {
+                        DragMode.BRIGHTNESS -> {
+                            val next = PlayerTouchGestureMath.adjustBrightness(
+                                currentBrightness = startBrightness,
+                                deltaY = dy,
+                                viewHeightPx = view.height,
+                            )
+                            val attrs = window.attributes
+                            attrs.screenBrightness = next
+                            window.attributes = attrs
+                            chrome.showHudMeter(
+                                MobilePlayerChromeController.HudIcon.BRIGHTNESS,
+                                PlayerTouchGestureMath.toPercent(next),
+                            )
+                        }
+
+                        DragMode.VOLUME -> {
+                            val am = audioManager
+                            if (am != null && maxVolume > 0) {
+                                val next = PlayerTouchGestureMath.adjustVolume(
+                                    currentVolume = startVolume,
+                                    maxVolume = maxVolume,
+                                    deltaY = dy,
+                                    viewHeightPx = view.height,
+                                )
+                                am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                                val percent = PlayerTouchGestureMath.toPercent(next.toFloat() / maxVolume)
+                                chrome.showHudMeter(
+                                    MobilePlayerChromeController.HudIcon.VOLUME,
+                                    percent,
+                                )
+                            }
+                        }
+
+                        DragMode.NONE -> Unit
+                    }
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragMode != DragMode.NONE) chrome.hideHudDelayed()
+                    dragMode = DragMode.NONE
+                    dragEligible = false
+                }
+            }
             true
         }
-        binding.vodDrawerBackdrop.setOnClickListener {
-            if (VodPlaybackUiReducer.isDrawerOpen(state)) {
-                dispatch(VodPlaybackEvent.CloseDrawers(sessionGeneration))
-                scheduleAutoHide()
-            }
-        }
-        binding.vodEpisodeDrawer.setOnClickListener { /* 阻止透传到遮罩关闭 */ }
-        binding.vodLineDrawer.setOnClickListener { /* 阻止透传到遮罩关闭 */ }
     }
+
+    private enum class DragMode { NONE, BRIGHTNESS, VOLUME }
 
     private fun playCurrent() {
         if (currentIndex !in ordered.indices) return
         sessionGeneration++
         state = VodPlaybackUiReducer.initial(sessionGeneration)
+        lastRenderedView = null
         lineCandidates = emptyList()
         activeLineIndex = -1
+        chrome.hideError()
+        chrome.setVodProgress(positionMs = null, durationMs = null)
         dispatch(VodPlaybackEvent.LoadStarted(sessionGeneration))
+
         val ref = ordered[currentIndex].ref
         playerManager.playVod(ref, VodHostWiring.sessionResolver, null)
-        refreshEntryVisibility()
-        renderHeader()
+
+        syncHeaderAndTransport()
+        chrome.showControls(animate = false)
         render()
-        scheduleAutoHide()
+    }
+
+    private fun syncHeaderAndTransport() {
+        chrome.setTitle(work.title)
+        val episodeTitle = ordered.getOrNull(currentIndex)?.title
+        val capsuleLabel = VodDrawerChunkPolicy.formatTopCapsuleLabel(
+            episodeTitle = episodeTitle,
+            episodeCount = ordered.size,
+            lineIndex = activeLineIndex,
+            lineCount = lineCandidates.size,
+        )
+        chrome.setVodDrawerEntry(capsuleLabel != null, capsuleLabel.orEmpty())
+
+        val errorActionVisible = lineCandidates.size > 1 || ordered.size > 1
+        val errorActionLabel = when {
+            lineCandidates.size > 1 -> getString(R.string.vod_action_switch_line)
+            ordered.size > 1 -> getString(R.string.vod_action_episodes)
+            else -> null
+        }
+        val errorTab = if (lineCandidates.size > 1) TAB_LINES else TAB_EPISODES
+        chrome.setVodErrorSecondaryAction(errorActionVisible, errorActionLabel, errorTab)
+
+        chrome.setVodNextEpisodeVisible(
+            VodDrawerChunkPolicy.shouldShowNextEpisode(ordered.size, currentIndex),
+        )
+    }
+
+    private fun handleDrawerRowClick(targetIndex: Int) {
+        when (activeDrawerTab) {
+            VodDrawerTab.EPISODES -> {
+                if (targetIndex == currentIndex && state.view != VodPlaybackViewState.FATAL) {
+                    chrome.closeDrawer(restoreControls = false)
+                } else {
+                    moveToEpisode(targetIndex)
+                }
+            }
+            VodDrawerTab.LINES -> {
+                val candidate = lineCandidates.getOrNull(targetIndex) ?: return
+                if (targetIndex == activeLineIndex && state.view != VodPlaybackViewState.FATAL) {
+                    chrome.closeDrawer(restoreControls = false)
+                } else {
+                    switchLine(targetIndex, candidate)
+                }
+            }
+        }
+    }
+
+    private fun renderDrawerContent(resetToActiveChunk: Boolean) {
+        val plan = VodDrawerChunkPolicy.resolveDrawerHeader(ordered.size, lineCandidates.size)
+        val activeTabIdx = if (activeDrawerTab == VodDrawerTab.LINES) TAB_LINES else TAB_EPISODES
+        chrome.setVodDrawerPrimaryTabs(plan.showTabSwitcher, activeTabIdx)
+
+        if (activeDrawerTab == VodDrawerTab.LINES) {
+            chrome.setVodDrawerSegments(emptyList(), -1)
+            val lineItems = lineCandidates.indices.map { idx ->
+                VodDrawerEpisodeItem(
+                    episodeIndex = idx,
+                    title = "线路 ${idx + 1}",
+                    isCurrent = idx == activeLineIndex,
+                )
+            }
+            drawerAdapter.submitItems(lineItems)
+            chrome.scrollVodDrawerToPosition(activeLineIndex.coerceAtLeast(0))
+            return
+        }
+
+        val selection = VodDrawerChunkPolicy.buildChunks(ordered.size, currentIndex)
+        if (!selection.showSegmentBar) {
+            chrome.setVodDrawerSegments(emptyList(), -1)
+            val items = ordered.mapIndexed { idx, ep ->
+                VodDrawerEpisodeItem(
+                    episodeIndex = idx,
+                    title = ep.title,
+                    isCurrent = idx == currentIndex,
+                )
+            }
+            drawerAdapter.submitItems(items)
+            chrome.scrollVodDrawerToPosition(selection.offsetInChunk)
+            return
+        }
+        if (resetToActiveChunk || selectedSegmentIndex !in selection.chunks.indices) {
+            selectedSegmentIndex = selection.activeChunkIndex.coerceAtLeast(0)
+        }
+        chrome.setVodDrawerSegments(
+            labels = selection.chunks.map { it.label },
+            activeIndex = selectedSegmentIndex,
+        )
+        val chunk = selection.chunks[selectedSegmentIndex]
+        val sliceItems = (chunk.startInclusive until chunk.endExclusive).map { idx ->
+            VodDrawerEpisodeItem(
+                episodeIndex = idx,
+                title = ordered[idx].title,
+                isCurrent = idx == currentIndex,
+            )
+        }
+        drawerAdapter.submitItems(sliceItems)
+        val scrollTarget = if (selectedSegmentIndex == selection.activeChunkIndex) {
+            selection.offsetInChunk
+        } else {
+            0
+        }
+        chrome.scrollVodDrawerToPosition(scrollTarget)
     }
 
     private fun syncVodLinesFromManager() {
@@ -398,16 +553,30 @@ class VodPlayerActivity : AppCompatActivity() {
         lineCandidates = latestLines
         activeLineIndex = latestIdx
         if (changed) {
-            refreshEntryVisibility()
-            if (state.lineDrawerOpen) populateLineList()
+            syncHeaderAndTransport()
+            if (chrome.isDrawerOpen && activeDrawerTab == VodDrawerTab.LINES) {
+                renderDrawerContent(resetToActiveChunk = false)
+            }
         }
     }
 
     private fun moveToEpisode(index: Int) {
         if (index !in ordered.indices) return
         currentIndex = index
-        dispatch(VodPlaybackEvent.CloseDrawers(sessionGeneration))
+        chrome.closeDrawer(restoreControls = false)
         playCurrent()
+    }
+
+    private fun switchLine(index: Int, candidate: VodLineCandidate) {
+        if (index == activeLineIndex) return
+        activeLineIndex = index
+        playerManager.switchVodLine(candidate.url)
+        syncVodLinesFromManager()
+        syncHeaderAndTransport()
+        if (chrome.isDrawerOpen && activeDrawerTab == VodDrawerTab.LINES) {
+            renderDrawerContent(resetToActiveChunk = false)
+        }
+        dispatch(VodPlaybackEvent.Buffering(sessionGeneration))
     }
 
     private fun dispatch(event: VodPlaybackEvent) {
@@ -421,7 +590,10 @@ class VodPlayerActivity : AppCompatActivity() {
             while (isActive) {
                 delay(PROGRESS_TICK_MS)
                 val exo: ExoPlayer? = binding.vodPlayerView.player as? ExoPlayer
-                if (exo != null && state.view != VodPlaybackViewState.ENDED) {
+                if (exo != null &&
+                    state.view != VodPlaybackViewState.ENDED &&
+                    state.view != VodPlaybackViewState.FATAL
+                ) {
                     val durationRaw = exo.duration
                     val duration = if (durationRaw == C.TIME_UNSET) null else durationRaw
                     dispatch(
@@ -436,130 +608,6 @@ class VodPlayerActivity : AppCompatActivity() {
         }
     }
 
-    // ---- 控制层显隐与自动隐藏 ----
-
-    private fun toggleControls() {
-        val visible = !state.controlsVisible
-        dispatch(VodPlaybackEvent.ControlsVisibility(sessionGeneration, visible))
-        if (visible) scheduleAutoHide() else cancelAutoHide()
-    }
-
-    private fun cancelAutoHide() {
-        autoHideJob?.cancel()
-        autoHideJob = null
-    }
-
-    private fun scheduleAutoHide() {
-        cancelAutoHide()
-        if (!state.controlsVisible || VodPlaybackUiReducer.isDrawerOpen(state) || seekingByUser) return
-        if (state.view == VodPlaybackViewState.FATAL || state.view == VodPlaybackViewState.ENDED) return
-        val exo = binding.vodPlayerView.player as? ExoPlayer
-        if (exo != null && !exo.isPlaying) return
-        autoHideJob = lifecycleScope.launch {
-            delay(CONTROLS_AUTO_HIDE_MS)
-            if (isActive && state.controlsVisible && !seekingByUser && !VodPlaybackUiReducer.isDrawerOpen(state)) {
-                dispatch(VodPlaybackEvent.ControlsVisibility(sessionGeneration, false))
-            }
-        }
-    }
-
-    // ---- 选集 / 线路抽屉 ----
-
-    private fun openEpisodeDrawer() {
-        if (!VodPlaybackUiReducer.episodeEntryVisible(ordered.size)) return
-        binding.vodDrawerEpisodeMeta.text = "共 ${ordered.size} 集"
-        drawerEpisodeAdapter.submitList(ordered)
-        drawerEpisodeAdapter.setSelected(ordered.getOrNull(currentIndex)?.ref)
-        positionDrawersForOrientation()
-        dispatch(VodPlaybackEvent.OpenEpisodeDrawer(sessionGeneration, currentIndex))
-        cancelAutoHide()
-    }
-
-    private fun openLineDrawer() {
-        syncVodLinesFromManager()
-        if (!VodPlaybackUiReducer.lineEntryVisible(lineCandidates.size)) return
-        populateLineList()
-        positionDrawersForOrientation()
-        dispatch(VodPlaybackEvent.OpenLineDrawer(sessionGeneration, activeLineIndex))
-        cancelAutoHide()
-    }
-
-    private fun populateLineList() {
-        val container = binding.vodLineList
-        container.removeAllViews()
-        binding.vodDrawerLineMeta.text = "共 ${lineCandidates.size} 条可用线路"
-        val inflater = LayoutInflater.from(this)
-        val gapPx = dpToPx(DRAWER_CELL_GAP_DP)
-        lineCandidates.forEachIndexed { index, candidate ->
-            val cellBinding = ItemVodEpisodeBinding.inflate(inflater, container, false)
-            val isCurrent = index == activeLineIndex
-            cellBinding.vodEpisodeText.text = if (isCurrent) "线路 ${index + 1} · 当前" else "线路 ${index + 1}"
-            cellBinding.vodEpisodeText.isSelected = isCurrent
-            cellBinding.vodEpisodeText.setOnClickListener { switchLine(index, candidate) }
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                if (index > 0) topMargin = gapPx
-            }
-            container.addView(cellBinding.root, lp)
-        }
-    }
-
-    /** 手动切线：复用 PlayerManager.switchVodLine，同集续播、递增加载世代、不重建会话。 */
-    private fun switchLine(index: Int, candidate: VodLineCandidate) {
-        dispatch(VodPlaybackEvent.CloseDrawers(sessionGeneration))
-        if (index == activeLineIndex) {
-            scheduleAutoHide()
-            return
-        }
-        playerManager.switchVodLine(candidate.url)
-        syncVodLinesFromManager()
-        dispatch(VodPlaybackEvent.Buffering(sessionGeneration))
-        scheduleAutoHide()
-    }
-
-    /** 竖屏底部升起、横屏右侧滑入，按方向调整抽屉位置与选集列数，不重建播放器。 */
-    private fun positionDrawersForOrientation() {
-        val landscape = fullscreen ||
-            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val marginPx = dpToPx(DRAWER_MARGIN_DP)
-        val padPx = dpToPx(DRAWER_PADDING_DP)
-        val drawerMaxBottomH = (resources.displayMetrics.heightPixels * 0.45f).roundToInt()
-
-        for (drawer in listOf(binding.vodEpisodeDrawer, binding.vodLineDrawer)) {
-            val lp = drawer.layoutParams as FrameLayout.LayoutParams
-            if (landscape) {
-                lp.gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                lp.width = resources.getDimensionPixelSize(R.dimen.cb_drawer_panel_max_width)
-                lp.height = ViewGroup.LayoutParams.MATCH_PARENT
-                lp.setMargins(0, marginPx + safeTopPx, marginPx + safeRightPx, marginPx + safeBottomPx)
-                drawer.setPadding(padPx, padPx, padPx, padPx)
-            } else {
-                lp.gravity = Gravity.BOTTOM
-                lp.width = ViewGroup.LayoutParams.MATCH_PARENT
-                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                lp.setMargins(marginPx + safeLeftPx, 0, marginPx + safeRightPx, marginPx + safeBottomPx)
-                drawer.setPadding(padPx, padPx, padPx, padPx)
-            }
-            drawer.layoutParams = lp
-        }
-
-        val epSpan = if (landscape) DRAWER_EPISODE_SPAN_LANDSCAPE else DRAWER_EPISODE_SPAN_PORTRAIT
-        val rv = binding.vodDrawerEpisodeRecycler
-        val currentLm = rv.layoutManager as? GridLayoutManager
-        if (currentLm == null || currentLm.spanCount != epSpan) {
-            rv.layoutManager = GridLayoutManager(this, epSpan)
-            episodeSpacingDecoration?.let { rv.removeItemDecoration(it) }
-            val deco = VodGridSpacingDecoration(epSpan, dpToPx(DRAWER_CELL_GAP_DP))
-            rv.addItemDecoration(deco)
-            episodeSpacingDecoration = deco
-        }
-        val rvLp = rv.layoutParams
-        rvLp.height = if (landscape) ViewGroup.LayoutParams.MATCH_PARENT else drawerMaxBottomH.coerceAtMost(dpToPx(240))
-        rv.layoutParams = rvLp
-    }
-
     private fun toggleFullscreen() {
         fullscreen = !fullscreen
         requestedOrientation = if (fullscreen) {
@@ -568,38 +616,9 @@ class VodPlayerActivity : AppCompatActivity() {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
         applySystemBars(fullscreen)
-        scheduleAutoHide()
     }
-
-    /** 底栏快捷入口零死按钮：单集隐藏选集、单线隐藏线路，全屏始终可见。 */
-    private fun refreshEntryVisibility() {
-        val multiEpisode = VodPlaybackUiReducer.episodeEntryVisible(ordered.size)
-        val multiLine = VodPlaybackUiReducer.lineEntryVisible(lineCandidates.size)
-        binding.vodEpisodeEntry.visibility = if (multiEpisode) View.VISIBLE else View.GONE
-        binding.vodLineEntry.visibility = if (multiLine) View.VISIBLE else View.GONE
-        binding.vodLineEntry.text = if (activeLineIndex >= 0) "线路 ${activeLineIndex + 1}" else "线路"
-        binding.vodErrorSwitchLine.visibility = if (multiLine) View.VISIBLE else View.GONE
-    }
-
-    // ---- 渲染 ----
 
     private fun render() {
-        renderControls()
-        renderLoading()
-        renderDrawer()
-        renderProgress()
-    }
-
-    private fun renderControls() {
-        val visible = state.controlsVisible &&
-            !VodPlaybackUiReducer.isDrawerOpen(state) &&
-            state.view != VodPlaybackViewState.FATAL &&
-            state.view != VodPlaybackViewState.ENDED
-        binding.vodTopBar.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.vodControlBar.visibility = if (visible) View.VISIBLE else View.GONE
-    }
-
-    private fun renderLoading() {
         val showInitialLoading = state.view == VodPlaybackViewState.LOADING && !state.firstFrameShown
         binding.vodLoadingCapsule.visibility = if (showInitialLoading) View.VISIBLE else View.GONE
 
@@ -615,29 +634,29 @@ class VodPlayerActivity : AppCompatActivity() {
             binding.vodBufferCapsule.visibility = View.GONE
         }
 
+        val viewChanged = state.view != lastRenderedView
+        lastRenderedView = state.view
         when (state.view) {
             VodPlaybackViewState.FATAL -> {
-                binding.vodPlayerHint.text = VodRetryTextPolicy.textFor(state.fatalError)
-                binding.vodErrorCard.visibility = View.VISIBLE
                 binding.vodEndedPanel.visibility = View.GONE
+                if (viewChanged) {
+                    chrome.showError(VodRetryTextPolicy.textFor(state.fatalError))
+                }
             }
             VodPlaybackViewState.ENDED -> {
-                binding.vodErrorCard.visibility = View.GONE
+                if (viewChanged) {
+                    chrome.hideError()
+                    chrome.dismissAllImmediately()
+                }
                 binding.vodEndedPanel.visibility = View.VISIBLE
                 renderEndedPanel()
             }
             else -> {
-                binding.vodErrorCard.visibility = View.GONE
                 binding.vodEndedPanel.visibility = View.GONE
             }
         }
-    }
 
-    private fun renderDrawer() {
-        val open = VodPlaybackUiReducer.isDrawerOpen(state)
-        binding.vodDrawerBackdrop.visibility = if (open) View.VISIBLE else View.GONE
-        binding.vodEpisodeDrawer.visibility = if (state.episodeDrawerOpen) View.VISIBLE else View.GONE
-        binding.vodLineDrawer.visibility = if (state.lineDrawerOpen) View.VISIBLE else View.GONE
+        chrome.setVodProgress(state.positionMs, state.durationMs)
     }
 
     private fun renderEndedPanel() {
@@ -648,36 +667,6 @@ class VodPlayerActivity : AppCompatActivity() {
             if (VodEndedAction.REPLAY in actions) View.VISIBLE else View.GONE
         binding.vodBackToDetail.visibility =
             if (VodEndedAction.BACK in actions) View.VISIBLE else View.GONE
-    }
-
-    private fun renderProgress() {
-        val duration = state.durationMs
-        val position = state.positionMs
-        if (duration != null && duration > 0L && position != null) {
-            binding.vodSeekBar.isEnabled = true
-            val maxProgress = duration.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            binding.vodSeekBar.max = maxProgress
-            if (!seekingByUser) {
-                binding.vodSeekBar.progress = position.coerceAtMost(maxProgress.toLong()).toInt()
-            }
-            binding.vodProgressText.text = "${formatTime(position)} / ${formatTime(duration)}"
-        } else {
-            binding.vodSeekBar.isEnabled = false
-            binding.vodProgressText.text = "--:--"
-        }
-    }
-
-    private fun syncPlayPauseIcon(isPlaying: Boolean) {
-        binding.vodPlayPause.setImageResource(
-            if (isPlaying) R.drawable.ic_player_pause else R.drawable.ic_player_play,
-        )
-    }
-
-    private fun formatTime(ms: Long): String {
-        val totalSeconds = ms / 1000L
-        val minutes = totalSeconds / 60L
-        val seconds = totalSeconds % 60L
-        return "%02d:%02d".format(minutes, seconds)
     }
 
     private fun toStreamResolveError(error: PlaybackError): StreamResolveError = when (error) {
@@ -693,28 +682,24 @@ class VodPlayerActivity : AppCompatActivity() {
         is PlaybackError.Unknown -> StreamResolveError.PARSE_ERROR
     }
 
-    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()
-
-    /** 返回键与顶栏返回钮共用：按 VodBackStackPolicy 抽屉优先退栈，再次返回退回 L2 详情页。 */
+    /** 返回键与顶栏返回钮共用：严格按锁屏拦截 > 关抽屉 > 退回 L2 详情页。 */
     private fun handleBack() {
         val result = VodBackStackPolicy.resolve(
             layer = VodBackLayer.L3_PLAYER,
-            episodePanelOpen = state.episodeDrawerOpen,
+            episodePanelOpen = chrome.isDrawerOpen,
             controlLayerOpen = false,
             ended = state.view == VodPlaybackViewState.ENDED,
-            linePanelOpen = state.lineDrawerOpen,
+            linePanelOpen = chrome.isMorePanelOpen,
+            screenLocked = chrome.isScreenLocked,
         )
         when (result.action) {
+            VodBackAction.BLOCKED_BY_LOCK,
             VodBackAction.DISMISS_EPISODE_PANEL,
             VodBackAction.DISMISS_LINE_PANEL,
-            -> {
-                dispatch(VodPlaybackEvent.CloseDrawers(sessionGeneration))
-                scheduleAutoHide()
-            }
-            VodBackAction.DISMISS_CONTROL_LAYER -> {
-                dispatch(VodPlaybackEvent.ControlsVisibility(sessionGeneration, false))
-                cancelAutoHide()
-            }
+            -> chrome.handleBackPressed()
+
+            VodBackAction.DISMISS_CONTROL_LAYER -> chrome.hideControls(force = true)
+
             VodBackAction.EXIT_PLAYER_TO_DETAIL,
             VodBackAction.BACK_TO_CATALOG,
             VodBackAction.LEAVE_VOD,
@@ -723,22 +708,23 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        cancelAutoHide()
         progressJob?.cancel()
-        playerManager.onPlayerChanged = null
-        playerManager.listener = null
-        playerManager.release()
+        if (::chrome.isInitialized) {
+            chrome.release()
+        }
+        if (::playerManager.isInitialized) {
+            playerManager.onPlayerChanged = null
+            playerManager.listener = null
+            playerManager.release()
+        }
         super.onDestroy()
     }
 
     companion object {
         private const val PROGRESS_TICK_MS = 500L
-        private const val CONTROLS_AUTO_HIDE_MS = 4_000L
-        private const val DRAWER_MARGIN_DP = 12
-        private const val DRAWER_PADDING_DP = 16
-        private const val DRAWER_CELL_GAP_DP = 8
-        private const val DRAWER_EPISODE_SPAN_PORTRAIT = 4
-        private const val DRAWER_EPISODE_SPAN_LANDSCAPE = 2
+        private const val EDGE_EXCLUSION_DP = 24f
+        private const val TAB_EPISODES = 0
+        private const val TAB_LINES = 1
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
 
         fun createIntent(context: Context, navToken: Long): Intent =

@@ -5,6 +5,7 @@ import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.XingfanParser
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -109,6 +110,20 @@ class XingfanCatalogLoader(
             workId,
             detailPageUrl,
         )
+    }
+
+    /** L1.5 站内搜索：首页走 `/search/?wd=`，第 2 页起走 `/search/<encoded>-<page>.html`。 */
+    fun searchPage(query: String, page: Int): VodSearchPageResult {
+        val normalized = query.trim()
+        if (normalized.isEmpty() || page < 1) {
+            return VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
+        }
+        val url = XingfanSiteProfile.searchPageUrl(normalized, page)
+        val result = safeGet(url) ?: return VodSearchPageResult.PageError(page, lastError)
+        if (result.status !in 200..299 || isChallenge(result)) {
+            return VodSearchPageResult.PageError(page, VodLoadError.UPSTREAM)
+        }
+        return XingfanParser.parseSearchPage(result.body, XingfanSiteProfile.SITE_KEY, page)
     }
 
     private var lastError: VodLoadError = VodLoadError.NETWORK

@@ -6,10 +6,16 @@ import com.livetv.android.player.PlayerAction
 import com.livetv.android.util.VideoEnhanceMode
 import kotlin.math.roundToInt
 
+/** 共享播放器外框运行模式：默认 [LIVE] 保证直播宿主零改动与零回归。 */
+enum class ChromeMode {
+    LIVE,
+    VOD,
+}
+
 /**
  * 手机端共享播放器外框的能力插槽配置（纯 Kotlin，可纯 JVM 单测）。
  *
- * 通过最小化的功能开关区分 MGTV 原生引擎与 CCTV WebView 引擎，
+ * 通过最小化的功能开关区分 MGTV 原生引擎、CCTV WebView 引擎与 VOD 点播模式，
  * 其余顶栏/锁屏/居中 HUD/抽屉/错误卡片全部共用同一套视觉与状态机。
  */
 data class PlayerChromeCapabilities(
@@ -28,7 +34,7 @@ data class PlayerChromeCapabilities(
     /** 是否挂接底部完整 EPG 面板（原生 Media3 播放页与 CCTV 网页兜底页均启用）。 */
     val showEpgGuide: Boolean = false,
 ) {
-    /** 右下角「更多」面板是否存在可用条目；四项全不可用时入口按钮同步隐藏。 */
+    /** 右下角「更多」面板是否存在可用条目；全不可用时入口按钮同步隐藏。 */
     val hasMorePanelItems: Boolean
         get() = showAdMuteToggle || showVideoEnhance || showAspectRatio
 
@@ -51,6 +57,16 @@ data class PlayerChromeCapabilities(
             showReload = true,
             showAdMuteToggle = false,
             showEpgGuide = true,
+        )
+
+        val VOD = PlayerChromeCapabilities(
+            showTransportControls = true,
+            showAspectRatio = false,
+            showVideoEnhance = false,
+            showWebControlToggle = false,
+            showReload = false,
+            showAdMuteToggle = false,
+            showEpgGuide = false,
         )
     }
 }

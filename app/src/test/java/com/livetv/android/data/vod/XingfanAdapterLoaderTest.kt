@@ -5,7 +5,9 @@ import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodResolveResult
+import com.livetv.android.domain.vod.VodSearchPageResult
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -198,5 +200,56 @@ class XingfanAdapterLoaderTest {
         assertEquals("dianying", XingfanSiteProfile.CATEGORY_MOVIE)
         assertEquals("https://www.xingfan.cc/dianying/", XingfanSiteProfile.pageUrl(XingfanSiteProfile.CATEGORY_MOVIE, 1))
         assertEquals("https://www.xingfan.cc/dianying/index-2.html", XingfanSiteProfile.pageUrl(XingfanSiteProfile.CATEGORY_MOVIE, 2))
+    }
+
+    @Test
+    fun `search url uses query param on page 1 and path paging with escaped slash and hyphen on page 2+`() {
+        assertEquals(
+            "https://www.xingfan.cc/search/?wd=%E6%8C%87%E7%8E%AF%E7%8E%8B",
+            XingfanSiteProfile.searchPageUrl("指环王", 1),
+        )
+        assertEquals(
+            "https://www.xingfan.cc/search/%E4%BA%BA-2.html",
+            XingfanSiteProfile.searchPageUrl("人", 2),
+        )
+        // 含空格、斜杠与连字符的关键词在第 2 页路径段必须百分号转义，避免破坏 -2.html 分隔符。
+        assertEquals(
+            "https://www.xingfan.cc/search/A%20B%2FC%2DD-3.html",
+            XingfanSiteProfile.searchPageUrl(" A B/C-D ", 3),
+        )
+    }
+
+    @Test
+    fun `loader searchPage maps blank query challenge and valid search html`() {
+        val blank = XingfanCatalogLoader(fetcher = fetcherOf()).searchPage("   ", 1)
+        assertTrue(blank is VodSearchPageResult.PageError)
+        assertEquals(VodLoadError.PARSE, (blank as VodSearchPageResult.PageError).error)
+
+        val p1Url = XingfanSiteProfile.searchPageUrl("人", 1)
+        val p2Url = XingfanSiteProfile.searchPageUrl("人", 2)
+        val challenge = XingfanCatalogLoader(
+            fetcher = fetcherOf(p1Url to XingfanHttpResult(403, "", mapOf("cf-mitigated" to "challenge"))),
+        ).searchPage("人", 1)
+        assertTrue(challenge is VodSearchPageResult.PageError)
+        assertEquals(VodLoadError.UPSTREAM, (challenge as VodSearchPageResult.PageError).error)
+
+        val p2Html = """
+            <main>
+              <span class="text-xs">共 25 个</span>
+              <a href="/juqingpian/sample2/" class="rim-card">
+                <img src="https://post.example.test/s2.jpg" alt="测试第二页">
+                <span class="vtag">剧情片</span>
+                <p>测试第二页</p><p>2025</p>
+              </a>
+              <div class="pagination-wrap"></div>
+            </main>
+        """.trimIndent()
+        val p2Res = XingfanCatalogLoader(fetcher = fetcherOf(p2Url to ok(p2Html)))
+            .searchPage("人", 2) as VodSearchPageResult.Success
+        assertEquals(2, p2Res.page)
+        assertEquals(1, p2Res.works.size)
+        assertEquals("测试第二页", p2Res.works[0].title)
+        assertEquals(25, p2Res.totalCount)
+        assertFalse(p2Res.hasMore)
     }
 }

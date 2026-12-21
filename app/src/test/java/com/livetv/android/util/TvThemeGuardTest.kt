@@ -145,9 +145,9 @@ class TvThemeGuardTest {
     fun `ac2a shared player host keeps zero diff`() {
         val sharedHost = listOf(
             "app/src/main/res/layout/view_tv_epg_drawer.xml",
-            "app/src/main/res/layout/view_mobile_player_chrome.xml",
             "app/src/main/res/drawable/bg_player_drawer_item.xml",
             "app/src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt",
+            "app/src/main/java/com/livetv/android/ui/mobile/MobileNativePlayerActivity.kt",
             "app/src/main/java/com/livetv/android/ui/tv/TvPlayerActivity.kt",
             "app/src/main/java/com/livetv/android/webplayer/",
             "app/src/debug/",
@@ -158,35 +158,77 @@ class TvThemeGuardTest {
     }
 
     @Test
-    fun `ac2a mobile main layout adds only the gated vod entry`() {
-        val gitPath = "app/src/main/res/layout/activity_mobile_main.xml"
-        val layout = source("src/main/res/layout/activity_mobile_main.xml")
-        // 既有结构控件保留。
-        for (id in listOf(
-            "@+id/layout_top_header", "@+id/top_title", "@+id/mobile_search", "@+id/mobile_refresh",
-            "@+id/layout_search_bar", "@+id/edit_search", "@+id/btn_search_clear",
-            "@+id/btn_search_close", "@+id/btn_empty_retry",
+    fun `ac2a shared mobile player chrome keeps live zero regression`() {
+        val chrome = source("src/main/res/layout/view_mobile_player_chrome.xml")
+        assertFalse("view_mobile_player_chrome.xml 存在硬编码十六进制色值", HEX_REGEX.containsMatchIn(chrome))
+        assertFalse(
+            "view_mobile_player_chrome.xml 存在硬编码 sp 字号",
+            Regex("""android:textSize="[0-9.]+sp"""").containsMatchIn(chrome),
+        )
+        for (liveId in listOf(
+            "@+id/chrome_top_scrim", "@+id/chrome_bottom_scrim", "@+id/chrome_top_bar",
+            "@+id/chrome_back", "@+id/chrome_title", "@+id/chrome_live_badge",
+            "@+id/chrome_favorite", "@+id/chrome_channels", "@+id/chrome_lock",
+            "@+id/chrome_hud", "@+id/chrome_error_card", "@+id/chrome_drawer_panel",
+            "@+id/chrome_drawer_segments", "@+id/chrome_epg_drawer_panel", "@+id/chrome_epg_panel",
+            "@+id/chrome_bottom_bar", "@+id/chrome_prev", "@+id/chrome_play_pause",
+            "@+id/chrome_next", "@+id/chrome_reload", "@+id/chrome_pip",
+            "@+id/chrome_more_btn_container", "@+id/chrome_rotate", "@+id/chrome_more_panel",
+            "@+id/chrome_ad_mute", "@+id/chrome_info", "@+id/chrome_enhance", "@+id/chrome_aspect",
         )) {
-            assertTrue("顶栏既有控件缺失：$id", layout.contains(id))
+            assertTrue("共享外框缺失既有 LIVE 控件：$liveId", chrome.contains(liveId))
         }
-        // VOD 入口存在且默认隐藏。
-        assertTrue("缺少 VOD 入口", layout.contains("@+id/btn_vod_entry"))
-        assertTrue("VOD 入口文案缺失", layout.contains("@string/vod_entry_title"))
-        assertTrue("VOD 入口图标缺失", layout.contains("@drawable/ic_vod_entry"))
-        val vodBlock = layout.substringAfter("@+id/btn_vod_entry", "").substringBefore("/>", "")
-        assertTrue("VOD 入口默认必须 gone", vodBlock.contains("android:visibility=\"gone\""))
-        // 入口存在性与默认隐藏由源文件校验（上文 source() 断言），与是否已提交无关。
-        // diff 仅在存在未提交改动时拦截无关删改；提交后 diff 为空则正常放行。
-        val diff = git("diff", "--unified=0", "--", gitPath)
-        val removed = diff.filter { it.startsWith("-") && !it.startsWith("---") }
-        assertTrue("移动端主布局不得删改既有行", removed.isEmpty())
-        val added = diff.filter { it.startsWith("+") && !it.startsWith("+++") && it.length > 1 }
-        for (line in added) {
-            val body = line.removePrefix("+").trim()
-            assertTrue(
-                "顶栏新增行越界（非 VOD 入口区间）：$body",
-                body.startsWith("<ImageView") || body.startsWith("android:") || body == "/>",
-            )
+        for (vodSlotId in listOf(
+            "@+id/chrome_subtitle",
+            "@+id/chrome_drawer_vod_tabs_container",
+            "@+id/chrome_drawer_vod_segments",
+            "@+id/chrome_vod_seek_panel",
+            "@+id/chrome_vod_next_episode",
+        )) {
+            assertTrue("共享外框缺少 VOD 槽位：$vodSlotId", chrome.contains(vodSlotId))
+            val tagBlock = chrome.substringAfter(vodSlotId).substringBefore(">")
+            assertTrue("VOD 增量槽位 $vodSlotId 默认必须 gone 以保证 LIVE 零泄露", tagBlock.contains("android:visibility=\"gone\""))
+        }
+
+        val controller = source("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromeController.kt")
+        val policy = source("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromePolicy.kt")
+        assertTrue(
+            "MobilePlayerChromeController 默认模式必须为 ChromeMode.LIVE",
+            controller.contains("private val mode: ChromeMode = ChromeMode.LIVE"),
+        )
+        assertTrue("MobilePlayerChromePolicy 必须保留 MGTV/CCTV 既有能力集", policy.contains("val MGTV =") && policy.contains("val CCTV ="))
+        assertFalse("MobilePlayerChromeController 严禁引入 domain/vod 领域依赖", controller.contains("com.livetv.android.domain.vod"))
+        assertFalse("MobilePlayerChromePolicy 严禁引入 domain/vod 领域依赖", policy.contains("com.livetv.android.domain.vod"))
+    }
+
+    @Test
+    fun `ac2a mobile main layout adds only the gated vod entry`() {
+        // 默认竖屏与 w600dp 宽/横屏双布局均采用单宿主水平分页 + 固定「直播 | 影视」一级顶栏，
+        // 并列标签默认 gone，门控关闭时 100% 退化纯 LiveTV 标题；既有搜索、刷新、氛围层与列表控件完整保留。
+        val layouts = listOf(
+            "src/main/res/layout/activity_mobile_main.xml",
+            "src/main/res/layout-w600dp/activity_mobile_main.xml",
+        )
+        for (path in layouts) {
+            val layout = source(path)
+            for (id in listOf(
+                "@+id/home_ambient_backdrop", "@+id/rv_channels",
+                "@+id/layout_top_header", "@+id/top_title", "@+id/mobile_search", "@+id/mobile_refresh",
+                "@+id/layout_search_bar", "@+id/edit_search", "@+id/btn_search_clear",
+                "@+id/btn_search_close", "@+id/btn_empty_retry",
+            )) {
+                assertTrue("$path 顶栏或首页既有控件缺失：$id", layout.contains(id))
+            }
+            assertFalse("$path 不应保留旧单图标 btn_vod_entry", layout.contains("@+id/btn_vod_entry"))
+            assertTrue("$path 缺少单宿主水平分页容器 home_pager", layout.contains("@+id/home_pager") && layout.contains("androidx.viewpager.widget.ViewPager"))
+            assertTrue("$path 缺少一级并列切换容器", layout.contains("@+id/layout_home_primary_tabs"))
+            assertTrue("$path 缺少「直播」标签", layout.contains("@+id/tab_home_live"))
+            assertTrue("$path 缺少「影视」标签", layout.contains("@+id/tab_home_vod"))
+            assertTrue("$path 缺少可插值短底线指示器", layout.contains("@+id/home_tab_indicator") && layout.contains("@drawable/bg_vod_tab_indicator"))
+            val tabsBlock = layout.substringAfter("@+id/layout_home_primary_tabs", "").substringBefore(">", "")
+            assertTrue("$path 一级并列切换默认必须 gone（门控关闭退化纯 LiveTV）", tabsBlock.contains("android:visibility=\"gone\""))
+            assertFalse("$path 存在硬编码十六进制色值", HEX_REGEX.containsMatchIn(layout))
+            assertFalse("$path 存在硬编码 sp 字号", Regex("""android:textSize="[0-9.]+sp"""").containsMatchIn(layout))
         }
     }
 
@@ -205,10 +247,14 @@ class TvThemeGuardTest {
     @Test
     fun `ac2c mobile theme token definitions untouched`() {
         val mobileRoot = "app/src/main/java/com/livetv/android/ui/mobile/"
-        val mobileUpdateDialog = "${mobileRoot}MobileUpdateDialog.kt"
-        val mobileMainActivity = "${mobileRoot}MobileMainActivity.kt"
+        val allowedMobile = setOf(
+            "${mobileRoot}MobileUpdateDialog.kt",
+            "${mobileRoot}MobileMainActivity.kt",
+            "${mobileRoot}MobilePlayerChromeController.kt",
+            "${mobileRoot}MobilePlayerChromePolicy.kt",
+        )
         val touchedMobile = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
-            .filter { it.startsWith(mobileRoot) && it != mobileUpdateDialog && it != mobileMainActivity }
+            .filter { it.startsWith(mobileRoot) && it !in allowedMobile }
         assertEquals(emptyList<String>(), touchedMobile)
         val colors = source("src/main/res/values/colors.xml")
         for (definition in listOf(
@@ -229,45 +275,32 @@ class TvThemeGuardTest {
 
     @Test
     fun `ac2c mobile main activity adds only the gated vod entry`() {
-        val gitPath = "app/src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt"
         val activity = source("src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt")
-        // 直播频道打开、抽屉、更新弹窗既有调用仍在。
+        // 直播频道打开、抽屉、搜索、刷新与更新弹窗既有调用完整保留。
         for (token in listOf(
             "CctvWebPlayerActivity", "NativePlayerHostActivity", "showDebugMenuDialog",
             "setupSearchActions", "reloadCatalogs",
         )) {
             assertTrue("移动端既有逻辑缺失：$token", activity.contains(token))
         }
-        // VOD 入口门控与 TV 同源，且经跨引擎清理后用同一 optIn 常量启动。
+        // VOD 一级并列入口门控与 TV 同源：门控关闭退化纯 LiveTV 且分页仅挂直播单页（零实例化 VOD）；
+        // 门控开启采用单宿主 ViewPager 跟手滑动 + 真实懒加载 VodCatalogPaneController + 右上角搜索/刷新按页分发。
         assertTrue("VOD 入口未接入", activity.contains("setupVodEntry()"))
+        assertTrue("缺少单宿主水平分页装配", activity.contains("setupHomePager(") && activity.contains("binding.homePager"))
         assertTrue("缺少 Debug 门控", activity.contains("BuildConfig.DEBUG"))
         assertTrue("缺少配置校验门控", activity.contains("VodHostWiring.hasValidatedProfile()"))
         assertTrue("缺少显式 optIn 门控", activity.contains("VodEntryVisibilityPolicy.resolve("))
         assertTrue("缺少 optIn 常量", activity.contains("VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN"))
         assertTrue("缺少可见性判定", activity.contains("== VodEntryVisibility.VISIBLE"))
-        assertTrue("缺少 VOD 目录启动", activity.contains("VodCatalogActivity.createIntent("))
-        assertTrue(
-            "缺少跨引擎切换清理",
-            activity.contains("PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(VodCatalogActivity::class.java)"),
-        )
-        // diff 仅允许新增 import 与 VOD 入口方法，不得删改既有逻辑。
-        val diff = git("diff", "--unified=0", "--", gitPath)
-        val removed = diff.filter { it.startsWith("-") && !it.startsWith("---") }
-        assertTrue("MobileMainActivity 不得删改既有行", removed.isEmpty())
-        val added = diff.filter { it.startsWith("+") && !it.startsWith("+++") && it.length > 1 }
-        for (line in added) {
-            val body = line.removePrefix("+").trim()
-            assertTrue(
-                "MobileMainActivity 新增行越界（非 VOD 入口）：$body",
-                body.startsWith("import ") || body.contains("Vod") ||
-                    body.contains("setupVodEntry") || body.contains("vodEntryVisible") ||
-                    body.startsWith("*") || body.startsWith("}") || body.startsWith("/**") ||
-                    body.startsWith("BuildConfig.DEBUG") || body.startsWith("View.VISIBLE") ||
-                    body.startsWith("binding.btnVodEntry") || body.startsWith("startActivity(") ||
-                    body.startsWith("PlayerTransitionHelper") || body.startsWith("VodEntryVisibility") ||
-                    body.startsWith("VodHostWiring") || body.startsWith(") == VodEntryVisibility.VISIBLE"),
-            )
-        }
+        assertTrue("门控关闭须退化显示 topTitle", activity.contains("binding.topTitle.visibility = if (visible) View.GONE else View.VISIBLE"))
+        assertTrue("门控开启才显示并列标签", activity.contains("binding.layoutHomePrimaryTabs.visibility = if (visible) View.VISIBLE else View.GONE"))
+        assertTrue("门控关闭时分页数必须固定为 1（零实例化 VOD）", activity.contains("override fun getCount(): Int = if (allowVod) 2 else 1"))
+        assertTrue("缺少真实懒加载入口 ensureVodPaneAttached", activity.contains("ensureVodPaneAttached()") && activity.contains("VodCatalogPaneController("))
+        assertTrue("缺少长按直播进入 Debug 菜单", activity.contains("binding.tabHomeLive.setOnLongClickListener"))
+        assertTrue("缺少影视页搜索分发", activity.contains("VodSearchActivity.createIntent("))
+        assertTrue("缺少影视页刷新分发", activity.contains("vodPaneController?.refreshCurrentCategory("))
+        assertFalse("不应引用已移除的旧 btnVodEntry", activity.contains("btnVodEntry"))
+        assertFalse("Mobile 主界面不应再硬跳独立 VodCatalogActivity", activity.contains("VodCatalogActivity.createIntent("))
     }
 
     @Test

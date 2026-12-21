@@ -198,6 +198,15 @@
     <!-- TV 影视点播入口（仅 Debug 且站点配置校验通过时显示） -->
     <string name="vod_entry_title">影视点播</string>
     <string name="vod_entry_desc">调试入口，仅供本地验证</string>
+    <string name="mobile_home_tab_live">直播</string>
+    <string name="mobile_home_tab_vod">影视</string>
+    <string name="vod_action_search">搜索影视</string>
+    <string name="vod_action_episodes">选集</string>
+    <string name="vod_action_lines">线路</string>
+    <string name="vod_action_next_episode">下一集</string>
+    <string name="vod_drawer_playing">正在播放</string>
+    <string name="vod_line_panel_title">切换线路</string>
+    <string name="vod_action_switch_line">切换线路</string>
 
     <!-- 应用内更新（手机 + TV 双端） -->
     <string name="tv_action_check_update">检查更新</string>

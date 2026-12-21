@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VOD L1 影视目录复用分页视图（Cinematic Broadcast 视觉规格）。
+  承载胶囊分类栏 + 响应式 2:3 竖版圆角海报网格 + 首刷/空态/重试占位，
+  由 MobileMainActivity 水平分页右页与独立 VodCatalogActivity 共享复用。
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodPaneRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <!-- 顶部轻量暗幕，确保悬浮固定顶栏在海报滚动经过时始终清晰可读 -->
+    <View
+        android:id="@+id/vodPaneTopScrim"
+        android:layout_width="match_parent"
+        android:layout_height="@dimen/mobile_home_hero_top_scrim_height"
+        android:layout_gravity="top"
+        android:background="@drawable/bg_home_hero_top_scrim"
+        android:clickable="false"
+        android:focusable="false" />
+
+    <LinearLayout
+        android:id="@+id/vodPaneContent"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <HorizontalScrollView
+            android:id="@+id/vodCategoryScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clipToPadding="false"
+            android:paddingStart="16dp"
+            android:paddingEnd="8dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/vodCategoryTabs"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/vodWorkRecycler"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                android:clipToPadding="false"
+                android:overScrollMode="never"
+                android:paddingStart="16dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="24dp" />
+
+            <ProgressBar
+                android:id="@+id/vodCatalogLoading"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_gravity="center"
+                android:indeterminate="true"
+                android:indeterminateTint="@color/cb_on_dark_text"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/vodCatalogHintContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingStart="24dp"
+                android:paddingEnd="24dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/vodCatalogHint"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:textColor="@color/cb_drawer_text_secondary"
+                    android:textSize="@dimen/stage_text_subtitle" />
+
+                <TextView
+                    android:id="@+id/vodCatalogRetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/cb_inverse_button_height"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_cb_inverse_button"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:minWidth="@dimen/cb_inverse_button_min_width"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:text="@string/mobile_action_retry"
+                    android:textColor="@color/cb_inverse_text"
+                    android:textSize="@dimen/stage_text_body"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+</FrameLayout>

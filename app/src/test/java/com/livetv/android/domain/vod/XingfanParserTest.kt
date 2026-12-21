@@ -404,4 +404,78 @@ class XingfanParserTest {
         // &middot; 解码为分隔符后逐段 split，不应残留实体字面量
         assertFalse(detail.metaTags.any { it.contains("&middot;") })
     }
+
+    @Test
+    fun `search page parses 20 rim-card results strips highlight span handles empty poster and paging`() {
+        val cards = (1..20).joinToString("\n") { i ->
+            val src = if (i == 1) "" else "https://post.example.test/s-$i.jpg"
+            val imgAlt = if (i == 2) "" else "指环王：测试片$i"
+            """
+            <a href="/dongman/ring$i/" class="rim-card cursor-pointer block fade-in-2 no-underline">
+              <div class="relative mxu-ar-23">
+                <img src="$src" alt="$imgAlt" class="w-full h-full object-cover" loading="lazy">
+                <div class="absolute bottom-2 left-2">
+                  <span class="vtag grad-btn text-white">动漫</span>
+                </div>
+              </div>
+              <div class="p-2.5 relative z-10">
+                <p class="text-sm font-semibold text-white/90 truncate"><span class="text-[#e879f9]">指环王</span>：测试片$i</p>
+                <p class="text-xs text-white/35 font-medium">2024</p>
+              </div>
+            </a>
+            """.trimIndent()
+        }
+        val html = """
+            <div>搜索 "<span class="text-white/75">指环王</span>" · 找到 <span class="grad-text font-bold">35</span> 个结果</div>
+            <main>
+              <div class="flex items-center justify-between mb-4">
+                <span class="sec-head">影视结果</span>
+                <span class="text-xs">共 35 个</span>
+              </div>
+              <div class="grid">$cards</div>
+              <div class="pagination-wrap mt-10">
+                <li class="active"><span>1</span></li>
+                <li><a href="/search/指环王-2.html" data="p-2">2</a></li>
+                <li class="next"><a href="/search/指环王-2.html" data="p-2">下一页</a></li>
+              </div>
+            </main>
+        """.trimIndent()
+
+        val result = XingfanParser.parseSearchPage(html, "xingfan", 1) as VodSearchPageResult.Success
+        assertEquals(20, result.works.size)
+        assertEquals(35, result.totalCount)
+        assertTrue(result.hasMore)
+
+        val first = result.works[0]
+        assertEquals("ring1", first.workId)
+        assertEquals("指环王：测试片1", first.title)
+        assertEquals("", first.posterUrl)
+        assertEquals("动漫", first.badgeText)
+        assertEquals("2024", first.subtitle)
+        assertEquals("https://www.xingfan.cc/dongman/ring1/", first.detailPageUrl)
+
+        // 第 2 张故意留空 img alt，验证从首段落剥离高亮 <span> 后仍还原无缝纯片名。
+        val second = result.works[1]
+        assertEquals("指环王：测试片2", second.title)
+        assertEquals("https://post.example.test/s-2.jpg", second.posterUrl)
+    }
+
+    @Test
+    fun `search page empty result returns empty list and hasMore false`() {
+        val html = """
+            <div>搜索 "<span>无此片名</span>" · 找到 <span class="grad-text font-bold">0</span> 个结果</div>
+            <main>
+              <div class="text-center">
+                <p>没有找到相关内容</p>
+                <button data-keyword="热门样例" class="trend-chip">热门样例</button>
+              </div>
+            </main>
+            <div class="pagination-wrap mt-10"></div>
+        """.trimIndent()
+
+        val result = XingfanParser.parseSearchPage(html, "xingfan", 1) as VodSearchPageResult.Success
+        assertTrue(result.works.isEmpty())
+        assertEquals(0, result.totalCount)
+        assertFalse(result.hasMore)
+    }
 }

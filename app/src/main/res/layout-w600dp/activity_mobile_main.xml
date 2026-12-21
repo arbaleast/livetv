@@ -70,10 +70,16 @@
             android:focusable="false" />
     </FrameLayout>
 
-    <FrameLayout
-        android:id="@+id/layout_content"
+    <androidx.viewpager.widget.ViewPager
+        android:id="@+id/home_pager"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:overScrollMode="never">
+
+        <FrameLayout
+            android:id="@+id/layout_content"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rv_channels"
@@ -146,7 +152,8 @@
                 android:textColor="@color/cb_inverse_text"
                 android:visibility="gone" />
         </LinearLayout>
-    </FrameLayout>
+        </FrameLayout>
+    </androidx.viewpager.widget.ViewPager>
 
     <LinearLayout
         android:id="@+id/layout_top_header_container"
@@ -177,6 +184,63 @@
                 android:textColor="@color/cb_on_dark_text"
                 android:textSize="@dimen/stage_text_title"
                 android:textStyle="bold" />
+
+            <FrameLayout
+                android:id="@+id/layout_home_primary_tabs"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tab_home_live"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:contentDescription="@string/mobile_home_tab_live"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="48dp"
+                        android:paddingStart="2dp"
+                        android:paddingEnd="2dp"
+                        android:text="@string/mobile_home_tab_live"
+                        android:textColor="@color/cb_on_dark_text"
+                        android:textSize="@dimen/stage_text_title"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tab_home_vod"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="20dp"
+                        android:clickable="true"
+                        android:contentDescription="@string/vod_entry_title"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:minHeight="48dp"
+                        android:paddingStart="2dp"
+                        android:paddingEnd="2dp"
+                        android:text="@string/mobile_home_tab_vod"
+                        android:textColor="@color/cb_on_dark_text"
+                        android:textSize="@dimen/stage_text_title" />
+                </LinearLayout>
+
+                <View
+                    android:id="@+id/home_tab_indicator"
+                    android:layout_width="18dp"
+                    android:layout_height="3dp"
+                    android:layout_gravity="bottom|start"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/bg_vod_tab_indicator"
+                    android:importantForAccessibility="no" />
+            </FrameLayout>
 
             <Space
                 android:layout_width="0dp"

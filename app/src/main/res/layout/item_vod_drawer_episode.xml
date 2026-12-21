@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  VOD L3 右侧暗玻璃选集抽屉单列项：与直播选台同款材质（bg_cb_drawer_item 柔和抬升暗玻璃 +
+  左侧 3dp 竖白条 + 选集名 + 选中态弱化「正在播放」副文案 + 右侧 6dp 实心白点，无直播红点），
+  严格维持 >=48dp 触控高度。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vod_drawer_episode_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="8dp"
+    android:layout_marginEnd="8dp"
+    android:layout_marginBottom="@dimen/cb_drawer_row_gap"
+    android:background="@drawable/bg_cb_drawer_item"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:minHeight="@dimen/cb_drawer_item_height"
+    android:orientation="horizontal"
+    android:paddingStart="10dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
+
+    <View
+        android:id="@+id/vod_drawer_episode_accent"
+        android:layout_width="@dimen/cb_drawer_accent_bar_width"
+        android:layout_height="24dp"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/bg_vod_drawer_accent_bar"
+        android:duplicateParentState="true" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:duplicateParentState="true"
+        android:gravity="center_vertical"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/vod_drawer_episode_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:duplicateParentState="true"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/color_cb_drawer_item_text"
+            android:textSize="@dimen/stage_text_subtitle"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/vod_drawer_episode_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:duplicateParentState="true"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:text="@string/vod_drawer_playing"
+            android:textColor="@color/color_cb_drawer_epg_text"
+            android:textSize="@dimen/stage_text_micro"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <View
+        android:id="@+id/vod_drawer_episode_dot"
+        android:layout_width="6dp"
+        android:layout_height="6dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_vod_drawer_playing_dot"
+        android:visibility="gone" />
+</LinearLayout>

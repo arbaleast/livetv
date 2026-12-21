@@ -60,6 +60,30 @@ object XingfanParser {
         FLAGS,
     )
     private val PAGING_RE = Regex("""index-(\d+)\.html""")
+    private val MAIN_SECTION_RE = Regex("""<main\b[^>]*>(.*?)</main>""", FLAGS)
+    private val SEARCH_CARD_RE = Regex(
+        """<a\b([^>]*\bclass=["'][^"']*\brim-card\b[^"']*["'][^>]*)>(.*?)</a>""",
+        FLAGS,
+    )
+    private val SEARCH_VTAG_RE = Regex(
+        """<span\b[^>]*\bclass=["'][^"']*\bvtag\b[^"']*["'][^>]*>(.*?)</span>""",
+        FLAGS,
+    )
+    private val SEARCH_P_RE = Regex("""<p\b[^>]*>(.*?)</p>""", FLAGS)
+    private val SEARCH_TOTAL_TOP_RE = Regex(
+        """找到\s*<span[^>]*>\s*(\d+)\s*</span>\s*个结果""",
+        FLAGS,
+    )
+    private val SEARCH_TOTAL_MAIN_RE = Regex("""共\s*(\d+)\s*个""", FLAGS)
+    private val PAGINATION_WRAP_RE = Regex(
+        """<div\b[^>]*\bclass=["'][^"']*\bpagination-wrap\b[^"']*["'][^>]*>(.*?)</div>""",
+        FLAGS,
+    )
+    private val SEARCH_NEXT_LINK_RE = Regex(
+        """<li\b[^>]*\bclass=["'][^"']*\bnext\b[^"']*["'][^>]*>\s*<a\b[^>]*\bhref=["']([^"']+)["']""",
+        FLAGS,
+    )
+    private val SEARCH_DATA_PAGE_RE = Regex("""\bdata=["']p-(\d+)["']""", RegexOption.IGNORE_CASE)
     private val DESC_RE = Regex(
         """(?:class=["'][^"']*(?:desc|intro|content)[^"']*["'][^>]*>)(.*?)</(?:div|p)>""",
         FLAGS,
@@ -184,6 +208,76 @@ object XingfanParser {
         val maxPaging = PAGING_RE.findAll(html).mapNotNull { it.g(1).toIntOrNull() }.maxOrNull()
         val hasMore = maxPaging != null && maxPaging > page
         return VodPageResult.Success(page, works.values.toList(), hasMore)
+    }
+
+    /**
+     * 站内搜索结果页：严格限定 `<main>` 内的 `a.rim-card` 卡片（单页 20 条，无隐藏 list 视图）。
+     * 纯片名优先取 `img alt` 或去除命中关键词高亮 `<span>` 后的首段落文本；
+     * 角标取 `.vtag`，年份取后续段落，空海报留空降级占位；同时提取总结果数与 `.pagination-wrap` 下一页。
+     */
+    fun parseSearchPage(
+        html: String,
+        siteKey: String,
+        page: Int,
+    ): VodSearchPageResult {
+        val mainMatch = MAIN_SECTION_RE.find(html)
+        val mainScope = mainMatch?.g(1) ?: html
+        val works = LinkedHashMap<String, VodWorkSummary>()
+
+        for (match in SEARCH_CARD_RE.findAll(mainScope)) {
+            val attrs = match.g(1)
+            val body = match.g(2)
+            val detailPath = HREF_ATTR_RE.find(attrs)?.g(1) ?: continue
+            val workId = detailPath.toWorkId() ?: continue
+            val categoryId = detailPath.trimStart('/').substringBefore('/', missingDelimiterValue = "search")
+                .ifBlank { "search" }
+            val title = extractSearchCardTitle(body)
+            if (title.isBlank()) continue
+            val poster = extractFirstImageSrc(body)
+            val badge = SEARCH_VTAG_RE.find(body)?.let { cleanText(it.g(1)) }.orEmpty()
+            val paragraphs = SEARCH_P_RE.findAll(body).map { cleanInlineText(it.g(1)) }
+                .filter { it.isNotBlank() }.toList()
+            val subtitle = paragraphs.getOrNull(1).orEmpty()
+            works.putIfAbsent(
+                workId,
+                VodWorkSummary(
+                    siteKey = siteKey,
+                    workId = workId,
+                    categoryId = categoryId,
+                    title = title,
+                    posterUrl = poster,
+                    detailPageUrl = detailPath.toAbsolute(siteKey),
+                    badgeText = badge,
+                    subtitle = subtitle,
+                ),
+            )
+        }
+
+        val totalCount = SEARCH_TOTAL_TOP_RE.find(html)?.g(1)?.toIntOrNull()
+            ?: SEARCH_TOTAL_MAIN_RE.find(mainScope)?.g(1)?.toIntOrNull()
+
+        val paginationScope = PAGINATION_WRAP_RE.find(mainScope)?.g(1)
+            ?: PAGINATION_WRAP_RE.find(html)?.g(1)
+            ?: ""
+        val hasNextLink = SEARCH_NEXT_LINK_RE.containsMatchIn(paginationScope)
+        val maxDataPage = SEARCH_DATA_PAGE_RE.findAll(paginationScope)
+            .mapNotNull { it.g(1).toIntOrNull() }
+            .maxOrNull()
+        val hasMore = works.isNotEmpty() && (hasNextLink || (maxDataPage != null && maxDataPage > page))
+
+        return VodSearchPageResult.Success(
+            page = page,
+            works = works.values.toList(),
+            hasMore = hasMore,
+            totalCount = totalCount,
+        )
+    }
+
+    /** 搜索卡片纯片名：优先 `img[alt]`，回退首段落 `<p>` 并无缝剥离关键词高亮 `<span>`。 */
+    private fun extractSearchCardTitle(body: String): String {
+        IMG_TAG_RE.find(body)?.g(1)?.let { ALT_ATTR_RE.find(it)?.g(1) }
+            ?.let { cleanInlineText(it) }?.takeIf { it.isNotBlank() }?.let { return it }
+        return SEARCH_P_RE.find(body)?.g(1)?.let { cleanInlineText(it) }.orEmpty()
     }
 
     /** 详情页：解析规范片名、主海报、元信息、简介、可读源名与按源隔离的选集列表。 */
@@ -442,9 +536,19 @@ object XingfanParser {
     /** groupValues 非空分组访问器：避免 MatchResult 可空链上直接下标访问。 */
     private fun MatchResult.g(index: Int): String = groupValues[index]
 
+    /** 内联文本清洗：剥离高亮 `<span>` 等内联标签时不插入多余空格，防止中文片名断字。 */
+    private fun cleanInlineText(raw: String): String =
+        decodeEntities(TAG_RE.replace(raw, ""))
+            .trim()
+            .replace(Regex("\\s+"), " ")
+
     private fun cleanText(raw: String): String =
-        TAG_RE.replace(raw, " ")
-            .replace("&nbsp;", " ")
+        decodeEntities(TAG_RE.replace(raw, " "))
+            .trim()
+            .replace(Regex("\\s+"), " ")
+
+    private fun decodeEntities(text: String): String =
+        text.replace("&nbsp;", " ")
             .replace("&ldquo;", "“")
             .replace("&rdquo;", "”")
             .replace("&quot;", "\"")
@@ -455,8 +559,6 @@ object XingfanParser {
             .replace("&mdash;", "—")
             .replace("&#39;", "'")
             .replace("&amp;", "&")
-            .trim()
-            .replace(Regex("\\s+"), " ")
 
     private fun String.toWorkId(): String? =
         SLUG_RE.find(substringBefore("?"))?.g(1)?.takeIf { it.isNotBlank() }

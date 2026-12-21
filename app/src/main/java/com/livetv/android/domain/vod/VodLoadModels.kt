@@ -40,3 +40,18 @@ sealed interface VodDetailResult {
     data class Success(val detail: VodWorkDetail) : VodDetailResult
     data class Failure(val error: VodLoadError) : VodDetailResult
 }
+
+/** L1.5 站内搜索单页请求结果；复用 VodWorkSummary，不另起平行作品模型。 */
+sealed interface VodSearchPageResult {
+    data class Success(
+        val page: Int,
+        val works: List<VodWorkSummary>,
+        val hasMore: Boolean,
+        val totalCount: Int? = null,
+    ) : VodSearchPageResult
+
+    data class PageError(
+        val page: Int,
+        val error: VodLoadError,
+    ) : VodSearchPageResult
+}

@@ -55,6 +55,10 @@ data class VodPlaybackUiState(
     val activeLineIndex: Int = -1,
     /** 控制层（顶栏 + 底栏）是否可见；由宿主的显隐状态同步进来。 */
     val controlsVisible: Boolean = true,
+    /** 屏幕防误触锁屏状态；锁定期间隐藏顶底栏与浮层，拦截双击/滑屏/Seek/返回。 */
+    val screenLocked: Boolean = false,
+    /** 左侧锁屏/解锁按钮是否可见；非锁屏随控制层同步，锁屏态单击短时浮现。 */
+    val lockButtonVisible: Boolean = true,
 )
 
 /** L3 播放事件（只消费状态，不触发重试决策）。 */
@@ -92,8 +96,20 @@ sealed interface VodPlaybackEvent {
     /** 关闭全部抽屉。 */
     data class CloseDrawers(val sessionGeneration: Long) : VodPlaybackEvent
 
-    /** 更新控制层显隐；抽屉打开时宿主应传入 false。 */
+    /** 更新控制层显隐；锁屏或抽屉打开时忽略展开。 */
     data class ControlsVisibility(val sessionGeneration: Long, val visible: Boolean) : VodPlaybackEvent
+
+    /** 切换防误触锁屏；锁定时隐藏顶底栏与全部抽屉并保留解锁钮，解锁后恢复控制层。 */
+    data class ToggleScreenLock(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 锁屏态下单击画面：仅切换解锁钮显隐，不唤出顶底栏。 */
+    data class SingleTapWhileLocked(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 锁屏态下临时浮现解锁钮（例如返回键被拦截时）。 */
+    data class ShowLockButtonTemporarily(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 锁屏态下解锁钮超时自动隐藏。 */
+    data class HideLockButton(val sessionGeneration: Long) : VodPlaybackEvent
 }
 
 object VodPlaybackUiReducer {
@@ -127,6 +143,10 @@ object VodPlaybackUiReducer {
         is VodPlaybackEvent.OpenLineDrawer -> sessionGeneration
         is VodPlaybackEvent.CloseDrawers -> sessionGeneration
         is VodPlaybackEvent.ControlsVisibility -> sessionGeneration
+        is VodPlaybackEvent.ToggleScreenLock -> sessionGeneration
+        is VodPlaybackEvent.SingleTapWhileLocked -> sessionGeneration
+        is VodPlaybackEvent.ShowLockButtonTemporarily -> sessionGeneration
+        is VodPlaybackEvent.HideLockButton -> sessionGeneration
     }
 
     /** 归约播放事件。切集或退出后上一会话的迟到事件一律丢弃，不提前清除新会话遮罩。 */
@@ -171,28 +191,62 @@ object VodPlaybackUiReducer {
                 seekEnabled = event.durationMs != null && event.durationMs > 0L,
             )
 
-            // 抽屉互斥：打开任一抽屉时关闭另一抽屉并隐藏控制层，保证独占手势与焦点。
-            is VodPlaybackEvent.OpenEpisodeDrawer -> state.copy(
+            // 抽屉互斥：锁屏期间禁止打开抽屉；打开任一抽屉时关闭另一抽屉并隐藏控制层与锁屏钮。
+            is VodPlaybackEvent.OpenEpisodeDrawer -> if (state.screenLocked) state else state.copy(
                 episodeDrawerOpen = true,
                 lineDrawerOpen = false,
                 activeEpisodeIndex = event.activeEpisodeIndex.coerceAtLeast(-1),
                 controlsVisible = false,
+                lockButtonVisible = false,
             )
 
-            is VodPlaybackEvent.OpenLineDrawer -> state.copy(
+            is VodPlaybackEvent.OpenLineDrawer -> if (state.screenLocked) state else state.copy(
                 lineDrawerOpen = true,
                 episodeDrawerOpen = false,
                 activeLineIndex = event.activeLineIndex.coerceAtLeast(-1),
                 controlsVisible = false,
+                lockButtonVisible = false,
             )
 
             is VodPlaybackEvent.CloseDrawers -> state.copy(
                 episodeDrawerOpen = false,
                 lineDrawerOpen = false,
-                controlsVisible = true,
+                controlsVisible = !state.screenLocked,
+                lockButtonVisible = !state.screenLocked,
             )
 
-            is VodPlaybackEvent.ControlsVisibility -> state.copy(controlsVisible = event.visible)
+            is VodPlaybackEvent.ControlsVisibility -> if (state.screenLocked) state else state.copy(
+                controlsVisible = event.visible,
+                lockButtonVisible = event.visible,
+            )
+
+            is VodPlaybackEvent.ToggleScreenLock -> if (!state.screenLocked) {
+                state.copy(
+                    screenLocked = true,
+                    controlsVisible = false,
+                    episodeDrawerOpen = false,
+                    lineDrawerOpen = false,
+                    lockButtonVisible = true,
+                )
+            } else {
+                state.copy(
+                    screenLocked = false,
+                    controlsVisible = true,
+                    lockButtonVisible = true,
+                )
+            }
+
+            is VodPlaybackEvent.SingleTapWhileLocked -> if (!state.screenLocked) state else state.copy(
+                lockButtonVisible = !state.lockButtonVisible,
+            )
+
+            is VodPlaybackEvent.ShowLockButtonTemporarily -> if (!state.screenLocked) state else state.copy(
+                lockButtonVisible = true,
+            )
+
+            is VodPlaybackEvent.HideLockButton -> if (!state.screenLocked) state else state.copy(
+                lockButtonVisible = false,
+            )
         }
     }
 

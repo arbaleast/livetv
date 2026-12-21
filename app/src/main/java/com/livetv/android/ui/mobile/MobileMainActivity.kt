@@ -4,12 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -21,6 +25,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -34,12 +39,15 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager.widget.PagerAdapter
+import androidx.viewpager.widget.ViewPager
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.databinding.ActivityMobileMainBinding
+import com.livetv.android.databinding.ViewVodCatalogPaneBinding
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.epg.CctvEpgResolution
 import com.livetv.android.data.cctv.CctvEpgRepository
@@ -48,8 +56,9 @@ import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.perf.PerfFaultPlan
 import com.livetv.android.domain.vod.ui.VodEntryVisibility
 import com.livetv.android.domain.vod.ui.VodEntryVisibilityPolicy
-import com.livetv.android.ui.vod.VodCatalogActivity
+import com.livetv.android.ui.vod.VodCatalogPaneController
 import com.livetv.android.ui.vod.VodHostWiring
+import com.livetv.android.ui.vod.VodSearchActivity
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.shared.ChannelCategoryPolicy
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
@@ -97,6 +106,11 @@ class MobileMainActivity : AppCompatActivity() {
         private const val HERO_POSITION = 0
         private const val CATEGORY_RAIL_POSITION = 1
 
+        /** 单宿主水平分页索引与恢复状态键。 */
+        private const val PAGE_LIVE = 0
+        private const val PAGE_VOD = 1
+        private const val STATE_ACTIVE_PAGE = "home_active_page"
+        private const val STATE_VOD_CATEGORY_ID = "vod_selected_category_id"
     }
 
     private lateinit var binding: ActivityMobileMainBinding
@@ -163,6 +177,20 @@ class MobileMainActivity : AppCompatActivity() {
     private var ambientScrollY = 0
     private var lastOpenChannelElapsedMs = 0L
 
+    /** 单宿主水平分页状态：门控关闭时恒锁定 PAGE_LIVE 且零实例化 VOD。 */
+    private var vodEnabled = false
+    private var currentHomePage = PAGE_LIVE
+    private var currentPagerProgress = 0f
+    private var savedVodCategoryId: String? = null
+    private var vodPageSlot: FrameLayout? = null
+    private var vodPaneController: VodCatalogPaneController? = null
+
+    private val vodPageBackCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            binding.homePager.setCurrentItem(PAGE_LIVE, true)
+        }
+    }
+
     private val searchBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             closeSearchMode()
@@ -175,12 +203,15 @@ class MobileMainActivity : AppCompatActivity() {
         binding = ActivityMobileMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        onBackPressedDispatcher.addCallback(this, vodPageBackCallback)
         onBackPressedDispatcher.addCallback(this, searchBackCallback)
 
         applyImmersiveSystemBars()
         applyCutoutSafeInsets()
 
         selectedCategoryId = savedInstanceState?.getString(STATE_SELECTED_CATEGORY_ID)
+        savedVodCategoryId = savedInstanceState?.getString(STATE_VOD_CATEGORY_ID)
+        val restoredHomePage = savedInstanceState?.getInt(STATE_ACTIVE_PAGE, PAGE_LIVE) ?: PAGE_LIVE
         lastPlayedChannelId = savedInstanceState?.getString(STATE_LAST_PLAYED_ID)
             ?: PlayerUiPreferences.getLastPlayedChannelId(this)
         favoriteIds = PlayerUiPreferences.getFavoriteChannelIds(this)
@@ -202,6 +233,7 @@ class MobileMainActivity : AppCompatActivity() {
             gradient = binding.homeAmbientGradient,
         ).also { it.applyBoundsClip() }
         setupHeaderActions()
+        setupHomePager(restoredHomePage)
         setupDebugEntries()
         setupSearchActions()
         loadChannels()
@@ -276,6 +308,7 @@ class MobileMainActivity : AppCompatActivity() {
                 resources.getDimensionPixelSize(R.dimen.mobile_home_grid_bottom_padding) + safeBottomPx,
             )
             syncAdapterContentInsets()
+            syncVodPaneInsets()
             insets
         }
         ViewCompat.requestApplyInsets(binding.mobileRoot)
@@ -291,9 +324,26 @@ class MobileMainActivity : AppCompatActivity() {
         )
     }
 
+    private fun syncVodPaneInsets() {
+        val controller = vodPaneController ?: return
+        val fallbackHeaderPx = safeTopPx +
+            resources.getDimensionPixelSize(R.dimen.mobile_home_top_header_breathing) +
+            resources.getDimensionPixelSize(R.dimen.mobile_home_touch_target_min)
+        val effectiveHeaderHeight = maxOf(headerHeightPx, fallbackHeaderPx)
+        controller.applyInsets(
+            safeLeftPx = safeLeftPx,
+            safeTopPx = safeTopPx,
+            safeRightPx = safeRightPx,
+            safeBottomPx = safeBottomPx,
+            headerTotalHeightPx = effectiveHeaderHeight,
+        )
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_SELECTED_CATEGORY_ID, selectedCategoryId)
+        outState.putInt(STATE_ACTIVE_PAGE, currentHomePage)
+        outState.putString(STATE_VOD_CATEGORY_ID, vodPaneController?.selectedCategoryId ?: savedVodCategoryId)
         outState.putString(STATE_LAST_PLAYED_ID, lastPlayedChannelId)
         outState.putBoolean(STATE_SEARCH_MODE, isSearchMode)
         outState.putString(STATE_SEARCH_QUERY, searchQuery)
@@ -315,6 +365,8 @@ class MobileMainActivity : AppCompatActivity() {
     override fun onDestroy() {
         // 规范要求：延时动画必须在 onDestroy 清理，避免 ViewPropertyAnimator 在销毁后继续持有视图
         binding.layoutTopHeaderContainer.animate().cancel()
+        vodPaneController?.release()
+        vodPaneController = null
         updateDialog?.dismiss()
         updateDialog = null
         super.onDestroy()
@@ -323,13 +375,15 @@ class MobileMainActivity : AppCompatActivity() {
     private val app: LiveTvApplication
         get() = application as LiveTvApplication
 
-    /** 仅 Debug 构建可见：长按标题打开 Debug 菜单（Release 不挂任何入口）。 */
+    /** 仅 Debug 构建可见：长按标题或「直播」一级标签打开 Debug 菜单（Release 不挂任何入口）。 */
     private fun setupDebugEntries() {
         if (!BuildConfig.DEBUG) return
-        binding.topTitle.setOnLongClickListener {
+        val openDebug = View.OnLongClickListener {
             showDebugMenuDialog()
             true
         }
+        binding.topTitle.setOnLongClickListener(openDebug)
+        binding.tabHomeLive.setOnLongClickListener(openDebug)
     }
 
     private fun showDebugMenuDialog() {
@@ -564,7 +618,14 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun setupHeaderActions() {
-        binding.mobileRefresh.setOnClickListener { reloadCatalogs() }
+        binding.mobileRefresh.setOnClickListener {
+            if (currentHomePage == PAGE_VOD && vodEnabled) {
+                ensureVodPaneAttached()
+                vodPaneController?.refreshCurrentCategory(userInitiated = true)
+            } else {
+                reloadCatalogs()
+            }
+        }
         binding.btnEmptyRetry.setOnClickListener { reloadCatalogs() }
 
         val expandHeaderOnFocus = View.OnFocusChangeListener { _, hasFocus ->
@@ -574,22 +635,181 @@ class MobileMainActivity : AppCompatActivity() {
         }
         binding.mobileSearch.onFocusChangeListener = expandHeaderOnFocus
         binding.mobileRefresh.onFocusChangeListener = expandHeaderOnFocus
+        binding.tabHomeLive.onFocusChangeListener = expandHeaderOnFocus
+        binding.tabHomeVod.onFocusChangeListener = expandHeaderOnFocus
         setupVodEntry()
     }
 
     /**
-     * Mobile 顶栏影视点播入口：显隐门控与 TV 端同源，Release 恒隐藏、零占位。
+     * Mobile 顶栏「直播 | 影视」一级并列入口：显隐门控与 TV 端同源，Release 恒退化纯 LiveTV。
      *
-     * 仅当 Debug 构建且站点配置校验通过并显式开启时展示；点击前先执行既有的跨引擎
-     * 切换清理，再以与门控相同的 optIn 常量进入目录页，杜绝点击闪退/秒关的死按钮。
-     * 不触碰频道列表、搜索、直播播放入口与更新弹窗。
+     * 仅当 Debug 构建且站点配置校验通过并显式开启时展示并列标签；点击标签驱动单宿主
+     * `ViewPager` 平滑切换，短底线与根层氛围光晕随滑动实时插值。
      */
     private fun setupVodEntry() {
-        binding.btnVodEntry?.visibility = if (vodEntryVisible()) View.VISIBLE else View.GONE
-        binding.btnVodEntry?.setOnClickListener {
-            PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(VodCatalogActivity::class.java)
-            startActivity(VodCatalogActivity.createIntent(this, VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN))
+        val visible = vodEntryVisible()
+        vodEnabled = visible
+        binding.topTitle.visibility = if (visible) View.GONE else View.VISIBLE
+        binding.layoutHomePrimaryTabs.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) return
+        binding.tabHomeLive.setOnClickListener {
+            if (currentHomePage == PAGE_LIVE) {
+                showTopHeader(animate = true)
+                binding.rvChannels.smoothScrollToPosition(0)
+            } else {
+                binding.homePager.setCurrentItem(PAGE_LIVE, true)
+            }
         }
+        binding.tabHomeVod.setOnClickListener {
+            if (isSearchMode) closeSearchMode(restoreFocusToSearchButton = false)
+            if (currentHomePage == PAGE_VOD) {
+                vodPaneController?.scrollToTop()
+            } else {
+                binding.homePager.setCurrentItem(PAGE_VOD, true)
+            }
+        }
+        binding.layoutHomePrimaryTabs.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyPagerVisualProgress(currentPagerProgress)
+        }
+    }
+
+    /**
+     * 单宿主水平分页装配与真实懒加载契约：
+     * - 门控关闭时 `getCount() == 1`，不创建影视占位容器、零实例化 VOD 类；
+     * - 门控开启时 `instantiateItem(1)` 仅创建轻量空占位 `FrameLayout`，仅首次拖向或选中
+     *   影视页时通过 [ensureVodPaneAttached] 实例化 `VodCatalogPaneController` 并触发加载。
+     */
+    private fun setupHomePager(restoredHomePage: Int) {
+        val livePage = binding.layoutContent
+        (livePage.parent as? ViewGroup)?.removeView(livePage)
+        val allowVod = vodEnabled
+        binding.homePager.adapter = object : PagerAdapter() {
+            override fun getCount(): Int = if (allowVod) 2 else 1
+
+            override fun isViewFromObject(view: View, obj: Any): Boolean = view === obj
+
+            override fun instantiateItem(container: ViewGroup, position: Int): Any {
+                val pageView: View = if (position == PAGE_LIVE) {
+                    livePage
+                } else {
+                    vodPageSlot ?: FrameLayout(container.context).also { vodPageSlot = it }
+                }
+                if (pageView.parent !== container) {
+                    (pageView.parent as? ViewGroup)?.removeView(pageView)
+                    container.addView(
+                        pageView,
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                }
+                return pageView
+            }
+
+            override fun destroyItem(container: ViewGroup, position: Int, obj: Any) {
+                (obj as? View)?.let { container.removeView(it) }
+            }
+        }
+
+        // 内联搜台态锁住横向切页手势，避免在搜索结果上误滑切到影视页。
+        binding.rvChannels.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+                if (isSearchMode) {
+                    binding.homePager.requestDisallowInterceptTouchEvent(true)
+                }
+                return false
+            }
+        })
+        binding.emptyContainer.setOnTouchListener { _, _ ->
+            if (isSearchMode) {
+                binding.homePager.requestDisallowInterceptTouchEvent(true)
+            }
+            false
+        }
+
+        if (!allowVod) return
+
+        binding.homePager.addOnPageChangeListener(object : ViewPager.OnPageChangeListener {
+            override fun onPageScrolled(
+                position: Int,
+                positionOffset: Float,
+                positionOffsetPixels: Int,
+            ) {
+                val progress = if (position == PAGE_LIVE) positionOffset.coerceIn(0f, 1f) else 1f
+                currentPagerProgress = progress
+                if (progress > 0.01f) {
+                    ensureVodPaneAttached()
+                }
+                applyPagerVisualProgress(progress)
+                applyAmbientScrollTransform()
+            }
+
+            override fun onPageSelected(position: Int) {
+                currentHomePage = position
+                currentPagerProgress = if (position == PAGE_VOD) 1f else 0f
+                vodPageBackCallback.isEnabled = position == PAGE_VOD
+                showTopHeader(animate = true)
+                if (position == PAGE_VOD) {
+                    if (isSearchMode) closeSearchMode(restoreFocusToSearchButton = false)
+                    ensureVodPaneAttached()
+                }
+                applyPagerVisualProgress(currentPagerProgress)
+                applyAmbientScrollTransform()
+            }
+
+            override fun onPageScrollStateChanged(state: Int) {
+                if (state == ViewPager.SCROLL_STATE_DRAGGING) {
+                    showTopHeader(animate = true)
+                }
+            }
+        })
+
+        val targetPage = if (restoredHomePage == PAGE_VOD && !isSearchMode) PAGE_VOD else PAGE_LIVE
+        currentHomePage = targetPage
+        currentPagerProgress = if (targetPage == PAGE_VOD) 1f else 0f
+        vodPageBackCallback.isEnabled = targetPage == PAGE_VOD
+        if (targetPage == PAGE_VOD) {
+            binding.homePager.setCurrentItem(PAGE_VOD, false)
+            ensureVodPaneAttached()
+        }
+        applyPagerVisualProgress(currentPagerProgress)
+        applyAmbientScrollTransform()
+    }
+
+    private fun ensureVodPaneAttached() {
+        if (!vodEnabled || vodPaneController != null) return
+        val slot = vodPageSlot ?: return
+        val paneBinding = ViewVodCatalogPaneBinding.inflate(layoutInflater, slot, true)
+        val controller = VodCatalogPaneController(
+            hostActivity = this,
+            binding = paneBinding,
+            initialCategoryId = savedVodCategoryId,
+            showTopScrim = true,
+        )
+        vodPaneController = controller
+        syncVodPaneInsets()
+        controller.attachAndLoad()
+    }
+
+    private fun applyPagerVisualProgress(progress: Float) {
+        if (!vodEnabled) return
+        val clamped = progress.coerceIn(0f, 1f)
+        val liveView = binding.tabHomeLive
+        val vodView = binding.tabHomeVod
+        val indicator = binding.homeTabIndicator
+        if (liveView.width > 0 && vodView.width > 0 && indicator.width > 0) {
+            val liveCenterX = liveView.left + liveView.width / 2f
+            val vodCenterX = vodView.left + vodView.width / 2f
+            indicator.translationX =
+                liveCenterX + (vodCenterX - liveCenterX) * clamped - indicator.width / 2f
+            indicator.scaleX = 1f + 0.35f * (1f - abs(clamped - 0.5f) * 2f)
+        }
+        liveView.alpha = 1f - 0.42f * clamped
+        vodView.alpha = 0.58f + 0.42f * clamped
+        val vodActive = clamped >= 0.5f
+        liveView.setTypeface(null, if (vodActive) Typeface.NORMAL else Typeface.BOLD)
+        vodView.setTypeface(null, if (vodActive) Typeface.BOLD else Typeface.NORMAL)
     }
 
     /** 双端共用的 VOD 入口门控：Debug + 配置校验通过 + 显式开启。 */
@@ -603,7 +823,13 @@ class MobileMainActivity : AppCompatActivity() {
     // ---------------- 内联实时搜索 ----------------
 
     private fun setupSearchActions() {
-        binding.mobileSearch.setOnClickListener { openSearchMode() }
+        binding.mobileSearch.setOnClickListener {
+            if (currentHomePage == PAGE_VOD && vodEnabled) {
+                startActivity(VodSearchActivity.createIntent(this))
+            } else {
+                openSearchMode()
+            }
+        }
         binding.btnSearchClear.setOnClickListener {
             binding.editSearch.setText("")
             binding.editSearch.requestFocus()
@@ -761,12 +987,24 @@ class MobileMainActivity : AppCompatActivity() {
             }
         })
         binding.layoutTopHeaderContainer.post {
-            // 顶栏容器与顶部安全区留白一起位移；Hero 内容区同步避开顶栏。
+            // 顶栏容器与顶部安全区留白一起位移；Hero 内容区与影视目录页同步避开顶栏。
             headerHeightPx = maxOf(
                 binding.layoutTopHeaderContainer.height,
                 binding.layoutTopHeader.height,
             )
             syncAdapterContentInsets()
+            syncVodPaneInsets()
+        }
+        binding.layoutTopHeaderContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val measured = maxOf(
+                binding.layoutTopHeaderContainer.height,
+                binding.layoutTopHeader.height,
+            )
+            if (measured > 0 && measured != headerHeightPx) {
+                headerHeightPx = measured
+                syncAdapterContentInsets()
+                syncVodPaneInsets()
+            }
         }
         applyGridSpanCount()
 
@@ -844,10 +1082,11 @@ class MobileMainActivity : AppCompatActivity() {
             heroHeightPx = heroHeightPx,
             firstFoldPx = firstFoldPx,
         )
+        val pagerLiveFactor = (1f - currentPagerProgress).coerceIn(0f, 1f)
         if (transform == null) {
-            ambientBackdrop.applyTransform(0, 1f)
+            ambientBackdrop.applyTransform(0, pagerLiveFactor)
         } else {
-            ambientBackdrop.applyTransform(transform.translationY, transform.alpha)
+            ambientBackdrop.applyTransform(transform.translationY, transform.alpha * pagerLiveFactor)
         }
     }
 
@@ -920,7 +1159,7 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun headerHideOnScrollListener() = object : RecyclerView.OnScrollListener() {
         override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-            if (isSearchMode || headerHeightPx <= 0) return
+            if (currentHomePage != PAGE_LIVE || isSearchMode || headerHeightPx <= 0) return
             val result = HeaderAutoHidePolicy.onScroll(
                 accumulatedDy = accumulatedDy,
                 dy = dy,

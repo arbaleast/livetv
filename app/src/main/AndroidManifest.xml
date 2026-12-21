@@ -66,6 +66,11 @@
             android:exported="false"
             android:theme="@style/Theme.LiveTv.Mobile" />
         <activity
+            android:name=".ui.vod.VodSearchActivity"
+            android:exported="false"
+            android:theme="@style/Theme.LiveTv.Mobile"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
             android:name=".ui.vod.VodDetailActivity"
             android:exported="false"
             android:theme="@style/Theme.LiveTv.Mobile" />
@@ -74,6 +79,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="false"
             android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.LiveTv.Mobile" />
 
         <provider

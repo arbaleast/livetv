@@ -115,6 +115,18 @@
                 android:textColor="@color/mobile_text_primary"
                 android:textSize="@dimen/stage_text_title" />
 
+            <!-- VOD 多集副标槽位：默认 gone，仅 ChromeMode.VOD 多集作品显示「· 第NN集」 -->
+            <TextView
+                android:id="@+id/chrome_subtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/cb_drawer_text_secondary"
+                android:textSize="@dimen/stage_text_subtitle"
+                android:visibility="gone" />
+
             <!-- 静态 LIVE 徽标（小红点静态圆 + LIVE，零动画） -->
             <LinearLayout
                 android:id="@+id/chrome_live_badge"
@@ -197,10 +209,14 @@
                 android:src="@drawable/ic_player_channels" />
 
             <TextView
+                android:id="@+id/chrome_channels_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="5dp"
+                android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
+                android:maxWidth="168dp"
+                android:singleLine="true"
                 android:text="@string/player_touch_channels"
                 android:textColor="@android:color/white"
                 android:textSize="@dimen/stage_text_caption" />
@@ -478,6 +494,105 @@
                 </LinearLayout>
             </FrameLayout>
 
+            <!-- VOD 抽屉顶部主切换胶囊（选集 | 线路）：默认 gone，对齐直播分段控制器材质，单线或单集时隐藏 -->
+            <FrameLayout
+                android:id="@+id/chrome_drawer_vod_tabs_container"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/cb_drawer_item_height"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:visibility="gone">
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/cb_drawer_segment_height"
+                    android:layout_gravity="center_vertical"
+                    android:background="@drawable/bg_cb_drawer_segment_track" />
+
+                <LinearLayout
+                    android:id="@+id/chrome_drawer_vod_tabs"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp">
+
+                    <FrameLayout
+                        android:id="@+id/chrome_drawer_vod_tab_episodes"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:contentDescription="@string/vod_action_episodes"
+                        android:focusable="true">
+
+                        <TextView
+                            android:id="@+id/chrome_drawer_vod_tab_episodes_label"
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_cb_drawer_segment_item"
+                            android:duplicateParentState="true"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="@string/vod_action_episodes"
+                            android:textColor="@color/color_cb_drawer_segment_text"
+                            android:textSize="@dimen/stage_text_caption" />
+                    </FrameLayout>
+
+                    <FrameLayout
+                        android:id="@+id/chrome_drawer_vod_tab_lines"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:contentDescription="@string/vod_action_lines"
+                        android:focusable="true">
+
+                        <TextView
+                            android:id="@+id/chrome_drawer_vod_tab_lines_label"
+                            android:layout_width="match_parent"
+                            android:layout_height="28dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_cb_drawer_segment_item"
+                            android:duplicateParentState="true"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:includeFontPadding="false"
+                            android:maxLines="1"
+                            android:text="@string/vod_action_lines"
+                            android:textColor="@color/color_cb_drawer_segment_text"
+                            android:textSize="@dimen/stage_text_caption" />
+                    </FrameLayout>
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- VOD 20 集分段胶囊条：默认 gone，仅 ChromeMode.VOD 超过 20 集时显示 -->
+            <HorizontalScrollView
+                android:id="@+id/chrome_drawer_vod_segments"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/cb_drawer_item_height"
+                android:clipToPadding="false"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/chrome_drawer_vod_segments_row"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/cb_drawer_segment_height"
+                    android:layout_gravity="center_vertical"
+                    android:background="@drawable/bg_cb_drawer_segment_track"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="3dp"
+                    android:paddingEnd="3dp" />
+            </HorizontalScrollView>
+
             <FrameLayout
                 android:id="@+id/chrome_drawer_list_container"
                 android:layout_width="match_parent"
@@ -705,6 +820,57 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- VOD 交互式无框时间轴单行区：默认 gone，仅 ChromeMode.VOD 显示；[当前时间] ——●———— [总时长] -->
+        <LinearLayout
+            android:id="@+id/chrome_vod_seek_panel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="@dimen/cb_hud_horizontal_margin"
+            android:paddingTop="8dp"
+            android:paddingEnd="@dimen/cb_hud_horizontal_margin"
+            android:paddingBottom="0dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/chrome_vod_position"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/cb_on_dark_text"
+                android:textSize="@dimen/stage_text_caption" />
+
+            <SeekBar
+                android:id="@+id/chrome_vod_seek_bar"
+                android:layout_width="0dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:maxHeight="3dp"
+                android:minHeight="3dp"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:progressDrawable="@drawable/bg_vod_seek_progress"
+                android:splitTrack="false"
+                android:thumb="@drawable/bg_vod_seek_thumb" />
+
+            <TextView
+                android:id="@+id/chrome_vod_duration"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:fontFeatureSettings="tnum"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="@color/cb_drawer_text_secondary"
+                android:textSize="@dimen/stage_text_caption" />
+        </LinearLayout>
+
     <!-- 底栏：MGTV(上一台/播放暂停/下一台 + 比例) 或 CCTV(刷新) + 共享横竖屏 -->
     <LinearLayout
         android:id="@+id/chrome_bottom_bar"
@@ -739,6 +905,19 @@
             android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_player_pause"
+            android:visibility="gone" />
+
+        <!-- VOD 条件「下一集」纯白无框图标钮：默认 gone 确保 LIVE 不可见，单集/末集隐藏 -->
+        <ImageButton
+            android:id="@+id/chrome_vod_next_episode"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/bg_player_bare_icon_button"
+            android:contentDescription="@string/vod_action_next_episode"
+            android:padding="12dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_player_next"
             android:visibility="gone" />
 
         <ImageButton

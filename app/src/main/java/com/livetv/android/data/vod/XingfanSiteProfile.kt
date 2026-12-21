@@ -82,4 +82,47 @@ object XingfanSiteProfile {
         return if (page == 1) categoryFirstPageUrl(categoryId)
         else "$NORMALIZED_HOST/$categoryId/index-$page.html"
     }
+
+    /**
+     * 站内搜索页 URL：
+     * - 第 1 页：`GET /search/?wd=<UTF-8 百分号编码关键词>`；
+     * - 第 N 页（N >= 2）：路径分页 `/search/<UTF-8 百分号编码关键词>-<N>.html`
+     *   （服务端忽略 `?page=N` 查询参数，路径段额外转义 `/` 与 `-` 避免破坏分页分隔符）。
+     */
+    fun searchPageUrl(query: String, page: Int): String {
+        require(page >= 1) { "page must be >= 1" }
+        val normalized = query.trim()
+        require(normalized.isNotEmpty()) { "query must not be blank" }
+        return if (page == 1) {
+            "$NORMALIZED_HOST/search/?wd=${percentEncodeUtf8(normalized, encodeHyphen = false)}"
+        } else {
+            "$NORMALIZED_HOST/search/${percentEncodeUtf8(normalized, encodeHyphen = true)}-$page.html"
+        }
+    }
+
+    /** 标准 RFC 3986 UTF-8 百分号编码（空格编码为 %20，路径段模式额外编码 `-` 为 %2D）。 */
+    internal fun percentEncodeUtf8(value: String, encodeHyphen: Boolean): String {
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        val out = StringBuilder(bytes.size * 2)
+        for (raw in bytes) {
+            val b = raw.toInt() and 0xFF
+            val isUnreserved = (b in 'A'.code..'Z'.code) ||
+                (b in 'a'.code..'z'.code) ||
+                (b in '0'.code..'9'.code) ||
+                b == '_'.code ||
+                b == '.'.code ||
+                b == '~'.code ||
+                (!encodeHyphen && b == '-'.code)
+            if (isUnreserved) {
+                out.append(b.toChar())
+            } else {
+                out.append('%')
+                out.append(HEX_DIGITS[b ushr 4])
+                out.append(HEX_DIGITS[b and 0x0F])
+            }
+        }
+        return out.toString()
+    }
+
+    private const val HEX_DIGITS = "0123456789ABCDEF"
 }

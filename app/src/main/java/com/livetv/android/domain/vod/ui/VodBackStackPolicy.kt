@@ -21,6 +21,9 @@ enum class VodBackLayer {
 
 /** 返回键产生的动作。 */
 enum class VodBackAction {
+    /** 锁屏态拦截返回，提示用户先解锁。 */
+    BLOCKED_BY_LOCK,
+
     /** 收起选集浮层。 */
     DISMISS_EPISODE_PANEL,
 
@@ -57,6 +60,8 @@ object VodBackStackPolicy {
      * @param controlLayerOpen 控制层是否展开
      * @param ended 播放页是否处于播完态
      * @param detailFocusKey 详情页回到浏览页时要恢复的卡片焦点键
+     * @param linePanelOpen 线路浮层是否打开（与选集浮层互斥）
+     * @param screenLocked 是否处于防误触锁屏态（优先级高于抽屉与退页）
      */
     fun resolve(
         layer: VodBackLayer,
@@ -65,8 +70,10 @@ object VodBackStackPolicy {
         ended: Boolean,
         detailFocusKey: String? = null,
         linePanelOpen: Boolean = false,
+        screenLocked: Boolean = false,
     ): VodBackResult = when (layer) {
         VodBackLayer.L3_PLAYER -> when {
+            screenLocked -> VodBackResult(VodBackAction.BLOCKED_BY_LOCK, null)
             episodePanelOpen -> VodBackResult(VodBackAction.DISMISS_EPISODE_PANEL, null)
             linePanelOpen -> VodBackResult(VodBackAction.DISMISS_LINE_PANEL, null)
             ended -> VodBackResult(VodBackAction.EXIT_PLAYER_TO_DETAIL, detailFocusKey)

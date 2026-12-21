@@ -83,6 +83,14 @@ object VodMobileGesturePolicy {
     fun tapOnlyDismissesDrawer(anyDrawerOpen: Boolean, gesture: VodMobileGesture): Boolean =
         anyDrawerOpen && gesture == VodMobileGesture.SINGLE_TAP
 
+    /** 锁屏态拦截除单击（切换解锁按钮）外的全部播控手势（双击、Seek、亮度/音量滑动、抽屉滚动）。 */
+    fun isBlockedByLock(screenLocked: Boolean, gesture: VodMobileGesture): Boolean =
+        screenLocked && gesture != VodMobileGesture.SINGLE_TAP
+
+    /** 锁屏态下单击仅用于切换解锁按钮显隐，不唤出顶底播控栏。 */
+    fun tapOnlyTogglesUnlock(screenLocked: Boolean, gesture: VodMobileGesture): Boolean =
+        screenLocked && gesture == VodMobileGesture.SINGLE_TAP
+
     /** 旧手势会话代的延迟回调失效。 */
     fun isCallbackCurrent(callbackGeneration: Long, currentGeneration: Long): Boolean =
         callbackGeneration == currentGeneration
