@@ -33,12 +33,13 @@ weight: 34
 |---|---|---|---|
 | 401 | `PlaybackError.HttpStatus(401)` | 是 | 返回 `C.TIME_UNSET`，Media3 不再重试 |
 | 403 | `PlaybackError.HttpStatus(403)` | 是 | 返回 `C.TIME_UNSET`，Media3 不再重试 |
+| 404 | `PlaybackError.HttpStatus(404)` | 否 | 直播默认集合走退避重试；VOD 注入集合纳入快速失败，首次即刻上抛 |
 | 410 | `PlaybackError.HttpStatus(410)` | 否 | 走 `DefaultLoadErrorHandlingPolicy` 默认退避重试 |
 | 429 | `PlaybackError.HttpStatus(429)` | 是 | 返回 `C.TIME_UNSET`，Media3 不再重试 |
 
 `NoRetryOnClientErrorPolicy.getRetryDelayMsFor` 通过 `findHttpStatus` 沿异常链找 `HttpDataSource.InvalidResponseCodeException`，再调用 `RetryPolicy.isFastFailHttpStatus` 判定。`PlaybackErrorMapper.map` 对 `CauseKind.HTTP_STATUS` 一律生成 `PlaybackError.HttpStatus(code)`，没有 401 或 410 的分支。
 
-结论：401、403、429 在应用层与 Media3 底层都已是快速失败，P3 无需补齐。410 不在快失败集合，Media3 底层仍会退避重试，需要在 VOD 侧单独处理。P3 给 `NoRetryOnClientErrorPolicy` 注入一份按会话选择的快失败集合，直播继续用默认集合，VOD 用含 410 的集合；`PlaybackErrorMapper` 不改。410 的触发语义交给 VOD 会话控制器，见第 4 节。
+结论：401、403、429 在应用层与 Media3 底层都已是快速失败，P3 无需补齐。410 与 404 不在直播快失败集合，Media3 底层仍会退避重试，需要在 VOD 侧单独处理。P3 给 `NoRetryOnClientErrorPolicy` 注入一份按会话选择的快失败集合，直播继续用默认集合，VOD 用含 404 与 410 的集合；`PlaybackErrorMapper` 不改。VOD 底层须禁止 Media3 对静态点播资源 404 做退避重试，首次 404 即刻上抛到播放协调层，按第 4 节标记线路失败并切换备用线路。直播播放分支的 404 保持 Media3 退避重试能力，以恢复直播 HLS 边缘的瞬时 404。404 与 410 的触发语义交给 VOD 会话控制器，见第 4 节。
 
 ## 2. 最小领域协议
 
@@ -161,7 +162,8 @@ fun playVod(
 
 - 401、403、410：把当前地址记入 `failedUrls`，以 `forceRefresh = true` 发起一次受控重解析，由解析层失效并覆盖对应缓存键。预算未耗尽时执行；回包后过滤 `failedUrls`，有新地址就切入并恢复位置。重解析失败或新地址全部命中 `failedUrls` 时，沿游标尝试下一条未试候选。只有全部候选耗尽才返回 `Fatal`，不在重解析返回同一地址时提前失败。
 - 429：直接快速失败，不重解析，不切线。
-- 网络抖动、超时与 5xx：同一线路先按 `RetryPolicy` 的退避阶梯重试，次数上限见[参数唯一权威表]({{< relref "/docs/reference/parameters" >}})。同线重试耗尽，或遇到 404、`SourceParsing` 等不可重试的单线失败时：把当前地址记入 `failedUrls`，游标前移切入下一条未试候选线路并按 `resumePositionMs` 恢复播放；仅当全部候选线路均耗尽时返回 `Fatal`。本分支的游标推进与终态裁决只由 `VodSessionController` 负责，`RetryPolicy` 不管理 VOD 候选游标。
+- 网络抖动、超时与 5xx：同一线路先按 `RetryPolicy` 的退避阶梯重试，次数上限见[参数唯一权威表]({{< relref "/docs/reference/parameters" >}})。同线重试耗尽，或遇到 `SourceParsing` 等不可重试的单线失败时：把当前地址记入 `failedUrls`，游标前移切入下一条未试候选线路并按 `resumePositionMs` 恢复播放；仅当全部候选线路均耗尽时返回 `Fatal`。本分支的游标推进与终态裁决只由 `VodSessionController` 负责，`RetryPolicy` 不管理 VOD 候选游标。
+- HTTP 404：静态点播资源的 404 在 VOD 播放底层加载策略中直接纳入快速失败集合。首次 404 即刻上抛到会话控制器，不在 Media3 底层做退避重试；控制器收到后按上一项把当前地址记入 `failedUrls`，游标前移切入下一条未试候选线路。该快速失败只作用于 VOD 播放分支，直播播放分支的 404 仍按退避重试处理，以恢复直播 HLS 边缘的瞬时 404。
 - 正常播完：见 4.3 节，不触发任何重试或切线。
 
 ### 4.3 播放结束与位置恢复契约
@@ -182,7 +184,7 @@ UI 进度条拖动、`PlayerAction.Seek` 与跨进程重启续播持久化留到
 | HTTP 403 | `StreamResolveError.HTTP_FORBIDDEN` | `PlaybackError.HttpStatus(403)`，单次重解析 |
 | HTTP 410 | 播放期专用 | `PlaybackError.HttpStatus(410)`，单次重解析 |
 | HTTP 429 | `StreamResolveError.HTTP_RATE_LIMITED` | `PlaybackError.HttpStatus(429)`，快速失败 |
-| HTTP 404 | `StreamResolveError.HTTP_NOT_FOUND` | `PlaybackError.HttpStatus(404)` |
+| HTTP 404 | `StreamResolveError.HTTP_NOT_FOUND` | `PlaybackError.HttpStatus(404)`，VOD 首次即快速失败并切线 |
 | 超时 | `StreamResolveError.NETWORK_ERROR` | `PlaybackError.Timeout` |
 | 空线路或格式错误 | `StreamResolveError.UNSUPPORTED_SOURCE` 或 `PARSE_ERROR` | `PlaybackError.SourceParsing` |
 | 非法协议或地址 | `StreamResolveError.UNSUPPORTED_SOURCE`，标记 `REJECTED` | `PlaybackError.SourceParsing` |
@@ -235,7 +237,7 @@ UI 进度条拖动、`PlayerAction.Seek` 与跨进程重启续播持久化留到
 
 - 最小切层：独立 VOD 入口加 `domain/vod/` 纯协议，不修改 `StreamResolver` 泛型，不侵入直播路由与目录双槽。
 - 进度恢复边界：位置恢复契约冻结在 P1，界面拖动与持久化留到 P3 与 P5。
-- P3 限定改动面：会话模式、410 快失败集合注入、位置恢复，且纯度守卫与直播双端回归必须通过。
+- P3 限定改动面：会话模式、404 与 410 快失败集合注入、位置恢复，且纯度守卫与直播双端回归必须通过。
 
 ### 8.2 待闭合门禁
 

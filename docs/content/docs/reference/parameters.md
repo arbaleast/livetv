@@ -33,7 +33,7 @@ aliases: ["/docs/develop/parameters"]
 |---|---|---|---|
 | **单源退避重试延迟** | `1500 ms` → `3000 ms`（最多 2 次） | `player/RetryPolicy` | 常规网络波动或 `500/503` 时退避重连，耗尽后切备用源 |
 | **客户端错误快速失败** | `401` / `403` / `429` 跳过退避 | `player/RetryPolicy` + `StreamRefreshCoordinator` | `403` 触发单次重解析续期，第二次 `403` 或首次 `429` 立即快速失败 |
-| **VOD 客户端错误快速失败集合** | 派生自 `RetryPolicy.FAST_FAIL_HTTP_STATUSES` 并额外加入 `410` | `player/PlayerManager` 的 `VOD_FAST_FAIL_HTTP_STATUSES` | 仅注入 VOD 会话的 `media/NoRetryOnClientErrorPolicy`，不改写直播默认集合；命中的 `410` 不在 Media3 底层退避，交由 `domain/vod/VodSessionController` 触发单次 `forceRefresh` 重解析或切到下一条线路 |
+| **VOD 客户端错误快速失败集合** | 派生自 `RetryPolicy.FAST_FAIL_HTTP_STATUSES` 并额外加入 `404` 与 `410` | `player/PlayerManager` 的 `VOD_FAST_FAIL_HTTP_STATUSES` | 仅注入 VOD 会话的 `media/NoRetryOnClientErrorPolicy`，不改写直播默认集合；`404` 与 `410` 不在 Media3 底层退避，首次命中即上抛，交由 `domain/vod/VodSessionController` 记入失败线路后触发单次 `forceRefresh` 重解析或切到下一条线路；直播分支的 `404` 仍走 Media3 退避重试，保持不变 |
 | **VOD 单集会话重解析预算** | `DEFAULT_RESOLVE_BUDGET = 1`（次） | `domain/vod/VodSessionController` | 与直播动态会话的 `403` 单次刷新语义一致：单集会话内 `401` / `403` / `410` 各触发一次重解析，起播恢复后复位预算 |
 | **流地址临期主动刷新窗口** | `< 60 秒` | `domain/stream/StreamRefreshCoordinator` | 距过期不足 60 秒时起播前主动重拿签名流地址 |
 | **HTTP 跳转最大跳数** | `MAX_REDIRECTS = 5` | `media/ScopedHeaderDataSourceFactory` | 每一跳清空旧请求头并按 `HeaderHostPolicy` 白名单重算 |
