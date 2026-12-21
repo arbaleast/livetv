@@ -195,6 +195,10 @@
     <!-- TV 错误卡：副标题指引（按钮本身就是重试与选台，不再提示按键） -->
     <string name="player_error_card_hint">选择「重试」重新连接，或「选台」切换到其他频道</string>
 
+    <!-- TV 影视点播入口（仅 Debug 且站点配置校验通过时显示） -->
+    <string name="vod_entry_title">影视点播</string>
+    <string name="vod_entry_desc">调试入口，仅供本地验证</string>
+
     <!-- 应用内更新（手机 + TV 双端） -->
     <string name="tv_action_check_update">检查更新</string>
     <string name="tv_action_check_update_desc">当前版本 v%1$s</string>

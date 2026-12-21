@@ -20,6 +20,14 @@ enum class VodEntryVisibility {
 object VodEntryVisibilityPolicy {
 
     /**
+     * TV 调试入口的显式开关值，单一权威。
+     *
+     * 主导航「按钮显隐判定」与目录页「入口二次校验」共用此值，
+     * 保证入口一旦展示，点击后必能以相同 optIn 通过二次校验，不产生死按钮。
+     */
+    const val DEBUG_ENTRY_OPT_IN: Boolean = true
+
+    /**
      * 归纳入口可见性。
      *
      * @param hasValidatedProfile 是否存在通过校验且已注册 schema 与策略版本的站点配置
