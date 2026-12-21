@@ -18,6 +18,7 @@ import com.livetv.android.domain.vod.VodCategory
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.ui.VodCatalogUiInput
 import com.livetv.android.domain.vod.ui.VodCatalogUiReducer
+import com.livetv.android.domain.vod.ui.VodCatalogGenerationPolicy
 import com.livetv.android.domain.vod.ui.VodCatalogUiState
 import com.livetv.android.domain.vod.ui.VodCatalogViewState
 import com.livetv.android.domain.vod.ui.VodEntryVisibility
@@ -47,6 +48,11 @@ class VodCatalogActivity : AppCompatActivity() {
     private var activeGeneration: Long = 0L
     private var loadJob: Job? = null
     private var pullDistance: Int = 0
+
+    private val generationOps = object : VodCatalogGenerationPolicy.GenerationOps {
+        override fun nextCatalogGeneration(siteKey: String, categoryId: String): Long =
+            VodHostWiring.catalogCoordinator.nextCatalogGeneration(siteKey, categoryId)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,22 +121,23 @@ class VodCatalogActivity : AppCompatActivity() {
     }
 
     private fun selectCategory(category: VodCategory) {
-        val changed = category.categoryId != currentCategory.categoryId
         currentCategory = category
         buildCategoryTabs()
-        // 切换分类与刷新都递增世代；同分类再次点击视作手动刷新。
-        activeGeneration = VodHostWiring.catalogCoordinator.nextCatalogGeneration(
-            siteKey, category.categoryId,
+        // 切分类只推进站点级单调世代，不清整站缓存：其他分类的已加载页与在途分页保留，
+        // 目标分类由 applyPageResult 的 generationChanged 分支在首个成功页从空页重建。
+        // 单调游标保证 A→B→A 时第二次 A 的世代大于第一次，迟到回包因世代不匹配被丢弃。
+        activeGeneration = VodCatalogGenerationPolicy.beginReload(
+            generationOps, siteKey, category.categoryId,
         )
-        if (changed) VodHostWiring.catalogCoordinator.invalidateSite(siteKey)
         loadPage(1)
     }
 
     private fun refreshCurrentCategory() {
-        activeGeneration = VodHostWiring.catalogCoordinator.nextCatalogGeneration(
-            siteKey, currentCategory.categoryId,
+        // 刷新同样只推进单调世代；applyPageResult 的 generationChanged 分支会在首个成功页
+        // 从空页重建，且单调递增保证刷新前的迟到回包世代不匹配被丢弃。
+        activeGeneration = VodCatalogGenerationPolicy.beginReload(
+            generationOps, siteKey, currentCategory.categoryId,
         )
-        VodHostWiring.catalogCoordinator.invalidateSite(siteKey)
         loadPage(1)
     }
 

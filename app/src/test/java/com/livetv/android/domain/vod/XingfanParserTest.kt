@@ -140,6 +140,72 @@ class XingfanParserTest {
     }
 
     @Test
+    fun `detail page parses real template shape h1 title anchored synopsis and cover poster`() {
+        // 脱敏合成：复现真实模板的 DOM 结构特征（首个 img 是侧边栏缩略图、h1 标题、
+        // 「剧情简介」h3 后接 p、og:image 主海报），正文与域名全部替换为保留样例。
+        val html = """
+            <meta property="og:image" content="https://post.example.test/main-cover.jpg" />
+            <img src="https://post.example.test/side-thumb.jpg" alt="推荐" class="w-10 h-14 object-cover" />
+            <h1 class="font-black leading-none">脱敏剧名2026</h1>
+            <h3 class="text-xs font-800 text-white/30">剧情简介</h3>
+            <p class="text-sm text-white/60 leading-relaxed">
+              主角历经磨砺，<span>终成</span>一代宗师。&nbsp;影片讲述武术传承与门派纷争，
+              包含多行文本与 HTML 实体。
+            </p>
+            <div class="vod_play_list">
+              <a href="/xijupian/minxi2026/1-1.html" class="episode-link">HD高清</a>
+            </div>
+        """.trimIndent()
+        val result = XingfanParser.parseDetailPage(
+            html, "xingfan", "minxi2026", "https://www.xingfan.cc/xijupian/minxi2026/",
+        )
+        assertTrue(result is VodDetailResult.Success)
+        val detail = (result as VodDetailResult.Success).detail
+        assertEquals("脱敏剧名2026", detail.title)
+        assertEquals("https://post.example.test/main-cover.jpg", detail.posterUrl)
+        assertTrue(detail.synopsis.contains("主角历经磨砺"))
+        assertTrue(detail.synopsis.contains("终成"))
+        assertTrue(detail.synopsis.contains("一代宗师"))
+        assertFalse(detail.synopsis.contains("<span>"))
+        assertEquals(1, detail.episodes.size)
+        assertEquals("1-1", detail.episodes.first().ref.episodeId)
+    }
+
+    @Test
+    fun `detail synopsis degrades gracefully on missing multiline and inline tags`() {
+        // 缺省简介：无「剧情简介」锚点时回退旧模板 desc 容器，仍产出非空简介。
+        val legacy = """<div class="desc">这是一段足够长度的旧模板简介回退样例文本内容</div>"""
+        val legacyDetail = (XingfanParser.parseDetailPage(
+            legacy, "xingfan", "x", "https://www.xingfan.cc/x/",
+        ) as VodDetailResult.Success).detail
+        assertTrue(legacyDetail.synopsis.length >= 8)
+
+        // 多行 + 内联标签 + 实体：清洗后不保留任何标签与实体。
+        val multiline = """
+            <h1>换行剧名</h1>
+            <h3>剧情简介</h3>
+            <p class="text-sm">
+              第一行 &ldquo;引用&rdquo;，
+              <span>第二段</span>带内联标签，&nbsp;第三段含实体。
+            </p>
+        """.trimIndent()
+        val detail = (XingfanParser.parseDetailPage(
+            multiline, "xingfan", "x", "https://www.xingfan.cc/x/",
+        ) as VodDetailResult.Success).detail
+        assertTrue(detail.synopsis.contains("引用"))
+        assertTrue(detail.synopsis.contains("第二段"))
+        assertTrue(detail.synopsis.contains("带内联标签"))
+        assertFalse(detail.synopsis.contains("<"))
+        assertFalse(detail.synopsis.contains("&ldquo;"))
+
+        // 完全无简介且无标题：维持既有 Failure(PARSE) 契约。
+        val none = XingfanParser.parseDetailPage(
+            """<a href="/x/1-1.html">第1集</a>""", "xingfan", "x", "https://www.xingfan.cc/x/",
+        )
+        assertTrue(none is VodDetailResult.Failure)
+    }
+
+    @Test
     fun `selectLines stable on equal priority and empty input`() {
         val entries = listOf(
             line("https://v1.example.test/a.m3u8", 10),

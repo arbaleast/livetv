@@ -35,6 +35,22 @@ object XingfanParser {
         """(?:class="[^"]*(?:desc|intro|content)[^"]*"[^>]*>)(.*?)</(?:div|p)>""",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
     )
+    // 真实详情页模板：标题在首个 h1；简介锚定「剧情简介」小标题后的首个 p；
+    // 主海报取 og:image 或带 object-cover 的 img，避免误取侧边栏推荐缩略图。
+    private val H1_RE = Regex(
+        """<h1[^>]*>(.*?)</h1>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    )
+    private val SYNOPSIS_ANCHOR_RE = Regex(
+        """剧情简介\s*</h[1-6]>\s*<p[^>]*>(.*?)</p>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    )
+    private val META_RE = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val OG_IMAGE_CONTENT_RE = Regex("""content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val COVER_IMG_RE = Regex(
+        """<img[^>]*class="[^"]*object-cover[^"]*"[^>]*>""",
+        RegexOption.IGNORE_CASE,
+    )
     private val EPISODE_RE = Regex(
         """<a[^>]+href="([^"]+\.html)"[^>]*>(.*?)</a>""",
         RegexOption.DOT_MATCHES_ALL,
@@ -89,11 +105,10 @@ object XingfanParser {
         workId: String,
         detailPageUrl: String,
     ): VodDetailResult {
-        val title = DESC_RE.find(html)?.let { cleanText(it.g(1)) }.orEmpty()
+        val title = extractTitle(html)
         if (title.isBlank()) return VodDetailResult.Failure(VodLoadError.PARSE)
-        val poster = IMG_SRC_RE.find(html)?.g(1).orEmpty()
-        val synopsis = DESC_RE.findAll(html).map { cleanText(it.g(1)) }
-            .firstOrNull { it.length >= 8 }.orEmpty()
+        val poster = extractPoster(html)
+        val synopsis = extractSynopsis(html)
 
         val episodes = LinkedHashMap<String, VodEpisode>()
         for (link in EPISODE_RE.findAll(html)) {
@@ -121,6 +136,41 @@ object XingfanParser {
     fun parseAggregateId(html: String): String? {
         val obj = ZANPIAN_RE.find(html)?.g(1) ?: return null
         return JSON_URL_RE.find(obj)?.g(1)?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * 详情标题：真实模板取首个 h1；兼容旧模板的 `desc/intro/content` 容器。
+     * h1 命中但内容为空时继续回退，避免空标题误判为解析失败。
+     */
+    private fun extractTitle(html: String): String {
+        val fromH1 = H1_RE.findAll(html).map { cleanText(it.g(1)) }.firstOrNull { it.isNotBlank() }
+        if (!fromH1.isNullOrBlank()) return fromH1
+        return DESC_RE.find(html)?.let { cleanText(it.g(1)) }.orEmpty()
+    }
+
+    /**
+     * 详情简介：真实模板锚定「剧情简介」小标题后的首个 p，兼容多行、嵌套标签、
+     * HTML 实体与空白；缺省或过短时回退旧模板 DESC_RE。清洗后不保留任何标签。
+     */
+    private fun extractSynopsis(html: String): String {
+        val anchored = SYNOPSIS_ANCHOR_RE.find(html)?.let { cleanText(it.g(1)) }
+        if (!anchored.isNullOrBlank() && anchored.length >= 8) return anchored
+        return DESC_RE.findAll(html).map { cleanText(it.g(1)) }
+            .firstOrNull { it.length >= 8 }.orEmpty()
+    }
+
+    /**
+     * 详情主海报：优先 og:image，其次带 `object-cover` 的主图，最后回退首个 img。
+     * 真实模板首个 img 是侧边栏推荐缩略图，直接取首个会拿错海报。
+     */
+    private fun extractPoster(html: String): String {
+        val og = META_RE.findAll(html)
+            .firstOrNull { it.value.contains("og:image", ignoreCase = true) }
+            ?.let { OG_IMAGE_CONTENT_RE.find(it.value)?.g(1) }
+        if (!og.isNullOrBlank()) return og
+        val cover = COVER_IMG_RE.find(html)?.let { IMG_SRC_RE.find(it.value)?.g(1) }
+        if (!cover.isNullOrBlank()) return cover
+        return IMG_SRC_RE.find(html)?.g(1).orEmpty()
     }
 
     /** groupValues 非空分组访问器：避免 MatchResult 可空链上直接下标访问。 */
@@ -158,6 +208,13 @@ object XingfanParser {
     private fun cleanText(raw: String): String =
         TAG_RE.replace(raw, " ")
             .replace("&nbsp;", " ")
+            .replace("&ldquo;", "“")
+            .replace("&rdquo;", "”")
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&hellip;", "…")
+            .replace("&#39;", "'")
             .replace("&amp;", "&")
             .trim()
             .replace(Regex("\\s+"), " ")

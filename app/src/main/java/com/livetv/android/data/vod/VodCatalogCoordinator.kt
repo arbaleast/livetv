@@ -42,8 +42,14 @@ class VodCatalogCoordinator(
     private val details = HashMap<String, TimedDetail>()
     private val categoryUpdatedAt = HashMap<String, Long>()
 
-    /** L1 目录加载世代：切分类或刷新递增。 */
+    /** L1 目录加载世代：切分类或刷新递增，当前有效值用于回包校验。 */
     private val catalogGeneration = HashMap<String, Long>()
+    /**
+     * 站点级单调世代游标：只增不减，不受 [invalidateSite] 影响。
+     * 世代从本游标取值后再写入 [catalogGeneration]，确保切分类 A→B→A 或显式清站后
+     * 重新加载拿到的世代必然大于此前所有值，杜绝归零复用导致的迟到回包撞号。
+     */
+    private val catalogGenerationSeq = HashMap<String, Long>()
     /** 每键最近一次 L2 世代，供 [currentDetailGeneration] 读取。 */
     private val detailGeneration = HashMap<String, Long>()
     /**
@@ -62,9 +68,12 @@ class VodCatalogCoordinator(
 
     @Synchronized
     fun nextCatalogGeneration(siteKey: String, categoryId: String): Long {
-        val key = VodKeys.categoryKey(siteKey, categoryId)
-        val next = (catalogGeneration[key] ?: 0L) + 1L
-        catalogGeneration[key] = next
+        // 世代取站点级单调游标，而非 (catalogGeneration[key] ?: 0) + 1。
+        // 后者在 invalidateSite 清空世代表后会从 0 重来，切分类 A→B→A 时第二次 A
+        // 拿到与第一次相同的 g=1，放行第一次 A 的在途迟到回包。
+        val next = (catalogGenerationSeq[siteKey] ?: 0L) + 1L
+        catalogGenerationSeq[siteKey] = next
+        catalogGeneration[VodKeys.categoryKey(siteKey, categoryId)] = next
         return next
     }
 
