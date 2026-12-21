@@ -269,7 +269,7 @@ class VodStabilityHttpPolicyTest {
     @Test
     fun `matrix 6 no retry policy default and vod injected fast fail sets`() {
         val defaultPolicy = NoRetryOnClientErrorPolicy()
-        val vodPolicy = NoRetryOnClientErrorPolicy(fastFailStatuses = RetryPolicy.FAST_FAIL_HTTP_STATUSES + 410)
+        val vodPolicy = NoRetryOnClientErrorPolicy(fastFailStatuses = RetryPolicy.FAST_FAIL_HTTP_STATUSES + 404 + 410)
         listOf(401, 403, 404, 410, 429, 500).forEach { code ->
             val info = loadInfo(code)
             val defaultStops = defaultPolicy.getRetryDelayMsFor(info) == C.TIME_UNSET
@@ -279,11 +279,15 @@ class VodStabilityHttpPolicyTest {
                     assertTrue("直播默认应快失败：$code", defaultStops)
                     assertTrue("VOD 注入应快失败：$code", vodStops)
                 }
+                404 -> {
+                    assertFalse("直播默认不应快失败：404，仍走退避重试", defaultStops)
+                    assertTrue("VOD 注入应快失败：404", vodStops)
+                }
                 410 -> {
                     assertFalse("直播默认不应快失败：410", defaultStops)
                     assertTrue("VOD 注入应快失败：410", vodStops)
                 }
-                404, 500 -> {
+                500 -> {
                     assertFalse("不应快失败：$code", defaultStops)
                     assertFalse("不应快失败：$code", vodStops)
                 }

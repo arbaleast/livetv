@@ -52,10 +52,10 @@ class VodMediaHooksTest {
 
         // 默认直播集合不含 410 → 委托默认策略，返回有限退避而非 TIME_UNSET
         assertNotEquals(C.TIME_UNSET, NoRetryOnClientErrorPolicy().getRetryDelayMsFor(info))
-        // VOD 注入含 410 的集合 → 立即放弃重试
+        // VOD 注入含 404 与 410 的集合（与生产 VOD_FAST_FAIL_HTTP_STATUSES 一致）→ 立即放弃重试
         assertEquals(
             C.TIME_UNSET,
-            NoRetryOnClientErrorPolicy(fastFailStatuses = RetryPolicy.FAST_FAIL_HTTP_STATUSES + 410)
+            NoRetryOnClientErrorPolicy(fastFailStatuses = RetryPolicy.FAST_FAIL_HTTP_STATUSES + 404 + 410)
                 .getRetryDelayMsFor(info),
         )
         assertFalse(410 in RetryPolicy.FAST_FAIL_HTTP_STATUSES)

@@ -112,11 +112,12 @@ class PlayerManager(
         const val FAST_FAIL_SWITCH_DELAY_MS = 0L
 
         /**
-         * VOD 会话的快失败集合：在直播 `401 / 403 / 429` 基础上补 `410`（地址过期）。
-         * 注入给 [NoRetryOnClientErrorPolicy] 与 [RetryPolicy] 的会话级判定，直播集合保持不变。
+         * VOD 会话的快失败集合：在直播 `401 / 403 / 429` 基础上补 `404`（点播资源不存在）与 `410`（地址过期）。
+         * 静态点播资源的 `404` 首次命中即上抛切线，不在 Media3 底层退避重试。
+         * 注入给 [NoRetryOnClientErrorPolicy] 的会话级判定，直播集合保持不变，直播 `404` 仍走退避重试。
          */
         val VOD_FAST_FAIL_HTTP_STATUSES: Set<Int> =
-            RetryPolicy.FAST_FAIL_HTTP_STATUSES + 410
+            RetryPolicy.FAST_FAIL_HTTP_STATUSES + 404 + 410
 
         /**
          * Media3 中唯一代表"服务端返回了错误状态码"的错误码
