@@ -1,0 +1,337 @@
+package com.livetv.android.data.vod
+
+import com.livetv.android.domain.vod.VodAsyncSourcesState
+import com.livetv.android.domain.vod.VodCircuitBreaker
+import com.livetv.android.domain.vod.VodCircuitLayer
+import com.livetv.android.domain.vod.VodDetailResult
+import com.livetv.android.domain.vod.VodLoadError
+import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodRequestStage
+import com.livetv.android.domain.vod.VodSiteEndpointConfig
+import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodSiteRequestPolicies
+import com.livetv.android.domain.vod.VodWorkDetail
+import java.net.URLEncoder
+
+/** 目录页抓取/解析结果；保留原始站点错误供适配器映射与熔断分类。 */
+sealed interface IkanbotCatalogLoadResult {
+    data class Success(
+        val pageNumber: Int,
+        val pageCursor: String?,
+        val page: IkanbotCatalogPage,
+    ) : IkanbotCatalogLoadResult
+
+    data class Failure(
+        val pageNumber: Int,
+        val error: VodLoadError,
+        val siteError: VodSiteError? = null,
+    ) : IkanbotCatalogLoadResult
+}
+
+/**
+ * Ikanbot 控制面 loader（A1-2）。
+ *
+ * 只组合 `PinnedHttp1ControlClient` + `IkanbotSiteProfile` 的端点/请求策略 + 纯离线解析器，
+ * 不注册站点、不修改 `VodSiteGate`、不抓取媒体分片。默认构造不发起任何网络请求，只有调用
+ * `loadPage` / `loadDetail` / `loadResolve` 时才会使用注入的客户端。
+ *
+ * 所有控制面失败都收敛为脱敏的 [VodSiteError] / [VodLoadError]；不记录原始 HTML、Cookie、
+ * e_token 或上游 URL。分类错误、非法游标与非法 videoId 在进入网络前先生成失败结果。
+ */
+class IkanbotCatalogLoader(
+    private val client: PinnedHttp1ControlClient = PinnedHttp1ControlClient(),
+    private val endpoint: VodSiteEndpointConfig = IkanbotSiteProfile.ENDPOINT,
+    private val policies: VodSiteRequestPolicies = IkanbotSiteProfile.requestPolicies(),
+    private val breaker: VodCircuitBreaker? = null,
+) {
+    fun loadPage(categoryId: String, page: Int, allowHalfOpenProbe: Boolean = false): VodPageResult {
+        if (page < 1) return VodPageResult.PageError(page, VodLoadError.PARSE)
+        val cursor = try {
+            IkanbotParser.encodePageCursor(page)
+        } catch (_: IllegalArgumentException) {
+            return VodPageResult.PageError(page, VodLoadError.PARSE)
+        }
+        return toPageResult(loadCatalogPage(categoryId, cursor, page, allowHalfOpenProbe))
+    }
+
+    fun loadPage(
+        categoryId: String,
+        pageCursor: String?,
+        allowHalfOpenProbe: Boolean = false,
+    ): VodPageResult {
+        val page = try {
+            IkanbotParser.decodePageCursor(pageCursor)
+        } catch (_: IllegalArgumentException) {
+            return VodPageResult.PageError(1, VodLoadError.PARSE)
+        }
+        return toPageResult(loadCatalogPage(categoryId, pageCursor, page, allowHalfOpenProbe))
+    }
+
+    fun loadCatalogPage(
+        categoryId: String,
+        page: Int,
+        allowHalfOpenProbe: Boolean = false,
+    ): IkanbotCatalogLoadResult {
+        if (page < 1) return IkanbotCatalogLoadResult.Failure(page, VodLoadError.PARSE)
+        val cursor = try {
+            IkanbotParser.encodePageCursor(page)
+        } catch (_: IllegalArgumentException) {
+            return IkanbotCatalogLoadResult.Failure(page, VodLoadError.PARSE)
+        }
+        return loadCatalogPage(categoryId, cursor, page, allowHalfOpenProbe)
+    }
+
+    fun loadCatalogPage(
+        categoryId: String,
+        pageCursor: String?,
+        allowHalfOpenProbe: Boolean = false,
+    ): IkanbotCatalogLoadResult {
+        val page = try {
+            IkanbotParser.decodePageCursor(pageCursor)
+        } catch (_: IllegalArgumentException) {
+            return IkanbotCatalogLoadResult.Failure(1, VodLoadError.PARSE)
+        }
+        return loadCatalogPage(categoryId, pageCursor, page, allowHalfOpenProbe)
+    }
+
+    private fun loadCatalogPage(
+        categoryId: String,
+        pageCursor: String?,
+        pageNumber: Int,
+        allowHalfOpenProbe: Boolean,
+    ): IkanbotCatalogLoadResult {
+        if (!IkanbotSiteProfile.isKnownCategory(categoryId)) {
+            return IkanbotCatalogLoadResult.Failure(pageNumber, VodLoadError.PARSE)
+        }
+        val url = try {
+            pageUrl(categoryId, pageCursor)
+        } catch (_: IllegalArgumentException) {
+            return IkanbotCatalogLoadResult.Failure(pageNumber, VodLoadError.PARSE)
+        }
+        return controlled(
+            onBlocked = {
+                IkanbotCatalogLoadResult.Failure(pageNumber, VodLoadError.UPSTREAM)
+            },
+            execute = {
+                when (val result = client.execute(url, policies.catalog, endpoint)) {
+                    is ControlHttpResult.Failure -> {
+                        IkanbotCatalogLoadResult.Failure(
+                            pageNumber = pageNumber,
+                            error = result.error.toLoadError(),
+                            siteError = result.error,
+                        )
+                    }
+                    is ControlHttpResult.Success -> {
+                        val page = IkanbotParser.parseCatalogPage(
+                            html = result.response.body,
+                            siteKey = IkanbotSiteProfile.SITE_KEY,
+                            categoryId = categoryId,
+                            pageCursor = pageCursor,
+                            baseUrl = endpoint.baseUrl,
+                        )
+                        IkanbotCatalogLoadResult.Success(pageNumber, pageCursor, page)
+                    }
+                }
+            },
+            errorOf = { result ->
+                when (result) {
+                    is IkanbotCatalogLoadResult.Success -> null
+                    is IkanbotCatalogLoadResult.Failure -> result.siteError
+                }
+            },
+            allowHalfOpenProbe = allowHalfOpenProbe,
+        )
+    }
+
+    fun loadPlayDetail(
+        videoId: String,
+        allowHalfOpenProbe: Boolean = false,
+    ): IkanbotDetailResult {
+        if (!IkanbotSiteProfile.isValidVideoId(videoId)) {
+            return IkanbotDetailResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "videoId"),
+            )
+        }
+        val url = detailUrl(videoId)
+        return controlled(
+            onBlocked = {
+                IkanbotDetailResult.Failure(
+                    VodSiteError.NetworkUnavailable,
+                )
+            },
+            execute = {
+                when (val result = client.execute(url, policies.detail, endpoint)) {
+                    is ControlHttpResult.Failure -> IkanbotDetailResult.Failure(result.error)
+                    is ControlHttpResult.Success -> IkanbotParser.parsePlayDetail(
+                        html = result.response.body,
+                        requestedVideoId = videoId,
+                    )
+                }
+            },
+            errorOf = { result ->
+                (result as? IkanbotDetailResult.Failure)?.error
+            },
+            allowHalfOpenProbe = allowHalfOpenProbe,
+        )
+    }
+
+    /** 供目录协调器消费的详情入口；详情基础字段来自 `/play/{videoId}`。 */
+    fun loadDetail(
+        workId: String,
+        @Suppress("UNUSED_PARAMETER") detailPageUrl: String,
+        allowHalfOpenProbe: Boolean = false,
+    ): VodDetailResult {
+        return when (val result = loadPlayDetail(workId, allowHalfOpenProbe)) {
+            is IkanbotDetailResult.Failure -> VodDetailResult.Failure(result.error.toLoadError())
+            is IkanbotDetailResult.Success -> {
+                val detail = result.detail
+                VodDetailResult.Success(
+                    VodWorkDetail(
+                        siteKey = IkanbotSiteProfile.SITE_KEY,
+                        workId = workId,
+                        title = detail.title,
+                        posterUrl = "",
+                        synopsis = "",
+                        episodes = emptyList(),
+                        sourceNames = emptyMap(),
+                        sourcesState = VodAsyncSourcesState.Idle,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun loadResolve(
+        videoId: String,
+        mType: Int,
+        allowHalfOpenProbe: Boolean = false,
+    ): IkanbotResolveParseResult {
+        if (!IkanbotSiteProfile.isValidVideoId(videoId)) {
+            return IkanbotResolveParseResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "videoId"),
+            )
+        }
+        if (mType != 1 && mType != 2) {
+            return IkanbotResolveParseResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "mtype"),
+            )
+        }
+        val url = resolveUrl(videoId, mType)
+        return controlled(
+            onBlocked = {
+                IkanbotResolveParseResult.Failure(VodSiteError.NetworkUnavailable)
+            },
+            execute = {
+                when (val result = client.execute(url, policies.resolve, endpoint)) {
+                    is ControlHttpResult.Failure -> IkanbotResolveParseResult.Failure(result.error)
+                    is ControlHttpResult.Success -> IkanbotParser.parseGetResN(
+                        json = result.response.body,
+                        requestedVideoId = videoId,
+                        siteKey = IkanbotSiteProfile.SITE_KEY,
+                        baseUrl = endpoint.baseUrl,
+                    )
+                }
+            },
+            errorOf = { result ->
+                (result as? IkanbotResolveParseResult.Failure)?.error
+            },
+            allowHalfOpenProbe = allowHalfOpenProbe,
+        )
+    }
+
+    /** 先取得播放页的 mType，再请求 getResN；供只需要来源分组的调用方使用。 */
+    fun loadSources(
+        videoId: String,
+        allowHalfOpenProbe: Boolean = false,
+    ): IkanbotResolveParseResult =
+        when (val detail = loadPlayDetail(videoId, allowHalfOpenProbe)) {
+            is IkanbotDetailResult.Failure -> IkanbotResolveParseResult.Failure(detail.error)
+            is IkanbotDetailResult.Success -> loadResolve(videoId, detail.detail.mType, allowHalfOpenProbe)
+        }
+
+    private fun toPageResult(result: IkanbotCatalogLoadResult): VodPageResult =
+        when (result) {
+            is IkanbotCatalogLoadResult.Failure -> VodPageResult.PageError(result.pageNumber, result.error)
+            is IkanbotCatalogLoadResult.Success -> VodPageResult.Success(
+                page = result.pageNumber,
+                works = result.page.works,
+                hasMore = result.page.hasMore,
+            )
+        }
+
+    private fun pageUrl(categoryId: String, pageCursor: String?): String {
+        val categoryPath = endpoint.categoryPaths[categoryId]
+            ?: throw IllegalArgumentException("unknown category")
+        val page = IkanbotParser.decodePageCursor(pageCursor)
+        val pagePath = if (page == 1) {
+            categoryPath
+        } else {
+            require(categoryPath.endsWith(".html")) { "category path must end with .html" }
+            categoryPath.removeSuffix(".html") + "-p-$page.html"
+        }
+        return endpoint.baseUrl.trimEnd('/') + pagePath
+    }
+
+    private fun detailUrl(videoId: String): String =
+        endpoint.baseUrl.trimEnd('/') + IkanbotSiteProfile.detailPagePath(videoId)
+
+    private fun resolveUrl(videoId: String, mType: Int): String =
+        endpoint.baseUrl.trimEnd('/') + IkanbotSiteProfile.RESOLVE_PATH +
+            "?videoId=" + URLEncoder.encode(videoId, Charsets.UTF_8.name()) + "&mtype=$mType"
+
+    private fun <T> controlled(
+        onBlocked: () -> T,
+        execute: () -> T,
+        errorOf: (T) -> VodSiteError?,
+        allowHalfOpenProbe: Boolean,
+    ): T {
+        val activeBreaker = breaker ?: return execute()
+        val key = IkanbotSiteProfile.SITE_KEY
+        var probeGranted = false
+        if (activeBreaker.isOpen(VodCircuitLayer.CATALOG_SITE, key)) {
+            if (!allowHalfOpenProbe) return onBlocked()
+            if (!activeBreaker.tryHalfOpenProbe(VodCircuitLayer.CATALOG_SITE, key)) {
+                return onBlocked()
+            }
+            probeGranted = true
+        }
+        var recorded = false
+        try {
+            val result = execute()
+            val error = errorOf(result)
+            if (error == null) {
+                activeBreaker.recordSuccess(VodCircuitLayer.CATALOG_SITE, key)
+                recorded = true
+            } else if (countsForCatalogBreaker(error)) {
+                activeBreaker.recordFailure(VodCircuitLayer.CATALOG_SITE, key, error)
+                recorded = true
+            } else if (probeGranted) {
+                activeBreaker.releaseHalfOpenProbe(VodCircuitLayer.CATALOG_SITE, key)
+                recorded = true
+            }
+            return result
+        } finally {
+            if (probeGranted && !recorded) {
+                activeBreaker.releaseHalfOpenProbe(VodCircuitLayer.CATALOG_SITE, key)
+            }
+        }
+    }
+
+    private fun countsForCatalogBreaker(error: VodSiteError): Boolean = when (error) {
+        VodSiteError.NetworkUnavailable,
+        is VodSiteError.Timeout,
+        VodSiteError.GeoOrRoleBlocked,
+        VodSiteError.SignedUrlExpired,
+        VodSiteError.NoTrustedMatch,
+        VodSiteError.EmptyPlayableSources,
+        is VodSiteError.AmbiguousMatch -> false
+        else -> true
+    }
+
+    private fun VodSiteError.toLoadError(): VodLoadError = when (this) {
+        VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
+        is VodSiteError.Timeout -> VodLoadError.TIMEOUT
+        is VodSiteError.ContractMismatch -> VodLoadError.PARSE
+        else -> VodLoadError.UPSTREAM
+    }
+}

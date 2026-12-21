@@ -1,0 +1,22 @@
+{
+  "state": 1,
+  "data": {
+    "list": [
+      {
+        "siteId": "bad",
+        "id": "bad-json",
+        "resData": "{not-json"
+      },
+      {
+        "siteId": "dirty",
+        "id": "dirty-1",
+        "resData": "[{\"flag\":\"脏线路\",\"url\":\"第1集$https://cdn.example.test/dirty/1.m3u8#第2集$https://cdn.example.test/dirty/2.m3u8##缺少美元符号#$https://cdn.example.test/dirty/4.m3u8#坏地址$https://[bad#非Https$http://cdn.example.test/dirty/5.m3u8#非M3u8$https://cdn.example.test/dirty/6.mp4#带美元$https://cdn.example.test/dirty/path$weird.m3u8#\"}]"
+      },
+      {
+        "siteId": "empty",
+        "id": "empty-1",
+        "resData": "[]"
+      }
+    ]
+  }
+}

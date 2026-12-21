@@ -1,0 +1,12 @@
+{
+  "state": 1,
+  "data": {
+    "list": [
+      {
+        "siteId": "siteA",
+        "id": "work-1",
+        "resData": "[{\"flag\":\"线路一\",\"url\":\"第1集$https://cdn.example.test/multi/line-b-1.m3u8?token=gamma#第2集$https://cdn.example.test/multi/line-b-2.m3u8?token=delta\"},{\"flag\":\"暴风\",\"url\":\"第1集$https://cdn.example.test/multi/line-c-1.m3u8?token=epsilon#第2集$https://cdn.example.test/multi/line-c-2.m3u8?token=theta\"},{\"flag\":\"线路一\",\"url\":\"第2集$https://cdn.example.test/multi/line-a-2.m3u8?token=beta#第1集$https://cdn.example.test/multi/line-a-1.m3u8?token=alpha\"}]"
+      }
+    ]
+  }
+}
