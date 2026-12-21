@@ -27,10 +27,18 @@ flowchart TD
     MobCctv -->|cctv4k 轮播| WebKeep["CctvWebPlayerActivity（常驻兜底）"]
     MobCctv -->|cctv1–17 原生失败| WebFallback["CctvWebPlayerActivity（隔离兜底）"]
     WebFallback -->|兜底内再切 cctv1–17| BackNative["回流原生播放"]
+
+    VodGate{"影视入口可见？<br/>Debug 构建 + VodEntryVisibilityPolicy 放行"}
+    VodGate -->|是| VodCatalog["VodCatalogActivity<br/>影视分类与目录（独立三级宿主）"]
+    VodCatalog --> VodDetail["VodDetailActivity<br/>作品详情与选集"]
+    VodDetail --> VodPlayer["VodPlayerActivity<br/>复用 PlayerManager 的 VOD 会话入口"]
+    VodPlayer --> VodBack["播完按动作进入下一集 / 返回，逐级退出不回落直播"]
 ```
 
 > [!IMPORTANT]+ CCTV 原生优先
 > 除 4K 点播轮播天生走 WebView 外，所有央视频道一律优先原生播放；只有原生解析或起播失败才降级兜底，且在兜底选台抽屉里再选 `cctv1`–`cctv17` 会回流原生，不会长期停留在 WebView。本页只保留入口级分流概览；WebView 的接管时机、预热保活与尾帧交接等引擎闭环见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，全局装配与单向依赖红线见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+
+影视入口是独立于直播切台序列的另一条路径：仅在 Debug 构建且 `VodEntryVisibilityPolicy` 放行时可见，进入后由 `ui/vod/` 的目录、详情、播放三级宿主承接，播放页复用 `PlayerManager` 的 VOD 会话入口而不走直播的选源与切台逻辑，返回逐级退出、不回落直播频道墙。三级界面的交互设计与门控结论见[Meiju VOD 正式接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}})与[界面与交互设计]({{< relref "/docs/design/vod-p5-ui-and-interaction" >}})。
 
 ### 设备形态判定（`util/DeviceUtils`）
 
@@ -172,6 +180,9 @@ flowchart TD
   --tests "*PlayerTransitionAndPipPolicyTest" \
   --tests "*MobilePlayerChromePolicyTest" \
   --tests "*MobileHomeLayoutGuardTest" \
+  --tests "*VodNavigationHolderTest" \
+  --tests "*VodEntryVisibilityPolicyTest" \
+  --tests "*VodInteractionTest" \
   --console=plain --no-daemon
 ```
 

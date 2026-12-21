@@ -1,12 +1,12 @@
 ---
 title: 数据架构：结构、处理与存储
 linkTitle: 数据架构
-description: 全项目五类数据的领域模型、抓取解析链路与内存 / 磁盘存储边界——改任何字段、解析规则或缓存策略前先在这里定位它属于哪一层
+description: 全项目六类数据的领域模型、抓取解析链路与内存 / 磁盘存储边界——改任何字段、解析规则或缓存策略前先在这里定位它属于哪一层
 weight: 30
 aliases: ["/docs/develop/catalog", "/docs/catalog"]
 ---
 
-本页是全项目的数据字典，覆盖频道目录、直播流、节目单、应用更新、日志与设备标识五类数据的结构、来源、处理与存储边界，供维护数据链路的开发者在改字段、解析规则或缓存策略前定位所属层。数据来自随包静态文件或联网接口，驻留在进程内存或私有目录；终端用户行为见[产品简介]({{< relref "/docs/introduction" >}})与[使用指南]({{< relref "/docs/guide" >}})。
+本页是全项目的数据字典，覆盖频道目录、直播流、节目单、应用更新、日志与设备标识、VOD 影视内容六类数据的结构、来源、处理与存储边界，供维护数据链路的开发者在改字段、解析规则或缓存策略前定位所属层。数据来自随包静态文件或联网接口，驻留在进程内存或私有目录；终端用户行为见[产品简介]({{< relref "/docs/introduction" >}})与[使用指南]({{< relref "/docs/guide" >}})。
 
 ## 数据全景与分层设计
 
@@ -22,6 +22,16 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 > [!IMPORTANT]
 > 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#分层单向依赖红线" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
+
+## VOD 影视内容数据
+
+VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。接入边界、版本化站点画像、三级懒加载与双门禁结论见[Meiju VOD 正式接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}})与[内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})，本节只固定数据结构与存储契约。
+
+**结构**。`VodCategory` 是站点下的影视分类；`VodWorkSummary` 是列表条目，`VodWorkDetail` 是含剧集列表的详情，`VodEpisode` 持剧集标题与唯一定位引用 `VodEpisodeRef`（站点、作品、播放源、剧集标识与播放页地址）。播放源与线路是瞬态对象，复用 P1 协议里的 `VodLineCandidate` 与 `VodResolvedSession`，不进内容模型。站点画像与解析器版本由 `VodSiteProfileValidator` 校验，未知版本或策略标识直接拒绝。
+
+**处理**。目录、详情、线路解析分三级懒加载，各自带世代与在途标记，过期回包不提交给界面或会话；目录按站点与分类分页合并，详情失败不覆盖已缓存详情，线路解析结果交给 `PlayerManager` 的 VOD 会话入口。线路选择、URL 安全校验与请求头隔离是 `domain/vod/` 纯策略，互不混淆；生产内容接入仍受[接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}})的双门禁约束。
+
+**存储**。目录、详情与会话解析结果全部驻留进程内存，不落盘、不做跨进程续播；`VodCatalogCoordinator` 管目录与详情快照及世代，`VodSessionCacheResolver` 管线路会话缓存。进程结束即丢失，冷启动从站点画像重新组装。
 
 ## 频道目录数据
 
@@ -160,6 +170,7 @@ flowchart TD
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
+| VOD 影视内容 | 目录 / 详情 / 线路会话快照、世代与在途标记 | 无 | `VodCatalogCoordinator` / `VodSessionCacheResolver` | 不保留 | 进程结束即丢失，冷启动从站点画像重新组装 |
 {#storage-boundary-table .wide}
 
 ## 改完跑哪些单测
@@ -173,6 +184,7 @@ flowchart TD
 | 节目单 | `CctvEpgRepositoryTest`、`CctvEpgScheduleTest`、`CctvEpgStoreTest`、`CctvEpgParserTest` |
 | 应用更新 | `AppUpdateCoordinatorTest`、`AppUpdatePolicyAndParserTest`、`ReleaseMirrorPolicyTest`、`ReleaseResponsePolicyTest` |
 | 日志与标识 | `LogSanitizerTest` |
+| VOD 影视内容 | `XingfanParserTest`、`XingfanAdapterLoaderTest`、`VodCatalogTest`、`VodStabilitySessionTest`、`VodCatalogGenerationPolicyTest` |
 
 把要验证的类别对应类名填入 `--tests` 后运行：
 
@@ -184,7 +196,9 @@ flowchart TD
   --tests "*ReleaseMirrorPolicyTest" \
   --tests "*ReleaseResponsePolicyTest" \
   --tests "*LogSanitizerTest" \
+  --tests "*XingfanParserTest" \
+  --tests "*VodCatalogTest" \
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控差异见[Meiju VOD 正式接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}})。

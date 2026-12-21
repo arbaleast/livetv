@@ -5,10 +5,10 @@ description: 依据真机 POC 通过的证据审查 LiveTV 现有架构，给出
 weight: 33
 ---
 
-真机 POC 已通过，Meiju 模板解析与原生 Media3 播放链路具备进入正式接入设计的条件。本页给出待审的正式接入设计，覆盖领域边界、内容模型、线路职责与实施顺序。POC 只证明播放能力，不等于生产可用；接入边界、稳定性与故障处理仍须在设计和真机回归中解决。
+真机 POC 已通过，Meiju 模板解析与原生 Media3 播放链路已按本设计落地为方案 B（独立 VOD 领域，复用 Media3 内核）。本页给出正式接入设计，覆盖领域边界、内容模型、线路职责与实施顺序；各环节的现状实现说明已同步到[数据与领域层]({{< relref "/docs/develop/data/" >}})、[播放内核]({{< relref "/docs/develop/player/media3-pipeline" >}})与[双端界面]({{< relref "/docs/develop/ui/routing-and-input" >}})，细节链接见第 5 节。POC 只证明播放能力，不等于生产可用；生产内容接入仍受下述门禁约束。
 
 > [!IMPORTANT] 门禁状态
-> 当前裁决：批准方案 B（独立 VOD 领域，复用 Media3 内核）与第 5 节的 P1 接入协议设计；暂不批准 P2 及之后的编码、直播逻辑改动与生产内容接入。P1 协议已冻结为[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})。本页是待人工审核的设计提案。审核通过前不改 `app/` 源码，不写[数据与领域层]({{< relref "/docs/develop/data/" >}})的现状实现说明，不改[双端界面]({{< relref "/docs/develop/ui/routing-and-input" >}})现状文档。按第 5 节顺序推进，每一步进入编码前再单独过审。跟踪 Issue 待登记。
+> 方案 B（独立 VOD 领域，复用 Media3 内核）与[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})已批准并冻结，第 5 节的 P1–P5 已按文档先行门禁逐段过审并落地编码：P1 接入协议、P2 内容模型与数据流、P3 播控链路、P4 稳定性验证、P5 产品界面均已实现，含纯 JVM 单测、`PlayerLayerPurityTest` 守卫与真机仪器测试。手机端影视入口在 Debug 构建下已于 OP5D2BL1 完成目录→详情→实播出画验收；电视端 P5-2B 宿主待补真机验证。**生产内容接入与再传播仍未开放**：三项授权（内容访问、播放使用、分发与再传播）尚未全部闭合，生产门禁通过前不接真实内容、不做内容代理或媒体转发，仅保留合成 fixture 与合法样本验证。跟踪 Issue 待登记。
 
 ## 1. POC 结论与冻结事实
 
@@ -17,7 +17,7 @@ weight: 33
 真机常规网络下，原生客户端不携带浏览器 Cookie、不做 UA 伪装即可完成取流与播放：HTTP 抓取播放页提取聚合 ID，OkHttp 请求聚合接口拿到线路清单，按优先级选线后交给 Media3 起播。全程无需 WebView、无需执行脚本、无需 Cloudflare 挑战凭证。POC 采用独立工程，未改动仓库源码。证据留在取证目录，原始抓包与完整 HTML 不入仓库。
 
 > [!NOTE] 与调研文档的关系
-> [调研文档]({{< relref "/docs/design/meiju-vod-source" >}})已纠正目标站口径：此前把已停止服务的 `meijutt.org` 误设为目标站并据此判定止损，现已改为 `xingfan.cc` 并撤销止损。目标站在真机常规网络下取得聚合接口 200 响应与可播线路，G1、G2 闭合，G3 取得原生可达的合法解析路径证据。本页与调研文档口径一致；是否启动编码与生产内容接入仍待人工拍板。
+> [调研文档]({{< relref "/docs/design/meiju-vod-source" >}})已纠正目标站口径：此前把已停止服务的 `meijutt.org` 误设为目标站并据此判定止损，现已改为 `xingfan.cc` 并撤销止损。目标站在真机常规网络下取得聚合接口 200 响应与可播线路，G1、G2 闭合，G3 取得原生可达的合法解析路径证据。本页与调研文档口径一致；编码已按 P1–P5 完成，生产内容接入仍受门禁约束、未开放。
 
 ### 1.2 真机环境
 
@@ -182,7 +182,7 @@ VOD 侧使用独立的 `VodSourceAdapter` 与独立的目录协调链路，与�
 
 ## 6. 验证与门禁
 
-当前节拍为 P1 接入协议设计已冻结。方案 B（独立 VOD 领域）与[P1 协议设计]({{< relref "/docs/design/vod-p1-protocol" >}})已批准；P2 编码、修改直播逻辑与生产内容接入暂不批准，进入前各自单独过审。
+P1–P5 已按文档先行门禁逐段过审并落地，直播逻辑未被改动。生产内容接入仍暂不批准，进入前须闭合三项授权并单独过审。
 
 - 单元测试：列表解析、分页、详情字段、聚合 ID 提取、线路白名单筛选、签名组线路拒绝，用脱敏合成 fixture 跑 JVM 单测。
 - 纯度守卫：新增或移动播放器与领域层文件后跑 `./gradlew testDebugUnitTest --tests "*PlayerLayerPurityTest" --console=plain --no-daemon`。
@@ -190,4 +190,4 @@ VOD 侧使用独立的 `VodSourceAdapter` 与独立的目录协调链路，与�
 - 交付前跑全量 `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon`，并把类名、阈值与测试基线和实现文档双向核对。
 - 原始 HAR 与完整抓取 HTML 仅留存在取证目录，不作为仓库 fixture 提交。
 - 文档校验门禁：`node docs/scripts/check_docs.js --self-test && node docs/scripts/check_docs.js` 已通过，但它只查静态规则，不能替代 Hugo 实际构建。补装 Hugo 并执行 `--check-public` 验证新文档 relref、页面生成与公开构建，列为待补门禁，通过前不视为文档校验完成。
-- 本页审核通过后，才在数据层与界面层现状文档落实现说明，并关联[路线图]({{< relref "/docs/design/roadmap" >}})与跟踪 Issue；在此之前不改 `app/` 源码。
+- 数据层与界面层的现状实现说明已同步到[数据架构]({{< relref "/docs/develop/data/" >}})、[Media3 播控]({{< relref "/docs/develop/player/media3-pipeline" >}})与[双端界面]({{< relref "/docs/develop/ui/routing-and-input" >}})，测试覆盖见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})；[路线图]({{< relref "/docs/design/roadmap" >}})与跟踪 Issue 仍待关联。

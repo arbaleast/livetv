@@ -12,21 +12,23 @@ aliases: ["/docs/testing", "/docs/dev/testing"]
 
 ## 测试分层
 
-LiveTV 是单 `app` 模块、无 `app/src/androidTest` 源集，直播画质与切台时序在模拟器上容易失真，故不设模拟器仪器测试中间层。三层按“底层便宜确定就多写、顶层慢而脆就少而精”划分，遵循[测试金字塔](https://developer.android.com/training/testing/fundamentals/strategies)：底座 L1 锁分支逻辑，中层守卫锁结构红线，塔尖 L3 锁 L1 触达不到的硬件行为。
+LiveTV 是单 `app` 模块。直播画质与切台时序在模拟器上容易失真，故直播链路不设模拟器仪器测试中间层；VOD 线路选源与播控接缝另有一组 `app/src/androidTest` 仪器测试，用本地回环假服务在真机验证。三层按“底层便宜确定就多写、顶层慢而脆就少而精”划分，遵循[测试金字塔](https://developer.android.com/training/testing/fundamentals/strategies)：底座 L1 锁分支逻辑，中层守卫锁结构红线，塔尖 L3 锁 L1 触达不到的硬件行为。
 
 ### L1 单元测试
 
-`app/src/test/` 现有 79 个测试类、639 个 `@Test`（复核命令：`find app/src/test -name "*Test.kt" | wc -l`、`grep -rn "@Test" app/src/test --include="*.kt" | wc -l`），按七个顶层包覆盖全部核心策略：
+`app/src/test/` 现有约 112 个测试类、970 余个 `@Test`（复核命令：`find app/src/test -name "*Test.kt" | wc -l`、`grep -rn "@Test" app/src/test --include="*.kt" | wc -l`，数字随迭代增长，以复核命令为准），按源码顶层包覆盖全部核心策略：
 
 | 测试包路径 | 测试类数 | 核心覆盖内容与代表测试类 |
 |---|---|---|
-| `data/`（`cctv` / `mgtv` / `update`） | 20 | MGTV MD5 签名黄金向量（`MgtvSignerTest`）、白盒选源过滤（`MgtvSourceSelectorTest`）、本地回环 HTTP 客户端、CCTV VDN 签名黄金向量与鉴权解析（`CctvDnSignerTest` / `CctvDnAuthResponseTest` / `CctvDnStreamResolverTest`）、央视节目单解析与多日缓存合并（`CctvEpgRepositoryTest`）、频道名录与应用更新清单 |
-| `domain/`（`repository` / `stream` / `logging` / `model` / `epg`） | 13 | 双槽异步乱序合并（`CompositeCatalogCoordinatorTest`）、分类去重（`ChannelCatalogMergerTest`）、临期主动刷新与 403/429 快速失败（`StreamRefreshCoordinatorTest`）、节目单时间对位（`CctvEpgScheduleTest`）、Host 后缀伪造拦截（`HeaderHostPolicyTest`）、日志 URL 脱敏 |
-| `webplayer/` | 13 | 预建连单次触发（`CctvWebWarmupTest`）、16 MB 内存 LRU 缓存命中与超限淘汰（`CctvWebStaticResourceCacheTest`）、切台代次单调防抖（`CctvWebSwitchGenerationTest`）、选台路由动作与 4K 洗牌袋选集纯函数（`Cctv4kVodPoolTest`） |
-| `util/` | 12 | TV / 触控设备判定、遥控器按键分发（`PlayerKeyPolicyTest`）、300 ms 连按防抖（`TvZapDebouncePolicyTest`）、双端节目单展示策略（`TvEpgGuidePolicyTest` / `MobileEpgGuidePolicyTest`）、刷新焦点恢复、亮度音量手势数学计算、超分档位策略 |
-| `ui/`（`mobile` / `shared`） | 10 | 手机网格列数与 dp 阈值（`MobileChannelListTest`）、浮层与节目单抽屉状态机（`MobilePlayerChromePolicyTest`）、画中画准入与极端宽高比钳制（`PlayerTransitionAndPipPolicyTest`）、选台抽屉分组模型 |
+| `data/`（`cctv` / `mgtv` / `update` / `vod`） | 28 | MGTV MD5 签名黄金向量（`MgtvSignerTest`）、白盒选源过滤（`MgtvSourceSelectorTest`）、本地回环 HTTP 客户端、CCTV VDN 签名黄金向量与鉴权解析（`CctvDnSignerTest` / `CctvDnAuthResponseTest` / `CctvDnStreamResolverTest`）、央视节目单解析与多日缓存合并（`CctvEpgRepositoryTest`）、频道名录与应用更新清单、VOD 目录与站点适配（`VodCatalogTest` / `XingfanAdapterLoaderTest` / `VodStabilityConcurrencyTest`） |
+| `domain/`（`repository` / `stream` / `logging` / `model` / `epg` / `vod` / `vod/ui`） | 25 | 双槽异步乱序合并（`CompositeCatalogCoordinatorTest`）、分类去重（`ChannelCatalogMergerTest`）、临期主动刷新与 403/429 快速失败（`StreamRefreshCoordinatorTest`）、节目单时间对位（`CctvEpgScheduleTest`）、Host 后缀伪造拦截（`HeaderHostPolicyTest`）、日志 URL 脱敏、VOD 协议 / 解析 / 会话与界面归约（`XingfanParserTest` / `VodProtocolTest` / `VodUiReducerTest` / `VodCatalogGenerationPolicyTest`） |
+| `webplayer/` | 12 | 预建连单次触发（`CctvWebWarmupTest`）、16 MB 内存 LRU 缓存命中与超限淘汰（`CctvWebStaticResourceCacheTest`）、切台代次单调防抖（`CctvWebSwitchGenerationTest`）、选台路由动作与 4K 洗牌袋选集纯函数（`Cctv4kVodPoolTest`） |
+| `util/` | 21 | TV / 触控设备判定、遥控器按键分发（`PlayerKeyPolicyTest`）、300 ms 连按防抖（`TvZapDebouncePolicyTest`）、双端节目单展示策略（`TvEpgGuidePolicyTest` / `MobileEpgGuidePolicyTest`）、刷新焦点恢复、亮度音量手势数学计算、超分档位策略 |
+| `ui/`（`mobile` / `shared` / `vod`） | 13 | 手机网格列数与 dp 阈值（`MobileChannelListTest`）、浮层与节目单抽屉状态机（`MobilePlayerChromePolicyTest`）、画中画准入与极端宽高比钳制（`PlayerTransitionAndPipPolicyTest`）、选台抽屉分组模型、VOD 导航持有者（`VodNavigationHolderTest`） |
 | `player/` | 8 | 纯策略层零 Android 依赖扫描（`PlayerLayerPurityTest`）、播放状态机归约（`PlaybackReducerTest`）、退避重试与切备用源（`RetryPolicyTest`）、首尾循环切台、广告静音状态机 |
-| `media/` | 3 | CCTV 分片解密后缀策略与分段缓冲（`CctvDecryptPolicyTest` / `CctvDecryptBufferTest`）、端侧广告关键词检测模型资产完整性校验（`AdKwsAssetsTest`） |
+| `media/` | 5 | CCTV 分片解密后缀策略与分段缓冲（`CctvDecryptPolicyTest` / `CctvDecryptBufferTest`）、端侧广告关键词检测模型资产完整性校验（`AdKwsAssetsTest`）、VOD 数据源与客户端错误快速失败钩子（`VodMediaHooksTest` / `VodStabilityHttpPolicyTest`） |
+
+`app/src/androidTest/` 另有 4 个 VOD 文件：2 个仪器测试类（`VodLoopbackDataSourceInstrumentedTest` 10 例、`VodPlayerManagerInstrumentedTest` 8 例，共 18 个用例）与 2 个回环基础设施类（`VodLoopbackServer` / `VodLoopbackTls`，不产生用例）；在真机用本地回环假服务验证线路选源与播放器接缝，见下文 L3 与仪器测试小节。
 
 #### 4K 洗牌袋选集的纯函数测试口径
 
@@ -44,11 +46,11 @@ LiveTV 是单 `app` 模块、无 `app/src/androidTest` 源集，直播画质与�
 
 ### 守卫测试
 
-输入输出测试锁不住不改变功能输出的结构性违规（代码越界、夹带真实凭据）——这类违规功能照常跑通，输入输出测试看不出异常，却会破坏分层边界或泄露秘密。这 6 组扫描源码文本与资源文件补这个盲区，越界即报错并指明违规文件（[守卫测试]({{< relref "/docs/appendix/glossary#term-guard-test" >}})）：
+输入输出测试锁不住不改变功能输出的结构性违规（代码越界、夹带真实凭据）——这类违规功能照常跑通，输入输出测试看不出异常，却会破坏分层边界或泄露秘密。下述扫描源码文本与资源文件的守卫测试补这个盲区，越界即报错并指明违规文件（[守卫测试]({{< relref "/docs/appendix/glossary#term-guard-test" >}})）；完整守卫清单以源码为准，下表列出代表项。VOD 领域与归约层的纯 Kotlin 约束由 `PlayerLayerPurityTest` 递归扫描 `domain/vod/` 一并拦截：
 
 | 守卫测试类 | 保护什么红线 | 什么时候失败 |
 |---|---|---|
-| `player/PlayerLayerPurityTest` | `player/` 包（除 `PlayerManager.kt` 外）必须保持 100% 纯 Kotlin | 策略文件里写了 `import android.*` / `import androidx.media3.*`，或新增未登记白名单的文件 |
+| `player/PlayerLayerPurityTest` | `player/` 包（除 `PlayerManager.kt` 外）与 `domain/`（含 `domain/vod/`、`domain/vod/ui/`）必须保持 100% 纯 Kotlin | 策略文件里写了 `import android.*` / `import androidx.media3.*`，或新增未登记白名单的文件 |
 | `data/cctv/CctvCatalogSourceGuardTest` | CCTV 名录类只存静态元数据；鉴权协议类只能带公开端点与固定盐，均不得夹带真实凭据 | 名录源码或 `assets/cctv_channels.json` 出现 `http(s)://` / `streamUrl` / 签名 / 凭据 / 频道名表；或 `CctvDn` 鉴权源码出现 `Cookie` 头、IP 地址、硬编码频道名表，或除官方公开固定盐外的 32 位十六进制疑似签名值 |
 | `data/mgtv/MgtvEndpointsTest` | MGTV 数据层只走动态签名，严禁残留抓包隐私或写死签名 | `data/mgtv/*.kt` 检出 32 位十六进制疑似 `sign` 字面量、IP 地址、`Cookie`、`ftc=` 等抓包痕迹 |
 | `webplayer/CctvWebPrototypeGuardTest` | 隔离 WebView 播放器的安全配置与资源边界 | 破坏 WebView 容器的域名限制或安全开关约定 |
@@ -85,6 +87,7 @@ Activity 转场、视图树竞争、硬件解码、OpenGL 渲染只在真机发�
 | **手机旋转与画中画（`MobileNativePlayerActivity`）** | 横竖屏切换不中断直播、不回退到旧频道，挖孔屏与底部手势条无遮挡；出画后点小窗能悬浮，未出画或报错时点小窗有友好提示且不崩溃 |
 | **CCTV 网页容器与跨引擎切台（`webplayer/`）** | 手机 CCTV-4K 进 `CctvWebPlayerActivity` 且画面铺满无网页杂项；连续进入 CCTV-4K 时节目按洗牌袋换期且一个周期内不重复，退出重进、切台再切回延续同轮袋子；抽屉切 CCTV 1–17 后 `topResumedActivity` 变 `MobileNativePlayerActivity` 且“分片解密完成”计数增长；切台 2 秒内瞬开；跨 CCTV / MGTV 无黑屏闪烁、无两个频道同时出声 |
 | **Anime4K 超分与广告静音（`media/`）** | 切换“超分关 / AI 超分 / AI 强力”画面实时变化、视频信息面板帧率正常；广告静音触发后按机身音量加键立刻恢复声音 |
+| **VOD 影视入口与三级宿主（`ui/vod/`）** | Debug 构建下影视入口可见；点分类进目录列表、点作品进详情、点剧集进播放页并出画；播完按既定动作进入下一集或返回；海报加载失败降级为占位图，不阻塞列表；退出逐级返回且不回落直播频道墙 |
 
 无结构化信号的项（无花屏、无两个频道同时出声）才用截图与听感辅助确认，每条合格标准都对应明确观测手段，不因“看着差不多”放过回归。
 
@@ -117,15 +120,18 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 
 前两条可写进脚本反复执行，主观比对压到最小。ADB 参数与日志过滤写法见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
-#### 进阶：引入仪器测试的成熟组合
+#### VOD 仪器测试：本地回环假服务的成熟组合
 
-若以后引入 `app/src/androidTest`，直接采用下列组合而非自研点击脚本（概念见[大测试稳定性](https://developer.android.com/training/testing/instrumented-tests/stability)）：
+`app/src/androidTest/` 的 VOD 仪器测试已落地，采用下列组合而非自研点击脚本（概念见[大测试稳定性](https://developer.android.com/training/testing/instrumented-tests/stability)）：
 
+- **fake 优先**：用 `VodLoopbackServer` / `VodLoopbackTls` 在真机本机起 HTTPS 回环假服务，替换真实影视源，线路选源与播放器接缝只验证关键用户旅程，不涉及公网。
+- **自签 TLS 夹具**：PKCS12 自签证书夹具供回环服务使用，逐跳 URL 校验不被真实网络波动干扰。
+- **测试接缝受控**：播放器仅为测试暴露受控接缝，生产路径不受影响。
 - **IdlingResource / `waitUntil`**：等真实异步条件，替代固定延时。
 - **Test Orchestrator + `clearPackageData`**：每例独立进程并清数据，消除跨用例状态污染。
 - **`animationsDisabled = true`**：命令行统一关动画，避免 CI 与开发机表现不一致。
-- **Gradle Managed Devices**：在构建文件定义设备配置，本机与 CI 用同一套设备画像，消除设备差异导致的偶发失败。
-- **fake 优先**：数据源用带内存状态的 fake 替换真实网络，逻辑用本地单测覆盖，仪器测试只留关键用户旅程。
 
 > [!NOTE]
-> 引入仪器测试属于新增测试基础设施，按文档先行门禁需先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。
+> 新增或扩展仪器测试基础设施仍按文档先行门禁：先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。VOD 线路选源与播放接缝的验证设计与故障注入项见[稳定性验证设计]({{< relref "/docs/design/vod-p4-stability-verification" >}})。
+
+现状：手机真机 `OP5D2BL1` 已完成目录→详情→实播的 L1→L3 验收，并完成连续 3 轮、每轮 18/18 全绿的仪器化回归；电视端（P5-2B）仍待真机补验，生产内容接入门禁尚未闭合，入口默认只在 Debug 构建可见。
