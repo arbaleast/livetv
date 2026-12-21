@@ -125,6 +125,38 @@ class XingfanAdapterLoaderTest {
         assertEquals(null, a.parseResolveLines("not-json"))
     }
 
+    @Test
+    fun `parseResolveLines reads nested episode lines from real hub shape`() {
+        val a = adapter(fetcherOf())
+        // 真实 hub 结构：lines 嵌在 episode 内，顶层无 lines（合成占位地址）。
+        val json = """{"ok":true,"episode":{"id":"AGG","lines":[{"url":"https://v1.example.test/a.m3u8","priority":20,"skipCleaner":false,"viaJsonParser":false},{"url":"https://v2.example.test/b.m3u8","priority":19,"signed":true}]}}"""
+        val lines = a.parseResolveLines(json)!!
+        assertEquals(2, lines.size)
+        assertEquals("https://v1.example.test/a.m3u8", lines[0].url)
+        assertEquals(20, lines[0].priority)
+        assertEquals(false, lines[0].signed)
+        assertEquals(true, lines[1].signed)
+    }
+
+    @Test
+    fun `parseResolveLines falls back to top level lines and reads nested expiry`() {
+        val a = adapter(fetcherOf())
+        // 顶层 lines 兼容回退（旧版/合成 fixture）。
+        val topLevel = """{"lines":[{"url":"https://a.example.test/x.m3u8","priority":5}]}"""
+        assertEquals(1, a.parseResolveLines(topLevel)!!.size)
+        // 过期字段嵌在 episode 内时也识别。
+        assertEquals(222_000L, a.parseExpiresAtMs("""{"episode":{"expiresIn":221}}"""))
+    }
+
+    @Test
+    fun `parseResolveLines returns null when lines missing at both levels`() {
+        val a = adapter(fetcherOf())
+        // ok=false 或双层都无 lines：无法解析，返回 null（→ PARSE_ERROR）。
+        assertEquals(null, a.parseResolveLines("""{"ok":false,"episode":{"id":"AGG"}}"""))
+        assertEquals(null, a.parseResolveLines("""{"ok":true,"episode":{}}"""))
+        assertEquals(null, a.parseResolveLines("""{}"""))
+    }
+
     private fun categoryCard(path: String, title: String) =
         """<div class="proto-rim group"><a href="$path" title="$title"><img src="https://post.example.test/a.jpg"/></a></div>"""
 

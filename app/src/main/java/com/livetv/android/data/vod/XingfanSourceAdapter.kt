@@ -69,10 +69,17 @@ class XingfanSourceAdapter(
         )
     }
 
-    /** 解包 hub/resolve 响应里的 lines[]；任一线路条目畸形则跳过该条，整体 JSON 非法返回 null。 */
+    /**
+     * 解包 hub/resolve 响应里的 lines[]；任一线路条目畸形则跳过该条，整体 JSON 非法返回 null。
+     * 真实 hub 响应的 lines 嵌在 episode 对象内（`{"ok":true,"episode":{"lines":[...]}}`）；
+     * 顶层 lines 作为旧版/合成 fixture 的兼容回退，两者都没有时返回 null。
+     */
     internal fun parseResolveLines(json: String): List<XingfanParser.XingfanLineEntry>? {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
-        val array: JSONArray = root.optJSONArray("lines") ?: return null
+        val episode = root.optJSONObject("episode")
+        val array: JSONArray = episode?.optJSONArray("lines")
+            ?: root.optJSONArray("lines")
+            ?: return null
         val out = ArrayList<XingfanParser.XingfanLineEntry>(array.length())
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
@@ -98,13 +105,16 @@ class XingfanSourceAdapter(
         return out
     }
 
-    /** 服务端显式过期字段优先（expireAt/expiresAt/expiresIn）；无则返回 null 走保守 TTL。 */
+    /** 服务端显式过期字段优先（expireAt/expiresAt/expiresIn）；先顶层后 episode 内层；无则 null 走保守 TTL。 */
     internal fun parseExpiresAtMs(json: String): Long? {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
         val now = clockMs()
-        root.optLong("expireAt", -1L).takeIf { it > 0L }?.let { return it }
-        root.optLong("expiresAt", -1L).takeIf { it > 0L }?.let { return it }
-        root.optLong("expiresIn", -1L).takeIf { it > 0L }?.let { return now + it * 1000L }
+        for (obj in listOf(root, root.optJSONObject("episode"))) {
+            if (obj == null) continue
+            obj.optLong("expireAt", -1L).takeIf { it > 0L }?.let { return it }
+            obj.optLong("expiresAt", -1L).takeIf { it > 0L }?.let { return it }
+            obj.optLong("expiresIn", -1L).takeIf { it > 0L }?.let { return now + it * 1000L }
+        }
         return null
     }
 
