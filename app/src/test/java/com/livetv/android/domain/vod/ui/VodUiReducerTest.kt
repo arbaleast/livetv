@@ -256,11 +256,13 @@ class VodUiReducerTest {
     }
 
     @Test
-    fun `L3 buffering after first frame is light rebuffering not full loading`() {
+    fun `L3 buffering after first frame is light rebuffering and recovers to playing on ready`() {
         var s = VodPlaybackUiReducer.initial(2L)
         s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.FirstFrame(2L))
         s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.Buffering(2L))
         assertEquals(VodPlaybackViewState.REBUFFERING, s.view)
+        s = VodPlaybackUiReducer.reduce(s, VodPlaybackEvent.Ready(2L))
+        assertEquals(VodPlaybackViewState.PLAYING, s.view)
     }
 
     @Test
@@ -321,5 +323,82 @@ class VodUiReducerTest {
         assertFalse(rateLimited == noLine)
         assertFalse(noLine == parse)
         assertTrue(VodRetryTextPolicy.textFor(null).isNotBlank())
+    }
+
+    // ------------------------------------------------------------------
+    // 8. L3 播中抽屉互斥 / 高亮 / 控制层显隐 / 零死按钮
+    // ------------------------------------------------------------------
+    @Test
+    fun `episode and line drawers are mutually exclusive and highlight current selection`() {
+        var state = VodPlaybackUiReducer.initial(3L)
+        assertFalse(VodPlaybackUiReducer.isDrawerOpen(state))
+
+        state = VodPlaybackUiReducer.reduce(state, VodPlaybackEvent.OpenEpisodeDrawer(3L, 5))
+        assertTrue(state.episodeDrawerOpen)
+        assertFalse(state.lineDrawerOpen)
+        assertEquals(5, state.activeEpisodeIndex)
+        assertFalse(state.controlsVisible)
+        assertTrue(VodPlaybackUiReducer.isDrawerOpen(state))
+
+        // 打开线路抽屉自动关闭选集抽屉（互斥），并更新线路高亮
+        state = VodPlaybackUiReducer.reduce(state, VodPlaybackEvent.OpenLineDrawer(3L, 2))
+        assertTrue(state.lineDrawerOpen)
+        assertFalse(state.episodeDrawerOpen)
+        assertEquals(2, state.activeLineIndex)
+
+        // 关闭抽屉恢复控制层
+        state = VodPlaybackUiReducer.reduce(state, VodPlaybackEvent.CloseDrawers(3L))
+        assertFalse(VodPlaybackUiReducer.isDrawerOpen(state))
+        assertTrue(state.controlsVisible)
+    }
+
+    @Test
+    fun `stale generation drawer event is dropped without changing drawer state`() {
+        var state = VodPlaybackUiReducer.initial(1L)
+        state = VodPlaybackUiReducer.reduce(state, VodPlaybackEvent.OpenEpisodeDrawer(1L, 0))
+        // 旧会话世代的关抽屉事件必须丢弃，不得影响当前抽屉
+        val stale = VodPlaybackUiReducer.reduce(state, VodPlaybackEvent.CloseDrawers(0L))
+        assertTrue(stale.episodeDrawerOpen)
+        assertEquals(0, stale.activeEpisodeIndex)
+    }
+
+    @Test
+    fun `drawer entries hide when single episode or single line to avoid dead buttons`() {
+        assertTrue(VodPlaybackUiReducer.episodeEntryVisible(24))
+        assertFalse(VodPlaybackUiReducer.episodeEntryVisible(1))
+        assertFalse(VodPlaybackUiReducer.episodeEntryVisible(0))
+        assertTrue(VodPlaybackUiReducer.lineEntryVisible(5))
+        assertFalse(VodPlaybackUiReducer.lineEntryVisible(1))
+        assertFalse(VodPlaybackUiReducer.lineEntryVisible(0))
+    }
+
+    @Test
+    fun `back with line drawer open dismisses line drawer only`() {
+        val lineDismiss = VodBackStackPolicy.resolve(
+            VodBackLayer.L3_PLAYER,
+            episodePanelOpen = false,
+            controlLayerOpen = false,
+            ended = false,
+            linePanelOpen = true,
+        )
+        assertEquals(VodBackAction.DISMISS_LINE_PANEL, lineDismiss.action)
+
+        val episodeDismiss = VodBackStackPolicy.resolve(
+            VodBackLayer.L3_PLAYER,
+            episodePanelOpen = true,
+            controlLayerOpen = false,
+            ended = false,
+            linePanelOpen = false,
+        )
+        assertEquals(VodBackAction.DISMISS_EPISODE_PANEL, episodeDismiss.action)
+
+        val endedExit = VodBackStackPolicy.resolve(
+            VodBackLayer.L3_PLAYER,
+            episodePanelOpen = false,
+            controlLayerOpen = false,
+            ended = true,
+            linePanelOpen = false,
+        )
+        assertEquals(VodBackAction.EXIT_PLAYER_TO_DETAIL, endedExit.action)
     }
 }

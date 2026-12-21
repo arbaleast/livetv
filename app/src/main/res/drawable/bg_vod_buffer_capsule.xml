@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD L3 轻量缓冲与弱提示小胶囊：半透明暗玻璃 + 细描边 + 胶囊圆角，零硬编码色值。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/cb_more_panel_bg" />
+    <stroke
+        android:width="@dimen/stage_stroke_thin"
+        android:color="@color/cb_drawer_glass_edge" />
+    <corners android:radius="@dimen/cb_pill_corner_radius" />
+</shape>

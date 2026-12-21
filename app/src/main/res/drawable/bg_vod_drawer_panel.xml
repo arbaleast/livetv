@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD L3 播中暗玻璃抽屉底板：复用 cb_more_panel_bg、cb_drawer_glass_edge 与 stage_radius_md。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/cb_more_panel_bg" />
+    <stroke
+        android:width="@dimen/stage_stroke_thin"
+        android:color="@color/cb_drawer_glass_edge" />
+    <corners android:radius="@dimen/stage_radius_md" />
+</shape>

@@ -57,9 +57,31 @@ object VodMobileGesturePolicy {
     fun controlAutoHidePaused(gesture: VodMobileGesture): Boolean =
         gesture == VodMobileGesture.SEEK_DRAG
 
-    /** 选集面板打开时屏蔽底层全部播控手势，只有面板自身滚动与选中生效。 */
-    fun isBlockedByPanel(panelOpen: Boolean, gesture: VodMobileGesture): Boolean =
-        panelOpen && gesture != VodMobileGesture.PANEL_SCROLL
+    /**
+     * 任一抽屉（选集或线路）打开时独占手势：屏蔽底层单击、双击、Seek 快进、亮度与音量滑动，
+     * 只有抽屉自身滚动与选中生效。宿主把「选集开 || 线路开」作为 [anyDrawerOpen] 传入。
+     */
+    fun isBlockedByPanel(anyDrawerOpen: Boolean, gesture: VodMobileGesture): Boolean =
+        anyDrawerOpen && gesture != VodMobileGesture.PANEL_SCROLL
+
+    /** 抽屉独占期间，所有底层播控手势（含亮度/音量滑动）都必须被屏蔽。 */
+    fun isAnyPlaybackGestureBlocked(anyDrawerOpen: Boolean, gesture: VodMobileGesture): Boolean =
+        anyDrawerOpen && gesture != VodMobileGesture.PANEL_SCROLL
+
+    /**
+     * 边缘防误触边界：抽屉手势只在其可滚动内容区内生效，系统边缘（返回手势区、挖孔安全区）
+     * 与抽屉面板外的点击不被抽屉吞掉。坐标落在内容区内返回 true。
+     *
+     * @param x 触摸点横坐标
+     * @param contentLeft 抽屉内容区左边界
+     * @param contentRight 抽屉内容区右边界
+     */
+    fun isInsideDrawerContent(x: Int, contentLeft: Int, contentRight: Int): Boolean =
+        contentRight > contentLeft && x >= contentLeft && x <= contentRight
+
+    /** 抽屉打开时单击是否只用于收起抽屉，而不触发底层显隐切换。 */
+    fun tapOnlyDismissesDrawer(anyDrawerOpen: Boolean, gesture: VodMobileGesture): Boolean =
+        anyDrawerOpen && gesture == VodMobileGesture.SINGLE_TAP
 
     /** 旧手势会话代的延迟回调失效。 */
     fun isCallbackCurrent(callbackGeneration: Long, currentGeneration: Long): Boolean =

@@ -24,6 +24,9 @@ enum class VodBackAction {
     /** 收起选集浮层。 */
     DISMISS_EPISODE_PANEL,
 
+    /** 收起线路浮层。 */
+    DISMISS_LINE_PANEL,
+
     /** 收起控制层。 */
     DISMISS_CONTROL_LAYER,
 
@@ -50,6 +53,7 @@ object VodBackStackPolicy {
      *
      * @param layer 当前层级
      * @param episodePanelOpen 选集浮层是否打开
+     * @param linePanelOpen 线路浮层是否打开（与选集浮层互斥）
      * @param controlLayerOpen 控制层是否展开
      * @param ended 播放页是否处于播完态
      * @param detailFocusKey 详情页回到浏览页时要恢复的卡片焦点键
@@ -60,10 +64,12 @@ object VodBackStackPolicy {
         controlLayerOpen: Boolean,
         ended: Boolean,
         detailFocusKey: String? = null,
+        linePanelOpen: Boolean = false,
     ): VodBackResult = when (layer) {
         VodBackLayer.L3_PLAYER -> when {
-            ended -> VodBackResult(VodBackAction.EXIT_PLAYER_TO_DETAIL, detailFocusKey)
             episodePanelOpen -> VodBackResult(VodBackAction.DISMISS_EPISODE_PANEL, null)
+            linePanelOpen -> VodBackResult(VodBackAction.DISMISS_LINE_PANEL, null)
+            ended -> VodBackResult(VodBackAction.EXIT_PLAYER_TO_DETAIL, detailFocusKey)
             controlLayerOpen -> VodBackResult(VodBackAction.DISMISS_CONTROL_LAYER, null)
             else -> VodBackResult(VodBackAction.EXIT_PLAYER_TO_DETAIL, detailFocusKey)
         }

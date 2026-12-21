@@ -835,6 +835,30 @@ class PlayerManager(
         }
     }
 
+    /**
+     * 当前 VOD 会话的有序可用线路只读快照（供 L3 线路抽屉展示）。
+     * 非 VOD 会话或线路已全部失败时返回空列表。
+     */
+    fun currentVodLines(): List<VodLineCandidate> = vodController?.candidatesSnapshot() ?: emptyList()
+
+    /** 当前在播线路在可用快照中的索引；非 VOD 会话或未起播返回 -1。 */
+    fun currentVodLineIndex(): Int = vodController?.currentIndex() ?: -1
+
+    /**
+     * 手动切到指定地址的 VOD 线路（同集、单次切线，不重建会话世代）。
+     * **必须在主线程调用**。目标不可用或会话已切换时静默忽略，避免产生可点的死按钮。
+     * 直播分支、重试策略与既有回调零改动。
+     */
+    fun switchVodLine(url: String) {
+        val controller = vodController ?: return
+        if (!generationGate.isCurrent(controller.sessionGeneration.toInt())) return
+        // 只在线路真正 READY 时采样位置；连接阶段 currentPosition 恒为 0 会覆盖续播点。
+        if (vodCurrentLineReady) {
+            player?.currentPosition?.let { controller.notePosition(it) }
+        }
+        applyVodDecision(controller.switchTo(url) ?: return)
+    }
+
     /** 执行一条 VOD 会话决策（**必须在主线程**）。 */
     private fun applyVodDecision(decision: VodSessionController.Decision) {
         val controller = vodController ?: return

@@ -115,6 +115,8 @@ object XingfanParser {
     private val SLUG_RE = Regex("""/([a-zA-Z0-9_-]+)/?$""")
     private val EPISODE_ID_RE = Regex("""(\d+)-(\d+)\.html""")
     private val BARE_RUNTIME_RE = Regex("""^\d{1,3}$""")
+    /** 纯占位元信息：全由短横线与可选「集」组成，如 `--集`、`--`、`—集—`。 */
+    private val PLACEHOLDER_TAG_RE = Regex("""^[\s\-–—]*集?[\s\-–—]*$""")
     private val CTA_LABELS = setOf("立即播放", "进入播放页")
 
     /** 分类页：解析网格卡片与分页链接；隔离隐藏列表视图，字段残缺跳过不抛异常。 */
@@ -327,13 +329,17 @@ object XingfanParser {
         val tags = LinkedHashSet<String>()
         HERO_META_LINE_RE.find(heroScope)?.g(1)?.let { cleanText(it) }?.split("·")?.forEach { raw ->
             val token = raw.trim()
-            if (token.isNotBlank() && !BARE_RUNTIME_RE.matches(token)) tags.add(token)
+            if (token.isNotBlank() && !BARE_RUNTIME_RE.matches(token) &&
+                !PLACEHOLDER_TAG_RE.matches(token)
+            ) tags.add(token)
         }
         HERO_VTAG_RE.findAll(heroScope).forEach { match ->
             val token = cleanText(match.g(1))
-            if (token.isNotBlank()) tags.add(token)
+            if (token.isNotBlank() && !PLACEHOLDER_TAG_RE.matches(token)) tags.add(token)
         }
-        HERO_STATUS_RE.find(heroScope)?.g(1)?.let { cleanText(it) }?.takeIf { it.isNotBlank() }?.let {
+        HERO_STATUS_RE.find(heroScope)?.g(1)?.let { cleanText(it) }?.takeIf {
+            it.isNotBlank() && !PLACEHOLDER_TAG_RE.matches(it)
+        }?.let {
             tags.add(it)
         }
         return tags.take(6)
@@ -445,6 +451,8 @@ object XingfanParser {
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&hellip;", "…")
+            .replace("&middot;", "·")
+            .replace("&mdash;", "—")
             .replace("&#39;", "'")
             .replace("&amp;", "&")
             .trim()

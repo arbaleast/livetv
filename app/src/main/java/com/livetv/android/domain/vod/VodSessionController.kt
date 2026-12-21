@@ -43,6 +43,37 @@ class VodSessionController(
     /** 失败地址快照（供单测与日志断言）。 */
     fun failedUrlsSnapshot(): Set<String> = failedUrls.toSet()
 
+    /**
+     * 当前有序且未失败的候选线路快照（供 L3 线路抽屉展示）。
+     * 已失败地址与未通过安全校验的候选不返回；顺序与播放层一致（优先级降序）。
+     */
+    fun candidatesSnapshot(): List<VodLineCandidate> =
+        activeCandidates.filter { addressOf(it) != null && it.url !in failedUrls }
+
+    /** 当前在播线路在 [candidatesSnapshot] 中的索引；未起播或已失效返回 -1。 */
+    fun currentIndex(): Int {
+        val url = currentUrl ?: return -1
+        return candidatesSnapshot().indexOfFirst { it.url == url }
+    }
+
+    /**
+     * 手动切到指定地址的候选线路（同集、单次切线，不重建会话世代）。
+     *
+     * 目标必须在当前有序未失败候选内；采样续播位置后递增加载世代，产出 [Decision.PlayLine]
+     * 交给播放层执行。目标无效时返回 null，调用方零动作——这是「多线才显示线路入口、
+     * 无有效候选不产生可点按钮」在领域侧的保证。
+     */
+    fun switchTo(url: String): Decision? {
+        if (url.isBlank()) return null
+        val target = activeCandidates.firstOrNull {
+            it.url == url && addressOf(it) != null && it.url !in failedUrls
+        } ?: return null
+        cursor = activeCandidates.indexOfFirst { it.url == url }.coerceAtLeast(0)
+        loadGeneration++
+        currentUrl = addressOf(target)
+        return Decision.PlayLine(target, resumePositionMs, loadGeneration, sessionGeneration)
+    }
+
     /** 异步回包是否属于当前加载世代。 */
     fun isLoadCurrent(generation: Long): Boolean = generation == loadGeneration
 

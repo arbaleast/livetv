@@ -45,6 +45,16 @@ data class VodPlaybackUiState(
     /** 当前位置与总时长（未知时长以 null 表示）。 */
     val positionMs: Long?,
     val durationMs: Long?,
+    /** 播中选集抽屉是否打开（与线路抽屉互斥）。 */
+    val episodeDrawerOpen: Boolean = false,
+    /** 播中线路抽屉是否打开（与选集抽屉互斥）。 */
+    val lineDrawerOpen: Boolean = false,
+    /** 当前高亮集在有序列表中的索引；-1 表示无高亮。 */
+    val activeEpisodeIndex: Int = -1,
+    /** 当前高亮线路在可用候选中的索引；-1 表示无高亮。 */
+    val activeLineIndex: Int = -1,
+    /** 控制层（顶栏 + 底栏）是否可见；由宿主的显隐状态同步进来。 */
+    val controlsVisible: Boolean = true,
 )
 
 /** L3 播放事件（只消费状态，不触发重试决策）。 */
@@ -72,6 +82,18 @@ sealed interface VodPlaybackEvent {
 
     /** 进度与时长更新（已知时长下 Seek 按当前时长夹紧）。 */
     data class Progress(val sessionGeneration: Long, val positionMs: Long, val durationMs: Long?) : VodPlaybackEvent
+
+    /** 打开播中选集抽屉（与线路抽屉互斥），携带当前高亮集索引。 */
+    data class OpenEpisodeDrawer(val sessionGeneration: Long, val activeEpisodeIndex: Int) : VodPlaybackEvent
+
+    /** 打开播中线路抽屉（与选集抽屉互斥），携带当前高亮线路索引。 */
+    data class OpenLineDrawer(val sessionGeneration: Long, val activeLineIndex: Int) : VodPlaybackEvent
+
+    /** 关闭全部抽屉。 */
+    data class CloseDrawers(val sessionGeneration: Long) : VodPlaybackEvent
+
+    /** 更新控制层显隐；抽屉打开时宿主应传入 false。 */
+    data class ControlsVisibility(val sessionGeneration: Long, val visible: Boolean) : VodPlaybackEvent
 }
 
 object VodPlaybackUiReducer {
@@ -101,6 +123,10 @@ object VodPlaybackUiReducer {
         is VodPlaybackEvent.Fatal -> sessionGeneration
         is VodPlaybackEvent.Ended -> sessionGeneration
         is VodPlaybackEvent.Progress -> sessionGeneration
+        is VodPlaybackEvent.OpenEpisodeDrawer -> sessionGeneration
+        is VodPlaybackEvent.OpenLineDrawer -> sessionGeneration
+        is VodPlaybackEvent.CloseDrawers -> sessionGeneration
+        is VodPlaybackEvent.ControlsVisibility -> sessionGeneration
     }
 
     /** 归约播放事件。切集或退出后上一会话的迟到事件一律丢弃，不提前清除新会话遮罩。 */
@@ -109,7 +135,17 @@ object VodPlaybackUiReducer {
         return when (event) {
             is VodPlaybackEvent.LoadStarted -> initial(event.sessionGeneration)
 
-            is VodPlaybackEvent.Ready -> state.copy(readyRecorded = true)
+            is VodPlaybackEvent.Ready -> state.copy(
+                readyRecorded = true,
+                // 首帧前 Ready 不清除加载遮罩；首帧后缓冲/重试恢复就绪时回到 PLAYING，避免胶囊卡死。
+                view = if (state.firstFrameShown &&
+                    (state.view == VodPlaybackViewState.REBUFFERING || state.view == VodPlaybackViewState.RETRYING)
+                ) {
+                    VodPlaybackViewState.PLAYING
+                } else {
+                    state.view
+                },
+            )
 
             is VodPlaybackEvent.FirstFrame -> state.copy(
                 firstFrameShown = true,
@@ -134,8 +170,42 @@ object VodPlaybackUiReducer {
                 durationMs = event.durationMs,
                 seekEnabled = event.durationMs != null && event.durationMs > 0L,
             )
+
+            // 抽屉互斥：打开任一抽屉时关闭另一抽屉并隐藏控制层，保证独占手势与焦点。
+            is VodPlaybackEvent.OpenEpisodeDrawer -> state.copy(
+                episodeDrawerOpen = true,
+                lineDrawerOpen = false,
+                activeEpisodeIndex = event.activeEpisodeIndex.coerceAtLeast(-1),
+                controlsVisible = false,
+            )
+
+            is VodPlaybackEvent.OpenLineDrawer -> state.copy(
+                lineDrawerOpen = true,
+                episodeDrawerOpen = false,
+                activeLineIndex = event.activeLineIndex.coerceAtLeast(-1),
+                controlsVisible = false,
+            )
+
+            is VodPlaybackEvent.CloseDrawers -> state.copy(
+                episodeDrawerOpen = false,
+                lineDrawerOpen = false,
+                controlsVisible = true,
+            )
+
+            is VodPlaybackEvent.ControlsVisibility -> state.copy(controlsVisible = event.visible)
         }
     }
+
+    /** 任一抽屉是否打开（供手势互斥与 Back 分层退栈判定）。 */
+    fun isDrawerOpen(state: VodPlaybackUiState): Boolean =
+        state.episodeDrawerOpen || state.lineDrawerOpen
+
+    /**
+     * 快捷入口零死按钮判定：仅当可选集数大于 1 才显示选集入口，
+     * 仅当可用线路数大于 1 才显示线路入口；单集电影与单线会话不得出现可点但无效果的按钮。
+     */
+    fun episodeEntryVisible(episodeCount: Int): Boolean = episodeCount > 1
+    fun lineEntryVisible(lineCount: Int): Boolean = lineCount > 1
 
     /** 已知时长下把 Seek 目标位置夹紧到 [0, duration]，未知时长不产生有效位置。 */
     fun clampSeek(positionMs: Long, durationMs: Long?): Long? {

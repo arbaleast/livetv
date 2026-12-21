@@ -218,4 +218,62 @@ class VodStabilitySessionTest {
         assertEquals(Long.MAX_VALUE, VodSessionController.clampResumePosition(Long.MAX_VALUE, null))
         assertEquals(1_000L, VodSessionController.clampResumePosition(Long.MAX_VALUE, 1_000L))
     }
+
+    // ---------- 线路快照 / 当前索引 / 手动切线（L3 线路抽屉领域侧保证） ----------
+    @Test
+    fun `candidates snapshot and current index reflect ordered untried lines`() {
+        val c1 = candidate("https://a.example.test/1.m3u8", 30)
+        val c2 = candidate("https://b.example.test/2.m3u8", 20)
+        val bad = rejected("http://c.example.test/3.m3u8", 99)
+        val controller = VodSessionController(listOf(c1, bad, c2), sessionGeneration = 7L)
+        assertEquals(-1, controller.currentIndex())
+
+        controller.initial()
+        assertEquals(2, controller.candidatesSnapshot().size)
+        assertEquals(c1.url, controller.candidatesSnapshot()[0].url)
+        assertEquals(c2.url, controller.candidatesSnapshot()[1].url)
+        assertEquals(0, controller.currentIndex())
+        assertFalse(controller.candidatesSnapshot().any { it.url == bad.url })
+
+        // 失败地址不再进入快照
+        controller.onLineFailure(c1.url, StreamResolveError.HTTP_NOT_FOUND)
+        assertEquals(1, controller.candidatesSnapshot().size)
+        assertEquals(0, controller.currentIndex()) // 游标已切到 c2，仍是快照第 0 项
+        assertEquals(c2.url, controller.candidatesSnapshot()[0].url)
+    }
+
+    @Test
+    fun `manual switch to a listed line advances load generation and keeps session`() {
+        val c1 = candidate("https://a.example.test/1.m3u8", 30)
+        val c2 = candidate("https://b.example.test/2.m3u8", 20)
+        val controller = VodSessionController(listOf(c1, c2), sessionGeneration = 9L)
+        controller.initial(startPositionMs = 5_000L)
+        assertTrue(controller.isLoadCurrent(1L))
+
+        val switched = controller.switchTo(c2.url) as VodSessionController.Decision.PlayLine
+        assertEquals(c2.url, switched.candidate.url)
+        assertEquals(2L, switched.loadGeneration)
+        assertEquals(9L, switched.sessionGeneration)
+        assertEquals(5_000L, switched.startPositionMs) // 续播点保留
+        assertTrue(controller.isLoadCurrent(2L))
+        assertEquals(1, controller.currentIndex())
+
+        // 同一地址再切：仍产出 PlayLine（单次切线语义由播放层 applyVodDecision 保证），世代继续递增
+        val again = controller.switchTo(c2.url) as VodSessionController.Decision.PlayLine
+        assertEquals(3L, again.loadGeneration)
+    }
+
+    @Test
+    fun `manual switch to invalid or failed line returns null for zero dead button`() {
+        val c1 = candidate("https://a.example.test/1.m3u8")
+        val bad = rejected("http://c.example.test/3.m3u8", 99)
+        val controller = VodSessionController(listOf(c1, bad))
+        controller.initial()
+
+        assertNull(controller.switchTo(""))
+        assertNull(controller.switchTo("https://missing.example.test/x.m3u8"))
+        assertNull(controller.switchTo(bad.url)) // REJECTED 线路不可切
+        assertTrue(controller.isLoadCurrent(1L)) // 无效切换不递增加载世代
+        assertEquals(0, controller.currentIndex())
+    }
 }

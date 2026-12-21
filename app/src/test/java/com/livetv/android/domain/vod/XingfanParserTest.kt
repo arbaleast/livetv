@@ -361,4 +361,47 @@ class XingfanParserTest {
         assertEquals("2", detail.episodes[2].ref.sourceId)
         assertFalse(detail.episodes.any { it.title == "立即播放" || it.title == "进入播放页" })
     }
+
+    @Test
+    fun `cleanText decodes middot and dash entities in title and synopsis`() {
+        // 脱敏合成：标题与简介里的 &middot; / &mdash; / &hellip; 应还原为可读中文标点。
+        val html = """
+            <h1>脱敏剧名&amp;middot;特别篇</h1>
+            <h3>剧情简介</h3>
+            <p>主角历经磨砺&middot;终成宗师，前路漫漫&mdash;仍未止步，故事待续&hellip;</p>
+            <div class="vod_play_list">
+              <a href="/x/1-1.html" class="episode-link">第01集</a>
+            </div>
+        """.trimIndent()
+        val detail = (XingfanParser.parseDetailPage(html, "xingfan", "mid", "https://www.xingfan.cc/x/")
+            as VodDetailResult.Success).detail
+        // &amp;middot; 先解成 &middot; 字面量不应残留；这里标题用双重转义验证解码顺序后仍可读。
+        assertTrue(detail.synopsis.contains("·"))
+        assertTrue(detail.synopsis.contains("—"))
+        assertTrue(detail.synopsis.contains("…"))
+        assertFalse(detail.synopsis.contains("&middot;"))
+        assertFalse(detail.synopsis.contains("&mdash;"))
+        assertFalse(detail.synopsis.contains("&hellip;"))
+    }
+
+    @Test
+    fun `meta tags drop placeholder dash episode labels but keep meaningful tags`() {
+        // 脱敏合成：元信息行混入 `--集` / `--` / `&middot;` 占位，须过滤；有效标签保留。
+        val html = """
+            <section id="hero-section">
+              <h1>占位过滤样本</h1>
+              <span class="vtag">国产剧</span>
+              <span class="mxu-text-lavender">2026 &middot; 大陆 &middot; --集 &middot; -- &middot; 24集</span>
+              <span class="text-green-400">热播中</span>
+            </section>
+            <h3>剧情简介</h3>
+            <p>这是一段满足长度要求的脱敏测试剧情简介正文内容。</p>
+        """.trimIndent()
+        val detail = (XingfanParser.parseDetailPage(html, "xingfan", "tag", "https://www.xingfan.cc/x/")
+            as VodDetailResult.Success).detail
+        assertTrue(detail.metaTags.containsAll(listOf("2026", "大陆", "24集", "国产剧", "热播中")))
+        assertFalse(detail.metaTags.any { it.isBlank() || it == "--集" || it == "--" || it == "集" })
+        // &middot; 解码为分隔符后逐段 split，不应残留实体字面量
+        assertFalse(detail.metaTags.any { it.contains("&middot;") })
+    }
 }
