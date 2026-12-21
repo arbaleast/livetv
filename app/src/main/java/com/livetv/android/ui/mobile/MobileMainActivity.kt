@@ -46,6 +46,10 @@ import com.livetv.android.data.cctv.CctvEpgRepository
 import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.perf.PerfFaultPlan
+import com.livetv.android.domain.vod.ui.VodEntryVisibility
+import com.livetv.android.domain.vod.ui.VodEntryVisibilityPolicy
+import com.livetv.android.ui.vod.VodCatalogActivity
+import com.livetv.android.ui.vod.VodHostWiring
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.shared.ChannelCategoryPolicy
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
@@ -570,7 +574,31 @@ class MobileMainActivity : AppCompatActivity() {
         }
         binding.mobileSearch.onFocusChangeListener = expandHeaderOnFocus
         binding.mobileRefresh.onFocusChangeListener = expandHeaderOnFocus
+        setupVodEntry()
     }
+
+    /**
+     * Mobile 顶栏影视点播入口：显隐门控与 TV 端同源，Release 恒隐藏、零占位。
+     *
+     * 仅当 Debug 构建且站点配置校验通过并显式开启时展示；点击前先执行既有的跨引擎
+     * 切换清理，再以与门控相同的 optIn 常量进入目录页，杜绝点击闪退/秒关的死按钮。
+     * 不触碰频道列表、搜索、直播播放入口与更新弹窗。
+     */
+    private fun setupVodEntry() {
+        binding.btnVodEntry?.visibility = if (vodEntryVisible()) View.VISIBLE else View.GONE
+        binding.btnVodEntry?.setOnClickListener {
+            PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(VodCatalogActivity::class.java)
+            startActivity(VodCatalogActivity.createIntent(this, VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN))
+        }
+    }
+
+    /** 双端共用的 VOD 入口门控：Debug + 配置校验通过 + 显式开启。 */
+    private fun vodEntryVisible(): Boolean =
+        BuildConfig.DEBUG &&
+            VodEntryVisibilityPolicy.resolve(
+                VodHostWiring.hasValidatedProfile(),
+                VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN,
+            ) == VodEntryVisibility.VISIBLE
 
     // ---------------- 内联实时搜索 ----------------
 

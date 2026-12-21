@@ -145,7 +145,6 @@ class TvThemeGuardTest {
     fun `ac2a shared player host keeps zero diff`() {
         val sharedHost = listOf(
             "app/src/main/res/layout/view_tv_epg_drawer.xml",
-            "app/src/main/res/layout/activity_mobile_main.xml",
             "app/src/main/res/layout/view_mobile_player_chrome.xml",
             "app/src/main/res/drawable/bg_player_drawer_item.xml",
             "app/src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt",
@@ -156,6 +155,39 @@ class TvThemeGuardTest {
         val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
             .filter { path -> sharedHost.any { path == it || path.startsWith(it) } }
         assertEquals(emptyList<String>(), touched)
+    }
+
+    @Test
+    fun `ac2a mobile main layout adds only the gated vod entry`() {
+        val gitPath = "app/src/main/res/layout/activity_mobile_main.xml"
+        val layout = source("src/main/res/layout/activity_mobile_main.xml")
+        // 既有结构控件保留。
+        for (id in listOf(
+            "@+id/layout_top_header", "@+id/top_title", "@+id/mobile_search", "@+id/mobile_refresh",
+            "@+id/layout_search_bar", "@+id/edit_search", "@+id/btn_search_clear",
+            "@+id/btn_search_close", "@+id/btn_empty_retry",
+        )) {
+            assertTrue("顶栏既有控件缺失：$id", layout.contains(id))
+        }
+        // VOD 入口存在且默认隐藏。
+        assertTrue("缺少 VOD 入口", layout.contains("@+id/btn_vod_entry"))
+        assertTrue("VOD 入口文案缺失", layout.contains("@string/vod_entry_title"))
+        assertTrue("VOD 入口图标缺失", layout.contains("@drawable/ic_vod_entry"))
+        val vodBlock = layout.substringAfter("@+id/btn_vod_entry", "").substringBefore("/>", "")
+        assertTrue("VOD 入口默认必须 gone", vodBlock.contains("android:visibility=\"gone\""))
+        // 入口存在性与默认隐藏由源文件校验（上文 source() 断言），与是否已提交无关。
+        // diff 仅在存在未提交改动时拦截无关删改；提交后 diff 为空则正常放行。
+        val diff = git("diff", "--unified=0", "--", gitPath)
+        val removed = diff.filter { it.startsWith("-") && !it.startsWith("---") }
+        assertTrue("移动端主布局不得删改既有行", removed.isEmpty())
+        val added = diff.filter { it.startsWith("+") && !it.startsWith("+++") && it.length > 1 }
+        for (line in added) {
+            val body = line.removePrefix("+").trim()
+            assertTrue(
+                "顶栏新增行越界（非 VOD 入口区间）：$body",
+                body.startsWith("<ImageView") || body.startsWith("android:") || body == "/>",
+            )
+        }
     }
 
     @Test
@@ -174,8 +206,9 @@ class TvThemeGuardTest {
     fun `ac2c mobile theme token definitions untouched`() {
         val mobileRoot = "app/src/main/java/com/livetv/android/ui/mobile/"
         val mobileUpdateDialog = "${mobileRoot}MobileUpdateDialog.kt"
+        val mobileMainActivity = "${mobileRoot}MobileMainActivity.kt"
         val touchedMobile = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
-            .filter { it.startsWith(mobileRoot) && it != mobileUpdateDialog }
+            .filter { it.startsWith(mobileRoot) && it != mobileUpdateDialog && it != mobileMainActivity }
         assertEquals(emptyList<String>(), touchedMobile)
         val colors = source("src/main/res/values/colors.xml")
         for (definition in listOf(
@@ -192,6 +225,49 @@ class TvThemeGuardTest {
         assertTrue(adapter.contains("private val mobileStyle: Boolean = false"))
         assertTrue(adapter.contains("if (mobileStyle)"))
         assertTrue(adapter.contains("ItemMobilePlayerDrawerChannelBinding.inflate"))
+    }
+
+    @Test
+    fun `ac2c mobile main activity adds only the gated vod entry`() {
+        val gitPath = "app/src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt"
+        val activity = source("src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt")
+        // 直播频道打开、抽屉、更新弹窗既有调用仍在。
+        for (token in listOf(
+            "CctvWebPlayerActivity", "NativePlayerHostActivity", "showDebugMenuDialog",
+            "setupSearchActions", "reloadCatalogs",
+        )) {
+            assertTrue("移动端既有逻辑缺失：$token", activity.contains(token))
+        }
+        // VOD 入口门控与 TV 同源，且经跨引擎清理后用同一 optIn 常量启动。
+        assertTrue("VOD 入口未接入", activity.contains("setupVodEntry()"))
+        assertTrue("缺少 Debug 门控", activity.contains("BuildConfig.DEBUG"))
+        assertTrue("缺少配置校验门控", activity.contains("VodHostWiring.hasValidatedProfile()"))
+        assertTrue("缺少显式 optIn 门控", activity.contains("VodEntryVisibilityPolicy.resolve("))
+        assertTrue("缺少 optIn 常量", activity.contains("VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN"))
+        assertTrue("缺少可见性判定", activity.contains("== VodEntryVisibility.VISIBLE"))
+        assertTrue("缺少 VOD 目录启动", activity.contains("VodCatalogActivity.createIntent("))
+        assertTrue(
+            "缺少跨引擎切换清理",
+            activity.contains("PlayerTransitionHelper.dismissOtherEngineBeforeLaunch(VodCatalogActivity::class.java)"),
+        )
+        // diff 仅允许新增 import 与 VOD 入口方法，不得删改既有逻辑。
+        val diff = git("diff", "--unified=0", "--", gitPath)
+        val removed = diff.filter { it.startsWith("-") && !it.startsWith("---") }
+        assertTrue("MobileMainActivity 不得删改既有行", removed.isEmpty())
+        val added = diff.filter { it.startsWith("+") && !it.startsWith("+++") && it.length > 1 }
+        for (line in added) {
+            val body = line.removePrefix("+").trim()
+            assertTrue(
+                "MobileMainActivity 新增行越界（非 VOD 入口）：$body",
+                body.startsWith("import ") || body.contains("Vod") ||
+                    body.contains("setupVodEntry") || body.contains("vodEntryVisible") ||
+                    body.startsWith("*") || body.startsWith("}") || body.startsWith("/**") ||
+                    body.startsWith("BuildConfig.DEBUG") || body.startsWith("View.VISIBLE") ||
+                    body.startsWith("binding.btnVodEntry") || body.startsWith("startActivity(") ||
+                    body.startsWith("PlayerTransitionHelper") || body.startsWith("VodEntryVisibility") ||
+                    body.startsWith("VodHostWiring") || body.startsWith(") == VodEntryVisibility.VISIBLE"),
+            )
+        }
     }
 
     @Test
