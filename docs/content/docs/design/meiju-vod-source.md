@@ -17,7 +17,7 @@ weight: 32
 | 用户提供 HAR（`www.xingfan.cc_Archive [26-12-20 10-04-48].har`） | 目标站 1 个页面、9 条请求：详情页、播放页、播放器页各 1 条 HTML，6 条图片请求返回 302 | 目标站从目录到播放器的真实请求顺序与响应正文 |
 | 抓包正文留存 | 详情页、播放页、播放器页三份 HTML 存于临时目录 `.tmp/har-recon/`，未入库 | 提取播放器参数、选集链接与播放器脚本 |
 | 在线复核（目标站详情与播放页） | `https://www.xingfan.cc/xijupian/gongfu2026/` 与 `/xijupian/gongfu2026/1-1.html` 均返回 HTTP/2 200、`server: nginx`、`cf-mitigated` 为空；播放页内联对象给出聚合 id `CMjg0NjVfMG1hYw==` | 目标站当前可达，聚合 id 可从静态 HTML 提取，无需执行脚本 |
-| 在线复核（目标站列表与跨栏目） | `/xijupian/` 单页 24 部（去重前 48 个详情链接）、共 2534 部、末页 `index-106.html`；抽查 `/dianshiju/`、`/dongman/` 列表页与动漫详情页、播放页，卡片类 `proto-rim group`、分页 `/<栏目>/index-N.html` 与播放器内联对象一致 | 多栏目共用同一列表卡片、分页与播放器模板，可共用同一解析器版本 |
+| 在线复核（目标站列表与跨栏目） | `/dianying/`（13578 部、末页 `index-566.html`）、`/dianshiju/`（末页 `index-579.html`）、`/xijupian/`（2534 部、末页 `index-106.html`）、`/dongman/`（末页 `index-5.html`）均为单页 24 部、`a.proto-rim.group` 网格卡片与 `/<栏目>/index-N.html` 分页模板；`/zongyi/` 共用同一模板，上游当前精选 0 部 | 多栏目共用同一列表卡片、分页与播放器模板，全量电影入口应指向 `/dianying/` |
 | 在线复核（聚合接口） | 播放器页 `https://new.playerla.com/parse?id=...` 返回 HTTP 200；`back.playerla.com/s/mjplay/api/hub/resolve` 在终端代理出口与真机常规网络均返回 HTTP 403 与 `cf-mitigated: challenge`；`new.playerla.com/api/hub/resolve` 在两种网络下均返回 HTTP 200 与线路 JSON | 聚合路径存在挑战差异，但目标站样本存在原生可达的合法解析路径 |
 
 > [!NOTE] 口径
@@ -31,12 +31,18 @@ weight: 32
 
 | 步骤 | 目标站证据 | 产物 |
 |---|---|---|
-| 分类入口 | 站点根路径实测给出电视剧、电影、动漫、综艺四大栏目及子栏目；分类列表页 `/xijupian/` 单页 24 部（去重前 48 个详情链接），共 2534 部，末页 `/xijupian/index-106.html` | 分类路径与展示名 |
-| 列表页 | 详情卡片是 `<a href="/<分类>/<标识>/" class="proto-rim group">`，海报在 `img src`、标题在 `img alt` 与相邻标题段落；分页链接形如 `/xijupian/index-2.html`，首页不带编号 | 列表字段映射与翻页规则已有实证 |
-| 详情页 | 页面含简介、海报、追剧与收藏按钮，脚本带 `data-id` 与 `data-cid`；选集区给出链接 `/xijupian/gongfu2026/1-1.html` | 剧集元数据（编号、分类、海报）与选集链接 |
+| 分类入口 | 站点根路径实测给出电视剧（`/dianshiju/`）、电影（`/dianying/`，13578 部、末页 `index-566.html`）、动漫（`/dongman/`）、综艺（`/zongyi/`，当前 0 部）四大主栏目及子栏目（如喜剧片 `/xijupian/` 共 2534 部、末页 `index-106.html`） | 四大主栏目分类路径与展示名 |
+| 列表页 | 网格容器内每张卡片外层即 `<a href="/<子栏目>/<标识>/" class="proto-rim group">`（单页 24 张），海报在 `img src`（部分条目可为空串），纯片名在卡片主标题段落与 `img alt`，地区/年份/更新状态位于独立子节点；分页链接形如 `/<栏目>/index-2.html`，首页不带编号 | 列表字段映射与翻页规则已有实证 |
+| 详情页 | `#hero-section` 含首个 `h1` 纯片名、主海报 `img.mxu-ar23-cover`（另有 `og:image` 与背景图）、元信息标签与“立即播放”按钮；`#playlist` 含 `data-tab-target="detail_line_N"` 源切换按钮与对应 `#detail_line_N` 面板内的 `a.episode-link` 选集链接 | 剧集元数据、可读源名与选集链接边界 |
 | 播放页 | 内联对象 `zanpiancms_player` 给出 `url`（聚合 id）、`name`（`juhe`）、`apiurl`（`//new.playerla.com/parse?id=`）；`guestPayload` 给出 `vod_id`、`sid`、`pid`、`title`、`part`、`pic`、`play_url`、`type` | 聚合 id 与可映射为领域条目的最小字段集 |
 
 聚合 id 由播放页内联对象提供，`gongfu2026` 当前值为 `CMjg0NjVfMG1hYw==`；动漫样本 `longzhigupoxiaoqibing` 为 `CMTQzNjNfMGp1aGU=`，两者 `name` 均为 `juhe`、`apiurl` 均为 `//new.playerla.com/parse?id=`。同一页面的 `guestPayload` 说明游客态即可拿到完整元数据，样本里没有要求登录或会员。聚合 id 不能由 `vod_id`、`sid`、`pid` 本地推导，必须由播放页静态 HTML 提取。
+
+目录页与详情页静态解析须遵守以下真实 DOM 边界：
+
+- **目录页网格与隐藏列表视图隔离**：列表页同时输出 `viewMode==='grid'`（24 张 `a.proto-rim.group` 网格卡片）与紧随其后的隐藏 `viewMode==='list'`（24 条无 `proto-rim` 的列表项，内含片名与地区、年份、状态拼接文本）。解析器必须以完整的 `<a ... class="...proto-rim...">...</a>` 标签为卡片边界（兼容属性顺序）或限定在网格容器内，禁止在 `class=` 属性位置切片导致丢卡并跨入隐藏列表视图引发图文错位；纯片名从主标题段落提取（回退 `img alt`），地区、年份、更新状态独立提取不拼入标题；海报读取 `img src`（兼容 `data-original` 与 `data-src`），空串留空由界面降级占位图。
+- **详情页主海报优先级**：优先提取 `#hero-section` 内的 2:3 竖版封面 `img.mxu-ar23-cover`，次选 `<meta property="og:image">`；禁止按泛 `object-cover` 抓取整页首个图片，否则会误抓顶部导航「近期热播」下拉框中的推荐缩略图。
+- **详情页播放源名与选集隔离**：播放源按钮位于 `#playlist` 内 `data-tab-group="detail-lines"` 下的 `data-tab-target="detail_line_N"`，按钮文本即对应源的可读名称（如“云播”）；选集链接必须严格限定在各 `<div id="detail_line_N">` 面板内的 `a.episode-link` 节点提取，禁止全页扫描 `.html` 链接，以隔离 `#hero-section` 的“立即播放”按钮与 `#playlist` 顶部的“进入播放页”按钮。热播剧集头部可能标注总集数，实际可播集数以对应源面板内的 `a.episode-link` 为准。
 
 > [!NOTE] 合规边界
 > 游客态可读取数据不等于获得在应用中二次分发或播放的授权。内容访问、播放使用、分发与再传播三项授权需另行确认，未确认前不接入真实内容。
@@ -128,7 +134,7 @@ G1 至 G3 按先证伪或证实链路的顺序推进，G5 为产品拍板。本�
 | 门禁 | 验证内容 | 可验收结果 | 当前状态 |
 |---|---|---|---|
 | G1 目标站身份与列表样本 | 确认 `xingfan.cc` 当前有效可访问地址，取得列表页、分页规则、目录规模、详情页与播放页样本 | 现行列表页与播放页可达，聚合 id 可提取 | 已闭合：详情页与播放页均 200，聚合 id `CMjg0NjVfMG1hYw==`；`/xijupian/` 单页 24 部、共 2534 部、末页 `index-106.html` |
-| G2 模板与协议逐字段比对 | 核对 `xingfan.cc` 站内多栏目的列表卡片、分页、播放器内联对象与聚合 URL 规则是否一致 | 明确能否共用同一解析器版本 | 已闭合：电影、电视剧、动漫列表页与动漫详情、播放页共用卡片类 `proto-rim group`、分页规则与 `zanpiancms_player`（`name: juhe`、`apiurl: //new.playerla.com/parse?id=`），聚合 id 仅值不同 |
+| G2 模板与协议逐字段比对 | 核对 `xingfan.cc` 站内多栏目的列表卡片、分页、播放器内联对象与聚合 URL 规则是否一致 | 明确能否共用同一解析器版本 | 已闭合：全量电影（`/dianying/`，13578 部、末页 `index-566.html`）、电视剧（`/dianshiju/`）、动漫（`/dongman/`）与喜剧片（`/xijupian/`）均共用 24 卡 `a.proto-rim.group` 网格、分页规则与 `zanpiancms_player`（`name: juhe`、`apiurl: //new.playerla.com/parse?id=`），`/zongyi/` 模板一致且当前 0 部 |
 | G3 聚合接口与原生直连双验证 | 取 `hub/resolve` 真实 JSON、非签名线路字段；在终端代理出口与真机常规网络用无浏览器 Cookie 的原生客户端分别直连 | 区分路径级挑战与原生可达路径，给出合法可用访问路径 | 已闭合：终端与真机下 `back` 带前缀路径 403 挑战、`new` 无前缀路径 200；取得 5 条非签名线路，`cleanUrl` 均指向挑战路径，原生直连用 `lines[].url`；未取完整浏览器 HAR，不作为放行条件 |
 | G4 原生播放实测 | 选取一条有合法依据的非签名线路完成 Media3 真机起播与分片行为核对 | 起播、续播、切线路稳定，分片 Header 明确 | 样本线路已在真机常规网络起播并通过 P4 稳定性矩阵；清单存在 `DISCONTINUITY` 广告贴片、无 `EXT-X-KEY`；有效期窗口与全线路稳定性以 P4 结论为准 |
 | G5 产品与领域模型拍板 | 确定方案 A 与方案 B、TV 端入口、点播交互边界与使用许可 | 形成可落入实现设计的结论 | 方案 B 已在正式接入设计获批，P5 已冻结界面与交互结论；三项使用许可与生产门禁未闭合，是否启动界面编码待人工拍板 |

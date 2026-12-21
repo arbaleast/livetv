@@ -56,6 +56,8 @@ data class VodWorkSummary(
     val title: String,
     val posterUrl: String,
     val detailPageUrl: String,
+    val badgeText: String = "",
+    val subtitle: String = "",
 )
 
 data class VodWorkDetail(
@@ -65,6 +67,8 @@ data class VodWorkDetail(
     val posterUrl: String,
     val synopsis: String,
     val episodes: List<VodEpisode>,
+    val metaTags: List<String> = emptyList(),
+    val sourceNames: Map<String, String> = emptyMap(),
 )
 
 data class VodEpisode(
@@ -94,7 +98,7 @@ object VodEpisodeOrdering {
 
 排序规则：全部条目都有 `sortKey` 时按该键升序稳定排列，同键保持输入顺序；只要有任一条目 `sortKey` 为空，整批保留 Adapter 输入的源站顺序。产出 `VodEpisode` 时只取 `title` 与 `ref`，`sortKey` 不进入实体。P3 的排序单测直接调用 `VodEpisodeOrdering.sorted` 并断言产出顺序，签名在此冻结。
 
-`detailPageUrl` 让列表卡片在进程内显式定位详情页，不靠 `workId` 拼路径。`posterUrl` 在列表卡片与详情容器各留一份，由抓取结果直接写入。
+`detailPageUrl` 让列表卡片在进程内显式定位详情页，不靠 `workId` 拼路径。`posterUrl` 在列表卡片与详情容器各留一份，由抓取结果直接写入。`VodWorkSummary` 的 `badgeText`（更新状态或清晰度角标）与 `subtitle`（地区、年份等弱化副信息）及 `VodWorkDetail` 的 `metaTags`（元信息胶囊）均为带默认值的可选展示字段，独立于纯片名 `title`，严禁将副信息拼接进 `title`。`VodWorkDetail.sourceNames` 以保持插入顺序的 `sourceId` 到可读源名映射承载站点播放源名称（不单独新建播放源实体），供界面在单源副文案与多源胶囊中直接呈现。
 
 ### 1.3 剧集引用的显式定位与进程内重建
 
