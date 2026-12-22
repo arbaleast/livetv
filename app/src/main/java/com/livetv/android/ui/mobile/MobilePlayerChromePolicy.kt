@@ -4,6 +4,7 @@ import com.livetv.android.data.cctv.CctvEpgRepository
 import com.livetv.android.domain.epg.CctvEpgResolution
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.util.VideoEnhanceMode
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 共享播放器外框运行模式：默认 [LIVE] 保证直播宿主零改动与零回归。 */
@@ -712,3 +713,78 @@ data class MobilePlayerMoreIndicatorState(
     val videoInfoVisible: Boolean = false,
     val aspectRatioNonDefault: Boolean = false,
 )
+
+/**
+ * VOD 进度条拖拽与松手后乐观保持窗口的纯状态机（零 Android 依赖，可纯 JVM 单测）。
+ *
+ * 控制器只负责读写 Android 控件；何时抑制播放器回传进度、何时解除乐观保持统一由这里判定。
+ * - 用户拖拽中：禁止播放器回传进度覆盖 SeekBar；
+ * - 松手后 [HOLD_MS] 内：保持目标位置，直到播放器回报追平目标（误差 ≤ [TOLERANCE_MS]）或超时；
+ * - 新拖拽、隐藏控件、锁屏、重置与释放时清空窗口，避免状态卡死。
+ */
+class MobilePlayerVodSeekState(
+    private val holdMs: Long = HOLD_MS,
+    private val toleranceMs: Long = TOLERANCE_MS,
+) {
+    /** 用户手指是否正按在进度条上拖动。 */
+    var userSeeking: Boolean = false
+        private set
+
+    private var pendingTargetMs: Long? = null
+    private var holdUntilMs: Long = 0L
+
+    /** 开始新拖拽：清掉上一轮乐观窗口，进入用户拖拽态。 */
+    fun beginUserSeek() {
+        userSeeking = true
+        clearPending()
+    }
+
+    /** 松手：记录目标位置并开启 [holdMs] 乐观保持窗口。 */
+    fun endUserSeek(targetMs: Long, nowMs: Long) {
+        userSeeking = false
+        pendingTargetMs = targetMs.coerceAtLeast(0L)
+        holdUntilMs = nowMs + holdMs
+    }
+
+    /**
+     * 播放器回报的 [positionMs] 是否允许写回 SeekBar 与时间文本。
+     * 追平或超时后清除窗口并放行；窗口内未追平的旧进度返回 false。
+     */
+    fun shouldApplyReportedPosition(positionMs: Long, nowMs: Long): Boolean {
+        if (userSeeking) return false
+        val target = pendingTargetMs ?: return true
+        val caughtUp = abs(positionMs - target) <= toleranceMs
+        if (caughtUp || nowMs >= holdUntilMs) {
+            clearPending()
+            return true
+        }
+        return false
+    }
+
+    /** 窗口内当前应维持显示的目标位置；无窗口或已过期返回 null 并顺手清理。 */
+    fun holdTargetOrNull(nowMs: Long): Long? {
+        if (userSeeking) return null
+        val target = pendingTargetMs ?: return null
+        if (nowMs >= holdUntilMs) {
+            clearPending()
+            return null
+        }
+        return target
+    }
+
+    /** 隐藏控件 / 锁屏 / 重置 / 释放时兜底清空，避免拖拽标志或保持窗口卡死。 */
+    fun reset() {
+        userSeeking = false
+        clearPending()
+    }
+
+    private fun clearPending() {
+        pendingTargetMs = null
+        holdUntilMs = 0L
+    }
+
+    companion object {
+        const val HOLD_MS: Long = 1_500L
+        const val TOLERANCE_MS: Long = 1_500L
+    }
+}

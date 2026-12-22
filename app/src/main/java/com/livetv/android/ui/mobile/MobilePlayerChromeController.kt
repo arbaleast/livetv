@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -159,7 +160,7 @@ internal class MobilePlayerChromeController(
         (binding.chromePlayPause.layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart ?: 0
 
     /** VOD 模式运行态（轻量展示数据，零领域耦合）。 */
-    private var vodSeekingByUser = false
+    private val vodSeekState = MobilePlayerVodSeekState()
     private var vodDurationMs: Long? = null
     private var vodErrorSecondaryVisible: Boolean = false
     private var vodErrorSecondaryTabIndex: Int = 1
@@ -528,26 +529,47 @@ internal class MobilePlayerChromeController(
     private fun bindVodSeekBarListener() {
         binding.chromeVodSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
+                if (fromUser && vodSeekState.userSeeking) {
                     val duration = vodDurationMs
                     if (duration != null && duration > 0L) {
-                        binding.chromeVodPosition.text = formatVodTime(progress.toLong())
+                        setVodPositionText(progress.toLong())
                     }
                 }
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                vodSeekingByUser = true
+                if (!ensureVodSeekCanStart()) {
+                    abortVodSeeking()
+                    return
+                }
+                vodSeekState.beginUserSeek()
+                seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
                 stateMachine.enterBrowsing()
                 rescheduleAutoHideIfNeeded()
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                vodSeekingByUser = false
-                stateMachine.exitBrowsing()
+                seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
+                if (!vodSeekState.userSeeking) {
+                    stateMachine.exitBrowsing()
+                    rescheduleAutoHideIfNeeded()
+                    return
+                }
                 val duration = vodDurationMs
-                if (duration != null && duration > 0L) {
-                    val target = (seekBar?.progress?.toLong() ?: 0L).coerceIn(0L, duration)
+                val target = if (duration != null && duration > 0L) {
+                    (seekBar?.progress?.toLong() ?: 0L).coerceIn(0L, duration)
+                } else {
+                    null
+                }
+                if (target != null) {
+                    // 先进入乐观保持窗口并把进度条/时间钉在目标值，再异步通知播放器 seek，避免旧进度回写造成回弹
+                    vodSeekState.endUserSeek(target, SystemClock.elapsedRealtime())
+                    applyVodSeekTarget(target)
+                } else {
+                    vodSeekState.reset()
+                }
+                stateMachine.exitBrowsing()
+                if (target != null) {
                     vodCallbacks?.onSeekTo(target)
                 }
                 rescheduleAutoHideIfNeeded()
@@ -878,18 +900,60 @@ internal class MobilePlayerChromeController(
             if (binding.chromeVodSeekBar.max != maxProgress) {
                 binding.chromeVodSeekBar.max = maxProgress
             }
-            if (!vodSeekingByUser) {
+            val nowMs = SystemClock.elapsedRealtime()
+            if (vodSeekState.shouldApplyReportedPosition(positionMs, nowMs)) {
                 binding.chromeVodSeekBar.progress = positionMs.coerceIn(0L, maxProgress.toLong()).toInt()
-                binding.chromeVodPosition.text = formatVodTime(positionMs)
+                setVodPositionText(positionMs)
+            } else {
+                // 乐观窗口内播放器仍在回报旧进度：保持松手目标，不被旧值拽回
+                vodSeekState.holdTargetOrNull(nowMs)?.let { target ->
+                    applyVodSeekTarget(target)
+                }
             }
             binding.chromeVodDuration.text = formatVodTime(durationMs)
             binding.chromeVodDuration.visibility = View.VISIBLE
         } else {
+            abortVodSeeking()
             binding.chromeVodSeekBar.isEnabled = false
             binding.chromeVodSeekBar.progress = 0
             binding.chromeVodPosition.text = positionMs?.let { formatVodTime(it) } ?: "--:--"
             binding.chromeVodDuration.text = ""
             binding.chromeVodDuration.visibility = View.GONE
+        }
+    }
+
+    /**
+     * 进度条起拖前确认可交互状态：面板可能正处于 150ms 淡出中（View 仍 VISIBLE 但相位已 Hidden）。
+     * 此时用户手指已落到进度条上，直接按显式交互重新呼出并取消淡出，避免拖到一半被置 GONE。
+     */
+    private fun ensureVodSeekCanStart(): Boolean {
+        if (stateMachine.state.phase != ChromeUiPhase.Hidden) return true
+        if (isScreenLocked || isInPictureInPicture || isDrawerOpen || isEpgDrawerOpen || isMorePanelOpen) return false
+        stateMachine.showControls()
+        applyPhaseToViews(animate = false)
+        return stateMachine.state.phase == ChromeUiPhase.Visible
+    }
+
+    /** 隐藏 / 锁屏 / 重置 / detach 兜底：清空拖拽与乐观保持状态，避免标志或窗口卡死。 */
+    private fun abortVodSeeking() {
+        vodSeekState.reset()
+        binding.chromeVodSeekBar.parent?.requestDisallowInterceptTouchEvent(false)
+    }
+
+    private fun applyVodSeekTarget(targetMs: Long) {
+        val maxProgress = binding.chromeVodSeekBar.max
+        binding.chromeVodSeekBar.progress = if (maxProgress > 0) {
+            targetMs.coerceIn(0L, maxProgress.toLong()).toInt()
+        } else {
+            0
+        }
+        setVodPositionText(targetMs)
+    }
+
+    private fun setVodPositionText(positionMs: Long) {
+        val formatted = formatVodTime(positionMs)
+        if (binding.chromeVodPosition.text?.toString() != formatted) {
+            binding.chromeVodPosition.text = formatted
         }
     }
 
@@ -1038,6 +1102,7 @@ internal class MobilePlayerChromeController(
     }
 
     private fun hideViewImmediately(view: View) {
+        if (view === binding.chromeVodSeekPanel) abortVodSeeking()
         view.animate().cancel()
         view.alpha = 1f
         view.visibility = View.GONE
@@ -1153,6 +1218,7 @@ internal class MobilePlayerChromeController(
      * 用于 PixelCopy 截取上一台纯净尾帧前消除任何残留浮层。
      */
     fun dismissAllImmediately() {
+        abortVodSeeking()
         handler.removeCallbacks(autoHideControlsRunnable)
         handler.removeCallbacks(autoHideLockRunnable)
         handler.removeCallbacks(autoHideHudRunnable)
@@ -1492,6 +1558,7 @@ internal class MobilePlayerChromeController(
             fadeOutToGone(binding.chromeTopBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
         }
         if (prevBottom && !next.bottomBarVisible) {
+            abortVodSeeking()
             fadeOutToGone(binding.chromeBottomBar, MobilePlayerChromePolicy.CHROME_FADE_MS)
             if (mode == ChromeMode.VOD) {
                 fadeOutToGone(binding.chromeVodSeekPanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
@@ -1532,6 +1599,7 @@ internal class MobilePlayerChromeController(
         callbacks.onLockStateChanged(next.isScreenLocked)
 
         if (next.isScreenLocked) {
+            abortVodSeeking()
             hideEpgGuideViews(animate = true)
             hideViewImmediately(binding.chromeEpgDrawerScrim)
             hideViewImmediately(binding.chromeEpgDrawerPanel)
@@ -2085,6 +2153,7 @@ internal class MobilePlayerChromeController(
                 view.visibility = View.VISIBLE
             }
         } else {
+            if (view === binding.chromeVodSeekPanel) abortVodSeeking()
             if (animate) {
                 fadeOutToGone(view, MobilePlayerChromePolicy.CHROME_FADE_MS)
             } else {
@@ -2110,11 +2179,13 @@ internal class MobilePlayerChromeController(
 
     private fun fadeOutToGone(view: View, durationMs: Long) {
         if (view.visibility != View.VISIBLE) return
+        if (view === binding.chromeVodSeekPanel) abortVodSeeking()
         view.animate().cancel()
         view.animate()
             .alpha(0f)
             .setDuration(durationMs)
             .withEndAction {
+                if (view === binding.chromeVodSeekPanel) abortVodSeeking()
                 view.visibility = View.GONE
                 view.alpha = 1f
             }
@@ -2197,6 +2268,7 @@ internal class MobilePlayerChromeController(
     }
 
     fun release() {
+        abortVodSeeking()
         handler.removeCallbacksAndMessages(null)
         binding.chromeTopBar.animate().cancel()
         binding.chromeBottomBar.animate().cancel()

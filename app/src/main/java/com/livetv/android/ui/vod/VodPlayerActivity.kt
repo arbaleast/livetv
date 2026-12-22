@@ -721,7 +721,7 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val PROGRESS_TICK_MS = 500L
+        private const val PROGRESS_TICK_MS = 250L
         private const val EDGE_EXCLUSION_DP = 24f
         private const val TAB_EPISODES = 0
         private const val TAB_LINES = 1
