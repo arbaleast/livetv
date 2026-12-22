@@ -58,6 +58,20 @@ class VodMultiSiteUiGuardTest {
     }
 
     @Test
+    fun `disabled site detail intent and loader degrade without throwing or requesting`() {
+        val detail = read("src/main/java/com/livetv/android/ui/vod/VodDetailActivity.kt")
+        assertFalse(detail.contains("checkNotNull(VodHostWiring.catalogLoader"))
+        assertTrue(detail.contains("getStringExtra(EXTRA_SITE_KEY)"))
+        assertTrue(detail.contains("EXTRA_SITE_KEY = \"siteKey\""))
+        assertTrue(detail.contains("VodHostWiring.catalogLoader(requestedSiteKey) == null"))
+        val loaderGuard = detail.substringAfter("private fun loadDetail").substringBefore("loadJob = lifecycleScope.launch")
+        assertTrue(loaderGuard.contains("val loader = VodHostWiring.catalogLoader(work.siteKey)"))
+        assertTrue(loaderGuard.contains("if (loader == null)"))
+        assertTrue(loaderGuard.contains("showHint(\"该来源已下线\")"))
+        assertTrue(loaderGuard.contains("return"))
+    }
+
+    @Test
     fun `player exposes automatic mode label and manual line takeover without persistent line wall`() {
         val chrome = read("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromeController.kt")
         assertTrue(chrome.contains("fun onVodModeClick()"))

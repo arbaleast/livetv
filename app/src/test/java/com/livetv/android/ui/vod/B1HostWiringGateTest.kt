@@ -127,6 +127,17 @@ class B1HostWiringGateTest {
     }
 
     @Test
+    fun `one shot handoff is configured after startup clearing and cannot be wiped immediately`() {
+        val activity = File("src/main/java/com/livetv/android/ui/vod/VodPlayerActivity.kt")
+            .readText(Charsets.UTF_8)
+        val startIndex = activity.indexOf("playerManager.start(null)")
+        val configureIndex = activity.indexOf("playerManager.configureVodOneShot(")
+        assertTrue("起播前必须先完成 PlayerManager.start", startIndex >= 0)
+        assertTrue("one-shot 必须在 start 清理之后写入", configureIndex > startIndex)
+        assertEquals(1, Regex("playerManager\\.start\\(").findAll(activity).count())
+    }
+
+    @Test
     fun `one shot memory handoff bypasses site headers and uses redirected base`() {
         val factory = File("src/main/java/com/livetv/android/media/ScopedHeaderDataSourceFactory.kt").readText(Charsets.UTF_8)
         assertTrue(factory.contains("VodOneShotManifestResolver.resolve"))

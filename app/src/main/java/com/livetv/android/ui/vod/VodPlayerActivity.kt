@@ -155,8 +155,20 @@ internal class VodPlaybackStatsTracker(
 
     fun onPlaybackReady() {
         isBuffering = false
+        isSeeking = false
         bufferEpisodeActive = false
         if (!isPlaying) wasPlaying = false
+    }
+
+    /** 播放器错误：flush 当前有效区间并复位 seek/缓冲标记，避免后续重缓冲被永久屏蔽。 */
+    fun onPlaybackError(nowMs: Long = clockMs()): Long {
+        val total = flushPlayed(nowMs)
+        isPlaying = false
+        isBuffering = false
+        isSeeking = false
+        wasPlaying = false
+        bufferEpisodeActive = false
+        return total
     }
 
     /** 切集、切线或跨源续播：flush 后开启新播放尝试，返回重置前的累计值。 */
@@ -855,6 +867,7 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun handleFailoverError(error: PlaybackError) {
+        vodStatsTracker.onPlaybackError()
         val siteError: VodSiteError = when (error) {
             is PlaybackError.HttpStatus -> VodSiteError.HttpStatus(
                 error.code,

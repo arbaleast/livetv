@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -52,6 +53,12 @@ class VodDetailActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val requestedSiteKey = intent.getStringExtra(EXTRA_SITE_KEY)
+        if (requestedSiteKey != null && VodHostWiring.catalogLoader(requestedSiteKey) == null) {
+            Toast.makeText(this, "该来源已下线", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
         work = VodNavigationHolder.takeDetail(
             intent.getLongExtra(EXTRA_NAV_TOKEN, -1L),
         ) ?: run {
@@ -109,11 +116,14 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun loadDetail(generation: Long) {
         loadJob?.cancel()
+        val loader = VodHostWiring.catalogLoader(work.siteKey)
+        if (loader == null) {
+            showHint("该来源已下线")
+            return
+        }
         loadJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                checkNotNull(VodHostWiring.catalogLoader(work.siteKey)) {
-                    "No catalog loader for enabled site: ${work.siteKey}"
-                }.loadDetail(work.workId, work.detailPageUrl)
+                loader.loadDetail(work.workId, work.detailPageUrl)
             }
             state = VodDetailUiReducer.reduce(
                 state,
@@ -288,6 +298,7 @@ class VodDetailActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
+        const val EXTRA_SITE_KEY = "siteKey"
         private const val WIDE_BREAKPOINT_DP = 600
         private const val EPISODE_SPAN_COMPACT = 4
         private const val EPISODE_SPAN_WIDE = 6

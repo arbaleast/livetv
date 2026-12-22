@@ -231,6 +231,7 @@ class B1FailoverControllerTest {
         controller.observeInputFormat("video/avc", 5_000_000)
         controller.observeRebuffer(atDiscontinuity = false)
         controller.observeRebuffer(atDiscontinuity = true) // #EXT-X-DISCONTINUITY 不当作广告重缓冲
+        controller.observePlayedDuration(30_000L)
         controller.observePlayedDuration(60_000L)
         controller.commitObservation(VodQualityOutcome.SUCCESS)
 

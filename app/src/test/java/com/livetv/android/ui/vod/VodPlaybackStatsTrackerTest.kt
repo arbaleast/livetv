@@ -84,6 +84,32 @@ class VodPlaybackStatsTrackerTest {
     }
 
     @Test
+    fun `playback ready clears a stuck seek flag`() {
+        val tracker = VodPlaybackStatsTracker()
+        tracker.onFirstFrame()
+        tracker.onPlayingChanged(true, nowMs = 1_000L)
+        tracker.onSeekStarted()
+
+        tracker.onPlaybackReady()
+
+        assertTrue(tracker.onBufferingStarted())
+    }
+
+    @Test
+    fun `playback error flushes total and clears seek and buffering flags`() {
+        val tracker = VodPlaybackStatsTracker()
+        tracker.onFirstFrame()
+        tracker.onPlayingChanged(true, nowMs = 1_000L)
+        tracker.onSeekStarted()
+
+        assertEquals(2_500L, tracker.onPlaybackError(nowMs = 3_500L))
+        assertEquals(2_500L, tracker.playedTotalMs)
+
+        tracker.onPlayingChanged(true, nowMs = 4_000L)
+        assertTrue(tracker.onBufferingStarted())
+    }
+
+    @Test
     fun `load duration is never written as ttfb`() {
         val source = File("src/main/java/com/livetv/android/ui/vod/VodPlayerActivity.kt")
             .readText(Charsets.UTF_8)
