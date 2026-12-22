@@ -41,6 +41,7 @@ section_index: cards
 | 播放内核 | [4K 点播迁原生 Media3]({{< relref "/docs/develop/player/cctv4k-native-media3" >}}) | 离线 HLS 通道、点播状态机与双端路由 |
 | 播放内核 | [4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}}) | VOD 导出族分派、会话驱动与降级边界（当前回退 WebView） |
 | 播放内核 | [性能监测与 Debug 工具]({{< relref "/docs/develop/player/playback-perf-debug" >}}) | 双引擎性能打点、结构化日志与 Debug 故障注入 |
+| 播放内核 | [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}}) | `PlayerManager` VOD 接入、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移 |
 | 交互与界面 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) | 双端入口分流、遥控器按键与触控浮层 |
 | 交互与界面 | [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | 首页、搜索、详情、播放与失败态的双端交互契约 |
 | 交互与界面 | [电视端节目单界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 电视端 EPG 界面接线 |

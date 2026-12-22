@@ -31,7 +31,7 @@ VOD 是独立于直播的第六条数据链路，用独立领域对象承载影�
 
 **处理**。目录、详情、线路解析分三级懒加载，各自带世代与在途标记，过期回包不提交给界面或会话；目录按站点与分类分页合并，详情失败不覆盖已缓存详情，线路解析结果交给 `PlayerManager` 的 VOD 会话入口。线路选择、URL 安全校验与请求头隔离是 `domain/vod/` 纯策略，互不混淆；站点启用与紧急停用由 `VodSiteGate` 控制；生产装配放行 `ikanbot`、`ncat22`、`xingfan`，`pomo` 默认关闭，入口仍仅在 Debug 构建显示。
 
-**存储**。目录、详情与会话解析结果全部驻留进程内存，不落盘、不做跨进程续播；`VodCatalogCoordinator` 管目录与详情快照及世代，`VodSessionCacheResolver` 管线路会话缓存。进程结束即丢失，冷启动从站点画像重新组装。
+**存储**。VOD 存储按内存运行态与私有磁盘缓存严格分离：详情快照、线路会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）与短期负缓存（`VodLineNegativeCache`）仅驻留进程内存，进程结束即释放，严禁落盘流地址、签名 URL、Token、Cookie 或原始 HTML；L1 首屏兜底快照（`VodCatalogSnapshotStore`）、海报字节缓存（`VodPosterDiskCache`）、搜索历史（`VodSearchHistoryStore`）与聚合源质量统计（`FileVodSourceQualityStore`）落在应用私有目录，受门控、TTL 与 schema 版本约束，具体明细见下方[存储边界总表](#storage-boundary-table)。
 
 ## 频道目录数据
 
@@ -170,7 +170,7 @@ flowchart TD
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
-| VOD 影视内容 | 目录 / 详情 / 线路会话快照、世代与在途标记、海报内存 LRU 与失败冷却 | 私有缓存目录 `cacheDir/vod_snapshots/`（L1 第 1 页轻量兜底快照）与 `cacheDir/vod_posters/`（海报字节缓存，不含流地址与原始 HTML） | `VodCatalogCoordinator` / `VodSessionCacheResolver` / `VodCatalogSnapshotStore` / `VodPosterDiskCache` | 仅可重建的目录快照与海报磁盘缓存保留；会话与内存态不保留 | 内存按短 TTL 与 LRU 淘汰；磁盘快照按 TTL 过期自清，海报按写入时间淘汰（FIFO，不因读取续期）并带 TTL，门控关闭零读写 |
+| VOD 影视内容 | 目录 / 详情快照、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存 LRU | 私有缓存 `cacheDir/vod_snapshots/`（`VodCatalogSnapshotStore`）、`cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立轻量偏好（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘流地址、签名 URL、Token、Cookie 与原始 HTML | `VodCatalogCoordinator` / `VodCatalogSnapshotStore` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodLineNegativeCache` / `VodSessionCacheResolver` / `VodOneShotManifestHandoff` | 仅 L1 快照、海报字节、搜索历史与兼容 schema 的质量统计保留；会话缓存、一次性清单与负缓存不保留 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；磁盘快照与质量统计按 TTL / schema 清理，海报按写入时间 FIFO 与 TTL 淘汰，门控关闭零读写 |
 {#storage-boundary-table .wide}
 
 ## 改完跑哪些单测
@@ -201,4 +201,4 @@ flowchart TD
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控差异见[VOD 多站架构设计]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控与故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。

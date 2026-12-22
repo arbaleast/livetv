@@ -5,10 +5,10 @@ description: 冻结 VOD 方案 B 从单站扩展到多站的站点注册表、Pr
 weight: 30
 ---
 
-本页是 VOD 多站架构、内容模型、缓存与持久化的唯一真源，覆盖站点注册表、内容站点与 Playback Provider 分层、请求与 URL 安全、接入协议、播放会话、跨站匹配、自动择优、数据模型与存储缓存边界。站点事实、元数据路由与可用性治理见[VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，验证、Fixture 与真机验收见[VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})，双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。
+本页是 VOD 多站架构、内容模型与缓存边界的唯一真源，覆盖站点注册表、内容站点与 Playback Provider 分层、请求与 URL 安全、领域接入协议、跨站匹配、初始自动选源、数据模型与缓存并发策略。播放会话状态机、`PlayerManager` VOD 接入、one-shot 清单交接与三级故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，站点事实、元数据路由与可用性治理见[VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，验证、Fixture 与真机验收见[VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})，双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。
 
 > [!IMPORTANT] 工程启用开关与安全边界
-> `ikanbot`、`ncat22`、`pomo` 是第三方公开站点，本仓库不对其内容授权、播放使用、分发与再传播作保证。`VodSiteGate` 是工程启用开关，也是上游改版、协议未实测或故障时的紧急停用开关（Kill Switch）。当前生产装配放行 `ikanbot`、`ncat22` 与 `xingfan` 三个站点，`pomo` 默认关闭；`VodSiteRegistry.build` 默认使用 fail-closed 的 `VodSiteGate.Closed`。Stage C 区分本地回环与设备工程验收、真实外部站点协议实测两类工作：前者使用脱敏 Fixture、回环桩与设备能力，不依赖外部站点；后者逐站验证页面结构、签名与重定向、线路起播与故障转移，作为门禁启用的依据。所有接入不执行页面脚本、不打开 WebView，不绕过地区限制、角色校验、反调试或人机验证。
+> `ikanbot`、`ncat22`、`pomo` 是第三方公开站点，本仓库不对其内容授权、播放使用、分发与再传播作保证。`VodSiteGate` 是工程启用开关，也是上游改版、协议未实测或故障时的紧急停用开关（Kill Switch）。当前生产装配放行 `ikanbot`、`ncat22` 与 `xingfan` 三个站点，`pomo` 默认关闭；`VodSiteRegistry.build` 默认使用 fail-closed 的 `VodSiteGate.Closed`。上线验收严格区分本地回环工程验证与真实外部站点协议实测两类工作，具体放行条件见[VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})。所有接入不执行页面脚本、不打开 WebView，不绕过地区限制、角色校验、反调试或人机验证。
 
 ## 1. 目标、非目标与文档职责
 
@@ -29,14 +29,15 @@ weight: 30
 - 未经 `EXACT_MATCH` 的跨站自动起播，`AMBIGUOUS` 或 `INSUFFICIENT_METADATA` 自动选首条，以及把孤儿或已下线来源仅凭片名静默替换为其他站点的同名内容。
 - 网盘、磁力、DRM 与私有解密流；需要账号体系、Cookie 持久化或续期的登录态接入。
 
-### 1.3 四个真源文档
+### 1.3 五个真源文档
 
 | 文档 | 职责 |
 |---|---|
-| [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})（本页） | 公共分层、身份模型、注册表与启用开关、请求安全、接入协议、错误与熔断、自动择优架构、数据模型与持久化边界 |
+| [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})（本页） | 公共分层、身份模型、注册表与启用开关、请求安全、领域接入协议、错误与熔断、初始选源策略、数据模型与缓存语义 |
+| [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}}) | `PlayerManager` VOD 接入、Media3 快失败策略、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移 |
 | [VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}}) | 默认三源顺序与后置开关、元数据提供方路由、站点事实与 Fixture 契约、搜索可播保证、可用性验证与策略隔离 |
 | [VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}}) | 跨站守卫、自动择优验收、Fixture 清单、稳定性与失败动作映射、纯 JVM 矩阵、双端真机回归和验收退出条件 |
-| [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | L1/L1.5/L2/L3 页面分层、手机与 TV 入口、分享播放壳、浮层与播控交互边界 |
+| [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | L1/L1.5/L2/L3 页面分层、手机与 TV 入口、共享播放壳、浮层与播控交互边界 |
 
 ### 1.4 超出当前公共契约的方向
 
@@ -184,7 +185,7 @@ JDK 裸 `SSLSocket` 不会自动做主机名校验：TLS 握手完成后必须�
 - 遇到 401、403 或过期判定时，回到播放页或解析接口重新取数；重取次数受单次会话预算限制，仍失败按第 6.1 节错误枚举上报。
 - 重取结果按会话世代提交，旧世代响应直接丢弃，不能覆盖新会话的播放地址。
 
-## 5. 接入协议与播放会话
+## 5. 领域接入协议、错误枚举与熔断
 
 ### 5.1 最小领域协议
 
@@ -198,42 +199,10 @@ JDK 裸 `SSLSocket` 不会自动做主机名校验：TLS 握手完成后必须�
 
 线路选择纯策略要求 `priority` 数值越大优先级越高，同优先级保持输入顺序；过滤 `urlSafety != VALIDATED_HTTPS` 的候选。经排序过滤后候选为空时，按 `UNSUPPORTED_SOURCE` 快速失败，不进入播放会话。聚合 ID 提取、清洗取舍与线路字段映射属于站点适配器内部实现，不进入通用协议。
 
-### 5.2 播放器接入边界
+> [!NOTE] 播控层职责边界
+> `PlayerManager.playVod` 接入、Media3 底层快失败策略、`VodSessionController` 会话状态机与故障裁决表归属播放内核层，见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。本页只维护纯领域协议、错误分类、熔断与负缓存规则。
 
-`PlayerManager` 提供独立入口：
-
-```kotlin
-fun playVod(
-    ref: VodEpisodeRef,
-    resolver: VodSourceResolver,
-    startPositionMs: Long? = null,
-)
-```
-
-首次起播传 `forceRefresh = false`，读取解析缓存；播放期触发单次重解析时传 `forceRefresh = true`，由解析层主动失效并覆盖对应缓存键。两种路径都走现有解析执行器与世代校验链路，不在界面层或解析层各自发起请求。入口将 `VodResolvedSession` 映射为内部播放会话，复用会话应用到媒体源构建管线。
-
-直播入口 `start(Channel?)`、`switchChannel(Channel)`、`RoutingStreamResolver` 与 `CompositeCatalogCoordinator` 不改；方案 B 的最小切层固定为“`PlayerManager` 独立 VOD 入口加 `domain/vod/` 纯协议”，不修改 `StreamResolver` 泛型。
-
-Media3 底层错误策略按会话注入：直播保持默认快失败集合，VOD 注入包含 404 与 410 的快失败集合。401、403、429 已在应用层与 Media3 底层快速失败；VOD 的 404 首次即刻上抛到会话控制器并切线，直播的 404 仍按默认退避处理。`PlaybackErrorMapper` 对 HTTP 错误统一映射 `PlaybackError.HttpStatus(code)`。
-
-VOD 模式区分 `LIVE` 与 `VOD`；正常 `STATE_ENDED` 不重试、不切线，不复用 4K 轮播的自动连播标记。切集、退出播放页与 `stop()` 递增会话世代并销毁旧控制器；同集切线或重解析递增加载世代，保留 `failedUrls` 与 `resumePositionMs`。
-
-### 5.3 会话控制器与故障裁决
-
-`VodSessionController` 是纯 Kotlin 类，每个 `playVod` 建一个实例，维护 `failedUrls`、候选游标、单次重解析预算与 `resumePositionMs`。`RetryPolicy` 只负责同一线路的退避阶梯与单线重试次数上限；候选游标、失败地址去重与终态裁决只由会话控制器负责。
-
-| 错误类型 | 重解析 | 失败地址处理 | 线路切换 | 终态条件 |
-|---|---|---|---|---|
-| 401 / 403 / 410 | 预算内单次强制重解析，恢复后复位 | 记入 `failedUrls` | 重解析返回同一失败地址或失败时沿游标切下一未试线路 | 候选耗尽 |
-| 404 | 不重解析 | 记入 `failedUrls` | 切下一未试线路 | 候选耗尽 |
-| `SourceParsing` | 不重解析 | 按解析错误标记当前线路无效 | 沿游标尝试下一可用候选，不与 404 混淆 | 全部不可用 |
-| 网络 / 超时 | 不重解析 | 记入 `failedUrls` | 同线按退避预算重连，预算耗尽后切下一未试线路 | 候选耗尽 |
-| 429 | 不重解析、不消耗重解析预算 | 不记入永久失败集合 | 不切线 | 立即进入终态 |
-| 正常结束 | 不重试 | 不涉及 | 不切线、不自动连播 | 播完终态 |
-
-限流 429 的三项语义必须同时成立：当前请求终止；当前会话进入终态且不自动重试；线路不写入永久失败集合，用户后续主动重播可建立新会话重新尝试。续播位置只在当前线路进入就绪态或位置已推进时采样，避免连接阶段用零位置覆盖上次保存位置。起播位置口径为：首次进入与切到另一集传空位置从头播放；同集致命错误后手动重试与同集进程内恢复传上次记录的有效位置。未知时长不参与减法或上限夹紧，只有有效正时长才把越界位置夹到合法区间。
-
-### 5.4 错误枚举与动作映射
+### 5.2 错误枚举与动作映射
 
 结构化错误枚举用于 VOD 数据与播控，不把上游原始错误字符串透传界面。Stage 固定为 `CATALOG`、`DETAIL`、`RESOLVE`、`PLAYBACK_PAGE`、`MEDIA` 与 `POSTER`。
 
@@ -252,7 +221,7 @@ VOD 模式区分 `LIVE` 与 `VOD`；正常 `STATE_ENDED` 不重试、不切线�
 
 403 双义分类：阶段为 `MEDIA` 且请求地址为签名地址时，按 4.5 在重取预算内重取一次播放页或解析接口；重取后仍为 403 再判定 `GeoOrRoleBlocked` 或 `HttpStatus(403, MEDIA)`。其他阶段或非签名请求的 403 直接按 `HttpStatus(403, stage)` 或明确的 `GeoOrRoleBlocked` 归类，不得未经重取就把签名 403 直接归为地区封锁。
 
-### 5.5 熔断与短期负缓存
+### 5.3 熔断与短期负缓存
 
 熔断遵循三条约束：
 
@@ -260,30 +229,21 @@ VOD 模式区分 `LIVE` 与 `VOD`；正常 `STATE_ENDED` 不重试、不切线�
 - **分层独立计数**：Catalog Site、Playback Provider 与签名会话分别计数，互不影响。
 - **手动半开探测**：熔断状态只保存在内存，不持久化；打开后不自动恢复。用户主动重试或重新切回该站点触发一次半开探测，成功才关闭，失败重新打开。
 
-自动池在候选进入前读取熔断状态：`OPEN`、`UNAVAILABLE`、`UNVERIFIED` 与已知 `GeoOrRoleBlocked` 候选先被剔除。短期负缓存由运行层维护，只驻留内存，以 `siteKey` 与稳定线路标识（不以完整签名 URL）为键，采用单调时钟 TTL 与固定容量；仅在重取后仍 403、404、410、契约解析失败、清单损坏或解码不可恢复时写入，无网、本地 DNS 故障、用户取消与瞬时超时不写入；用户手动重试、切回线路或 `invalidateSite(siteKey)` 时清除。具体 TTL 与容量以[参数唯一权威表]({{< relref "/docs/reference/parameters" >}})为准。
+自动池在候选进入前读取熔断状态：`OPEN`、`UNAVAILABLE`、`UNVERIFIED` 与已知 `GeoOrRoleBlocked` 候选先被剔除。`VodLineNegativeCache` 作为跨请求来源健康记忆只驻留进程内存（区别于单次播放会话内部的 `failedUrls`），以 `siteKey` 与稳定 `lineId`（严禁以完整签名 URL）为键，采用单调时钟 TTL 与固定容量；仅在重取后仍 403、404、410、契约解析失败、清单损坏或解码不可恢复时写入，无网、本地 DNS 故障、用户取消与瞬时超时不写入；用户手动重试、切回线路或 `invalidateSite(siteKey)` 时清除。具体 TTL 与容量以[参数唯一权威表]({{< relref "/docs/reference/parameters" >}})为准。
 
-## 6. 跨站匹配、元数据衔接与自动择优
+## 6. 跨站匹配与初始自动选源
 
-### 6.1 `VodWorkMatcher` 与 `VodCrossSiteMatcher` 分工
+### 6.1 聚合匹配与拒绝优先
 
-| 组件 | 输入与职责 | 不负责 |
-|---|---|---|
-| `VodWorkMatcher` | 规范化元数据作品（`VodCanonicalWork`）与站点候选的评分、片名/别名归一、年份容差、电影/剧集与季号否决、集数规模佐证、集号对齐，输出绑定判断与 `matchScore` | 不访问网络、不管理来源分组，不参与播放器会话 |
-| `VodCrossSiteMatcher` | 对已进入当前放行站点集合的作品与剧集执行聚合匹配与自动池准入，决定 `EXACT_MATCH`、`AMBIGUOUS`、`NOT_FOUND`、`INSUFFICIENT_METADATA`，并执行媒体类型、季/集、版本/剪辑检查 | 不计算元数据绑定评分，不发起网络请求，不依赖海报与宣传标签选源 |
-
-`VodWorkMatcher` 与 `VodCanonicalWork`、`VodSourceBinding` 目前是待实现的设计组件；当前源码只有 `VodCrossSiteMatcher` 等自动池组件。`VodWorkMatcher` 的评分与分季对齐用于元数据提供方到站点的逻辑绑定；`VodCrossSiteMatcher` 决定候选能否进入搜索合并卡片与自动播放池。两者共享拒绝优先原则，但各自输出不同层级的决策，禁止在站点适配器内复制匹配规则。
-
-### 6.2 聚合匹配与拒绝优先
-
-自动匹配的最小元数据门槛是“规范化片名 + 可信年份”，任一缺失判 `INSUFFICIENT_METADATA`。`area` 与 `genres` 只在存在时参与辅助消歧，不参与最小门槛；海报只作为人工核对信息，不参与自动匹配。匹配结果四态固定为 `EXACT_MATCH`、`AMBIGUOUS`、`NOT_FOUND` 与 `INSUFFICIENT_METADATA`。
+`VodCrossSiteMatcher` 位于 `domain/vod/`，对已进入当前放行站点集合的作品与剧集执行聚合匹配与自动池准入。自动匹配的最小元数据门槛是“规范化片名 + 可信年份”，任一缺失判 `INSUFFICIENT_METADATA`。`area` 与 `genres` 只在存在时参与辅助消歧，不参与最小门槛；海报只作为人工核对信息，不参与自动匹配。匹配结果四态固定为 `EXACT_MATCH`、`AMBIGUOUS`、`NOT_FOUND` 与 `INSUFFICIENT_METADATA`。
 
 只有 `EXACT_MATCH` 且通过媒体类型、季号、集号、版本与剪辑检查的候选可进入自动池；满足条件的不同站点或来源可同时进入候选池，由选择器择优。`AMBIGUOUS` 必须展示候选等待人工选择，绝不自动选首条；`NOT_FOUND` 与 `INSUFFICIENT_METADATA` 不进入自动池、不自动起播。版本标记覆盖“导演剪辑版”“加长版”“未删减”“抢先版”“TC”“特别篇”“OVA”“SP”与季数标记，候选之间存在版本或剪辑冲突时拒绝。
 
 `#EXT-X-DISCONTINUITY` 按 RFC 8216 表示媒体片段不连续性，不得直接等价为广告贴片，也不得仅凭该标记大幅扣分；质量统计与选择器只把它作为媒体不连续提示，广告判定不进入自动择优算法。
 
-### 6.3 严格字典序与质量证据
+### 6.2 严格字典序与质量统计
 
-自动择优采用严格字典序：
+`VodAutoSourceSelector` 仅负责初始自动选源，不接管运行中播放会话；其择优采用严格字典序：
 
 ```text
 正确内容与安全 > 可靠起播 > 低首帧延迟（TTFF） > 稳定画质 > 纸面最高画质
@@ -291,47 +251,16 @@ VOD 模式区分 `LIVE` 与 `VOD`；正常 `STATE_ENDED` 不重试、不切线�
 
 - **正确内容与安全**是否决门槛：作品、年份、媒体类型、季/集与版本/剪辑不匹配的候选不进入自动池；TLS、地址安全、地区与角色限制不能用高画质或低延迟抵消。
 - **可靠起播**包含历史成功率、熔断状态、来源可用性与准备状态；`OPEN`、`UNAVAILABLE`、`UNVERIFIED` 与已知 `GeoOrRoleBlocked` 在画质比较之前剔除。
-- **低首帧延迟（TTFF）**以用户点击“立即播放”到首帧渲染衡量；`TTFB` 只表示 HTTP 或播放列表首字节时间，不能替代 `TTFF`。当前实现中 `ttfbMs` 暂为 `null`，不将 `loadEventInfo.loadDurationMs` 当作 TTFB，真实首字节待 `ScopedHeaderDataSourceFactory` / `TransferListener` 接入。TTFF 由播放页起播计时配合首帧回调上报；`VodPlaybackStatsTracker` 负责首帧状态、`isPlaying` 区间累计播放时长与首帧后重缓冲门禁，并配合 `VodPlayerActivity`、`VodPlaybackFailoverController` 完成 TTFF 记录。离线排除由 `ACCESS_NETWORK_STATE` 支撑，无网期间不把首帧后重缓冲计为来源劣迹。
-- **稳定画质**以真实播放观测为准，包含成功率、重缓冲、TTFF，以及 Media3 `onVideoSizeChanged()` 与 `onVideoInputFormatChanged()` 暴露的实际分辨率、格式与码率；网页宣传标签只作为同一层级内的弱平局参考，不得覆盖实际观测。
-- **纸面最高画质**优先级最低；没有真实观测或可靠历史支持的候选不得让当前稳定起播等待，也不得在稳定播放期触发主动切源。
+- **低首帧延迟（TTFF）与稳定画质**：以真实播放观测为准（TTFF、实际分辨率、格式、码率与重缓冲率，观测采集与上报细节见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})）；网页宣传标签只作同层级弱平局参考，纸面最高画质优先级最低。
 
-`VodSourceQualityStore` 使用独立统计接口与持久化实现，记录维度固定为 `(siteKey, providerId)` 的聚合值，不按完整 URL 建表。统计至少包含实际起播成功率、重缓冲、TTFF、实际分辨率、格式与码率，并分开保存 TTFB 与 TTFF；应用时间衰减、最小样本门槛、容量上限与 schema 版本，schema 升版后不兼容统计整体失效并重建。无网、本地 DNS 故障与用户取消不降低来源健康分，也不计入熔断失败率。质量统计严禁持久化签名 URL、Token、Cookie、请求头、完整查询串或凭据。
+`VodSourceQualityStore` 使用独立统计接口与持久化实现，记录维度固定为 `(siteKey, providerId)` 的聚合值，不按完整 URL 建表。统计应用时间衰减、最小样本门槛、容量上限与 schema 版本，schema 升版后不兼容统计整体失效并重建。无网、本地 DNS 故障与用户取消不降低来源健康分，也不计入熔断失败率。质量统计严禁持久化签名 URL、Token、Cookie、请求头、完整查询串或凭据。
 
-### 6.4 组件职责与数据流
+### 6.3 Fast Start, Bounded Quality Upgrade
 
-| 组件 | 层与形态 | 职责 | 明确不负责 |
-|---|---|---|---|
-| `VodCrossSiteMatcher` | 纯 Kotlin，`domain/vod` | 跨站作品与剧集身份匹配，执行媒体类型、季/集、版本/剪辑检查，唯一决定候选能否进入自动池 | 不发起网络请求，不创建播放器，不依据海报或宣传标签选源 |
-| `VodAutoSourceSelector` | 纯 Kotlin，可注入假时钟单测 | 读取硬门禁、历史健康与准备状态，执行有界升级状态机并输出选择决策 | 不发起网络请求，不操作 ExoPlayer，不持久化签名 URL |
-| `VodCandidatePreparationCoordinator` | 数据与编排层 | 解析候选、受限并发准备（默认 2 路，必要时第 3 路）、取消、全局准备截止时间、单次交接缓存 | 不创建多个真实播放会话，不替代匹配器，不绕过来源安全策略 |
-| `VodPlaybackFailoverController` | `domain/vod/`，通过 `VodPlaybackSurface` 窄接口对接 `VodPlayerActivity` 与 `PlayerManager` | 采集 TTFF 与实际视频规格，执行播放期故障转移，判断时间轴能否续播，确保签名 401/403 的单次重取先于跨源转移 | 不改变匹配器准入，不因纸面画质在稳定播放期切源，不伪造时间轴证据 |
-| `VodSourceQualityStore` | 独立统计接口与持久化实现 | 保存 `(siteKey, providerId)` 聚合统计，提供时间衰减、最小样本门槛、容量上限与 schema 升版 | 不保存签名 URL、Token、完整查询串、Cookie、请求头或凭据 |
-
-数据流为：`VodCrossSiteMatcher` 生成自动池，`VodAutoSourceSelector` 读取 `VodSourceQualityStore` 与熔断、可用性状态并输出决策，`VodCandidatePreparationCoordinator` 在并发与截止时间内准备候选，`VodPlaybackFailoverController` 通过 `VodPlaybackSurface` 消费准备结果并在播放期故障转移；实际 TTFF 与视频规格回写质量统计。
-
-### 6.5 Fast Start, Bounded Quality Upgrade
-
-- 最大额外画质升级预算为 500 ms：这是候选已就绪后，为更高画质候选额外等待的上限，不是强制等待，也不是完整起播时间。全局候选准备截止时间独立设置，由协调器约束解析、候选准备与取消。
-- 默认并发为 2 路，确有必要时扩展到第 3 路；准备器只处理已进入自动池且被选择器选中的候选项。
+- 最大额外画质升级预算为 500 ms：这是候选已就绪后，为更高画质候选额外等待的上限，不是强制等待，也不是完整起播时间。全局候选准备截止时间独立由 `VodCandidatePreparationCoordinator` 约束。
+- 默认控制面并发为 2 路，确有必要时扩展到第 3 路；准备器只处理已进入自动池且被选择器选中的候选项，绝不创建第二个真实播放器。
 - 冷启动以 `sampleCount < minSamples` 判定，没有历史画质证据时不假定来源画质，先通即播并在播放期学习。
-- 候选有可靠历史且达到稳定基线时立即起播，零额外等待；只有当前候选明显低于基线且存在来自真实观测的高置信度更高画质候选正在准备时才最多等待 500 ms；到期立即用当前最优候选起播，迟到候选不得阻塞首帧，也不得在稳定播放期仅因画质更高主动切源。
-- 全局截止时间到期后只使用已就绪候选，取消未完成准备；没有可用候选时按来源状态与错误枚举处理，不伪造来源。
-
-### 6.6 防双请求与 one-shot 交接
-
-- 严禁创建多个真实 ExoPlayer 播放会话抢首帧；自动择优只允许一个活跃播放器会话，其他候选仅在控制面准备。
-- 如预读 HLS 清单，清单只存在于内存，携带 `generation`，单次消费后立即删除；交接给 Media3 时保留重定向后的最终 playlist URI，保证相对 TS、`enc.key` 等资源按正确基址解析，并防止签名 URL 被重复消费。
-- 未采用预读清单时，只允许并发控制面解析，不为探测画质或验证候选额外触发媒体请求。
-- 旧世代、已取消或不在自动池内的准备结果不得进入交接缓存，也不得回调播放器。
-- 当前 `VodPlayerActivity` 的初始 `playVod` 先于 `configureVodOneShot` 与 `prepareAutoSource`，因此首帧起播暂不消费 one-shot；后续同源重取、切线或预读完成后的播放请求才会消费。该时序列为真机实测可评估项，不视为 one-shot 已覆盖首帧。
-
-### 6.7 播放期故障转移与时间轴证据
-
-稳定播放期间禁止因发现纸面画质更高的备用线路而主动切源。自动故障转移只在确认不可恢复的 HTTP 或网络错误、连续加载超时、持续严重重缓冲或播放器持续故障时触发，阈值由配置固定并以假时钟与错误注入验证。
-
-故障处理顺序为：当前签名源出现 401 或 403 时先在同一来源重取一次（`reResolveBudget = 1`），重取成功继续当前会话，预算耗尽后才允许跨源故障转移；跨源目标只在 `VodSiteGate` 放行且通过 `EXACT_MATCH` 的自动池内选择；切换前取消旧候选准备与旧世代回调，旧世代响应到达后直接丢弃；没有符合条件的候选时按错误枚举上报并保留人工接管入口。
-
-跨源续播不能只靠总时长 `±15s` 接近作为充分证明，必须同时满足：同作品、同季、同集身份一致并通过版本/剪辑检查；新来源总时长在预设容差内；目标续播位置未超过新资源有效时长；新来源在目标位置附近能够正常加载。当前 `VodPlayerActivity` 组装跨源故障转移上下文时将 `timelineEvidenceVerified` 保守置为 `false`；取得真实时间轴验证证据前不静默 seek，证据不足时从头起播并提示用户或交由人工决定。同源重取沿用会话身份与时间轴，跨源转移重新建立证据；续播成功给出非阻塞轻提示。
+- 候选有可靠历史且达到稳定基线时立即起播，零额外等待；只有当前候选明显低于基线且存在高置信度更高画质候选正在准备时才最多等待 500 ms；到期立即起播，迟到候选不得阻塞首帧。one-shot 清单交接与播放期三级故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 
 ## 7. 内容模型、缓存隔离与持久化边界
 
@@ -476,39 +405,9 @@ L1 与 L1.5 不在列表阶段预抓详情或播放地址；L2 才触发详情�
 - 请求身份：L1 为 `siteKey + categoryId + page`，L1.5 为 `siteKey + query + page`，L2 为 `siteKey + workId`，L3 为 `VodEpisodeRef`；各自维护独立世代。
 - 旧世代请求可以取消，也可以自然结束，但过期结果绝不能写入当前界面、快照或播放会话。
 
-### 7.4 规范化实体与元数据绑定
+### 7.4 缓存语义、禁止落盘与并发失效
 
-> [!NOTE]
-> 当前源码没有实现 `VodCanonicalWork`、`VodSourceBinding`、`VodWorkMatcher` 及 TMDB/豆瓣发现层，以下为规范化实体与元数据绑定的设计契约；现行站点候选匹配由 `VodCrossSiteMatcher` 承担。
-
-元数据提供层的三级路由、TMDB 与豆瓣契约、请求头隔离与熔断规则以[VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})为唯一权威。本页只定义其输出必须满足的规范化实体；发现层不解析流媒体地址、不管理播放器会话、不向媒体分片注入请求头，底层播控层也不反向主导全局片库编目。
-
-规范化 `VodCanonicalWork` 包含 `provider`（`TMDB`、`DOUBAN` 或 `DIRECT`）、`canonicalId`、`mediaType`、`title`、`originalTitle`、`aliases`、`year`、`seasonNumber`、`episodeCount`、`area`、`genres`、`synopsis`、`posterUrl` 与 `rating`。`VodSourceBinding` 只保存 `canonicalKey`、`siteKey`、`workId`、`seasonNumber`、`matchScore`、`matchStatus`、`verifiedAtMs` 与 `isManualOverride` 等无凭据逻辑字段；绑定缓存不得写入 `.m3u8`、`.mp4`、签名 URL、临时 Token、Cookie 或播放期请求头。两层实体都不保存原始 HTML、完整查询串或响应原文。
-
-`VodWorkMatcher` 位于 `domain/vod/`，以确定性评分判断候选是否可自动绑定：规范化片名与别名（全半角折叠、空白收敛、去标点与清晰度角标）、年份精确匹配或首播 1 年容差、媒体类型与季号硬否决、集数规模佐证，输出 `EXACT_MATCH`、`AMBIGUOUS`、`NOT_FOUND` 或 `INSUFFICIENT_METADATA`。只有达到精确阈值且最高分显著领先次高分时才允许自动绑定；主名与别名均不匹配判 `NOT_FOUND`，媒体类型或季号冲突直接否决，年份差超容差或候选总集数明显超出规范全集时不得判 `EXACT_MATCH`。
-
-详情按需加载时先复用有效 `VodSourceBinding`；未命中时按放行站点顺序触发候选匹配，并遵守作品与分季世代隔离。`AMBIGUOUS`、`NOT_FOUND` 或用户发现错片时展示手动纠偏候选；用户确认后的绑定以 `isManualOverride = true` 保存并优先复用，清除后重新匹配。`VodSourceBinding` 只保存逻辑键，绑定失效或站点下线时忽略并重匹配；禁止保存任何播放地址、签名 URL、Token、Cookie 或请求头。
-
-### 7.5 存储缓存与持久化总表
-
-下表与[数据架构存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})保持一致；归属类在 `data/vod/`，不与直播 `StreamRefreshCoordinator`、`ChannelCatalogStore` 或 `domain/live` 互读。
-
-| VOD 数据 | 进程内存态 | 磁盘态 | 归属类 | 重启后 | 生命周期与清理 |
-|---|---|---|---|---|---|
-| 站点配置 | 注册表与解析后的 `VodSiteProfile` | 随包 assets，只读 | 配置加载器 | 重读随包配置 | schema、parser、策略 ID 校验失败拒绝加载 |
-| 分页列表快照 | 按站点与分类分页缓存 | 第 1 页轻量兜底快照 | 目录缓存协调器 / 快照存储 | 仅兜底快照保留 | 超页数或 TTL 淘汰；`invalidateSite` 只清目标站点 |
-| 海报字节与位图 | 解码位图内存 LRU | 私有缓存目录海报字节 | 海报缓存 | 保留，系统清缓存后重建 | 内存按 LRU 淘汰，磁盘按写入时间与 TTL 淘汰；失败回源有冷却 |
-| 作品详情 | `siteKey + workId` 对应 `VodWorkDetail` | 无 | 详情缓存协调器 | 不保留 | TTL 淘汰；失败不覆盖既有详情 |
-| 播放会话缓存 | 按稳定 `VodEpisodeRef` 键的 `VodResolvedSession` | 无 | 会话缓存 / 解析器 | 不保留 | `forceRefresh` 主动失效；TTL 按本地单调时钟；容量有界 |
-| 搜索历史 | 最近搜索关键词 | 独立轻量本地偏好存储 | `VodSearchHistoryStore` | 保留 | 规范化去重、最新置顶、条数上限、单条删除与清空；不保存 URL 或播放定位 |
-| 源质量统计 | `(siteKey, providerId)` 聚合统计 | 私有目录 JSON 快照 | `FileVodSourceQualityStore` | 保留（schema 兼容时） | TTL / 样本门槛 / 容量上限；schema 升版整体清除；拒绝 URL、Token、Cookie、查询串 |
-| 一次性预读清单 | `VodOneShotManifestHandoff` 内存单次槽 | 无 | 会话编排 | 不保留 | 按世代写入、单次消费、覆盖或取消即清除 |
-| 负缓存 / 熔断状态 | `VodLineNegativeCache`、熔断器 | 无 | 数据层运行态 | 不保留 | 单调时钟 TTL、容量上限、`invalidateSite` 清除；无网与取消不写入 |
-| 续播、收藏与观看历史 | 第一版无持久库 | 无 | 后续能力 | 不保留 | 只约定稳定逻辑定位键，不提前建表 |
-| 规范化实体与元数据绑定 | 纯内存设计模型，当前未实现 | 无持久库 | 后续发现层 | 不保留 | 只存逻辑键；不得写媒体地址、签名 URL、Token 或请求头 |
-| 作品详情来源状态 | `VodAsyncSourcesState` 随详情对象 | 无 | 详情缓存协调器 | 不保留 | 与基础元数据分离；失败不覆盖有效详情，异常状态不伪装成功 |
-
-### 7.6 禁止落盘、失败自愈与缓存并发
+全项目 VOD 内存与磁盘物理落点（含目录快照、海报缓存、搜索历史、质量统计、短期负缓存、会话缓存与一次性预读清单）统一登记在[数据架构存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，本页不重复物理存储表，仅冻结缓存语义与并发约束。归属类全部位于 `data/vod/`，不与直播 `StreamRefreshCoordinator`、`ChannelCatalogStore` 或 `domain/live` 互读。
 
 解析后的线路地址、`VodResolvedSession`、签名 URL、临时 Token、Cookie、请求头与原始 HTML 一律不得写入磁盘、搜索历史、绑定缓存或质量统计。播放定位只保存逻辑 `VodEpisodeRef`，不保存带签名的播放地址。任何目录快照不得保存原始 HTML，只保存作品摘要轻量字段、页码与写入时间戳。
 
@@ -520,7 +419,7 @@ L1 兜底快照只保存第 1 页摘要，文件损坏、schema 不符或过期�
 
 目录页合并、搜索分页合并与会话缓存均须受容量与 TTL 约束：超限先淘汰最旧或最久未使用条目，过期按单调时钟回收；按站点失效只影响目标站点，不误清其他站点与活跃详情世代。`VodCatalogSnapshot` 与 `VodResolvedSession` 的世代校验覆盖解析回包、播放器状态、错误与首帧回调，不能只拦解析回包。
 
-### 7.7 包边界与模型纯 JVM 验收矩阵
+### 7.5 包边界与模型纯 JVM 验收矩阵
 
 | 包 | 职责 | 依赖边界 |
 |---|---|---|
@@ -528,29 +427,27 @@ L1 兜底快照只保存第 1 页摘要，文件损坏、schema 不符或过期�
 | `data/vod/` | 配置加载、HTTP 请求、适配器、缓存与持久化实现 | 依赖 `domain/vod/`，网络与 Android 框架代码只在此层 |
 | `ui/vod/` | Activity、Fragment、ViewModel 与界面绑定 | 依赖 data/domain；不在领域层反向引用 UI |
 
-`domain/vod/ui/` 只是纯状态归约辅助，不承载第二套播放会话状态；会话世代、线路游标、重解析预算与播放器生命周期仍归本页第 5 节的播放会话控制。VOD 目录走独立协调链路，`Channel`、`ChannelCategory`、`CompositeCatalogCoordinator`、`ChannelCatalogMerger` 与 `RoutingStreamResolver.isDynamicChannel` 不接受 VOD 实体，也不被 VOD 修改。
+`domain/vod/ui/` 只是纯状态归约辅助，不承载第二套播放会话状态；会话世代、线路游标、重解析预算与播放器生命周期归属[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。VOD 目录走独立协调链路，`Channel`、`ChannelCategory`、`CompositeCatalogCoordinator`、`ChannelCatalogMerger` 与 `RoutingStreamResolver.isDynamicChannel` 不接受 VOD 实体，也不被 VOD 修改。
 
-以下用例全部使用脱敏合成 Fixture 与假时钟，不发起真实网络请求；实现变化后以 `testDebugUnitTest --offline` 与全量门禁复核。元数据路由、站点门禁与跨站系统的统一验收矩阵见[VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})，本页不重复列出。
+以下已实现模型的单测用例全部使用脱敏合成 Fixture 与假时钟，不发起真实网络请求；实现变化后以 `testDebugUnitTest --offline` 与全量门禁复核。跨站系统验收、真机实测与放行条件见[VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})，各站点协议细节与待核实项见[VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})。
 
 | 序号 | 用例主题 | 核心断言 |
 |---|---|---|
-| 1 | `VodWorkMatcher` | 精确匹配、年份容差、类型 / 季号否决、多候选歧义、集数对齐与缺集不补造 |
-| 2 | 绑定缓存与手动纠偏 | 只存逻辑键；签名 URL / Token 拒绝落盘；手动覆盖优先；切作品与分季丢弃旧世代 |
-| 3 | 配置校验 | 合法配置加载成功；未知 schema、parserVersion 与策略 ID 被拒绝 |
-| 4 | 分页与快照分离 | 首页空列表进空目录；后页空列表到达末页并保留旧页；`PageError` 不覆盖快照；跨页去重 |
-| 5 | 详情结果态 | `Failure` 不覆盖有效详情；`Failed`、`Ambiguous`、`NoMatch` 与 `Idle` 可区分；禁用立即播放时不可回退起播 |
-| 6 | 搜索与世代 | 空关键词不发请求；换关键词丢弃旧回包；分页失败保留结果；搜索历史去重、置顶、上限与清空 |
-| 7 | 剧集排序 | 全部 `sortKey` 按升序稳定；任一缺失保留源序；产出不含排序键 |
-| 8 | 缓存隔离与失效 | 相同 `workId` 跨站不覆盖；`invalidateSite` 只清目标站；`forceRefresh` 覆盖旧会话；旧世代不写回 |
-| 9 | 海报缓存与自愈 | 命中不重复回源；过期 / TTL / 超限淘汰；403 / 410 / 解码异常清理并冷却；写盘失败无半截文件 |
-| 10 | L1 快照 | 只有第 1 页；过期或损坏删除降级；不同 `siteKey + categoryId` 互不覆盖；无流地址与 HTML |
-| 11 | 纯度与并发 | `domain/vod/` 零 Android、Media3、`org.json`；直播模块零侵入；慢解析不阻塞失效与清空；缓存有界 |
+| 1 | 配置校验 | 合法配置加载成功；未知 schema、parserVersion 与策略 ID 被拒绝 |
+| 2 | 分页与快照分离 | 首页空列表进空目录；后页空列表到达末页并保留旧页；`PageError` 不覆盖快照；跨页去重 |
+| 3 | 详情结果态 | `Failure` 不覆盖有效详情；`Failed`、`Ambiguous`、`NoMatch` 与 `Idle` 可区分；禁用立即播放时不可回退起播 |
+| 4 | 搜索与世代 | 空关键词不发请求；换关键词丢弃旧回包；分页失败保留结果；搜索历史去重、置顶、上限与清空 |
+| 5 | 剧集排序 | 全部 `sortKey` 按升序稳定；任一缺失保留源序；产出不含排序键 |
+| 6 | 缓存隔离与失效 | 相同 `workId` 跨站不覆盖；`invalidateSite` 只清目标站；`forceRefresh` 覆盖旧会话；旧世代不写回 |
+| 7 | 海报缓存与自愈 | 命中不重复回源；过期 / TTL / 超限淘汰；403 / 410 / 解码异常清理并冷却；写盘失败无半截文件 |
+| 8 | L1 快照 | 只有第 1 页；过期或损坏删除降级；不同 `siteKey + categoryId` 互不覆盖；无流地址与 HTML |
+| 9 | 纯度与并发 | `domain/vod/` 零 Android、Media3、`org.json`；直播模块零侵入；慢解析不阻塞失效与清空；缓存有界 |
 
-## 8. Stage C 验收与放行边界
+## 规划中（未实现）
 
-Stage C 分为两类验收，必须分别记录：
+> [!WARNING] 以下规范化元数据模型与绑定匹配器尚未进入源码实现
+> 本节仅冻结已评审的后续设计边界；编码落地并补齐纯 JVM 单测前，不得当作既有类引用或混入现行单测矩阵。
 
-- **本地回环与设备工程验收**：使用脱敏 Fixture、回环桩与设备能力，不依赖外部站点；覆盖入口显隐、懒加载、TV 焦点与返回、错误语义、播放回调与双端回归。
-- **真实外部站点协议实测**：按站点分别验证页面结构、签名与重定向、线路起播与故障转移，至少一条线路持续出画并保留截图与脱敏日志；对应站点实测稳定后才放开其 `VodSiteGate`。
-
-生产门禁、双端入口与验收清单见[VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})。`VodSiteGate` 关闭时只验证入口隐藏与直达拒绝；开关放行不等于所有线路、所有影片或所有时段可用。各站点的协议细节、Fixture 与待核实项统一由[VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})维护。
+- **规范化实体与逻辑绑定**：`VodCanonicalWork` 包含 `provider`（`TMDB`、`DOUBAN` 或 `DIRECT`）、`canonicalId`、`mediaType`、`title`、`originalTitle`、`aliases`、`year`、`seasonNumber`、`episodeCount`、`area`、`genres`、`synopsis`、`posterUrl` 与 `rating`；`VodSourceBinding` 仅保存 `canonicalKey`、`siteKey`、`workId`、`seasonNumber`、`matchScore`、`matchStatus`、`verifiedAtMs` 与 `isManualOverride` 等无凭据逻辑键，严禁落盘 `.m3u8`、`.mp4`、签名 URL、临时 Token、Cookie 或播放期请求头。
+- **`VodWorkMatcher` 评分与纠偏**：位于 `domain/vod/`，以规范化片名/别名、年份容差、媒体类型与季号硬否决、集数规模佐证输出 `EXACT_MATCH`、`AMBIGUOUS`、`NOT_FOUND` 或 `INSUFFICIENT_METADATA`。仅高置信且显著领先次高分时自动绑定；`AMBIGUOUS`、`NOT_FOUND` 或错片时支持手动纠偏并以 `isManualOverride = true` 覆盖复用，切换作品与分季时丢弃旧世代回调。
+- **元数据层待补单测**：落地时需补齐 `VodWorkMatcher` 评分拒判、集数对齐缺集不补造，以及 `VodSourceBinding` 零凭据落盘与手动纠偏世代隔离纯 JVM 单测。
