@@ -59,6 +59,33 @@ class VodSourceQualityStoreTest {
     }
 
     @Test
+    fun `control plane latency does not count as playback success or first frame`() {
+        val store = InMemoryVodSourceQualityStore(clockMs = { 0L }, minSamples = 2)
+        val key = VodQualityKey("site-a", "provider-a")
+
+        store.record(
+            VodQualityObservation(
+                key = key,
+                outcome = VodQualityOutcome.CONTROL_PLANE,
+                resolveLatencyMs = 120L,
+                playlistLatencyMs = 40L,
+                ttfbMs = null,
+                ttffMs = null,
+            ),
+        )
+
+        val stats = requireNotNull(store.get(key))
+        assertEquals(120L, stats.resolveLatencyMs)
+        assertEquals(40L, stats.playlistLatencyMs)
+        assertNull(stats.ttffMs)
+        assertNull(stats.ttfbMs)
+        assertEquals(0, stats.playAttempts)
+        assertEquals(0, stats.playSuccesses)
+        assertEquals(0, stats.sampleCount)
+        assertEquals(0.0, stats.successRate, 0.0001)
+    }
+
+    @Test
     fun `min samples separates cold start from reliable history and time decay lowers evidence`() {
         var now = 0L
         val store = InMemoryVodSourceQualityStore(

@@ -79,6 +79,7 @@ private class PomoPendingEntry(
 private data class PomoCachedSources(
     val generation: Long,
     val contents: List<PomoSourceContent>,
+    val expiresAtMs: Long,
 )
 
 private class PomoDefaultSecondaryScheduler(maxConcurrent: Int) : PomoSecondaryScheduler {
@@ -119,10 +120,14 @@ class PomoCatalogLoader(
     private val debounceMs: Long = DEFAULT_DEBOUNCE_MS,
     private val maxConcurrent: Int = DEFAULT_MAX_CONCURRENT,
     scheduler: PomoSecondaryScheduler? = null,
+    private val sourceCacheTtlMs: Long = DEFAULT_SOURCE_CACHE_TTL_MS,
+    private val sourceCacheMaxEntries: Int = DEFAULT_SOURCE_CACHE_MAX_ENTRIES,
 ) {
     init {
         require(debounceMs >= 0L) { "debounceMs must not be negative" }
         require(maxConcurrent > 0) { "maxConcurrent must be positive" }
+        require(sourceCacheTtlMs > 0L) { "sourceCacheTtlMs must be positive" }
+        require(sourceCacheMaxEntries > 0) { "sourceCacheMaxEntries must be positive" }
     }
 
     private val scheduler: PomoSecondaryScheduler =
@@ -131,7 +136,7 @@ class PomoCatalogLoader(
     private val generationByWork = mutableMapOf<String, Long>()
     private val entriesByKey = LinkedHashMap<String, PomoPendingEntry>()
     private val readyQueue = ArrayDeque<PomoPendingEntry>()
-    private val sourceCache = mutableMapOf<String, PomoCachedSources>()
+    private val sourceCache = LinkedHashMap<String, PomoCachedSources>()
     private val cooldownUntilMs = mutableMapOf<String, Long>()
     private var activeCount = 0
 
@@ -358,7 +363,12 @@ class PomoCatalogLoader(
         if (state is VodAsyncSourcesState.Loaded) {
             synchronized(lock) {
                 if (!isStaleLocked(request)) {
-                    sourceCache[request.workId] = PomoCachedSources(request.generation, contents)
+                    sourceCache[request.workId] = PomoCachedSources(
+                        generation = request.generation,
+                        contents = contents,
+                        expiresAtMs = clockMs() + sourceCacheTtlMs,
+                    )
+                    pruneSourceCacheLocked(clockMs())
                 }
             }
         }
@@ -447,6 +457,18 @@ class PomoCatalogLoader(
         }
     }
 
+    /** 站点失效时清空该站的内存直链索引、冷却与在途任务；不触碰其他站点状态。 */
+    fun invalidateSite(siteKey: String) {
+        if (siteKey != PomoSiteProfile.SITE_KEY) return
+        synchronized(lock) {
+            entriesByKey.values.toList().forEach { cancelEntryLocked(it) }
+            readyQueue.clear()
+            generationByWork.clear()
+            sourceCache.clear()
+            cooldownUntilMs.clear()
+        }
+    }
+
     /** 读取 provider 级冷却截止时间（相对当前注入时钟）。 */
     fun providerCooldownRemainingMs(providerId: String): Long {
         val normalized = PomoSiteProfile.normalizeProvider(providerId) ?: return 0L
@@ -472,7 +494,16 @@ class PomoCatalogLoader(
         val handle = PomoParser.parseSourceId(ref.sourceId) ?: return null
         if (handle.providerId != PomoSiteProfile.PROVIDER_FENGBAO) return null
         val key = PomoParser.mediaKey(ref.sourceId, ref.episodeId)
-        val cached = synchronized(lock) { sourceCache[ref.workId]?.contents }
+        val cached = synchronized(lock) {
+            val now = clockMs()
+            val entry = sourceCache[ref.workId]
+            if (entry != null && entry.expiresAtMs <= now) {
+                sourceCache.remove(ref.workId)
+                null
+            } else {
+                entry?.contents
+            }
+        }
         val cachedMedia = cached
             ?.asSequence()
             ?.mapNotNull { it.directMediaByEpisode[key] }
@@ -752,6 +783,18 @@ class PomoCatalogLoader(
         return latest != null && request.generation < latest
     }
 
+    /** 调用方必须持有 [lock]；先清理 TTL 过期项，再按插入顺序淘汰最旧项。 */
+    private fun pruneSourceCacheLocked(nowMs: Long) {
+        sourceCache.entries
+            .filter { it.value.expiresAtMs <= nowMs }
+            .map { it.key }
+            .forEach { sourceCache.remove(it) }
+        while (sourceCache.size > sourceCacheMaxEntries) {
+            val oldest = sourceCache.keys.firstOrNull() ?: break
+            sourceCache.remove(oldest)
+        }
+    }
+
     private fun isAllowedPomoPlaybackPageUrl(raw: String): Boolean {
         val uri = runCatching { URI(raw) }.getOrNull() ?: return false
         if (!"https".equals(uri.scheme, ignoreCase = true)) return false
@@ -838,5 +881,7 @@ class PomoCatalogLoader(
         const val DEFAULT_DEBOUNCE_MS: Long = 250L
         const val DEFAULT_MAX_CONCURRENT: Int = 2
         const val PROVIDER_COOLDOWN_MS: Long = 5 * 60_000L
+        const val DEFAULT_SOURCE_CACHE_TTL_MS: Long = 60_000L
+        const val DEFAULT_SOURCE_CACHE_MAX_ENTRIES: Int = 64
     }
 }

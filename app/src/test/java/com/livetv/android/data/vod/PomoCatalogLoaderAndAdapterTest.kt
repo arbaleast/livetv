@@ -46,11 +46,15 @@ class PomoCatalogLoaderAndAdapterTest {
         breaker: VodCircuitBreaker? = null,
         scheduler: PomoSecondaryScheduler? = null,
         clockMs: () -> Long = { 1_000L },
+        sourceCacheTtlMs: Long = PomoCatalogLoader.DEFAULT_SOURCE_CACHE_TTL_MS,
+        sourceCacheMaxEntries: Int = PomoCatalogLoader.DEFAULT_SOURCE_CACHE_MAX_ENTRIES,
     ): PomoCatalogLoader = PomoCatalogLoader(
         client = PinnedHttp1ControlClient(server, clockMs = clockMs),
         breaker = breaker,
         clockMs = clockMs,
         scheduler = scheduler,
+        sourceCacheTtlMs = sourceCacheTtlMs,
+        sourceCacheMaxEntries = sourceCacheMaxEntries,
     )
 
     private fun request(
@@ -498,5 +502,75 @@ class PomoCatalogLoaderAndAdapterTest {
         val notFound = adapter.resolve(ref) as VodResolveResult.Failure
         assertEquals(StreamResolveError.HTTP_NOT_FOUND, notFound.error)
         assertEquals(opensAfterTls + 1, server.openCalls)
+    }
+
+    @Test
+    fun `fengbao direct media cache expires and refetches after ttl`() {
+        var now = 0L
+        val server = FakePinnedServer(
+            listOf(
+                json("search_fengbao.json"),
+                json("auto_detail_fengbao.json"),
+                json("auto_detail_fengbao.json"),
+            ),
+        )
+        val loader = loader(
+            server,
+            clockMs = { now },
+            sourceCacheTtlMs = 100L,
+        )
+        val state = loader.loadSecondarySourcesNow(request("1001")) as VodAsyncSourcesState.Loaded
+        val ref = firstRef(state, PomoSiteProfile.PROVIDER_FENGBAO)
+        val adapter = PomoSourceAdapter(loader, clockMs = { now })
+
+        assertTrue(adapter.resolve(ref) is VodResolveResult.Success)
+        assertEquals(2, server.requests.size)
+
+        now = 101L
+        assertTrue(adapter.resolve(ref) is VodResolveResult.Success)
+        assertEquals(3, server.requests.size)
+    }
+
+    @Test
+    fun `fengbao direct media cache evicts the oldest entry beyond capacity`() {
+        val server = FakePinnedServer(
+            listOf(
+                json("search_fengbao.json"),
+                json("auto_detail_fengbao.json"),
+                json("search_fengbao.json"),
+                json("auto_detail_fengbao.json"),
+                json("auto_detail_fengbao.json"),
+            ),
+        )
+        val loader = loader(server, sourceCacheMaxEntries = 1)
+        val firstState = loader.loadSecondarySourcesNow(request("1001")) as VodAsyncSourcesState.Loaded
+        val firstRef = firstRef(firstState, PomoSiteProfile.PROVIDER_FENGBAO)
+        loader.loadSecondarySourcesNow(request("2001"))
+        val adapter = PomoSourceAdapter(loader)
+
+        assertTrue(adapter.resolve(firstRef) is VodResolveResult.Success)
+        assertEquals(5, server.requests.size)
+    }
+
+    @Test
+    fun `invalidate site clears fengbao direct media cache`() {
+        val server = FakePinnedServer(
+            listOf(
+                json("search_fengbao.json"),
+                json("auto_detail_fengbao.json"),
+                json("auto_detail_fengbao.json"),
+            ),
+        )
+        val loader = loader(server)
+        val state = loader.loadSecondarySourcesNow(request("1001")) as VodAsyncSourcesState.Loaded
+        val ref = firstRef(state, PomoSiteProfile.PROVIDER_FENGBAO)
+        val adapter = PomoSourceAdapter(loader)
+
+        assertTrue(adapter.resolve(ref) is VodResolveResult.Success)
+        assertEquals(2, server.requests.size)
+
+        loader.invalidateSite(PomoSiteProfile.SITE_KEY)
+        assertTrue(adapter.resolve(ref) is VodResolveResult.Success)
+        assertEquals(3, server.requests.size)
     }
 }

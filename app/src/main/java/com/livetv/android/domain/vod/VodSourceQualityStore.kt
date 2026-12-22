@@ -21,6 +21,7 @@ data class VodQualityKey(
 enum class VodQualityOutcome {
     SUCCESS,
     FAILURE,
+    CONTROL_PLANE,
     NETWORK_UNAVAILABLE,
     TIMEOUT,
     USER_CANCELLED,
@@ -187,9 +188,24 @@ class InMemoryVodSourceQualityStore(
 
         val oldAttemptWeight = stored.attempts
         val oldQualityWeight = stored.qualitySamples
-        stored.attempts += 1.0
         when (observation.outcome) {
+            VodQualityOutcome.CONTROL_PLANE -> {
+                // 控制面观测只记录解析/清单耗时，不计播放尝试、不计实际首帧、不计播放成功。
+                stored.resolveLatencyMs = ewmaLong(
+                    stored.resolveLatencyMs,
+                    observation.resolveLatencyMs,
+                    oldAttemptWeight,
+                )
+                stored.playlistLatencyMs = ewmaLong(
+                    stored.playlistLatencyMs,
+                    observation.playlistLatencyMs,
+                    oldAttemptWeight,
+                )
+                stored.lastUpdatedMs = now
+                return
+            }
             VodQualityOutcome.SUCCESS -> {
+                stored.attempts += 1.0
                 stored.successes += 1.0
                 if (observation.ttffMs != null ||
                     observation.videoWidth != null ||
@@ -199,7 +215,7 @@ class InMemoryVodSourceQualityStore(
                     stored.qualitySamples += 1.0
                 }
             }
-            VodQualityOutcome.FAILURE -> Unit
+            VodQualityOutcome.FAILURE -> stored.attempts += 1.0
             else -> return
         }
         stored.rebuffers += observation.rebufferCount.toDouble()
@@ -447,6 +463,7 @@ private fun VodQualityOutcome.isPolluting(): Boolean = when (this) {
     VodQualityOutcome.USER_SWITCHED_EPISODE,
     -> true
     VodQualityOutcome.SUCCESS,
+    VodQualityOutcome.CONTROL_PLANE,
     VodQualityOutcome.FAILURE,
     -> false
 }
