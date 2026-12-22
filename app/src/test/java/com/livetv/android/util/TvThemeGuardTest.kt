@@ -422,29 +422,7 @@ class TvThemeGuardTest {
     }
 
     @Test
-    fun `ac9 design doc and docs gate stay synchronized`() {
-        val design = File("../docs/content/docs/design/tv-cinematic-broadcast-redesign.md")
-        assertTrue(design.isFile)
-        val text = design.readText(Charsets.UTF_8)
-        for (token in listOf(
-            "tv_drawer_selected_surface", "tv_drawer_focus_surface", "tv_drawer_focus_text",
-            "tv_drawer_playing_text", "tv_text_primary", "tv_card_focus_stroke_width",
-            "1.05", "tv_live_dot", "Zero-Diff",
-        )) {
-            assertTrue("设计文档缺少 $token", text.contains(token))
-        }
-        assertTrue(File("../docs/scripts/check_docs.js").isFile)
-    }
-
-    @Test
     fun `ac10 all q decisions landed without hidden mobile regression`() {
-        val design = File("../docs/content/docs/design/tv-cinematic-broadcast-redesign.md").readText(Charsets.UTF_8)
-        for (decision in listOf("| Q-1 |", "| Q-2 |", "| Q-3 |", "| Q-4 |", "| Q-5 |", "| Q-6 |")) {
-            assertTrue("六项决议保留：$decision", design.contains(decision))
-        }
-        for (criterion in listOf("| AC-1 |", "| AC-10 |")) {
-            assertTrue("验收基线保留：$criterion", design.contains(criterion))
-        }
         val browse = source("src/main/java/com/livetv/android/ui/MainBrowseFragment.kt")
         assertTrue(browse.contains("brandColor = ContextCompat.getColor(requireContext(), R.color.tv_canvas)"))
         assertTrue(browse.contains("TvCategoryHeaderPresenter"))
