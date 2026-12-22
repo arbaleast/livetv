@@ -53,3 +53,15 @@ weight: 25
 ## 5. 已移除的历史管线
 
 > M3U 解析 / 内置与远程订阅及其 UI 曾于阶段四~八实现，后随代码一并移除；留痕见[技术债清单]({{< relref "/docs/archive/audit/tech-debt" >}})与[项目审计]({{< relref "/docs/archive/audit/project-audit" >}})。现行目录仅 CCTV 静态元数据 + MGTV 公开目录两源，见[媒体管线]({{< relref "/docs/develop/player/media3-pipeline" >}})。
+
+## 6. 已放弃的历史方案（索引）
+
+> 原路线图移出的已否决或已失效方案，详细理由与证据见各背景档案。
+
+| 历史方案 | 当前定论 | 背景档案 |
+|---|---|---|
+| M3U 本地导入与远程订阅管线 | 已彻底移除，连同相关 UI 与测试一并删除 | [技术债历史档案]({{< relref "/docs/archive/audit/tech-debt" >}}) |
+| 早期“原生 VDN + Media3 播 CCTV 不可行”判断 | 已失效，鉴权已还原为本地可复现签名并配齐流解密 | [CCTV 媒体管线研究归档]({{< relref "/docs/archive/cctv-media-pipeline" >}}) |
+| 早期“MGTV 无法接入”判断 | 已失效，各项阻断均已解决并稳定出画 | [MGTV 接入报告归档]({{< relref "/docs/archive/mgtv-gap-report" >}}) |
+| 多模块拆分与 Hilt / Room 引入提案 | 已否决，维持单模块轻量装配 | [架构剖析历史档案]({{< relref "/docs/archive/audit/architecture-review" >}}) |
+| 4K 轮播选集的马尔可夫链与 Recent-K 方案 | 已否决，改用洗牌袋 + 跨轮首尾避重并已落地 | [4K 轮播选集设计决策归档]({{< relref "/docs/archive/cctv4k-vod-shuffle-bag" >}}) |
