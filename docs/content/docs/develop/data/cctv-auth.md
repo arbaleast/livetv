@@ -108,7 +108,7 @@ mgtv / 静态 → 原生 Media3            mgtv / 静态 → 原生 Media3（不
 > [!NOTE]+ 载荷加密由本地解密层解决
 > 本节结论解决“能否本地拿到流地址”。原生直连出画曾遇到视频载荷加密导致的灰屏与花屏，该问题已由[央视直播流本地解密链路]({{< relref "/docs/develop/player/stream-decrypt" >}})解决并在真机验证通过，央视 1–17 已可原生清晰出画。WebView 兜底通道的触发与接管见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
-原生直连是主路径，但固定盐、鉴权接口或 CDN 路径都可能随官方版本变化而失效，因此保留隔离 WebView 作为手机端兜底。这一通道的接管时机、槽位预热与尾帧交接细节属播放内核层职责，见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，各接入点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，双引擎方案的来由见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
+原生直连是主路径，但固定盐、鉴权接口或 CDN 路径都可能随官方版本变化而失效，因此保留隔离 WebView 作为手机端兜底。这一通道的接管时机、槽位预热与尾帧交接细节属播放内核层职责，见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，各接入点见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，双引擎方案的来由见[设计与路线图]({{< relref "/docs/develop/roadmap" >}})。
 
 ## 参考
 

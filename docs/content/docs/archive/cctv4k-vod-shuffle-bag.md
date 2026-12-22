@@ -10,7 +10,7 @@ aliases: ["/docs/design/cctv4k-vod-shuffle-bag"]
 > 本文为设计决策档案，记录当时的判断、核查事实与取舍，不作为现行实现说明。现行选集规则见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，进程级状态见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，测试口径见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。
 
 > [!NOTE]+ 结论时效性
-> 该设计已编码落地并完成真机验证，现状权威写在上述 `develop/` 页面。本篇只保留需求背景、核查事实、被否决方案的理由与已拍板的语义确认；进度与后续方向以[路线图]({{< relref "/docs/design/roadmap" >}})为准。
+> 该设计已编码落地并完成真机验证，现状权威写在上述 `develop/` 页面。本篇只保留需求背景、核查事实、被否决方案的理由与已拍板的语义确认；进度与后续方向以[路线图]({{< relref "/docs/develop/roadmap" >}})为准。
 
 本篇记录手机与平板端 `cctv4k` 点播轮播选集改造的决策过程：把原 `Cctv4kVodPool.pickNext` 的一阶均匀随机避重，改为洗牌袋（Shuffle Bag）+ 跨轮首尾避重。目标是让每个节目在一个周期内只出现一次，且退出重进、切台再切回时延续同一轮袋子。
 

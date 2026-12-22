@@ -1,20 +1,20 @@
 ---
-title: CCTV-4K 点播流本地解密设计
-linkTitle: 4K 点播解密设计
-description: 为已迁原生的 cctv4k 点播轮播补上 h5e 通道载荷解密的设计：以 type25 为使能 NAL、type1/5 载荷走同源 wasm 的 VOD 导出族，锁定 C 层分派、会话驱动、宿主参数、测试与降级边界
+title: CCTV-4K 点播流本地解密
+linkTitle: 4K 点播解密
+description: cctv4k 点播轮播 h5e 通道载荷的本地解密契约：type25 为使能 NAL、type1/5 载荷走同源 wasm VOD 导出族，覆盖 C 层分派、会话驱动、宿主参数、测试与降级边界
 weight: 27
 ---
 
-> [!NOTE] 状态：实现已落地，JVM 单测与离线整片对拍通过，真机回归待验证
-> 目标是修复已落地的 cctv4k 原生播放花屏，不引入新 wasm、不重新生成 wasm2c、不改 VDN 换流与洗牌袋选集。
+> [!IMPORTANT] 当前路由与启用前提
+> 本地解密实现、JVM 单测与离线整片对拍已存在；原生 wasm 解密在真机/主机触发 `wasm trap during vod-output: Out-of-bounds access in linear memory`，trap 未闭合。`cctv:cctv4k` 当前不进入原生路由：手机端由 `CctvWebPlayerActivity` 兜底，电视端返回不支持提示。恢复原生前须查清 C 侧 trap 根因、对齐 wasm 版本并重做逐 NAL 对拍；本页记录已编码的解密契约与恢复门槛。
 
-本页记录为 `cctv4k` 点播轮播补本地解密的实现设计。相关现状见[CCTV-4K 迁原生 Media3 播放设计]({{< relref "/docs/design/cctv4k-native-media3" >}})与[CCTV 直播与点播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。
+本页记录 `cctv4k` 点播轮播 h5e 通道本地解密的现行代码契约与边界。原生路由现状见[CCTV-4K 点播原生 Media3 链路与回退边界]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})，直播与点播解密的分层边界见[CCTV 直播与点播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。
 
 ## 1. 结论与背景
 
-4K 点播轮播已在提交 `04e3c75` 迁到原生 Media3，原实现以 `requiresDecrypt = false` 播放，画面花屏。只读审计确认：同一个视频的 enc 与 h5e 两条通道载荷相同，enc 通道只有携带 license 参数的 type24、没有使能 NAL，走它是死路；h5e 通道以 type25 为使能 NAL、type1/type5 为被加密载荷，用同源 wasm 的 VOD 导出族解密。浏览器侧与 Native 侧已在同一真实 h5e 整片分片上得到逐 NAL 一致、header 不变的合法解密结果。
+`cctv4k` 原生解析结果以 `requiresDecrypt = true` 标记 h5e 载荷；若把 `requiresDecrypt` 保持为 `false`，Media3 会把加密载荷直接送入解码而花屏。只读审计确认：同一个视频的 enc 与 h5e 两条通道载荷相同，enc 通道只有携带 license 参数的 type24、没有使能 NAL，走它是死路；h5e 通道以 type25 为使能 NAL、type1/type5 为被加密载荷，用同源 wasm 的 VOD 导出族解密。浏览器侧与 Native 侧已在同一真实 h5e 整片分片上得到逐 NAL 一致、header 不变的合法解密结果；真机 C 侧仍存在 wasm trap 阻塞，恢复原生前须按审计要求重做验证。
 
-实现路径是复用现有同源 wasm 的 VOD 导出族，在 C 层按会话通道分派解密，目标锁定 h5e 通道。生成产物已含所需符号，无需重新生成 wasm2c；宿主参数已由官方 worker 实测确定。取证与门槛判定见[CCTV-4K 点播解密只读调用链审计报告]({{< relref "/docs/design/cctv4k-vod-decrypt-audit" >}})。本页只给结论与设计，不追真 4K 签名逆向。
+实现路径是复用现有同源 wasm 的 VOD 导出族，在 C 层按会话通道分派解密，目标锁定 h5e 通道。生成产物已含所需符号，无需重新生成 wasm2c；宿主参数已由官方 worker 实测确定。取证与门槛判定见[CCTV-4K 点播解密只读调用链审计报告]({{< relref "/docs/archive/cctv4k-vod-decrypt-audit" >}})。本页只给结论与设计，不追真 4K 签名逆向。
 
 ## 2. 问题定位
 
@@ -84,7 +84,7 @@ enc 通道不作为解密目标：它没有 type25 使能 NAL，只有携带 lic
 
 - VOD 与直播的初始化、更新和解密顺序不同，VOD 用独立会话路径，不复用直播的标签位驱动。
 - 同一会话参数贯穿初始化、更新与全部解密调用；切台重建会话。
-- 宿主参数取点播页实测值，定值在编码落地时写入[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本页不堆数值。
+- 宿主参数取点播页实测值，定值写入[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本页不复制数值。
 
 ### 4.4 Kotlin 装配
 
@@ -102,7 +102,7 @@ enc 通道不作为解密目标：它没有 type25 使能 NAL，只有携带 lic
 - 纯 JVM 单测：NAL 类型到导出族的分派策略、type25 使能判定、点播会话参数取值。
 - 离线对拍：取 h5e 通道真实分片，浏览器侧与 Native 侧逐 NAL 对拍。已完成：整片 977412 字节、1011 个 NAL 全部一致，type25 与 type1 两端 sha256 相同。
 - 全量门禁：`lintDebug`、`testDebugUnitTest`、`assembleDebug` 全绿，确认 `libcctvdecrypt.so` 打入 arm64 分包。
-- 真机播放：4K 原生清晰出画，连续分片走 native 解密，无花屏；手机端与电视端分别验证。
+- 真机播放验收前提：清除原生 wasm trap 后，4K 原生清晰出画，连续分片走 native 解密，无花屏；手机端与电视端分别验证。
 
 ## 6. 风险与降级
 
@@ -114,4 +114,4 @@ enc 通道不作为解密目标：它没有 type25 使能 NAL，只有携带 lic
 
 - 实现已落地，编码约束与在线行为见[CCTV 直播与点播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。
 - 后续改动若改变本页结论，同步更新，不在此保留过程叙述。
-- 新增的运行参数定值写入[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，保持单一权威。
+- 运行参数写入[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，保持单一权威。

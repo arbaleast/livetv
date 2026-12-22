@@ -6,7 +6,7 @@
 
 ### 目录树与分区白名单
 
-文档站基于 Hugo + OINK（`github.com/pgsty/oink`）构建，目录体系严格对齐 [ruanyf/document-style-guide/docs/structure.md](https://github.com/ruanyf/document-style-guide/blob/master/docs/structure.md)。`docs/content/docs/` 下仅允许 `guide`、`develop`、`reference`、`design`、`appendix`、`archive` 六个子目录：
+文档站基于 Hugo + OINK（`github.com/pgsty/oink`）构建，目录体系严格对齐 [ruanyf/document-style-guide/docs/structure.md](https://github.com/ruanyf/document-style-guide/blob/master/docs/structure.md)。`docs/content/docs/` 下仅允许 `guide`、`develop`、`reference`、`appendix`、`archive` 五个子目录：
 
 ```text
 docs/
@@ -19,7 +19,6 @@ docs/
         ├── guide/                    # 入门篇 / 使用篇（Basics）：环境准备、安装、设置与双端操作
         ├── develop/                  # 进阶篇 / 开发篇（Advanced）：横切工程 + 四层语义分区，子目录仅 data / player / ui
         ├── reference/                # 参考手册（Reference）：命令 / 日志契约与版本 / 阈值唯一权威表
-        ├── design/                   # 设计与规划：核心架构取舍、已放弃方案、路线图与可行性调研
         ├── appendix/                 # 附录（Appendix）：术语表、故障处理、版本说明、反馈与免责声明
         └── archive/                  # 历史档案（保留顶部历史横幅，不充当现行功能说明）
 ```
@@ -28,7 +27,7 @@ docs/
 
 | 分区 / 页面 | 读者 | 必须写清什么 | 严禁出现 |
 |---|---|---|---|
-| `introduction.md`、`guide/**`、`appendix/troubleshooting.md`、`appendix/changelog.md`、`appendix/feedback.md`、`design/roadmap.md` | 普通用户 / 评估者 | 可见行为、前置条件、操作步骤、如何确认成功、故障排查与产品边界；`design/roadmap.md` 另需用白话写清架构取舍的背景、理由、代价与已放弃方案，不堆源码细节 | `.kt`/`.kts`/`.java`/`.xml` 文件名、`app/src/`、`./gradlew`、`adb` 命令、内部阶段号 |
+| `introduction.md`、`guide/**`、`appendix/troubleshooting.md`、`appendix/changelog.md`、`appendix/feedback.md`、`develop/roadmap.md` | 普通用户 / 评估者 | 可见行为、前置条件、操作步骤、如何确认成功、故障排查与产品边界；`develop/roadmap.md` 另需用白话写清架构取舍的背景、理由、代价与已放弃方案，不堆源码细节 | `.kt`/`.kts`/`.java`/`.xml` 文件名、`app/src/`、`./gradlew`、`adb` 命令、内部阶段号 |
 | `develop/**` | 开发者 | 按架构骨架 / 数据与领域 / 播放内核 / 交互与界面四层各守唯一权威（四层只表依赖与阅读顺序，见 `develop/_index.md`）；每页先用白话与流程图讲清“触发 → 流转 → 结果”，再落到类职责、易错点与必跑验证 | 源码行号（`Foo.kt:12`）、反驳旧文档的废话（如“不是旧目录”）、无上下文的散乱常量表、跨层复述别页唯一权威（存储总表 / 命令表 / 版本表） |
 | `reference/**` | 开发者 | 集中收录构建命令、Intent Extra 契约、日志 Tag、工具链版本与运行阈值唯一权威表，不展开冗长叙事 | 源码行号、重复叙事 |
 | `appendix/glossary.md` | 全站读者 | 每个专有概念的一句话白话定义 + 在本项目中的具体含义（带 `#term-*` 锚点） | 未在项目中使用的泛泛百科词条 |
@@ -58,7 +57,7 @@ docs/
 
 ### UI 文档约束
 
-- **按层落位**：未合入提案放 `design/`，废止稿移 `archive/`，精确常量归 `reference/parameters.md`；`develop/ui/` 只记现状，分为基线（`design-system.md`）、跨端机制（`routing-and-input.md`）、单功能面（`epg-*.md` 等），功能页只链不重抄全局色板与数据链路。
+- **按层落位**：未落地技术方案写入对应 `develop/` 目标文档并显式标注规划态，纯探索或废弃提案移 `archive/` 或 Issue，精确常量归 `reference/parameters.md`；`develop/ui/` 只记现状，分为基线（`design-system.md`）、跨端机制（`routing-and-input.md`）、单功能面（`epg-*.md`、`vod-interaction.md` 等），功能页只链不重抄全局色板与数据链路。
 - **现状与目标分离**：`design-system.md` 中尚未完成编码收口的条款（如 Stage 3 待办）须显式标注“现状 vs 目标”，不得把待迁移规范写成已落地实现。
 - **只写现状、去改稿痕迹**：禁用「不再」「新增」「原有」「去掉旧版后」等对比口吻；未合入分支（如推进中的 4K 原生解密）不提前改写现状文档；如实写明双端共用布局或控制器。
 - **禁止跨端互借 Token**：TV 端不引用 `mobile_*`，手机端不引用 `tv_*` 或 TV 策略常量；共享资源统一用中立语义名，`src/debug/` 浮窗不复用或污染生产资源。
@@ -71,13 +70,13 @@ docs/
 
 | 阶段 | 落点 | 进入条件 | 门禁与要求 | 何时离开 |
 |---|---|---|---|---|
-| 登记方向 | `design/roadmap.md` + GitHub Issue | 出现新诉求 | 只写一行方向、用户价值与跟踪 Issue；状态以 Issue 为准 | 方向依赖外部条件、需要论证可行性时 |
-| 可行性调研 | `design/<topic>.md` | 方向依赖外部条件（数据源、授权、第三方），需先判断能否做 | 给出分层结论与原始难点；结论不成立则直接归档 | 决策通过、准备编码时 |
+| 登记方向 | `develop/roadmap.md` + GitHub Issue | 出现新诉求 | 只写一行方向、用户价值与跟踪 Issue；状态以 Issue 为准 | 方向依赖外部条件、需要论证可行性时 |
+| 可行性调研 | 对应 `develop/` 目标文档的规划态章节 + Issue | 方向依赖外部条件（数据源、授权、第三方），需先判断能否做 | 给出分层结论与原始难点；纯探索或废弃提案归 `archive/` 或 Issue；结论不成立则直接归档 | 决策通过、准备编码时 |
 | 实现设计 | `develop/` 对应文档 | 决策通过 | 遵守下方“文档先行与人工审核流程”：先写文档、停下待审，审核通过后才允许改 `app/` 源码 | 代码落地后 |
 | 现行实现说明 | `develop/` 持续维护 | 代码已落地 | 文档与源码的类名、阈值、能力矩阵保持一致；用户可见行为同步到 `introduction` 与 `guide` | 结论兑现、方案放弃或被取代时 |
 | 归档 | `archive/` | 调研只剩“当时的判断”、方案被放弃或取代、或属于历史审计 | 移动文件并保留旧路径 alias；加历史档案横幅与结论时效性说明；更新全部引用；roadmap 顶多留一行索引 | 终点，只读保留 |
 
-**四问定位**决定新内容放哪：问“还要不要做”归 `design/`，问“怎么做”归 `develop/`，问“现在是什么、命令参数是多少”归 `reference/`、`introduction` 与 `guide`，问“当时怎么想”归 `archive/`。
+**四问定位**决定新内容放哪：问“还要不要做”归 `develop/roadmap.md` 与 Issue，问“怎么做”归对应 `develop/` 目标文档并显式标注规划态，问“现在是什么、命令参数是多少”归 `reference/`、`introduction` 与 `guide`，问“当时怎么想”归 `archive/`。
 
 **三类不单独建文档的内容**：命令与日志契约并入 `reference/commands.md`，版本与阈值并入 `reference/parameters.md`，均遵守单一权威、禁止双写；进度状态交给 Issue，文档只记录结论；已交付里程碑在 roadmap 只留索引，细节进 `archive/roadmap-history.md` 与 `appendix/changelog.md`。
 
@@ -146,7 +145,7 @@ docs/
 
 ### 文档生命周期口径
 
-- 未编码的方案、RFC 与多轮纠偏先落 `design/`，只写结论与跟踪 Issue，不混入 `develop/` 现状权威页。
+- 未落地的方案、RFC 与多轮纠偏写入对应 `develop/` 目标文档的规划态章节并显式标注，不混入现状权威描述；纯探索、废弃提案归 `archive/` 或 Issue。
 - 代码落地并验证后，去除过程叙述，再作为现状权威写入或迁入 `develop/`；已落地页面用简明状态横幅，不保留“本版基于”“彻底废弃……改为”等修改历程。
 
 ## 维护红线与交付检查

@@ -7,7 +7,7 @@ aliases: ["/docs/develop/cctv/cctv-epg"]
 ---
 
 > [!NOTE] 数据链路已编码落地并完成手机真机验证
-> 对应[设计与路线图]({{< relref "/docs/design/roadmap" >}})中 CCTV 节目单方向，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)。抓取、解析、时区、缓存四层与手机原生融合底栏、手机网页兜底遮罩、电视切台预告位均已编码并通过 JVM 单测，手机端真机实测通过；超时、字节上限、TTL 与窗口常量见[参数速查表]({{< relref "/docs/reference/parameters" >}})。两端界面设计见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
+> 对应[设计与路线图]({{< relref "/docs/develop/roadmap" >}})中 CCTV 节目单方向，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)。抓取、解析、时区、缓存四层与手机原生融合底栏、手机网页兜底遮罩、电视切台预告位均已编码并通过 JVM 单测，手机端真机实测通过；超时、字节上限、TTL 与窗口常量见[参数速查表]({{< relref "/docs/reference/parameters" >}})。两端界面设计见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
 
 本篇把 [EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})中已选定央视网源的 CCTV 场景落实为数据链路设计。数据层与两端界面分工如下：
 
@@ -280,5 +280,5 @@ flowchart TD
 
 - 本页承载 CCTV 单源数据链路：抓取、解析、时区、缓存四层与手机原生信息条、手机网页兜底遮罩、电视切台预告位三处接线已编码，编译与 JVM 单测通过，待真机验证；不含 MGTV 数据源。
 - 基于本页字段结论构建的两端 EPG 节目流与时间轴已编码落地，见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})；源无真实封面与简介，界面用本地占位封面，详情态不臆造字段。
-- 可行性与三个难点的原始判断见 [EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})；方向与排期见[设计与路线图]({{< relref "/docs/design/roadmap" >}})。
+- 可行性与三个难点的原始判断见 [EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})；方向与排期见[设计与路线图]({{< relref "/docs/develop/roadmap" >}})。
 - 进度以 [Issue #8](https://github.com/arbaleast/livetv/issues/8) 为准，本页不单独维护状态。

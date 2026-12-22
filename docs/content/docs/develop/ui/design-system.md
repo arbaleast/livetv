@@ -61,9 +61,29 @@ Cinematic Broadcast 把内容颜色与控件语义分开。画布用 `cb_canvas`
 
 首页是 `cb_canvas` 纯黑画布，根层叠加氛围光晕；频道砖按 16:10 展示双色渐变。播放页换台侧边栏采用悬浮圆角暗玻璃形态：`cb_drawer_float_margin` 叠加 WindowInsets（系统栏、挖孔、手势）形成三边外边距，圆角 20dp 并带顶部微高光，底板按圆角轮廓裁剪；分段槽固定三项且等宽，没有频道的段保留位置并禁用。
 
+### 4.1 首页 Hero 与宽屏网格
+
+首页顶部 Hero 是当前频道的单卡入口，不铺设多张轮播；标题与当前节目行分别绑定，空 Hero 展示中性的无历史提示，不用本地伪造的推荐内容补齐。网格列数由 `MobileChannelList.gridSpanCount` 按可用宽度计算：小于 360dp 退为 1 列，其余宽度以 190dp 为单卡下限钳制在 2 至 5 列；列数只看可用宽度，不根据设备方向写死。宽屏下 Hero 高度按 `MobileChannelList.homeHeroHeightDp` 收敛，卡片与文字保持点击区，不遮挡屏幕顶部状态栏或底部手势区。
+
+首页回退背景只允许使用当前频道的有效尾帧缓存；没有有效帧时退回当前频道身份色 `ChannelCardPalette` 的渐变，禁止跨频道借用“最近一次全局有效帧”。`HomeAmbientBackdrop` 对根层、实景帧、底部融黑层与渐变层统一使用 `BOUNDS` 轮廓裁剪，保留跨状态栏的硬边界；实景帧切换使用 280ms 交叉淡入，并由 `HeroFrameVisualPolicy` 的居中偏上裁切避免切掉人物或台标。首帧加载失败只降级为身份色底，不重复拉流或阻塞频道入口。
+
+### 4.2 Hero 尾帧缓存与隐私边界
+
+`HeroFrameCache` 以频道 ID 为键保存一张最近帧，默认目录为 `cacheDir/hero_frames`；每个文件包含图片与 `.meta` 元数据。缓存上限、长边像素、JPEG 质量、抓帧节流与基准延迟以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为唯一权威。文件写入先写入临时文件再改名，失败时清理临时产物；剩余条目按最近使用时间裁剪，超容量也淘汰最旧条目。近黑画面、无法截取受保护画面、首帧未稳定或解码失败时不写入缓存，并回退到渐变色底。
+
+抓帧只发生在前台播放的受控时机：进入后台或退出播放前补抓，基准抓帧由延迟任务触发并受节流限制；不在首页轮询截图，也不通过切换渲染器或重新拉流来获取画面。缓存仅保存不透明位图，不保存原始响应、播放地址、Cookie 或请求头；删除频道缓存由统一清空入口完成，升级安装时按现有缓存策略自然回收。
+
 频道行左侧 3dp 色标复用 `ChannelCardPalette` 主色；第 2 行节目名由 `CctvEpgRepository.resolveNow` 从内存快照同步读取，零网络与磁盘 I/O，只有正在播放且标题非空时才显示，其他情况收单行，标题过长时单行截断。右侧只有 `cb_live_red` 直播圆点，没有“播放中”文字。节目单抽屉保持贴边不透明的 `bg_cb_drawer_panel`，内部安全区留白独立，与换台抽屉的外边距隔离。画布底部暗幕上限 38%。
 
 手机升级弹窗用 `dialog_mobile_update.xml` 布局，背景由 `bg_mobile_update_dialog.xml`、`bg_mobile_update_progress.xml` 与 `bg_mobile_update_secondary_button.xml` 承载。卡底与次按钮为深炭 `cb_surface_deep`，主文字为纯白 `cb_on_dark_text`，次级文字为浅灰 `cb_drawer_text_secondary`；进度填充为纯白 `cb_progress_fill`，轨道为暗透 `cb_progress_track`；主按钮为白底反色 `cb_inverse_surface`。弹窗不写十六进制色值与 `sp` 字号，颜色与尺寸全部走语义资源，下载、安装与取消回调沿用既有业务入口。
+
+### 4.3 播放器暗幕分组、更多面板与换台抽屉尺寸
+
+手机原生播放页与 CCTV WebView 兜底页共用 `view_mobile_player_chrome.xml`。`chrome_top_scrim` 与 `chrome_bottom_scrim` 是贴屏幕物理边缘的三段暗幕，高度由 `cb_scrim_top_*`、`cb_scrim_bottom_*` 约束；系统栏与挖孔只用于定位控件，不重复计入暗幕高度。当前节目使用无框白色大标题，下一档入口为低对比辅助入口；右下角次级控制保留画中画、更多与旋转三个圆钮（`chrome_pip`、`chrome_more_btn`、`chrome_rotate`），其余可见项按当前引擎能力掩码显示，能力不可用的入口不占位。
+
+`chrome_more_panel` 与 `chrome_more_scrim` 位于播放器根视图树内，承载广告静音、视频信息、超分与画面比例四项。`PlayerChromeCapabilities.hasMorePanelItems` 决定更多入口与面板条目的可见性；广告静音、超分或非默认画面比例任一有效时，`MobilePlayerChromeActionPolicy.shouldShowMoreIndicator` 让更多入口显示激活点并更新无障碍描述。面板展开期间暂停自动隐藏，关闭后由控制器恢复计时，并把焦点归还更多按钮；与选台、锁屏、EPG、错误卡的互斥和返回键顺序见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})。
+
+换台抽屉宽度由 `MobilePlayerChromeHudPolicy.resolveFloatingDrawerWidthPx` 计算：横屏按视口宽度的固定比例钳制在 `cb_drawer_panel_min_width` 与 `cb_drawer_panel_max_width` 之间；竖屏取视口可用宽度与 `cb_drawer_panel_portrait_max_width` 的较小值，并扣除圆角悬浮所需的外边距。`resolveFloatingDrawerInsets` 将稳定系统栏、挖孔与底部手势区叠加到 `cb_drawer_float_margin`，每次安全区变化都从资源基准幂等重算三边外边距，不累加历史值。抽屉宽度策略的数值与资源见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})；三段分类和行信息见[交互路由]({{< relref "/docs/develop/ui/routing-and-input" >}})。
 
 ## 5. 电视端界面现状
 

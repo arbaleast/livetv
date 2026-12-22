@@ -34,4 +34,4 @@ LiveTV 启动首页后会在后台自动检查是否有新版本可用。发现�
 | `v1.0.1` | 接入 GitHub Actions 自动签名、验签与 GitHub Releases 产物归档流程。 |
 | `v1.0.0` | 首个正式可用基线：双端自适应入口、MGTV + CCTV 双源目录、Anime4K 三档实时超分、视频信息面板与手机端 CCTV 预热秒切。 |
 
-后续功能方向见[设计与路线图]({{< relref "/docs/design/roadmap" >}})，当前双端能力支持现状见[功能与平台概览]({{< relref "/docs/introduction" >}})。
+后续功能方向见[设计与路线图]({{< relref "/docs/develop/roadmap" >}})，当前双端能力支持现状见[功能与平台概览]({{< relref "/docs/introduction" >}})。

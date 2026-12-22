@@ -25,11 +25,11 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## VOD 影视内容数据
 
-VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。接入边界、版本化站点画像、三级懒加载与双门禁结论见[Meiju VOD 正式接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}})与[内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})，本节只固定数据结构与存储契约。
+VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、站点装配、内容模型、三级懒加载、缓存与持久化边界见[VOD 多站架构与数据缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，站点事实、元数据路由与来源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，本节只固定数据结构与存储契约。
 
 **结构**。`VodCategory` 是站点下的影视分类；`VodWorkSummary` 是列表条目，`VodWorkDetail` 是含剧集列表的详情，`VodEpisode` 持剧集标题与唯一定位引用 `VodEpisodeRef`（站点、作品、播放源、剧集标识与播放页地址）。播放源与线路是瞬态对象，复用 P1 协议里的 `VodLineCandidate` 与 `VodResolvedSession`，不进内容模型。站点画像与解析器版本由 `VodSiteProfileValidator` 校验，未知版本或策略标识直接拒绝。
 
-**处理**。目录、详情、线路解析分三级懒加载，各自带世代与在途标记，过期回包不提交给界面或会话；目录按站点与分类分页合并，详情失败不覆盖已缓存详情，线路解析结果交给 `PlayerManager` 的 VOD 会话入口。线路选择、URL 安全校验与请求头隔离是 `domain/vod/` 纯策略，互不混淆；生产内容接入仍受[接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}})的双门禁约束。
+**处理**。目录、详情、线路解析分三级懒加载，各自带世代与在途标记，过期回包不提交给界面或会话；目录按站点与分类分页合并，详情失败不覆盖已缓存详情，线路解析结果交给 `PlayerManager` 的 VOD 会话入口。线路选择、URL 安全校验与请求头隔离是 `domain/vod/` 纯策略，互不混淆；站点启用与紧急停用由 `VodSiteGate` 控制；生产装配放行 `ikanbot`、`ncat22`、`xingfan`，`pomo` 默认关闭，入口仍仅在 Debug 构建显示。
 
 **存储**。目录、详情与会话解析结果全部驻留进程内存，不落盘、不做跨进程续播；`VodCatalogCoordinator` 管目录与详情快照及世代，`VodSessionCacheResolver` 管线路会话缓存。进程结束即丢失，冷启动从站点画像重新组装。
 
@@ -201,4 +201,4 @@ flowchart TD
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控差异见[Meiju VOD 正式接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控差异见[VOD 多站架构设计]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})。

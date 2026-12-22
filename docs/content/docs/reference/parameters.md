@@ -145,7 +145,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### 央视 4K 点播轮播（原生 Media3）
 
-> 本表参数来自 [CCTV-4K 点播轮播原生化设计]({{< relref "/docs/design/cctv4k-native-media3" >}})的编码落地，归属 `data/cctv/CctvVod4kResolver` 与 `domain/stream/VodAutoAdvancePolicy`。档位带宽由 CDN 的 HLS master 描述文件声明、播放器按 HLS 规范自选，源码不硬编码带宽数值，避免与 CDN 变更漂移。
+> 本表参数来自 [CCTV-4K 点播轮播原生化设计]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})的编码落地，归属 `data/cctv/CctvVod4kResolver` 与 `domain/stream/VodAutoAdvancePolicy`。档位带宽由 CDN 的 HLS master 描述文件声明、播放器按 HLS 规范自选，源码不硬编码带宽数值，避免与 CDN 变更漂移。
 
 | 参数常量 | 当前设定值 | 归属类 | 作用说明 |
 |---|---|---|---|
@@ -158,7 +158,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### VOD 海报缓存与 L1 目录兜底快照
 
-> 本表参数来自 [VOD P2 模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}}) 的编码落地，阈值集中在 `ui/vod/VodHostWiring`；生产门控关闭时不创建缓存实例、不读写磁盘目录。
+> 本表参数来自 [VOD P2 模型与数据流设计]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}}) 的编码落地，阈值集中在 `ui/vod/VodHostWiring`；生产门控关闭时不创建缓存实例、不读写磁盘目录。
 
 | 参数常量 | 当前设定值 | 归属类 | 作用说明 |
 |---|---|---|---|
@@ -174,7 +174,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### 播放性能监测与 Debug 工具（仅 Debug 包）
 
-> 本表参数来自[播放性能监测与 Debug 工具设计]({{< relref "/docs/design/playback-perf-debug" >}})的编码落地，仅 Debug 包生效；Release 包桥接恒为 `NONE`、无 HUD、无日志环形缓冲，零调试残留。
+> 本表参数来自[播放性能监测与 Debug 工具设计]({{< relref "/docs/develop/player/playback-perf-debug" >}})的编码落地，仅 Debug 包生效；Release 包桥接恒为 `NONE`、无 HUD、无日志环形缓冲，零调试残留。
 
 | 参数常量 | 当前设定值 | 归属类 | 作用说明 |
 |---|---|---|---|

@@ -132,6 +132,6 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 - **`animationsDisabled = true`**：命令行统一关动画，避免 CI 与开发机表现不一致。
 
 > [!NOTE]
-> 新增或扩展仪器测试基础设施仍按文档先行门禁：先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。VOD 线路选源与播放接缝的验证设计与故障注入项见[稳定性验证设计]({{< relref "/docs/design/vod-p4-stability-verification" >}})。
+> 新增或扩展仪器测试基础设施仍按文档先行门禁：先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。VOD 线路选源与播放接缝的验证设计与故障注入项见[VOD 多站验证与双端验收规格]({{< relref "/docs/develop/vod-verification" >}})。
 
-现状：手机真机 `OP5D2BL1` 已完成目录→详情→实播的 L1→L3 验收，并完成连续 3 轮、每轮 18/18 全绿的仪器化回归；电视端（P5-2B）仍待真机补验，生产内容接入门禁尚未闭合，入口默认只在 Debug 构建可见。
+现状：手机真机 `OP5D2BL1` 已完成目录→详情→实播的 L1→L3 验收，并完成连续 3 轮、每轮 18/18 全绿的仪器化回归；电视端与手机共用 `VodPlayerActivity` 播放壳，端到端真机回归仍按[VOD 验收规格]({{< relref "/docs/develop/vod-verification" >}})补齐。VOD 入口仅在 Debug 构建且站点启用时可见，生产构建隐藏。

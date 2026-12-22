@@ -28,17 +28,24 @@ section_index: cards
 |---|---|---|
 | 工程辅助 | [第一次构建与运行]({{< relref "/docs/develop/quickstart" >}}) | 从零配环境、编译装机的新手路径 |
 | 架构骨架 | [代码地图与分层架构]({{< relref "/docs/develop/architecture" >}}) | 单模块包结构、全局装配与单向依赖红线 |
+| 架构骨架 | [设计与路线图]({{< relref "/docs/develop/roadmap" >}}) | 五项核心架构取舍、已放弃方案、当前演进方向与延期项 |
 | 数据与领域 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}}) | 六类数据的模型、抓取解析与存储边界总表 |
 | 数据与领域 | [MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}}) | MGTV 本地签名、四条件过滤、黄金向量守卫与会话缓存刷新 |
-| 数据与领域 | [Meiju VOD 正式接入设计]({{< relref "/docs/design/meiju-vod-integration-design" >}}) | 影视源独立领域的接入边界、内容模型与实施顺序（含 P1–P5 现状链接） |
+| 数据与领域 | [VOD 多站架构与数据缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}}) | VOD 多站装配、内容模型、三级懒加载与缓存持久化边界 |
+| 数据与领域 | [VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}}) | 站点画像、元数据路由、自动校验与失效源治理 |
 | 数据与领域 | [央视鉴权与直连]({{< relref "/docs/develop/data/cctv-auth" >}}) | CCTV DN 鉴权协议与直连结论 |
 | 数据与领域 | [央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}}) | EPG 接口契约与抓取、解析、时区、缓存四层链路 |
 | 播放内核 | [Media3 播控管线]({{< relref "/docs/develop/player/media3-pipeline" >}}) | 302 清头、Anime4K 超分、KWS 广告静音与退避重试 |
 | 播放内核 | [央视流本地解密]({{< relref "/docs/develop/player/stream-decrypt" >}}) | 分片载荷解密方案与参数索引 |
 | 播放内核 | [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}}) | 隔离 WebView 引擎闭环与预热保活 |
+| 播放内核 | [4K 点播迁原生 Media3]({{< relref "/docs/develop/player/cctv4k-native-media3" >}}) | 离线 HLS 通道、点播状态机与双端路由 |
+| 播放内核 | [4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}}) | VOD 导出族分派、会话驱动与降级边界（当前回退 WebView） |
+| 播放内核 | [性能监测与 Debug 工具]({{< relref "/docs/develop/player/playback-perf-debug" >}}) | 双引擎性能打点、结构化日志与 Debug 故障注入 |
 | 交互与界面 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) | 双端入口分流、遥控器按键与触控浮层 |
+| 交互与界面 | [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | 首页、搜索、详情、播放与失败态的双端交互契约 |
 | 交互与界面 | [电视端节目单界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 电视端 EPG 界面接线 |
 | 交互与界面 | [手机端 EPG 界面设计]({{< relref "/docs/develop/ui/epg-mobile" >}}) | 手机端融合底栏与节目单抽屉 |
 | 工程辅助 | [测试体系与真机回归]({{< relref "/docs/develop/testing" >}}) | 测试分层、守卫测试与真机必验项 |
+| 工程辅助 | [VOD 验证、稳定性与 Fixture]({{< relref "/docs/develop/vod-verification" >}}) | 跨站守卫、Fixture 清单、纯 JVM 与真机验收矩阵 |
 
 第一次接触本项目可按「工程辅助 → 架构骨架 → 数据与领域 → 播放内核 → 交互与界面 → 工程辅助」的顺序用 20 分钟走通主干。日常构建命令与日志标签收在[参考手册]({{< relref "/docs/reference" >}})，纯数值常量与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，存储边界的唯一权威是上表的数据架构页。

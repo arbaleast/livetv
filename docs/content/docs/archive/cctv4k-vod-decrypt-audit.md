@@ -5,6 +5,9 @@ description: 对评审提出的六个阻塞点做只读取证的报告：NAL 结
 weight: 28
 ---
 
+> [!IMPORTANT] 历史档案
+> 本文为 4K 点播解密只读调用链审计的历史记录，存在待修订与版本核对项，不得作为现行上线准入依据；现行链路见 `develop/player/` 文档。
+
 > [!WARNING] [存疑 / 待修订]
 > 本页结论暂不得作为上线准入依据：
 > - `cctv:cctv4k` 已临时回退 WebView 兜底，暂停原生 Media3 解密链路。
@@ -13,7 +16,7 @@ weight: 28
 > - 恢复原生路径前须查清 b645 C 侧 trap 根因并对齐 wasm 版本，用可复核 sha256 在 2000/4000 两档样本逐 NAL 重做对拍，并重写本页审计结论。
 
 > [!NOTE] 状态：只读审计完成；后续实现已落地并通过 JVM 单测与离线整片对拍，真机回归待验证
-> 本页回应[CCTV-4K 点播流本地解密设计]({{< relref "/docs/design/cctv4k-vod-decrypt" >}})的评审结论。结论来自官方 worker、wasm2c 导出实现、真实分片样本和参考实现的取证。首轮对拍用错通道（enc），未通过；改用 h5e 通道后，浏览器侧与 Native 侧在同一真实分片上得到逐 NAL 一致、可复现的合法解密结果。
+> 本页回应[CCTV-4K 点播流本地解密设计]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})的评审结论。结论来自官方 worker、wasm2c 导出实现、真实分片样本和参考实现的取证。首轮对拍用错通道（enc），未通过；改用 h5e 通道后，浏览器侧与 Native 侧在同一真实分片上得到逐 NAL 一致、可复现的合法解密结果。
 
 ## 1. 审计范围与证据来源
 
@@ -193,6 +196,6 @@ h5e 通道、type25 使能后解 type1：
 
 ## 参考
 
-- [CCTV-4K 点播流本地解密设计]({{< relref "/docs/design/cctv4k-vod-decrypt" >}})：本次审计对应的设计提案。
+- [CCTV-4K 点播流本地解密设计]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})：本次审计对应的设计提案。
 - [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})：现行直播解密链路，与点播路径隔离。
 - [CCTV 直播流视频载荷解密逆向研究（归档）]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})：直播 wasm 状态机的历史取证。

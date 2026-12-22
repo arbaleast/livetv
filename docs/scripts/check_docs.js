@@ -29,8 +29,8 @@ const CONTENT = path.join(ROOT, 'docs', 'content');
 const DOCROOT = path.join(CONTENT, 'docs');
 const README = path.join(ROOT, 'README.md');
 const ROOT_AGENTS = path.join(ROOT, 'AGENTS.md');
-const DEPRECATED = ['docs/content/docs/dev/', 'docs/content/docs/develop/cctv/'];
-const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'reference', 'design', 'appendix', 'archive']);
+const DEPRECATED = ['docs/content/docs/dev/', 'docs/content/docs/develop/cctv/', 'docs/content/docs/design/'];
+const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'reference', 'appendix', 'archive']);
 const ALLOWED_DEVELOP_SUBDIRS = new Set(['data', 'player', 'ui']);
 
 // ============================================================
@@ -313,7 +313,7 @@ const USER_LIKE = new Set([
   'docs/content/docs/appendix/changelog.md',
   'docs/content/docs/appendix/feedback.md',
   'docs/content/docs/appendix/troubleshooting.md',
-  'docs/content/docs/design/roadmap.md'
+  'docs/content/docs/develop/roadmap.md'
 ]);
 function isUserLike(relPath) {
   return USER_LIKE.has(relPath) || relPath.startsWith('docs/content/docs/guide/');
@@ -985,10 +985,12 @@ function runSelfTest() {
       // 废弃路径清单必须同时含 dev/ 与 develop/cctv/。
       assert.ok(DEPRECATED.includes('docs/content/docs/dev/'));
       assert.ok(DEPRECATED.includes('docs/content/docs/develop/cctv/'));
+      assert.ok(DEPRECATED.includes('docs/content/docs/design/'));
+      assert.ok(!'aliases: ["/docs/design"]'.includes('docs/content/docs/design/'), '合法 /docs/design alias 不应触发废弃目录检查');
       assert.ok(boundaryLeaks('docs/content/docs/introduction.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
       assert.equal(boundaryLeaks('docs/content/docs/archive/old.md', 'TvPlayerActivity.kt').length, 0);
       assert.ok(sourceCoordLeaks('docs/content/docs/develop/architecture.md', '见 Foo.kt:12 与 Bar.kt:20-25').length >= 2);
-      assert.ok(sourceCoordLeaks('docs/content/docs/design/roadmap.md', '见 Zoom.gradle:7').length >= 1);
+      assert.ok(sourceCoordLeaks('docs/content/docs/develop/roadmap.md', '见 Zoom.gradle:7').length >= 1);
       assert.ok(sourceCoordLeaks('docs/content/docs/introduction.md', '位于（:58）').length >= 1);
       assert.equal(sourceCoordLeaks('docs/content/docs/archive/old.md', '见 Foo.kt:12（:58）').length, 0);
       assert.ok(internalIdLeaks('docs/content/docs/introduction.md', 'P1-8 与 B12 与 阶段 5.5').length >= 3);

@@ -131,7 +131,7 @@ app/src/main/java/com/livetv/android/
 | [在 Android TV 上观看](docs/content/docs/guide/tv.md) | 遥控器按键速查、0.3 秒连按防抖切台与选台栏操作 |
 | [在手机与平板上观看](docs/content/docs/guide/mobile.md) | 触控首页搜索与收藏、亮度音量手势、画中画与三档超分 |
 
-**进阶篇（`develop/`）、参考手册（`reference/`）与设计规划（`design/`）**
+**进阶篇（`develop/`）与参考手册（`reference/`）**
 
 | 文档 | 内容 |
 |---|---|
@@ -148,7 +148,7 @@ app/src/main/java/com/livetv/android/
 | [测试体系与真机回归](docs/content/docs/develop/testing.md) | 纯 JVM 单测全景、6 组源码守卫测试与强制真机回归清单 |
 | [构建、调试与日志命令速查](docs/content/docs/reference/commands.md) | Gradle 任务、Intent Extra 契约与 `LTV.*` 分模块日志抓取命令 |
 | [版本基线、运行参数与存储边界](docs/content/docs/reference/parameters.md) | 工具链版本、重试 / 预热 / 防抖 / 缓存时间阈值与持久化对照表 |
-| [设计与路线图](docs/content/docs/design/roadmap.md) | 五项核心架构取舍、已放弃方案定论、当前收敛重心与后续演进方向 |
+| [设计与路线图](docs/content/docs/develop/roadmap.md) | 五项核心架构取舍、已放弃方案定论、当前收敛重心与后续演进方向 |
 | [AGENTS.md](AGENTS.md) | 开发红线、构建规范与按需阅读路由 |
 
 **附录（`docs/content/docs/appendix/`）**

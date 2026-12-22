@@ -31,7 +31,7 @@ aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
 
 两路频道统一走原生 Media3 ExoPlayer。CCTV 鉴权还原为一次本地可复现的 MD5 签名，鉴权链路因此可原生化；隔离 WebView 退为手机端专用的失效兜底，仅在上游规则变动导致原生失效时接管。这样 CCTV 与 MGTV 共用播放宿主与硬解链路，电视端不再受 WebView 引擎缺失所限。代价是要维护本地鉴权实现，手机端仍保留一套隔离 WebView 及尾帧交接逻辑。机制细节见[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})。
 
-CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰出画，原生优先成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先走原生；只有原生失败（鉴权或起播异常）才降级到 WebView。4K 点播轮播也已迁到原生 Media3 并在双端播放，WebView 仅作失效兜底；点播通道加密载荷的本地解密实现见[CCTV-4K 点播流本地解密设计]({{< relref "/docs/design/cctv4k-vod-decrypt" >}})。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期留在 WebView。详见[CCTV 直播与点播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
+CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰出画，原生优先成为完整可行的默认路径：从首页点选、原生切台、兜底抽屉切换都优先走原生；只有原生失败（鉴权或起播异常）才降级到 WebView。4K 点播轮播也已迁到原生 Media3 并在双端播放，WebView 仅作失效兜底；点播通道加密载荷的本地解密实现见[CCTV-4K 点播流本地解密设计]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})。代价是降级策略与跨引擎切换判定要随解密能力一起维护，避免把已能原生的频道长期留在 WebView。详见[CCTV 直播与点播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
 ### 单模块 + 手写装配 + 纯 Kotlin 策略层
 
@@ -66,6 +66,7 @@ CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰�
 | 电视端搜索与收藏操作 | 频道多时不必靠方向键逐行翻找 | 需设计符合纯方向键直觉的首字母检索与长按确认菜单 | 已规划 | [#5](https://github.com/arbaleast/livetv/issues/5) |
 | 手动清晰度切换 | 弱网移动数据下主动切低码率省流或保流畅 | 播放器轨道选择能力已具备，需补双端统一选档界面，并视上游多码率供给而定 | 已规划 | [#6](https://github.com/arbaleast/livetv/issues/6) |
 | 频道台标展示 | 真实台标比文字色块更好辨识 | 数据模型已预留台标字段，需在不引入重型图片库前提下实现轻量缓存 | 已规划 | [#7](https://github.com/arbaleast/livetv/issues/7) |
+| TV 影院化首页 Hero | 当前 TV 首页仍沿用 Leanback 骨架；延期阶段计划用自定义全屏 Hero 与横向 `RecyclerView` 替换，D-Pad 只移动预览，按确认键后才进入播放，且不得阻塞当前交付 | 需先稳定现有 TV 首页焦点与性能；本项不是现行能力承诺 | 延期 | 待建 Issue |
 
 ## 长期探索
 
@@ -77,4 +78,4 @@ CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰�
 
 ## 已交付的里程碑
 
-已完成事项按版本归档，不在本页堆叠；可查阅[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})与[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})。Cinematic Broadcast 双端换肤与手机悬浮换台抽屉已落地，决策与验收口径见[双端视觉重设计提案]({{< relref "/docs/design/cinematic-broadcast-ui-redesign" >}})、[换台侧边栏方案 A]({{< relref "/docs/design/player-channel-drawer-redesign" >}})与[TV Phase 4A 换肤规范]({{< relref "/docs/design/tv-cinematic-broadcast-redesign" >}})。
+已完成事项按版本归档，不在本页堆叠；可查阅[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})与[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})。Cinematic Broadcast 双端换肤与手机悬浮换台抽屉已落地，决策与验收口径见[双端视觉重设计归档]({{< relref "/docs/archive/cinematic-broadcast-ui-redesign" >}})、[换台侧边栏归档]({{< relref "/docs/archive/player-channel-drawer-redesign" >}})与[TV Phase 4A 换肤归档]({{< relref "/docs/archive/tv-cinematic-broadcast-redesign" >}})；现行交互规则见[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})和[双端入口分流与输入路由]({{< relref "/docs/develop/ui/routing-and-input" >}})。

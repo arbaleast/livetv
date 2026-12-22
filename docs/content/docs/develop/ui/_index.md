@@ -19,11 +19,12 @@ LLMS 索引： [llms.txt](/livetv/llms.txt)
 |---|---|---|
 | [视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}}) | 基线层 | 主题继承、四层语义色体系、频道身份渐变、材质与安全区、字阶与焦点四态 |
 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) | 跨端机制层 | 入口分流、`dispatchKeyEvent` 按键仲裁、连按防抖、旋转与画中画 |
+| [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | 单功能面 | 四类 VOD 页面、播控入口、失败态与双端交互边界 |
 | [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 单功能面 | 切台轻提示自动收起、右键呼出节目流面板 |
 | [手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}}) | 单功能面 | 融合底栏时间轴与右侧竖向节目单抽屉 |
 
 > [!NOTE] 目录拆分原则
-> 全局色板、焦点与安全区基线只在 `design-system.md` 记录，功能页用链接指向；`routing-and-input.md` 记录跨端按键与生命周期机制；单功能页只记该界面的布局、状态与交互。未合入方案放 `design/`，精确常量归 `reference/parameters.md`，功能页不重复抄录。
+> 全局色板、焦点与安全区基线只在 `design-system.md` 记录，功能页用链接指向；`routing-and-input.md` 记录跨端按键与生命周期机制；单功能页只记该界面的布局、状态与交互。未落地技术方案写入对应 `develop/` 目标文档并显式标注规划态，纯探索或废弃提案归 `archive/` 或 Issue；精确常量归 `reference/parameters.md`，功能页不重复抄录。
 
 ## 双端归属与共享边界
 
@@ -44,5 +45,5 @@ LLMS 索引： [llms.txt](/livetv/llms.txt)
 - [央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})
 - [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})
 - [测试体系与真机回归]({{< relref "/docs/develop/testing" >}})
-- [设计与路线图]({{< relref "/docs/design/roadmap" >}})
+- [设计与路线图]({{< relref "/docs/develop/roadmap" >}})
 - [版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})

@@ -5,6 +5,9 @@ description: Phase 4A 的只读审计基线、人工评审决议、TV 端蓝系�
 weight: 27
 ---
 
+> [!IMPORTANT] 历史档案
+> 本文为 TV Phase 4A 换肤与审计评审记录，仅作历史参考；现行界面契约以 `develop/ui/` 文档为准。
+
 > [!NOTE] 状态：已落地并完成验收
 > 本文记录 Phase 4A 的审计结论、六项人工评审决议与落地规格。[界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})描述现行实现；本文保留决策依据与验收口径。
 
@@ -354,9 +357,9 @@ D-Pad 长按连滚时，卡片与抽屉行复用同一组绘制对象，微高�
 
 ## 7. 参考索引
 
-- [Cinematic Broadcast 双端视觉重设计提案]({{< relref "/docs/design/cinematic-broadcast-ui-redesign" >}})：目标视觉语法、双色渐变映射与分阶段工程契约。
-- [播放页悬浮圆角暗玻璃换台侧边栏设计规范（方案 A）]({{< relref "/docs/design/player-channel-drawer-redesign" >}})：手机端已验收边界与跨端隔离依据。
-- [路线图与排期]({{< relref "/docs/design/roadmap" >}})：方向状态与跟踪入口。
+- [Cinematic Broadcast 双端视觉重设计提案]({{< relref "/docs/archive/cinematic-broadcast-ui-redesign" >}})：目标视觉语法、双色渐变映射与分阶段工程契约。
+- [播放页悬浮圆角暗玻璃换台侧边栏设计规范（方案 A）]({{< relref "/docs/archive/player-channel-drawer-redesign" >}})：手机端已验收边界与跨端隔离依据。
+- [路线图与排期]({{< relref "/docs/develop/roadmap" >}})：方向状态与跟踪入口。
 - [界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})：现行 Token、焦点四态与真机核验基线。
 - [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})：入口分流、返回键与焦点归还机制。
 - [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})：EPG 面板与等宽数字现状。

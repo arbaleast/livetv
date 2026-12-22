@@ -16,3 +16,9 @@ weight: 40
 1. [MGTV 播控、超分与广告静音]({{< relref "/docs/develop/player/media3-pipeline" >}})：HLS 拉流、302 清头、Anime4K 与静音状态机。
 2. [央视直播流本地解密]({{< relref "/docs/develop/player/stream-decrypt" >}})：NAL 载荷加密成因与已落地的 wasm 解密链路。
 3. [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})：隔离 WebView 容器的接管时机与秒切闭环。
+4. [4K 点播迁原生 Media3]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})：点播洗牌袋、纯 HTTP 解析与原生状态机；当前 `cctv4k` 因 wasm 解密 trap 临时回退 WebView。
+5. [4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})：VOD 导出族分派与会话驱动，当前仅保留设计与离线验证依据。
+6. [性能监测与 Debug 工具]({{< relref "/docs/develop/player/playback-perf-debug" >}})：双引擎性能打点、结构化日志、HUD 与故障注入。
+
+> [!NOTE]
+> 当前 4K 路由事实以[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})和[央视流本地解密]({{< relref "/docs/develop/player/stream-decrypt" >}})为准：`cctv4k` 暂因原生 wasm 解密 trap 回退 WebView，4K 解密页保留为历史实现依据。

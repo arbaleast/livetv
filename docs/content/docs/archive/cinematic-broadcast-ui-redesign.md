@@ -5,9 +5,12 @@ description: 以全屏视频与排版为主角的双端极简直播视觉提案�
 weight: 24
 ---
 
+> [!IMPORTANT] 历史档案
+> 本文为已交付与延期设计的评审记录，仅作决策依据与历史追溯；现行界面契约以 `develop/ui/` 与 `reference/parameters.md` 为准。
+
 > [!NOTE] 状态：主体方案与 Phase 4B-1 零蓝收口均已落地并完成验收
 > 本文保留 Cinematic Broadcast 的原始提案目标、模块边界与验收口径；手机端暗幕、三钮与更多面板、首页渐变砖与悬浮换台抽屉，电视端 Phase 4A 换肤与 Phase 4B-1 零蓝收口均已落地。Phase 4B-4 的 TV 全屏 Hero 替换 Leanback 骨架正式延期，本轮未改电视端代码与资源。
-> 现行取值以[界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})和[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，电视端决策依据见[TV 端双色渐变砖与播放器去蓝换肤设计规范（Phase 4A）]({{< relref "/docs/design/tv-cinematic-broadcast-redesign" >}})，手机换台抽屉决策依据见[播放页悬浮圆角暗玻璃换台侧边栏设计规范（方案 A）]({{< relref "/docs/design/player-channel-drawer-redesign" >}})。
+> 现行取值以[界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})和[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，电视端决策依据见[TV 端双色渐变砖与播放器去蓝换肤设计规范（Phase 4A）]({{< relref "/docs/archive/tv-cinematic-broadcast-redesign" >}})，手机换台抽屉决策依据见[播放页悬浮圆角暗玻璃换台侧边栏设计规范（方案 A）]({{< relref "/docs/archive/player-channel-drawer-redesign" >}})。
 
 ## 落地取值对照
 

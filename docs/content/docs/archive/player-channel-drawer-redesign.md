@@ -5,6 +5,9 @@ description: 手机端播放页右侧换台侧边栏（方案 A：悬浮圆角�
 weight: 26
 ---
 
+> [!IMPORTANT] 历史档案
+> 本文为手机换台侧边栏方案 A 的设计与验收记录，仅作历史参考；现行交互以 `develop/ui/` 文档为准。
+
 > [!NOTE] 状态：已落地并通过真机回归
 > 本文记录手机端播放页右侧换台侧边栏（方案 A）的设计依据与真机验收结论，实现已按本文落地。现行实现说明见[界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})与[双端分流与交互路由]({{< relref "/docs/develop/ui/routing-and-input" >}})。
 
@@ -301,7 +304,7 @@ flowchart TD
 
 ## 7. 参考索引
 
-- 视觉体系总纲：[Cinematic Broadcast 双端视觉重设计提案]({{< relref "/docs/design/cinematic-broadcast-ui-redesign" >}})
+- 视觉体系总纲：[Cinematic Broadcast 双端视觉重设计提案]({{< relref "/docs/archive/cinematic-broadcast-ui-redesign" >}})
 - 现行组件基线：[界面视觉与组件基线]({{< relref "/docs/develop/ui/design-system" >}})
 - 播放页路由与交互：[双端分流与交互路由]({{< relref "/docs/develop/ui/routing-and-input" >}})
 - 手机端 EPG 接线：[手机端节目单界面]({{< relref "/docs/develop/ui/epg-mobile" >}})
