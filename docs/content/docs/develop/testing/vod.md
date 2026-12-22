@@ -1,6 +1,6 @@
 ---
 title: 点播多源测试与验收
-linkTitle: 多站验证与验收
+linkTitle: 点播多源测试与验收
 description: 定义跨站守卫、自动择优、脱敏 Fixture、稳定性矩阵、纯 JVM 单测与外部站点实测清单
 weight: 4
 aliases:
@@ -29,8 +29,8 @@ aliases:
 | 4 | 非下标稳定标识 | 上游列表插入、删除或重排条目后重复读取；`providerId`、`sourceId`、`episodeId` 保持稳定，不使用数组下标、展示序号或临时位置；同 `flag` 多条目生成唯一 `sourceId` | 正常返回稳定来源分组 |
 | 5 | 切站恢复与取消竞态 | 站点 A 发起慢请求，切到 B 后 A 的响应到达，再切回 A；取消 A 在途请求，迟到响应因世代不匹配被丢弃，不写入 B 或 A 的新会话 | 取消不计熔断；迟到响应不产生用户错误 |
 | 6 | 站点头与媒体头隔离 | 配置站点 UA、Referer 与自定义头，依次触发清单、密钥、分片与海报请求；站点头不出现在媒体与海报请求，只有既有 `xingfan` 兼容路径可在 `allowedHeaderHosts` 内发送播放头，跨主机立即清空 | 头泄漏判失败；安全拒绝为 `TlsOrSafetyReject` |
-| 7 | GET、POST 与游标扩展 | 适配器分别使用 GET 与 POST；分页以不透明 `pageCursor: String?` 与 `hasMore` 表达，解析层可产出 `nextCursor`，控制器通过 `loadedCursors` 记录已加载游标；整数 `page` 仅作加载器接口与 `loadedPages` 的兼容视图，控制器不把游标当整数，也不把页码当游标传给游标型站点 | 无额外错误；游标型站点 page>1 的兼容调用不发网络请求，旧整数页码站点行为不变 |
-| 8 | 旧版快照 schema 失效 | 读取旧 `schemaVersion` 的 `VodCatalogSnapshotStore` 快照，再以当前版本读取；旧快照直接丢弃，不迁移，不把旧整数页码解释为游标 | 缓存未命中；不返回旧数据 |
+| 7 | GET、POST 与分页游标扩展 | 适配器分别使用 GET 与 POST；分页主接口为 `VodCatalogLoader.loadPage(categoryId, page)`，返回 `VodPageResult.Success(page, works, hasMore, pageCursor)` 或 `VodPageResult.PageError(page, error, pageCursor)`；`pageCursor` 是站点画像的不透明游标，整数 `page` 负责排序、去重与索引，页码型站点缺省用 `page.toString()` 编码为游标；`VodCatalogCoordinator` 以 `(siteKey, categoryId, pageCursor)` 去重在途请求，按 `page` 累积成功结果并保存 `page→pageCursor` 映射，对外暴露 `loadedPages` 与 `loadedCursors` | `PageError` 以外无额外错误；游标型站点 `page > 1` 的兼容调用返回 `PageError` 而不发网络请求；旧整数页码站点按 `page` 正常分页，不把游标当整数 |
+| 8 | 首页快照与旧版 schema 失效 | `VodCatalogSnapshotStore` 只保存首页（`pageCursor` 为 null 或 "1"）的摘要字段、`pageCursor`、`hasMore` 与写入时间 `savedAtMs`，格式头为 `VODSNAP2`；读取旧页码头、旧 schema、字段残缺、键不匹配、过期或未来时间戳时删除文件并返回空；`page > 1` 或非法首页游标不写入 | 缓存未命中；不返回旧数据；不把旧整数页码解释为游标；不落盘流地址、Token 或原始 HTML |
 | 9 | 签名过期重取 | 签名地址返回 `401`、`403` 或 TTL 到期；在单集 `reResolveBudget` 内重取一次，不复用旧签名地址，不覆盖新会话；预算耗尽后才按来源可用性转移 | 过期归 `SignedUrlExpired`；仍 403 归 `GeoOrRoleBlocked` 或 `HttpStatus(403, MEDIA)` |
 | 10 | 部分线路失败 | 同一作品多个来源，其中一个返回 `403`、`500`、超时或结构异常，其余来源可用；失败只影响对应来源组，不整站降级 | 来源级 `HttpStatus`、`Timeout` 或 `ContractMismatch`；不误触站点级熔断 |
 | 11 | 缺集不补造 | 来源 A 集数少于来源 B，或分集串含末尾 `#`、中间 `##`、缺 `$`、非法或非 HTTPS 地址；只展示实际可解析剧集，末尾单个 `#` 忽略，脏段跳过并计数，不借用其他来源补齐 | 部分跳过为 `DEGRADED`；全部跳过为 `UNAVAILABLE` |

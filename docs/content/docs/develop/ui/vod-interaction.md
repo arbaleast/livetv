@@ -1,6 +1,6 @@
 ---
 title: 点播界面与交互
-linkTitle: VOD 双端界面
+linkTitle: 点播界面与交互
 description: 点播目录、搜索、详情与播放页在手机端与电视端的层级、入口、选集来源态、手势仲裁、D-Pad 焦点与共享播放壳交互规格
 weight: 65
 ---

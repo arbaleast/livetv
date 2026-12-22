@@ -1,6 +1,6 @@
 ---
 title: 点播播放与故障转移
-linkTitle: VOD 播控与故障转移
+linkTitle: 点播播放与故障转移
 description: PlayerManager 点播独立入口、Media3 快失败错误策略、播放会话状态所有权、one-shot 交接、TTFF 观测与跨源时间轴续播规格
 weight: 70
 ---

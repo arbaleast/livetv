@@ -6,7 +6,7 @@ description: 冻结方案 B 的影视点播界面与双端交互规格，覆盖�
 ---
 
 > [!NOTE] 历史档案（归档留存）
-> 本文为早期单站阶段冻结的 VOD P5 界面与交互设计原稿，仅作历史决策与背景参考，不再充当现行实现依据。现行双端交互契约见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，播控会话与故障转移见[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，多站架构与数据缓存见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
+> 本文为早期单站阶段冻结的 VOD P5 界面与交互设计原稿，仅作历史决策与背景参考，不再充当现行实现依据。现行双端交互契约见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，播控会话与故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，多站架构与数据缓存见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
 
 本页冻结方案 B 的影视点播界面与 TV/Mobile 交互设计，覆盖独立入口、三级页面数据流、双端交互规范、播控状态映射、海报隔离与纯 JVM 验证矩阵。本页对应[正式接入设计]({{< relref "/docs/develop/data/vod" >}})实施顺序中的 P5 产品界面；P4 稳定性验证仍是其独立前置门禁，两者不互相替代。本页是设计结论，不批准修改 `app/` 源码、不放宽既有守卫、不接入真实内容；编码与生产接入各自单独过审。协议与类型以[接入协议设计]({{< relref "/docs/develop/player/vod-playback" >}})和[内容模型与数据流设计]({{< relref "/docs/develop/data/vod" >}})为准，本页只定义用户可见行为与交互状态，不重复数据契约。
 

@@ -1,6 +1,6 @@
 ---
 title: 点播源接入与解析
-linkTitle: 影视源
+linkTitle: 点播源接入与解析
 description: 当前接入的点播站点、播放来源、支持情况与解析规则
 weight: 3
 aliases: ["/docs/develop/data/vod-sources-and-governance"]
