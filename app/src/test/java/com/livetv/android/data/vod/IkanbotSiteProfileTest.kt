@@ -167,6 +167,8 @@ class IkanbotSiteProfileTest {
     fun `site headers are restricted to exact host and non-media stages`() {
         val policies = IkanbotSiteProfile.requestPolicies()
         val endpoint = IkanbotSiteProfile.ENDPOINT
+        assertEquals(IkanbotSiteProfile.RESOLVE_TIMEOUT_MS, policies.resolve.timeoutMs)
+        assertTrue(policies.resolve.timeoutMs > VodRequestPolicy.DEFAULT_TIMEOUT_MS)
         val headers = IkanbotSiteProfile.defaultSiteHeaders()
         val siteUrl = "https://www2.ikanbot.com/api/getResN?videoId=w1&mtype=1"
 

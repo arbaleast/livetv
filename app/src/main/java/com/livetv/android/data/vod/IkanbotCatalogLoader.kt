@@ -215,7 +215,13 @@ class IkanbotCatalogLoader(
         )
     }
 
-    /** 供目录协调器消费的详情入口；详情基础字段来自 `/play/{videoId}`。 */
+    /**
+     * 供目录协调器消费的详情入口。
+     *
+     * 详情页先提供标题与 `mtype`，随后立即请求 `getResN` 并回填线路/选集。
+     * `getResN` 失败时保留详情基础信息，以 [VodAsyncSourcesState.Failed] 显式暴露错误，
+     * 避免停留在 Idle 的“正在准备播放来源”；详情页缺失 `mtype` 等契约错误按失败返回。
+     */
     fun loadDetail(
         workId: String,
         @Suppress("UNUSED_PARAMETER") detailPageUrl: String,
@@ -225,18 +231,36 @@ class IkanbotCatalogLoader(
             is IkanbotDetailResult.Failure -> VodDetailResult.Failure(result.error.toLoadError())
             is IkanbotDetailResult.Success -> {
                 val detail = result.detail
-                VodDetailResult.Success(
-                    VodWorkDetail(
-                        siteKey = IkanbotSiteProfile.SITE_KEY,
-                        workId = workId,
-                        title = detail.title,
-                        posterUrl = "",
-                        synopsis = "",
-                        episodes = emptyList(),
-                        sourceNames = emptyMap(),
-                        sourcesState = VodAsyncSourcesState.Idle,
-                    ),
-                )
+                when (val resolved = loadResolve(detail.videoId, detail.mType, allowHalfOpenProbe)) {
+                    is IkanbotResolveParseResult.Failure -> VodDetailResult.Success(
+                        VodWorkDetail(
+                            siteKey = IkanbotSiteProfile.SITE_KEY,
+                            workId = detail.videoId,
+                            title = detail.title,
+                            posterUrl = "",
+                            synopsis = "",
+                            episodes = emptyList(),
+                            sourceNames = emptyMap(),
+                            sourcesState = VodAsyncSourcesState.Failed(resolved.error),
+                        ),
+                    )
+
+                    is IkanbotResolveParseResult.Success -> {
+                        val groups = resolved.groups
+                        VodDetailResult.Success(
+                            VodWorkDetail(
+                                siteKey = IkanbotSiteProfile.SITE_KEY,
+                                workId = detail.videoId,
+                                title = detail.title,
+                                posterUrl = "",
+                                synopsis = "",
+                                episodes = groups.flatMap { it.episodes },
+                                sourceNames = groups.associate { it.sourceId to it.displayName },
+                                sourcesState = resolved.sourcesState,
+                            ),
+                        )
+                    }
+                }
             }
         }
     }

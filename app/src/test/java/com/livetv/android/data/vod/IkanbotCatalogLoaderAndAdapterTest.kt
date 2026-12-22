@@ -129,16 +129,56 @@ class IkanbotCatalogLoaderAndAdapterTest {
     }
 
     @Test
-    fun `loadDetail maps mtype detail into basic work detail without inventing episodes`() {
+    fun `loadDetail triggers resolve and exposes loaded source groups and episodes`() {
         val server = FakePinnedServer()
         server.enqueueRaw(httpBytes(body = fixture("play_detail_movie.html").toByteArray(StandardCharsets.UTF_8)))
+        server.enqueueRaw(httpBytes(body = fixture("getResN_multi_entry.json").toByteArray(StandardCharsets.UTF_8)))
         val loader = loader(server)
 
         val detail = loader.loadDetail("movie-1001", "/play/movie-1001") as VodDetailResult.Success
         assertEquals("示例电影一", detail.detail.title)
         assertEquals("movie-1001", detail.detail.workId)
         assertEquals("ikanbot", detail.detail.siteKey)
+        assertEquals(6, detail.detail.episodes.size)
+        assertEquals(3, detail.detail.sourceNames.size)
+        val state = detail.detail.sourcesState as com.livetv.android.domain.vod.VodAsyncSourcesState.Loaded
+        assertEquals(3, state.groups.size)
+        assertTrue(state.canPlayImmediately)
+        assertEquals("/play/movie-1001", state.groups.first().episodes.first().ref.playPageUrl)
+        assertTrue(server.requests[0].startsWith("GET /play/movie-1001 HTTP/1.1\r\n"))
+        assertTrue(server.requests[1].startsWith("GET /api/getResN?videoId=movie-1001&mtype=1 HTTP/1.1\r\n"))
+        assertEquals(2, server.openCalls)
+    }
+
+    @Test
+    fun `loadDetail resolves failure into explicit failed sources state instead of idle`() {
+        val server = FakePinnedServer()
+        server.enqueueRaw(httpBytes(body = fixture("play_detail_movie.html").toByteArray(StandardCharsets.UTF_8)))
+        server.enqueueRaw(httpBytes(body = fixture("getResN_state_error.json").toByteArray(StandardCharsets.UTF_8)))
+        val loader = loader(server)
+
+        val detail = loader.loadDetail("movie-1001", "/play/movie-1001") as VodDetailResult.Success
+        assertEquals("示例电影一", detail.detail.title)
         assertTrue(detail.detail.episodes.isEmpty())
+        val state = detail.detail.sourcesState as com.livetv.android.domain.vod.VodAsyncSourcesState.Failed
+        assertEquals(
+            VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "state"),
+            state.error,
+        )
+        assertEquals(2, server.openCalls)
+    }
+
+    @Test
+    fun `loadDetail missing mtype returns detail failure instead of idle success`() {
+        val server = FakePinnedServer()
+        server.enqueueRaw(
+            httpBytes(body = fixture("play_detail_missing_mtype.html").toByteArray(StandardCharsets.UTF_8)),
+        )
+        val loader = loader(server)
+
+        val detail = loader.loadDetail("tv-2001", "/play/tv-2001") as VodDetailResult.Failure
+        assertEquals(VodLoadError.PARSE, detail.error)
+        assertEquals(1, server.openCalls)
     }
 
     @Test

@@ -1273,6 +1273,15 @@ class PlayerManager(
      */
     private fun handlePlaybackError(error: PlaybackException) {
         val mapped = mapException(error)
+        val causeChain = generateSequence(error as Throwable?) { it.cause }
+            .take(8)
+            .joinToString(" <- ") { cause ->
+                val status = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                cause.javaClass.name + if (status != null) "(status=$status)" else ""
+            }
+        logSink.w(LogTag.PLAYER) {
+            "播放错误 code=${error.errorCode} mapped=$mapped causeChain=$causeChain"
+        }
         // 自愈事件按设计稿符号分列计数；traceId 不匹配时 Recorder 内部自动丢弃。
         if (mapped is PlaybackError.HttpStatus) {
             when (mapped.code) {

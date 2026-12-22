@@ -49,6 +49,9 @@ object IkanbotSiteProfile {
     const val SEARCH_PATH: String = "/search"
     const val SEARCH_QUERY_PARAM: String = "q"
 
+    /// getResN 聚合响应在真实移动网络下可能超过默认 10 秒；30 秒保留明确超时兜底，避免详情页永久失败。
+    const val RESOLVE_TIMEOUT_MS: Int = 30_000
+
     const val USER_AGENT_HEADER: String = "User-Agent"
     const val ACCEPT_ENCODING_HEADER: String = "Accept-Encoding"
     const val ACCEPT_ENCODING_GZIP: String = "gzip"
@@ -201,6 +204,8 @@ object IkanbotSiteProfile {
             stage = VodRequestStage.RESOLVE,
             method = com.livetv.android.domain.vod.VodHttpMethod.GET,
             siteHeaders = siteHeaders,
+            // getResN 响应较大且上游偶发慢响应；10 秒超时会导致详情已出但线路永久失败。
+            timeoutMs = RESOLVE_TIMEOUT_MS,
         )
         return VodSiteRequestPolicies(
             catalog = catalog,
