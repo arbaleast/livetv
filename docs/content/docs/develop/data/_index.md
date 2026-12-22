@@ -25,7 +25,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## VOD 影视内容数据
 
-VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、站点装配、内容模型、三级懒加载、缓存与持久化边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，站点事实、搜索与来源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，本节只固定数据结构与存储契约。
+VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、站点装配、内容模型、三级懒加载、缓存与持久化边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，站点事实、搜索与来源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources" >}})，本节只固定数据结构与存储契约。
 
 **结构**。`VodCategory` 是站点下的影视分类；`VodWorkSummary` 是列表条目，`VodWorkDetail` 是含剧集列表的详情，`VodEpisode` 持剧集标题与唯一定位引用 `VodEpisodeRef`（站点、作品、播放源、剧集标识与播放页地址）。播放源与线路是瞬态对象，复用 P1 协议里的 `VodLineCandidate` 与 `VodResolvedSession`，不进内容模型。站点画像与解析器版本由 `VodSiteProfileValidator` 校验，未知版本或策略标识直接拒绝。
 

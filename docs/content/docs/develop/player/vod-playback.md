@@ -5,7 +5,7 @@ description: PlayerManager VOD 独立入口、Media3 快失败错误策略、播
 weight: 70
 ---
 
-本页介绍 VOD 播放内核层的 `PlayerManager` VOD 接入、Media3 底层错误策略、会话状态所有权、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，三源优先级与失效源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，双端播放页控件与手势交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
+本页介绍 VOD 播放内核层的 `PlayerManager` VOD 接入、Media3 底层错误策略、会话状态所有权、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，三源优先级与失效源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources" >}})，双端播放页控件与手势交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
 
 > [!NOTE] 文档归属与包结构边界
 > 本文归属 `develop/player/`，不改变 `domain/vod/` 的纯 Kotlin 包结构与零 Android / Media3 依赖红线；直播入口 `start(Channel?)`、`switchChannel(Channel)`、`RoutingStreamResolver` 与 `CompositeCatalogCoordinator` 保持零侵入。

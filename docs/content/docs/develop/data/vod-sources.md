@@ -3,9 +3,11 @@ title: VOD 站点接入与来源治理
 linkTitle: 站点接入与来源治理
 description: 说明默认三源顺序与工程门禁、站点事实与能力位、搜索可播降级、自动校验、站点请求头差异与失效源治理
 weight: 3
+aliases:
+  - "/docs/develop/data/vod-sources-and-governance"
 ---
 
-本页说明 VOD 可用源顺序、站点接入事实、搜索降级与失效源治理。公共分层、注册表、请求安全、内容模型、缓存与自动择优见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，跨站守卫、脱敏 Fixture 规范与真机退出条件见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})。
+本页说明 VOD 可用源顺序、站点接入事实、搜索降级与失效源治理。公共分层、注册表、请求安全、内容模型、缓存与自动择优见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，跨站守卫、脱敏 Fixture 规范与真机退出条件见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-testing" >}})。
 
 ## 1. 默认三源顺序与站点门禁
 
@@ -18,7 +20,7 @@ weight: 3
 | 3 | `xingfan` | 既有稳定兜底源，保留既有目录、搜索与播放基线 | 放行 | 作为自动回退终站；仍失败时进入错误态并保留人工重试 |
 | 后置 | `pomo` | 后置观察源，受上游地区限制与匹配约束影响较大 | 关闭 | 仅在独立开关显式打开并通过离线与真机验收后参与候选池 |
 
-`VodSiteGate` 默认关闭，是站点注册与紧急停用的工程开关。关闭后站点不进入 `VodSiteRegistry`，不创建加载器与适配器，不暴露入口、搜索卡片与直达路由；打开也不代表上游所有线路长期可用。生产放行范围为 `ikanbot`、`ncat22`、`xingfan`，`pomo` 保持关闭。开关状态以 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}}) 的注册表规则为准，直播链路不读取该开关。
+`VodSiteGate` 默认关闭，是站点注册与紧急停用的工程开关。关闭后站点不进入 `VodSiteRegistry`，不创建加载器与适配器，不暴露入口、搜索卡片与直达路由；打开也不代表上游所有线路长期可用。生产放行范围为 `ikanbot`、`ncat22`、`xingfan`，`pomo` 保持关闭。开关状态以 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}}) 的注册表规则为准，直播链路不读取该开关。
 
 ## 2. 站点事实、能力位与解析边界
 
@@ -26,7 +28,7 @@ weight: 3
 
 站点能力由 `VodSiteProfile.capabilities` 显式声明，包括 `categories`、`paging`、`search`、`detail`、`detailSecondaryEpisodeFetch`、`multiProvider` 与 `lineSwitch`。能力位描述当前实现的接口范围，不等于上游长期可用性：`search = true` 仍可能因 Token 提取或风控未闭环而不承诺稳定搜索；`paging = false` 的站点界面不展示下一页。
 
-站点策略标识、通用请求头作用域与 URL 安全规则见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，本节只记录各站点的接口差异与当前解析事实。
+站点策略标识、通用请求头作用域与 URL 安全规则见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，本节只记录各站点的接口差异与当前解析事实。
 
 | 站点 | 主机与基础地址 | `categories` | `paging` | `search` | `detail` | 二次选集拉取 | `multiProvider` | `lineSwitch` | 当前状态 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -68,13 +70,13 @@ weight: 3
 - **搜索**：首页请求为 `GET /search/?wd={UTF-8 百分号编码关键词}`；第二页起为 `/search/{编码关键词}-{N}.html`，不是查询串 `?page=N`。关键词中的 `/` 与 `-` 需要按路径安全方式编码；结果位于 `<main>`，使用 `a.rim-card` 提取，翻页链接来自 `.pagination-wrap li.next > a`，不根据页面文案推断总页数。
 - **详情与线路**：详情标题与海报从 `#hero-section` 提取，海报优先使用 `img.mxu-ar23-cover`，无法取得时使用页面主图元数据；线路入口位于 `#playlist` 的 `data-tab-group=detail-lines`，线路名取按钮文本，`#detail_line_N` 面板中的 `a.episode-link` 为选集入口。播放页的 `zanpiancms_player` 字段提供聚合 ID 与名称，解析请求发往 `https://new.playerla.com/api/hub/resolve`；`back.playerla.com` 的 Cloudflare 挑战页不绕过、不重试成规范来源。
 - **播放与隔离**：返回的线路优先使用 `lines[].url` 中通过 HTTPS 与 HLS 校验的地址；`cleanUrl` 指向 `back.playerla.com` 挑战时不选用，`skipCleaner` 仅在原始地址安全且为 HLS 时生效。清单中的广告片段与 `#EXT-X-DISCONTINUITY` 原样交给播放器，V1 不重写、不清洗、不去广告；HAR 单样本无 `#EXT-X-KEY`，一旦出现密钥标签必须保留并逐跳校验其地址。站点请求头只用于 `www.xingfan.cc` 控制面；`xingfan` 兼容的播放期媒体头仅按 `allowedHeaderHosts` 白名单发送并在跨主机重定向时清空。
-- **Fixture 契约**：`app/src/test/resources/vod/xingfan/` 当前无独立资源文件，`XingfanParserTest` 使用内联脱敏 HTML 与 HLS 样本，新增文件遵守[脱敏 Fixture 规范与清单]({{< relref "/docs/develop/vod-verification#4-脱敏-fixture-规范与清单" >}})。
+- **Fixture 契约**：`app/src/test/resources/vod/xingfan/` 当前无独立资源文件，`XingfanParserTest` 使用内联脱敏 HTML 与 HLS 样本，新增文件遵守[脱敏 Fixture 规范与清单]({{< relref "/docs/develop/vod-testing#4-脱敏-fixture-规范与清单" >}})。
 
 ## 3. 搜索聚合与可用性降级
 
 ### 3.1 站点侧搜索聚合
 
-跨站搜索只并发查询 `VodSiteGate` 放行且 `capabilities.search = true` 的站点，站内结果按 `siteKey + workId` 去重，并保留 `ikanbot` → `ncat22` → `xingfan` 的来源顺序。严格匹配、候选自动池和排序规则见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})。
+跨站搜索只并发查询 `VodSiteGate` 放行且 `capabilities.search = true` 的站点，站内结果按 `siteKey + workId` 去重，并保留 `ikanbot` → `ncat22` → `xingfan` 的来源顺序。严格匹配、候选自动池和排序规则见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
 
 ### 3.2 “搜得到且可播”降级
 
@@ -105,7 +107,7 @@ stateDiagram-v2
     TerminalFailure --> [*]: 展示错误与人工选源入口
 ```
 
-候选预检、熔断、负缓存、同源重试、跨源回退与世代隔离见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}}) 与 [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。本页只保留站点接入与自动校验状态。
+候选预检、熔断、负缓存、同源重试、跨源回退与世代隔离见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}}) 与 [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。本页只保留站点接入与自动校验状态。
 
 ## 5. 站点观测待核实项与验收边界
 
@@ -121,4 +123,4 @@ stateDiagram-v2
 | `pomo` | `tiantang` 地区限制持续时间、`xigua` 跳转时效与栏目全集 | 以 Fixture 与实测为准，不绕过地区或角色限制 |
 | `xingfan` | 目录末页、每页条数与栏目变化，`back.playerla.com` 挑战表现 | 挑战页不绕过，不将单样本可用性外推为长期保证 |
 
-所有站点解析器验收只使用脱敏合成 Fixture，不在测试进程发真实网络请求。Fixture 目录、脱敏自检、测试矩阵与真机退出条件统一见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-verification" >}})。
+所有站点解析器验收只使用脱敏合成 Fixture，不在测试进程发真实网络请求。Fixture 目录、脱敏自检、测试矩阵与真机退出条件统一见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-testing" >}})。

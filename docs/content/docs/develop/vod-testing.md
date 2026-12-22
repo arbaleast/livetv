@@ -3,9 +3,11 @@ title: VOD 多站验证与验收规格
 linkTitle: 多站验证与验收
 description: 定义跨站守卫、自动择优、脱敏 Fixture、稳定性矩阵、纯 JVM 单测与外部站点实测清单
 weight: 4
+aliases:
+  - "/docs/develop/vod-verification"
 ---
 
-本页说明 VOD 多站验收口径、脱敏 Fixture、稳定性矩阵与真机实测。双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，站点事实、搜索降级与失效源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})。
+本页说明 VOD 多站验收口径、脱敏 Fixture、稳定性矩阵与真机实测。双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，站点事实、搜索降级与失效源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources" >}})。
 
 ## 1. 验收口径与边界
 
@@ -167,7 +169,7 @@ weight: 4
 
 ### 9.1 运行期动作边界
 
-错误枚举到运行期动作的映射以[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的 `VodSessionController` 故障动作矩阵为准，错误分类见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，界面不转发上游原始错误文本。验收时仍按第 2、3、5、6 节的断言检查重试、切换来源与终态，不再在本页重复动作表。
+错误枚举到运行期动作的映射以[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的 `VodSessionController` 故障动作矩阵为准，错误分类见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，界面不转发上游原始错误文本。验收时仍按第 2、3、5、6 节的断言检查重试、切换来源与终态，不再在本页重复动作表。
 
 ### 9.2 风险追踪
 

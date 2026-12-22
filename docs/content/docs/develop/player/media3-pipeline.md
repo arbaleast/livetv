@@ -67,7 +67,7 @@ stateDiagram-v2
 
 影视点播复用 `PlayerManager` 与 Media3 硬解管线，但走独立的 VOD 会话入口 `playVod`，不进入直播的频道选源与切台序列。与上文 MGTV 链路的关键差异有三处：
 
-- **线路来自解析而非签名**：线路候选由 `domain/vod/` 的 `VodLineSelectionPolicy` 与 `VodUrlSafetyPolicy` 纯策略筛选，请求头按主机白名单隔离，不经 MGTV 本地签名；站点画像与解析版本由校验器登记，具体选线与安全口径见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})。
+- **线路来自解析而非签名**：线路候选由 `domain/vod/` 的 `VodLineSelectionPolicy` 与 `VodUrlSafetyPolicy` 纯策略筛选，请求头按主机白名单隔离，不经 MGTV 本地签名；站点画像与解析版本由校验器登记，具体选线与安全口径见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
 - **客户端错误快速失败**：`NoRetryOnClientErrorPolicy` 在 `401` / `403` / `429` / `404` / `410` 上不按常规退避重试，交由 VOD 会话控制器做一次重解析或切换候选线路；该集合的单一权威见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 - **世代与播完态隔离**：VOD 会话带独立世代，切集与重解析的过期回包不提交；播完事件只驱动 VOD 的下一集 / 重播 / 返回动作，不触发直播切台。入口门控与三级宿主见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})。
 
