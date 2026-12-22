@@ -1,14 +1,14 @@
 ---
 title: 安装指南
 linkTitle: 安装指南
-description: 获取官方签名 APK 安装包，并按手机、平板或 Android TV 设备类型完成安装与首启验证
+description: 获取项目签名 APK 安装包，并按手机、平板或 Android TV 设备类型完成安装与首启验证
 weight: 20
 aliases: ["/docs/install", "/docs/guide/install"]
 ---
 
 确认设备满足[环境准备]({{< relref "/docs/guide/prerequisite" >}})后，按以下三步完成下载、安装与验证。全程无需账号与额外配置。
 
-## 下载官方安装包
+## 下载签名安装包
 
 打开 [GitHub Releases 发布页](https://github.com/arbaleast/livetv/releases)，在最新版本的 **Assets** 区域下载以 `.apk` 结尾的文件（例如 `livetv-v1.0.2-release.apk`）。
 

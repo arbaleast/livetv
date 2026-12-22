@@ -7,7 +7,7 @@ sections:
 hero:
   eyebrow: "v1.0.2 · Android TV 与手机 / 平板双端"
   title: "LiveTV"
-  lead: "免自备播放源、免服务端、免登录的原生 Android 直播客户端原型。同一份安装包按设备形态自动切换遥控器大屏或触控界面，内置双源频道目录、AI 实时超分与画中画。"
+  lead: "面向 Android TV 与手机 / 平板的单安装包开源媒体播放器客户端。按设备形态自动切换遥控器大屏或触控界面，提供频道浏览、实时画面增强与画中画能力。"
   note: "支持 Android 9 及以上 64 位（arm64-v8a）手机、平板与电视设备"
   actions:
     - label: "安装指南"
@@ -55,7 +55,7 @@ features:
 
 steps:
   title: "三步开看"
-  lead: "无需注册账号，无需自行寻找或导入直播源列表"
+  lead: "按以下三步获取安装包并完成双端浏览"
   items:
     - icon: "fa-solid fa-download"
       title: "获取 64 位安装包"
