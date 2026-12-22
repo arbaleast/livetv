@@ -553,6 +553,21 @@ class IkanbotCatalogLoaderAndAdapterTest {
         assertFalse(registry.isEnabled(IkanbotSiteProfile.SITE_KEY))
     }
 
+    @Test
+    fun `search page uses encoded query and parses cards`() {
+        val server = FakePinnedServer()
+        server.enqueueRaw(httpBytes(body = fixture("search_result_media.html").toByteArray(StandardCharsets.UTF_8)))
+        val loader = loader(server)
+
+        val result = loader.searchPage("流浪地球", 1) as com.livetv.android.domain.vod.VodSearchPageResult.Success
+        assertEquals(2, result.works.size)
+        assertEquals("398682", result.works.first().workId)
+        assertEquals(2019, result.works.first().year)
+        assertTrue(server.requests.single().startsWith("GET /search?q=%E6%B5%81%E6%B5%AA%E5%9C%B0%E7%90%83 HTTP/1.1"))
+        assertTrue(loader.searchPage("流浪地球", 2) is com.livetv.android.domain.vod.VodSearchPageResult.PageError)
+        assertEquals(1, server.openCalls)
+    }
+
     private fun loader(server: FakePinnedServer, breaker: VodCircuitBreaker? = null): IkanbotCatalogLoader =
         IkanbotCatalogLoader(
             client = PinnedHttp1ControlClient(server, clockMs = { 0L }),

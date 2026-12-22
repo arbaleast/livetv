@@ -9,6 +9,7 @@ import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodMatchCandidate
 import com.livetv.android.domain.vod.VodMatchStatus
 import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteError
@@ -207,6 +208,38 @@ class PomoCatalogLoader(
                 VodPageResult.PageError(pageNumber, result.error)
             is PomoCatalogLoadResult.Success ->
                 VodPageResult.Success(pageNumber, result.page.works, result.page.hasMore)
+        }
+    }
+
+    fun searchPage(
+        query: String,
+        page: Int = 1,
+        allowHalfOpenProbe: Boolean = false,
+    ): VodSearchPageResult {
+        if (page != 1 || query.isBlank()) {
+            return VodSearchPageResult.PageError(page, VodLoadError.PARSE)
+        }
+        val url = withEndpoint(PomoSiteProfile.searchUrl(query))
+        val result = controlled(
+            layer = VodCircuitLayer.CATALOG_SITE,
+            key = PomoSiteProfile.SITE_KEY,
+            allowHalfOpenProbe = allowHalfOpenProbe,
+            onBlocked = { PomoSearchParseResult.Failure(VodSiteError.NetworkUnavailable) },
+            errorOf = { (it as? PomoSearchParseResult.Failure)?.error },
+        ) {
+            when (val response = client.execute(url, policies.catalog, endpoint)) {
+                is ControlHttpResult.Failure -> PomoSearchParseResult.Failure(response.error)
+                is ControlHttpResult.Success -> PomoParser.parseSearchPage(
+                    html = response.response.body,
+                    baseUrl = endpoint.baseUrl,
+                )
+            }
+        }
+        return when (result) {
+            is PomoSearchParseResult.Failure ->
+                VodSearchPageResult.PageError(1, result.error.toLoadError())
+            is PomoSearchParseResult.Success ->
+                VodSearchPageResult.Success(1, result.page.works, hasMore = false)
         }
     }
 
@@ -569,8 +602,7 @@ class PomoCatalogLoader(
     }
 
     /** 仅用于测试/诊断的聚合搜索请求；站点搜索能力仍由 Capabilities 控制。 */
-    fun loadAutoSearch(
-        keyword: String,
+    fun loadAutoSearch(        keyword: String,
         allowHalfOpenProbe: Boolean = false,
     ): PomoAutoSearchParseResult {
         val trimmed = keyword.trim()

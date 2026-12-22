@@ -286,4 +286,161 @@ class B1FailoverControllerTest {
         assertTrue(statuses.isNotEmpty())
         assertTrue(statuses.any { it.mode == VodPlaybackMode.MANUAL })
     }
+
+    @Test
+    fun `signed 410 refetches same source once then records negative cache and switches`() {
+        var nowMs = 1_000L
+        val store = InMemoryVodSourceQualityStore(clockMs = { nowMs })
+        val surface = FakeSurface()
+        val negativeCache = VodLineNegativeCache(clockMs = { nowMs }, ttlMs = 60_000L)
+        val controller = VodPlaybackFailoverController(
+            selector = VodAutoSourceSelector(store),
+            qualityStore = store,
+            surface = surface,
+            clockMs = { nowMs },
+            negativeCache = negativeCache,
+        )
+        val current = candidate("ncat22", "p1")
+        val backup = candidate("ncat22", "p2")
+        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+
+        val first = controller.onPlaybackError(
+            error(VodSiteError.HttpStatus(410, VodRequestStage.MEDIA), signed = true),
+        )
+        assertTrue(first is VodFailoverDecision.RefetchedSameSource)
+        assertEquals(1, surface.refetchCount)
+        assertFalse("首次 410 走同源重取，尚不写负缓存", negativeCache.isNegative("ncat22", "p1:ncat22-p1"))
+
+        val second = controller.onPlaybackError(
+            VodPlaybackErrorContext(
+                error = VodSiteError.HttpStatus(410, VodRequestStage.MEDIA),
+                trigger = VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK,
+                isSignedUrl = true,
+                alreadyRefetched = true,
+                positionMs = 30_000L,
+                newDurationMs = 120_000L,
+                timelineEvidenceVerified = true,
+            ),
+        )
+        assertTrue(second is VodFailoverDecision.Switched)
+        assertEquals("p2", (second as VodFailoverDecision.Switched).targetProviderId)
+        assertTrue("重取后仍 410 应写入短期负缓存", negativeCache.isNegative("ncat22", "p1:ncat22-p1"))
+    }
+
+    @Test
+    fun `three tier fallback runs same source line then cross source priority then xingfan`() {
+        var nowMs = 5_000L
+        val store = InMemoryVodSourceQualityStore(clockMs = { nowMs })
+        val surface = FakeSurface()
+        val negativeCache = VodLineNegativeCache(clockMs = { nowMs }, ttlMs = 60_000L)
+        val controller = VodPlaybackFailoverController(
+            selector = VodAutoSourceSelector(store),
+            qualityStore = store,
+            surface = surface,
+            clockMs = { nowMs },
+            negativeCache = negativeCache,
+        )
+        val ikanbot1 = candidate("ikanbot", "ik-1")
+        val ikanbot2 = candidate("ikanbot", "ik-2")
+        val ncat1 = candidate("ncat22", "nc-1")
+        val xingfan1 = candidate("xingfan", "xf-1")
+        val pool = listOf(xingfan1, ncat1, ikanbot2, ikanbot1)
+        controller.beginPlayback(ikanbot1, pool, activeDurationMs = 120_000L)
+
+        // 1. 同源换线：ikanbot/ik-1 -> ikanbot/ik-2
+        val step1 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        assertTrue(step1 is VodFailoverDecision.Switched)
+        assertEquals("ikanbot", (step1 as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("ik-2", step1.targetProviderId)
+
+        // 2. 跨源换命中：ikanbot 耗尽 -> ncat22/nc-1
+        val step2 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        assertTrue(step2 is VodFailoverDecision.Switched)
+        assertEquals("ncat22", (step2 as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("nc-1", step2.targetProviderId)
+
+        // 3. 回退 xingfan：ncat22 耗尽 -> xingfan/xf-1
+        val step3 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        assertTrue(step3 is VodFailoverDecision.Switched)
+        assertEquals("xingfan", (step3 as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("xf-1", step3.targetProviderId)
+
+        // 4. 全部耗尽 -> 终态等待人工确认
+        val step4 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        assertTrue(step4 is VodFailoverDecision.AwaitingUserConfirm)
+
+        // 确认前三条均在短期负缓存中，且后续同集重试直接跳过
+        assertTrue(negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
+        assertTrue(negativeCache.isNegative("ikanbot", "ik-2:ikanbot-ik-2"))
+        assertTrue(negativeCache.isNegative("ncat22", "nc-1:ncat22-nc-1"))
+    }
+
+    @Test
+    fun `stale generation callback is discarded without mutating state or negative cache`() {
+        var nowMs = 2_000L
+        val store = InMemoryVodSourceQualityStore(clockMs = { nowMs })
+        val surface = FakeSurface()
+        val negativeCache = VodLineNegativeCache(clockMs = { nowMs }, ttlMs = 60_000L)
+        val controller = VodPlaybackFailoverController(
+            selector = VodAutoSourceSelector(store),
+            qualityStore = store,
+            surface = surface,
+            clockMs = { nowMs },
+            negativeCache = negativeCache,
+        )
+        val current = candidate("ikanbot", "ik-1")
+        val backup = candidate("ncat22", "nc-1")
+        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+        val oldGeneration = controller.currentGeneration()
+
+        // 切集/重新起播推进世代
+        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+        val activeGeneration = controller.currentGeneration()
+        assertTrue(activeGeneration > oldGeneration)
+
+        val ignored = controller.onPlaybackError(
+            VodPlaybackErrorContext(
+                error = VodSiteError.HttpStatus(404, VodRequestStage.MEDIA),
+                trigger = VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK,
+                generation = oldGeneration,
+                timelineEvidenceVerified = true,
+            ),
+        )
+        assertTrue(ignored is VodFailoverDecision.StaleGenerationIgnored)
+        assertEquals(oldGeneration, (ignored as VodFailoverDecision.StaleGenerationIgnored).callbackGeneration)
+        assertEquals(activeGeneration, ignored.activeGeneration)
+        assertNull("过期回调不得触发切换", surface.applied)
+        assertFalse("过期回调不得写入负缓存", negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
+    }
+
+    @Test
+    fun `network unavailable and user cancel do not poison negative cache`() {
+        val store = InMemoryVodSourceQualityStore(clockMs = { 0L })
+        val surface = FakeSurface()
+        val negativeCache = VodLineNegativeCache(clockMs = { 1_000L }, ttlMs = 60_000L)
+        val controller = VodPlaybackFailoverController(
+            selector = VodAutoSourceSelector(store),
+            qualityStore = store,
+            surface = surface,
+            clockMs = { 1_000L },
+            negativeCache = negativeCache,
+        )
+        val current = candidate("ikanbot", "ik-1")
+        val backup = candidate("ncat22", "nc-1")
+        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+
+        controller.onPlaybackError(error(VodSiteError.NetworkUnavailable, evidence = true))
+        assertFalse("无网/DNS 故障不得写入负缓存", negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
+
+        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+        controller.onPlaybackError(
+            VodPlaybackErrorContext(
+                error = VodSiteError.HttpStatus(403, VodRequestStage.MEDIA),
+                trigger = VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK,
+                userCancelled = true,
+                timelineEvidenceVerified = true,
+            ),
+        )
+        assertFalse("用户主动取消不得写入负缓存", negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
+    }
 }

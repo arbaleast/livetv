@@ -412,20 +412,43 @@ object Ncat22Parser {
         val works = ArrayList<VodWorkSummary>()
         val seen = HashSet<String>()
         val cards = root.flatten().filter {
-            it.tag == "a" && (it.hasClass("video-card") || it.hasClass("vod-card"))
+            it.tag == "a" && (
+                it.hasClass("video-card") ||
+                    it.hasClass("vod-card") ||
+                    it.hasClass("search-result-item")
+                )
         }
         for (card in cards) {
             val detailPath = Ncat22SiteProfile.parseDetailPath(card.attr("href")) ?: continue
             val workId = detailPath.removePrefix("/detail/").removeSuffix(".html")
             val title = firstText(card, setOf("title", "video-title"))
             if (!Ncat22SiteProfile.isValidId(workId) || title.isEmpty() || !seen.add(workId)) continue
+            val meta = firstText(card, setOf("tags")).split('/').map { it.trim() }.filter { it.isNotEmpty() }
+            val year = Regex("(?:19|20)\\d{2}").find(meta.firstOrNull().orEmpty())
+                ?.value?.toIntOrNull()
+            val area = meta.getOrNull(1)
+            val genres = meta.getOrNull(2)
+                ?.split(',', '，')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
+            val posterRaw = card.findFirst { it.tag == "img" }
+                ?.attr("data-original")
+                ?: card.findFirst { it.tag == "img" }?.attr("src")
+            val posterUrl = posterRaw
+                ?.let { resolveAgainst(baseUrl, it) }
+                ?.takeIf { VodUrlSafetyPolicy.isAllowed(it) }
+                .orEmpty()
             works += VodWorkSummary(
                 siteKey = Ncat22SiteProfile.SITE_KEY,
                 workId = workId,
                 categoryId = "search",
                 title = title,
-                posterUrl = "",
+                posterUrl = posterUrl,
                 detailPageUrl = baseUrl.trimEnd('/') + detailPath,
+                year = year,
+                area = area,
+                genres = genres,
             )
         }
         return Ncat22SearchParseResult.Success(

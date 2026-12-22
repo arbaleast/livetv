@@ -320,4 +320,22 @@ class PomoParserTest {
         assertNull(PomoParser.parseSourceId(null))
         assertEquals("source|episode", PomoParser.mediaKey("source", "episode"))
     }
+
+    @Test
+    fun `search parser reads same site cards and rejects off site links`() {
+        val result = PomoParser.parseSearchPage(
+            html = resource("search_page.html"),
+            baseUrl = "https://pomo.mom",
+        ) as PomoSearchParseResult.Success
+
+        assertEquals(2, result.page.works.size)
+        assertEquals(0, result.page.skippedCardCount)
+        val first = result.page.works.first()
+        assertEquals("198", first.workId)
+        assertEquals("流浪地球", first.title)
+        assertEquals("search", first.categoryId)
+        assertEquals("https://pomo.mom/198", first.detailPageUrl)
+        assertEquals("https://img.example.test/pomo/198.webp", first.posterUrl)
+        assertFalse(result.page.works.any { it.workId == "1" })
+    }
 }

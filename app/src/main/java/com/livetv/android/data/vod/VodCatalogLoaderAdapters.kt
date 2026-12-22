@@ -5,6 +5,7 @@ import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodSearchPageResult
+import com.livetv.android.domain.vod.VodSiteError
 
 /**
  * 把四个站点的加载器收敛到 [VodCatalogLoader] 接口，供 `VodHostWiring` 按 siteKey 分发。
@@ -35,7 +36,7 @@ class IkanbotCatalogLoaderAdapter(
         delegate.loadDetail(workId, detailPageUrl)
 
     override fun searchPage(query: String, page: Int): VodSearchPageResult =
-        VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
+        delegate.searchPage(query, page)
 }
 
 class Ncat22CatalogLoaderAdapter(
@@ -47,8 +48,30 @@ class Ncat22CatalogLoaderAdapter(
     override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
         delegate.loadDetail(workId, detailPageUrl)
 
-    override fun searchPage(query: String, page: Int): VodSearchPageResult =
-        VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
+    override fun searchPage(query: String, page: Int): VodSearchPageResult {
+        if (page != 1) return VodSearchPageResult.PageError(page, VodLoadError.PARSE)
+        val first = delegate.loadSearchPage(query)
+        val result = when {
+            first is Ncat22SearchParseResult.Failure -> first
+            first is Ncat22SearchParseResult.Success &&
+                first.page.works.isEmpty() &&
+                first.page.token.isNotBlank() -> delegate.loadSearchPage(query, first.page.token)
+            else -> first
+        }
+        return when (result) {
+            is Ncat22SearchParseResult.Failure ->
+                VodSearchPageResult.PageError(1, result.error.toLoadError())
+            is Ncat22SearchParseResult.Success ->
+                VodSearchPageResult.Success(1, result.page.works, hasMore = result.page.hasMore)
+        }
+    }
+
+    private fun VodSiteError.toLoadError(): VodLoadError = when (this) {
+        VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
+        is VodSiteError.Timeout -> VodLoadError.TIMEOUT
+        is VodSiteError.ContractMismatch -> VodLoadError.PARSE
+        else -> VodLoadError.UPSTREAM
+    }
 }
 
 class PomoCatalogLoaderAdapter(
@@ -64,5 +87,6 @@ class PomoCatalogLoaderAdapter(
         delegate.loadDetail(workId, detailPageUrl)
 
     override fun searchPage(query: String, page: Int): VodSearchPageResult =
-        VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
+        if (page == 1) delegate.searchPage(query)
+        else VodSearchPageResult.PageError(page, VodLoadError.PARSE)
 }

@@ -45,7 +45,7 @@ object IkanbotSiteProfile {
     const val DETAIL_PATH_PREFIX: String = "/play/"
     const val RESOLVE_PATH: String = "/api/getResN"
 
-    /** 搜索路径与参数名保留；字段与分页规则待 `/search?q=` 真实脱敏 fixture 复核，暂不声明能力。 */
+    /** 搜索路径与参数名；`/search?q=` 列表卡由 [IkanbotParser.parseSearchPage] 解析。 */
     const val SEARCH_PATH: String = "/search"
     const val SEARCH_QUERY_PARAM: String = "q"
 
@@ -83,7 +83,7 @@ object IkanbotSiteProfile {
     val CAPABILITIES: VodSiteCapabilities = VodSiteCapabilities(
         categories = true,
         paging = true,
-        search = false,
+        search = true,
         detail = true,
         detailSecondaryEpisodeFetch = true,
         multiProvider = true,

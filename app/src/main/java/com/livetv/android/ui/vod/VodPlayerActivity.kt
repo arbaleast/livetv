@@ -260,7 +260,7 @@ class VodPlayerActivity : AppCompatActivity() {
             vodStatsTracker.resetForNewPlayback(resetTotal = false)
             val resolver = object : VodSourceResolver {
                 override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean) =
-                    VodHostWiring.sessionResolver.resolve(ref, forceRefresh = true)
+                    VodHostWiring.resolverFor(ref.siteKey).resolve(ref, forceRefresh = true)
             }
             playerManager.playVod(ref, resolver, currentPositionMs())
             return ++failoverRefetchGeneration
@@ -280,7 +280,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 val ref = ordered.getOrNull(currentIndex)?.ref ?: return
                 flushVodPlayedDuration()
                 vodStatsTracker.resetForNewPlayback(resetTotal = true)
-                playerManager.playVod(ref, VodHostWiring.sessionResolver, startPositionMs)
+                playerManager.playVod(ref, VodHostWiring.resolverFor(ref.siteKey), startPositionMs)
             }
         }
 
@@ -547,6 +547,8 @@ class VodPlayerActivity : AppCompatActivity() {
             selector = VodAutoSourceSelector(qualityStore),
             qualityStore = qualityStore,
             surface = failoverSurface,
+            clockMs = { SystemClock.elapsedRealtime() },
+            negativeCache = VodHostWiring.lineNegativeCache,
         )
         failoverController.setStatusListener { status -> applyFailoverStatus(status) }
 
@@ -764,7 +766,7 @@ class VodPlayerActivity : AppCompatActivity() {
         dispatch(VodPlaybackEvent.LoadStarted(sessionGeneration))
 
         val ref = ordered[currentIndex].ref
-        playerManager.playVod(ref, VodHostWiring.sessionResolver, null)
+        playerManager.playVod(ref, VodHostWiring.resolverFor(ref.siteKey), null)
 
         syncHeaderAndTransport()
         chrome.showControls(animate = false)
@@ -842,7 +844,7 @@ class VodPlayerActivity : AppCompatActivity() {
             failoverSurface.currentDurationMs(),
         )
         val siteGeneration = VodHostWiring.generationTracker.beginRequest(ref.siteKey)
-        val sessionKey = VodKeys.sessionKey(ref, providerIds[activeIndex], VodHostWiring.policyStamp)
+        val sessionKey = VodKeys.sessionKey(ref, providerIds[activeIndex], VodHostWiring.policyStampFor(ref.siteKey))
         playerManager.configureVodOneShot(
             handoff = VodHostWiring.oneShotManifestHandoff,
             generation = siteGeneration,
@@ -858,7 +860,7 @@ class VodPlayerActivity : AppCompatActivity() {
                         sessionKey = VodKeys.sessionKey(
                             ref,
                             outcome.candidate.providerId,
-                            VodHostWiring.policyStamp,
+                            VodHostWiring.policyStampFor(ref.siteKey),
                         ),
                     )
                 }
@@ -1031,7 +1033,7 @@ class VodPlayerActivity : AppCompatActivity() {
         activeLineIndex = index
         if (startPositionMs != null) {
             val ref = ordered.getOrNull(currentIndex)?.ref ?: return
-            playerManager.playVod(ref, VodHostWiring.sessionResolver, startPositionMs)
+            playerManager.playVod(ref, VodHostWiring.resolverFor(ref.siteKey), startPositionMs)
         } else {
             playerManager.switchVodLine(candidate.url)
         }

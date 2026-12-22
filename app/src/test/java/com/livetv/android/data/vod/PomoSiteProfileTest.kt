@@ -107,15 +107,15 @@ class PomoSiteProfileTest {
     }
 
     @Test
-    fun `capabilities keep search closed until contract is verified while paging and secondary fetch are enabled`() {
+    fun `capabilities expose search after contract fixture verification while paging and secondary fetch stay enabled`() {
         assertTrue(PomoSiteProfile.CAPABILITIES.categories)
         assertTrue(PomoSiteProfile.CAPABILITIES.paging)
         assertTrue(PomoSiteProfile.CAPABILITIES.detail)
         assertTrue(PomoSiteProfile.CAPABILITIES.detailSecondaryEpisodeFetch)
         assertTrue(PomoSiteProfile.CAPABILITIES.multiProvider)
         assertTrue(PomoSiteProfile.CAPABILITIES.lineSwitch)
-        assertFalse(PomoSiteProfile.SEARCH_CONTRACT_VERIFIED)
-        assertFalse(PomoSiteProfile.CAPABILITIES.search)
+        assertTrue(PomoSiteProfile.SEARCH_CONTRACT_VERIFIED)
+        assertTrue(PomoSiteProfile.CAPABILITIES.search)
     }
 
     @Test

@@ -99,11 +99,8 @@ object PomoSiteProfile {
         VodCategory(SITE_KEY, CATEGORY_SORT12, "分类"),
     )
 
-    /**
-     * 文档尚未完成搜索字段与响应结构复核，因此搜索能力保持关闭；复核完成并加入
-     * Fixture 后再切换为 true，不能因入口存在就默认开放。
-     */
-    const val SEARCH_CONTRACT_VERIFIED: Boolean = false
+    /** `/?keyword=` 搜索页列表卡已由 [PomoParser.parseSearchPage] 解析并通过离线 fixture 复核。 */
+    const val SEARCH_CONTRACT_VERIFIED: Boolean = true
 
     val CAPABILITIES: VodSiteCapabilities = VodSiteCapabilities(
         categories = true,

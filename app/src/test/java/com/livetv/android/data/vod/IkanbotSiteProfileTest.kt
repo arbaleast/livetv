@@ -38,7 +38,7 @@ class IkanbotSiteProfileTest {
         assertEquals(setOf("www2.ikanbot.com"), IkanbotSiteProfile.ENDPOINT.exactSiteHeaderHosts)
         assertTrue(IkanbotSiteProfile.CAPABILITIES.categories)
         assertTrue(IkanbotSiteProfile.CAPABILITIES.paging)
-        assertFalse(IkanbotSiteProfile.CAPABILITIES.search)
+        assertTrue(IkanbotSiteProfile.CAPABILITIES.search)
         assertTrue(IkanbotSiteProfile.CAPABILITIES.detail)
         assertTrue(IkanbotSiteProfile.CAPABILITIES.detailSecondaryEpisodeFetch)
         assertTrue(IkanbotSiteProfile.CAPABILITIES.multiProvider)

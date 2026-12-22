@@ -395,4 +395,24 @@ class IkanbotParserTest {
         assertEquals(1, page.rejectedPosterCount)
         assertEquals(0, page.skippedCardCount)
     }
+
+    @Test
+    fun `search parser reads media cards and skips malformed detail links`() {
+        val result = IkanbotParser.parseSearchPage(
+            html = fixture("search_result_media.html"),
+            baseUrl = "https://ikanbot.example.test",
+        ) as IkanbotSearchParseResult.Success
+
+        assertEquals(2, result.page.works.size)
+        assertEquals(1, result.page.skippedCardCount)
+        assertEquals(0, result.page.rejectedPosterCount)
+        val first = result.page.works.first()
+        assertEquals("398682", first.workId)
+        assertEquals("流浪地球", first.title)
+        assertEquals(2019, first.year)
+        assertEquals("中国大陆", first.area)
+        assertEquals("search", first.categoryId)
+        assertEquals("https://ikanbot.example.test/play/398682", first.detailPageUrl)
+        assertEquals("https://img.example.test/poster/398682.jpg", first.posterUrl)
+    }
 }

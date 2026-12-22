@@ -4,7 +4,10 @@ import com.livetv.android.data.vod.IkanbotSiteProfile
 import com.livetv.android.data.vod.Ncat22SiteProfile
 import com.livetv.android.data.vod.PomoSiteProfile
 import com.livetv.android.data.vod.XingfanSiteProfile
+import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.VodCatalogLoader
+import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
@@ -36,16 +39,39 @@ class B1HostWiringGateTest {
     }
 
     @Test
-    fun `production gate exposes only xingfan baseline`() {
-        assertEquals(setOf(XingfanSiteProfile.SITE_KEY), VodHostWiring.enabledSiteKeys())
+    fun `production gate exposes three priority sites and keeps pomo closed by default`() {
+        val expectedOrder = listOf(
+            IkanbotSiteProfile.SITE_KEY,
+            Ncat22SiteProfile.SITE_KEY,
+            XingfanSiteProfile.SITE_KEY,
+        )
+        assertEquals(expectedOrder.toSet(), VodHostWiring.enabledSiteKeys())
+        assertEquals(expectedOrder, VodHostWiring.siteRegistry.enabledSites.map { it.siteKey })
+        assertEquals(expectedOrder, VodHostWiring.searchSiteKeys())
         assertEquals(XingfanSiteProfile.SITE_KEY, VodHostWiring.primaryCatalogSiteKey())
+        assertNotNull(VodHostWiring.catalogLoader(IkanbotSiteProfile.SITE_KEY))
+        assertNotNull(VodHostWiring.catalogLoader(Ncat22SiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(XingfanSiteProfile.SITE_KEY))
-        assertNull(VodHostWiring.catalogLoader(IkanbotSiteProfile.SITE_KEY))
-        assertNull(VodHostWiring.catalogLoader(Ncat22SiteProfile.SITE_KEY))
-        assertNull(VodHostWiring.catalogLoader(PomoSiteProfile.SITE_KEY))
-        assertTrue(VodHostWiring.siteRegistry is VodSiteRegistry)
-        assertEquals(1, VodHostWiring.siteRegistry.enabledSites.size)
+        assertNull("pomo 默认由门禁关闭，不得创建加载器", VodHostWiring.catalogLoader(PomoSiteProfile.SITE_KEY))
+        assertFalse(VodHostWiring.siteRegistry.isEnabled(PomoSiteProfile.SITE_KEY))
+        assertEquals(3, VodHostWiring.siteRegistry.enabledSites.size)
         assertTrue(VodHostWiring.hasValidatedProfile())
+    }
+
+    @Test
+    fun `disabled site and default closed pomo refuse direct playback resolver and policy stamp`() {
+        listOf("disabled-site", PomoSiteProfile.SITE_KEY).forEach { blockedKey ->
+            assertEquals("", VodHostWiring.policyStampFor(blockedKey))
+            val ref = VodEpisodeRef(blockedKey, "1", "src", "1", "https://disabled.example.test/play/1")
+            val result = VodHostWiring.resolverFor(blockedKey).resolve(ref, forceRefresh = false)
+            assertTrue(result is VodResolveResult.Failure)
+            assertEquals(StreamResolveError.UNSUPPORTED_SOURCE, (result as VodResolveResult.Failure).error)
+        }
+        listOf(
+            IkanbotSiteProfile.SITE_KEY,
+            Ncat22SiteProfile.SITE_KEY,
+            XingfanSiteProfile.SITE_KEY,
+        ).forEach { assertTrue(VodHostWiring.policyStampFor(it).isNotBlank()) }
     }
 
     @Test

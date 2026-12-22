@@ -105,6 +105,17 @@ data class IkanbotPlaylistParseResult(
         get() = errors.isNotEmpty()
 }
 
+data class IkanbotSearchPage(
+    val works: List<VodWorkSummary>,
+    val skippedCardCount: Int = 0,
+    val rejectedPosterCount: Int = 0,
+)
+
+sealed interface IkanbotSearchParseResult {
+    data class Success(val page: IkanbotSearchPage) : IkanbotSearchParseResult
+    data class Failure(val error: VodSiteError) : IkanbotSearchParseResult
+}
+
 /**
  * ikanbot 列表、播放页、`getResN` 响应与 HLS 播放列表的纯函数解析器。
  *
@@ -236,6 +247,72 @@ object IkanbotParser {
         pageCursor: String?,
         baseUrl: String,
     ): IkanbotCatalogPage = parseCatalogPage(html, siteKey, categoryId, pageCursor, baseUrl)
+
+    fun parseSearchPage(
+        html: String,
+        baseUrl: String,
+    ): IkanbotSearchParseResult {
+        val root = HtmlDocumentParser.parse(html)
+        val cards = root.flatten().filter { it.tag == "div" && it.hasClass("media") }
+        val works = ArrayList<VodWorkSummary>(cards.size)
+        val seen = HashSet<String>()
+        var skipped = 0
+        var rejectedPosters = 0
+        for (card in cards) {
+            val titleAnchor = card.findFirst { it.tag == "a" && it.hasClass("title-text") }
+            val anyAnchor = titleAnchor ?: card.findFirst { it.tag == "a" }
+            val detailPath = normalizeDetailPath(anyAnchor?.attr("href"))
+                ?: card.findFirst { it.tag == "a" && it.hasClass("cover-link") }
+                    ?.let { normalizeDetailPath(it.attr("href")) }
+            if (detailPath == null) {
+                skipped += 1
+                continue
+            }
+            val workId = detailPath.removePrefix("/play/")
+            if (!seen.add(workId)) {
+                skipped += 1
+                continue
+            }
+            val rawTitle = normalizeText(
+                titleAnchor?.text() ?: card.findFirst { it.tag == "h5" }?.text(),
+            )
+            val yearMatch = Regex("(?:19|20)\\d{2}").find(rawTitle)
+            val year = yearMatch?.value?.toIntOrNull()
+            val title = rawTitle.replace(Regex("\\s*(?:19|20)\\d{2}\\s*$"), "").trim()
+                .ifEmpty { rawTitle }
+            if (title.isEmpty()) {
+                skipped += 1
+                continue
+            }
+            val meta = card.findFirst { it.tag == "span" && it.hasClass("small") }
+                ?.text().orEmpty().trim()
+            val area = meta.split(Regex("\\s+")).firstOrNull()?.takeIf { it.isNotBlank() }
+            val posterNode = card.findFirst { it.tag == "img" }
+            val posterRaw = posterNode?.attr("data-src") ?: posterNode?.attr("src")
+            val posterUrl = posterRaw
+                ?.let { resolveAgainst(baseUrl, it) }
+                ?.takeIf { VodUrlSafetyPolicy.isAllowed(it) }
+                .orEmpty()
+                .also { if (it.isEmpty() && !posterRaw.isNullOrBlank()) rejectedPosters += 1 }
+            works += VodWorkSummary(
+                siteKey = IkanbotSiteProfile.SITE_KEY,
+                workId = workId,
+                categoryId = "search",
+                title = title,
+                posterUrl = posterUrl,
+                detailPageUrl = baseUrl.trimEnd('/') + detailPath,
+                year = year,
+                area = area,
+            )
+        }
+        return IkanbotSearchParseResult.Success(
+            IkanbotSearchPage(
+                works = works,
+                skippedCardCount = skipped,
+                rejectedPosterCount = rejectedPosters,
+            ),
+        )
+    }
 
     fun parseCatalogPage(
         html: String,

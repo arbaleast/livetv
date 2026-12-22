@@ -35,6 +35,17 @@ sealed interface PomoCatalogParseResult {
     data class Failure(val error: VodSiteError) : PomoCatalogParseResult
 }
 
+data class PomoSearchPage(
+    val works: List<VodWorkSummary>,
+    val skippedCardCount: Int = 0,
+    val rejectedPosterCount: Int = 0,
+)
+
+sealed interface PomoSearchParseResult {
+    data class Success(val page: PomoSearchPage) : PomoSearchParseResult
+    data class Failure(val error: VodSiteError) : PomoSearchParseResult
+}
+
 /** 详情页基础元数据；此对象永远不包含聚合来源、播放引用或直链。 */
 data class PomoDetailMetadata(
     val workId: String,
@@ -200,6 +211,69 @@ object PomoParser {
                 works = works,
                 nextPageCursor = nextCursor,
                 hasMore = nextCursor != null,
+                skippedCardCount = skipped,
+                rejectedPosterCount = rejectedPosters,
+            ),
+        )
+    }
+
+    fun parseSearchPage(
+        html: String,
+        baseUrl: String = PomoSiteProfile.BASE_URL,
+    ): PomoSearchParseResult {
+        val document = HtmlDocumentParser.parse(html)
+        val works = mutableListOf<VodWorkSummary>()
+        val seenWorkIds = mutableSetOf<String>()
+        var skipped = 0
+        var rejectedPosters = 0
+        document.elements("a").forEach { anchor ->
+            val detailPath = PomoSiteProfile.parseDetailPath(anchor.attr("href"))
+            if (detailPath == null) return@forEach
+            val workId = detailPath.substringAfterLast('/')
+            if (!seenWorkIds.add(workId)) {
+                skipped += 1
+                return@forEach
+            }
+            val image = anchor.firstDescendant("img")
+            val heading = anchor.firstDescendant("h3")
+            val title = collapseWhitespace(
+                heading?.readableText()
+                    ?: anchor.attr("title")
+                    ?: image?.attr("alt")
+                    ?: image?.attr("title")
+                    ?: anchor.readableText(),
+            )
+            if (title.isEmpty()) {
+                seenWorkIds.remove(workId)
+                skipped += 1
+                return@forEach
+            }
+            val rawPoster = image?.let {
+                firstNonBlank(it.attr("data-original"), it.attr("data-src"), it.attr("src"))
+            } ?: firstNonBlank(anchor.attr("data-poster"), anchor.attr("data-original"))
+            val posterUrl = if (rawPoster.isNullOrBlank()) {
+                ""
+            } else {
+                val resolved = resolveUrl(baseUrl, rawPoster)
+                if (resolved != null && VodUrlSafetyPolicy.isAllowed(resolved)) {
+                    resolved
+                } else {
+                    rejectedPosters += 1
+                    ""
+                }
+            }
+            works += VodWorkSummary(
+                siteKey = PomoSiteProfile.SITE_KEY,
+                workId = workId,
+                categoryId = "search",
+                title = title,
+                posterUrl = posterUrl,
+                detailPageUrl = baseUrl.trimEnd('/') + detailPath,
+            )
+        }
+        return PomoSearchParseResult.Success(
+            PomoSearchPage(
+                works = works,
                 skippedCardCount = skipped,
                 rejectedPosterCount = rejectedPosters,
             ),

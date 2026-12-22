@@ -42,6 +42,18 @@ class PomoCatalogLoaderAndAdapterTest {
         body = resource(name).toByteArray(StandardCharsets.UTF_8),
     )
 
+    @Test
+    fun `search page uses keyword query and parses same site cards`() {
+        val server = FakePinnedServer(listOf(html("search_page.html")))
+        val result = loader(server).searchPage("流浪地球", 1)
+        assertTrue(result is com.livetv.android.domain.vod.VodSearchPageResult.Success)
+        val success = result as com.livetv.android.domain.vod.VodSearchPageResult.Success
+        assertEquals(2, success.works.size)
+        assertEquals("198", success.works.first().workId)
+        assertTrue(server.requests.single().startsWith("GET /?keyword=%E6%B5%81%E6%B5%AA%E5%9C%B0%E7%90%83 HTTP/1.1"))
+        assertTrue(loader(server).searchPage("流浪地球", 2) is com.livetv.android.domain.vod.VodSearchPageResult.PageError)
+    }
+
     private fun loader(
         server: FakePinnedServer,
         breaker: VodCircuitBreaker? = null,

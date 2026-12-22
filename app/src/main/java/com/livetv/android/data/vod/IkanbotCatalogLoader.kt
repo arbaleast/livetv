@@ -7,6 +7,7 @@ import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodRequestStage
+import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSiteRequestPolicies
@@ -141,6 +142,45 @@ class IkanbotCatalogLoader(
             },
             allowHalfOpenProbe = allowHalfOpenProbe,
         )
+    }
+
+    fun searchPage(
+        query: String,
+        page: Int = 1,
+        allowHalfOpenProbe: Boolean = false,
+    ): VodSearchPageResult {
+        if (page != 1 || query.isBlank()) {
+            return VodSearchPageResult.PageError(page, VodLoadError.PARSE)
+        }
+        val url = endpoint.baseUrl.trimEnd('/') + IkanbotSiteProfile.SEARCH_PATH +
+            "?" + IkanbotSiteProfile.SEARCH_QUERY_PARAM + "=" +
+            URLEncoder.encode(query.trim(), Charsets.UTF_8.name())
+        val result = controlled(
+            onBlocked = { IkanbotSearchParseResult.Failure(VodSiteError.NetworkUnavailable) },
+            execute = {
+                when (val response = client.execute(url, policies.catalog, endpoint)) {
+                    is ControlHttpResult.Failure ->
+                        IkanbotSearchParseResult.Failure(response.error)
+                    is ControlHttpResult.Success ->
+                        IkanbotParser.parseSearchPage(
+                            html = response.response.body,
+                            baseUrl = endpoint.baseUrl,
+                        )
+                }
+            },
+            errorOf = { (it as? IkanbotSearchParseResult.Failure)?.error },
+            allowHalfOpenProbe = allowHalfOpenProbe,
+        )
+        return when (result) {
+            is IkanbotSearchParseResult.Failure ->
+                VodSearchPageResult.PageError(1, result.error.toLoadError())
+            is IkanbotSearchParseResult.Success ->
+                VodSearchPageResult.Success(
+                    page = 1,
+                    works = result.page.works,
+                    hasMore = false,
+                )
+        }
     }
 
     fun loadPlayDetail(
