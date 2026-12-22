@@ -93,7 +93,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### 手机端 EPG 融合底栏与节目单抽屉
 
-> 本表对应[手机端 EPG 界面设计]({{< relref "/docs/develop/ui/epg-mobile" >}})的“融合底栏 + 右侧竖向抽屉”实现参数。播放器统一自动隐藏时长沿用上表 `CHROME_AUTO_HIDE_MS`（3.5 秒），不在此重复。
+> 本表对应[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})的“融合底栏 + 右侧竖向抽屉”实现参数。播放器统一自动隐藏时长沿用上表 `CHROME_AUTO_HIDE_MS`（3.5 秒），不在此重复。
 
 | 参数常量 | 当前值 | 归属类 / 资源 | 作用说明 |
 |---|---|---|---|

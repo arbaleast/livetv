@@ -44,8 +44,8 @@ section_index: cards
 | 播放内核 | [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}}) | `PlayerManager` VOD 接入、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移 |
 | 交互与界面 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) | 双端入口分流、遥控器按键与触控浮层 |
 | 交互与界面 | [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | 首页、搜索、详情、播放与失败态的双端交互契约 |
-| 交互与界面 | [电视端节目单界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 电视端 EPG 界面接线 |
-| 交互与界面 | [手机端 EPG 界面设计]({{< relref "/docs/develop/ui/epg-mobile" >}}) | 手机端融合底栏与节目单抽屉 |
+| 交互与界面 | [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 电视端 EPG 界面接线 |
+| 交互与界面 | [手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}}) | 手机端融合底栏与节目单抽屉 |
 | 工程辅助 | [测试体系与真机回归]({{< relref "/docs/develop/testing" >}}) | 测试分层、守卫测试与真机必验项 |
 | 工程辅助 | [VOD 验证、稳定性与 Fixture]({{< relref "/docs/develop/testing/vod" >}}) | 跨站守卫、Fixture 清单、纯 JVM 与真机验收矩阵 |
 

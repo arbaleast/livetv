@@ -1,14 +1,14 @@
 ---
-title: CCTV 手机端 EPG 界面设计与落地
-linkTitle: CCTV 手机端 EPG 界面
-description: 将手机 / 平板上的 EPG 彻底融入播放器底部控制区：节目名与时间轴直接作为播控条的上方扩展，点击下一档展开右侧竖向节目单抽屉，共用单一生命周期与自动隐藏计时器
+title: 手机端 EPG 界面
+linkTitle: 手机端 EPG 界面
+description: 手机 / 平板播放器底栏融合节目时间轴、右侧竖向节目单抽屉与自动隐藏生命周期
 weight: 71
 aliases: ["/docs/develop/cctv/cctv-epg-mobile-ui"]
 ---
 
 > [!NOTE] 当前形态已编码落地并完成手机真机验证
 > 手机端 EPG 采用“播放控制 + 节目时间轴”融合底栏与右侧竖向节目单抽屉：无 EPG 数据时上方节目与时间轴自动隐藏，只保留播控行；有数据时融入播放器底部渐变暗角，不挡视频字幕、不与锁屏按钮冲突。
-> 关联[设计与路线图]({{< relref "/docs/develop/roadmap" >}})，数据链路见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})，电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})。
+> 关联[设计与路线图]({{< relref "/docs/develop/roadmap" >}})，电视端方案见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})；当前节目数据与时间口径共用，规则见[CCTV 电子节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})。
 
 ## 界面形态与定位
 
@@ -51,7 +51,7 @@ EPG 融入播放器底部控制区，而非叠加在底部的独立列表：
 
 ## 统一生命周期与交互状态
 
-沿用 `MobilePlayerChromeStateMachine` 与单一 `CHROME_AUTO_HIDE_MS`（`3.5 秒`）计时器：
+手机端由 `MobilePlayerChromePolicy` 与 `MobilePlayerChromeStateMachine` 管理 `Visible` / `Hidden` / `Switching` 三态，沿用单一 `CHROME_AUTO_HIDE_MS`（`3.5 秒`）计时器：
 
 ```mermaid
 stateDiagram-v2
@@ -66,8 +66,7 @@ stateDiagram-v2
     note right of Hidden
       节目单抽屉打开期间 phase 为 Hidden 且 isEpgDrawerOpen=true；
       返回键关闭抽屉后保持 Hidden。
-      ChromeUiPhase.Browsing 与 enterBrowsing/exitBrowsing 仍保留在状态机 API 与单测调用中，
-      当前生产代码无调用入口；EPG 抽屉为竖向 ScrollView，交互不含横滑。
+      EPG 抽屉为竖向 ScrollView，交互不含横滑。
     end note
 ```
 
@@ -78,11 +77,12 @@ stateDiagram-v2
 
 ## 数据契约与实现边界
 
-- **完全复用现有数据层**：复用 `CctvEpgRepository`、`CctvEpgSchedule`、`CctvEpgPresentation` 与 `EpgDataState`（`Loading` / `NoSource` / `OvernightGap` / `Ready`），不新增接口抓取、字段或运行参数；MGTV、`cctv4k` 与跨夜空档保持隐藏（`GONE`）。
+- **复用共享数据契约**：手机端消费共享数据层提供的 `CctvEpgPresentation` 与 `EpgDataState`（`Loading` / `NoSource` / `OvernightGap` / `Ready`），不新增接口抓取、字段或运行参数；MGTV、`cctv4k` 与跨夜空档保持隐藏（`GONE`）。
 - **代码落点**：
   - **布局**：`view_mobile_player_chrome.xml` 在 `chrome_bottom_bar` 上方融合“节目行 + 时间轴行”，右侧为 `chrome_epg_drawer_panel` 竖向节目单抽屉；不使用横向滚动容器、`chrome_epg_timeline` 与多卡片动态注入，不含 `view_mobile_epg_card.xml` 及横屏卡片布局。
   - **控制器与状态机**：`MobilePlayerChromeController` 绑定当前节目、下一档入口与时间轴进度，负责填充与关闭 `chrome_epg_drawer_panel`；`MobilePlayerChromeStateMachine` 统一管理抽屉态与返回键仲裁。
-  - **沿用的机制**：电视端 EPG 设计、双端共用仓储、1000 ms 时钟节拍、世代防闪回与安全区适配。
+  - **沿用的机制**：1000 ms 时钟节拍、安全区适配与既有世代防闪回处理。
+- **兼容状态边界**：`ChromeUiPhase.Browsing` 在生产代码中由 VOD 进度条拖动进入，用于冻结自动隐藏计时，EPG 抽屉不使用该状态；`enterEpgBrowsing` / `exitEpgBrowsing` 仍保留在状态机 API 与单测中，当前生产代码无调用入口。
 
 ## 真机验证项
 
@@ -96,6 +96,6 @@ stateDiagram-v2
 
 ## 边界与追溯
 
-- 数据链路与实测字段结论见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})；电视端方案见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})；触控控制条、旋转与画中画机制见[双端界面与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})。
+- 数据链路与实测字段结论见[CCTV 电子节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})；电视端方案见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})；触控控制条、旋转与画中画机制见[双端界面与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})。
 - 常量与尺寸收敛记录见[开发参数参考]({{< relref "/docs/reference/parameters" >}})。
 - 视觉基线、焦点四态与跨端 token 边界见[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})。

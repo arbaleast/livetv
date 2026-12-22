@@ -7,7 +7,7 @@ aliases: ["/docs/develop/cctv/cctv-epg"]
 ---
 
 > [!NOTE] 数据链路已编码落地并完成手机真机验证
-> 对应[设计与路线图]({{< relref "/docs/develop/roadmap" >}})中 CCTV 节目单方向，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)。抓取、解析、时区、缓存四层与手机原生融合底栏、手机网页兜底遮罩、电视切台预告位均已编码并通过 JVM 单测，手机端真机实测通过；超时、字节上限、TTL 与窗口常量见[参数速查表]({{< relref "/docs/reference/parameters" >}})。两端界面设计见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
+> 对应[设计与路线图]({{< relref "/docs/develop/roadmap" >}})中 CCTV 节目单方向，关联 [Issue #8](https://github.com/arbaleast/livetv/issues/8)。抓取、解析、时区、缓存四层与手机原生融合底栏、手机网页兜底遮罩、电视切台预告位均已编码并通过 JVM 单测，手机端真机实测通过；超时、字节上限、TTL 与窗口常量见[参数速查表]({{< relref "/docs/reference/parameters" >}})。两端界面设计见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
 
 本篇把 [EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})中已选定央视网源的 CCTV 场景落实为数据链路设计。数据层与两端界面分工如下：
 
@@ -112,7 +112,7 @@ epgCallback({"data":{"cctv1":{"isLive":"...","liveSt":1797250020,
 | 手机加载遮罩 | `MobilePlayerLoadingOverlay` 的 `bindProgramInfo(nowPlaying, nextProgram, generation)`：世代无效或 `nowPlaying` 空白时整块 `View.GONE`，命中才淡入 | 现成接线点，`nowPlaying` / `nextProgram` 直接消费 EPG 解析文本，无需新建布局 |
 | 四类加载场景 | `MobileLoadingScenePolicy` 的 `MobileLoadingScene`（A MGTV 切台 / B CCTV 同页切台 / C 跨源入 CCTV / D 冷启动），四者 `allowProgramInfo = true`；`isGenerationValid` 校验世代 | 四场景均允许节目信息；世代校验已在遮罩侧，切台防旧台闪回可复用 |
 | 字符串资源 | `strings.xml` 的 `info_now_playing`（正在播出：%1$s）、`info_next_program`（下档 %1$s） | 展示文案已就位，数据层只填值不改文案 |
-| 电视切台预告 | `TvPlayerActivity.showZapOsd`：台名 `tvZapOsdName` 与位置 / 分类 `tvZapOsdMeta` 之外，已通过 `bindZapProgramInfo` 绑定当前 / 下一节目文案 | 电视切台预告位已接入 EPG 文案，世代校验防旧台闪回；完整节目流见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}}) |
+| 电视切台预告 | `TvPlayerActivity.showZapOsd`：台名 `tvZapOsdName` 与位置 / 分类 `tvZapOsdMeta` 之外，已通过 `bindZapProgramInfo` 绑定当前 / 下一节目文案 | 电视切台预告位已接入 EPG 文案，世代校验防旧台闪回；完整节目流见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}}) |
 | 电视切台防抖 | `TvZapDebouncePolicy.DEBOUNCE_MS = 300L`，`shouldCommit` / `remainingDelay` | 沿用现有 300 ms，不另立阈值 |
 | 抓取结果类型 | `CctvDnFetchResult`：`RawJson` / `HttpError` / `NetworkError` 三态；`HttpCctvDnFetcher` 把 `TooLarge` 与 `InvalidUrl` 都并入 `NetworkError` | EPG 结果类型同构，并将 `Success` / `Timeout` / `ResponseTooLarge` 拆为独立态，不再混并 |
 | HTTP 超时与字节上限 | `CctvDnHttpClient` 的超时与字节上限常量，`readCapped` 超限返回 null；具体数值见[参数速查表]({{< relref "/docs/reference/parameters" >}}) | EPG 复用同量级超时与上限，数值只在参数速查表登记，不在本页重复 |
@@ -227,7 +227,7 @@ flowchart TD
 
 抓取、解析、跨日合并、时间对位四层链路与接口契约是本页数据与领域层的权威；两端 UI 接线细节归界面层，避免本页与界面页双写：
 
-- 电视端切台预告位与按键仲裁见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})。
+- 电视端切台预告位与按键仲裁见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})。
 - 手机原生播放页加载场景与网页兜底页加载期的节目文案接线，见[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})；兜底容器本身的接管与引擎切换见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
 > [!NOTE] 双端一致性的边界
@@ -274,11 +274,11 @@ flowchart TD
 | 7 | 缓存 TTL 与切回 | 过期重取、切回复用合法缓存、无过期脏数据 | 否 |
 
 > [!WARNING] 轻量接线需真机验证
-> 手机信息卡淡入时机涉及加载遮罩生命周期，网页兜底路径与电视预告位涉及切台防抖与世代校验，纯 JVM 单测都无法覆盖。按[双端界面与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})的真机门禁，编译通过后三处各跑一轮：切台信息是否刷新且不闪回旧台文案、缓存未命中是否干净隐藏、失败时播放是否完全不受影响。手机原生页与网页兜底路径都在加载期显示文案；网页兜底只在失效兜底的 CCTV 频道出现，4K 轮播不显示，且首帧起播即隐藏、非常驻展示位。电视端当前/下一节目文案的验收见本页，完整节目流、时间轴与详情面板的真机门禁见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
+> 手机信息卡淡入时机涉及加载遮罩生命周期，网页兜底路径与电视预告位涉及切台防抖与世代校验，纯 JVM 单测都无法覆盖。按[双端界面与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})的真机门禁，编译通过后三处各跑一轮：切台信息是否刷新且不闪回旧台文案、缓存未命中是否干净隐藏、失败时播放是否完全不受影响。手机原生页与网页兜底路径都在加载期显示文案；网页兜底只在失效兜底的 CCTV 频道出现，4K 轮播不显示，且首帧起播即隐藏、非常驻展示位。电视端当前/下一节目文案的验收见本页，完整节目流、时间轴与详情面板的真机门禁见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。
 
 ## 边界与追溯
 
 - 本页承载 CCTV 单源数据链路：抓取、解析、时区、缓存四层与手机原生信息条、手机网页兜底遮罩、电视切台预告位三处接线已编码，编译与 JVM 单测通过，待真机验证；不含 MGTV 数据源。
-- 基于本页字段结论构建的两端 EPG 节目流与时间轴已编码落地，见[电视端 EPG 升级]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})；源无真实封面与简介，界面用本地占位封面，详情态不臆造字段。
+- 基于本页字段结论构建的两端 EPG 节目流与时间轴已编码落地，见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})；源无真实封面与简介，界面用本地占位封面，详情态不臆造字段。
 - 可行性与三个难点的原始判断见 [EPG 可行性调研（归档）]({{< relref "/docs/archive/epg-feasibility" >}})；方向与排期见[设计与路线图]({{< relref "/docs/develop/roadmap" >}})。
 - 进度以 [Issue #8](https://github.com/arbaleast/livetv/issues/8) 为准，本页不单独维护状态。
