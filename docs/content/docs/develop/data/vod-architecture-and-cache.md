@@ -54,6 +54,17 @@ weight: 30
 
 多站接入区分三个稳定层级：Catalog Site 负责发现与浏览，Playback Provider 负责实际提供播放来源，Playback Line 是 Provider 在当次解析返回的一条可用流。三者不能用同一个字段表示。
 
+三层身份由站点与来源的长期稳定标识收敛到当次播放候选，缓存与运行状态按各自边界隔离：
+
+```mermaid
+flowchart TD
+  site["Catalog Site<br/>siteKey"] -->|"聚合多个"| provider["Playback Provider<br/>providerId"]
+  provider -->|"当次解析得到"| line["Playback Line<br/>无持久标识"]
+  site -.->|"目录、搜索与缓存分区"| siteState["站点快照与世代"]
+  provider -.->|"来源分组、熔断与质量统计"| providerState["Provider 运行状态"]
+  line -.->|"仅内存会话使用"| session["VodResolvedSession"]
+```
+
 | 概念 | 标识 | 生命周期 | 用途 |
 |---|---|---|---|
 | Catalog Site | `siteKey` | 长期稳定，注册表主键 | 目录、详情、搜索、缓存分区与站点切换 |
@@ -232,6 +243,21 @@ JDK 裸 `SSLSocket` 不会自动做主机名校验：TLS 握手完成后必须�
 自动池在候选进入前读取熔断状态：`OPEN`、`UNAVAILABLE`、`UNVERIFIED` 与已知 `GeoOrRoleBlocked` 候选先被剔除。`VodLineNegativeCache` 作为跨请求来源健康记忆只驻留进程内存（区别于单次播放会话内部的 `failedUrls`），以 `siteKey` 与稳定 `lineId`（严禁以完整签名 URL）为键，采用单调时钟 TTL 与固定容量；仅在重取后仍 403、404、410、契约解析失败、清单损坏或解码不可恢复时写入，无网、本地 DNS 故障、用户取消与瞬时超时不写入；用户手动重试、切回线路或 `invalidateSite(siteKey)` 时清除。具体 TTL 与容量以[参数唯一权威表]({{< relref "/docs/reference/parameters" >}})为准。
 
 ## 6. 跨站匹配与初始自动选源
+
+初始自动选源先通过元数据完整性、严格匹配、季集与版本身份和候选可用性四道拒绝关口，再进入质量排序与候选选择。任一前四关拒绝的候选都不进入自动池，也不自动起播。
+
+```mermaid
+flowchart TD
+  meta["元数据完整性"] -->|"通过"| exact["EXACT_MATCH"]
+  meta -->|"缺少规范化片名或可信年份"| rejectMeta["拒绝<br/>INSUFFICIENT_METADATA"]
+  exact -->|"通过"| season["季集与版本检查"]
+  exact -->|"非严格匹配"| rejectExact["拒绝自动起播<br/>AMBIGUOUS 或 NOT_FOUND"]
+  season -->|"通过"| availability["站点与线路可用性"]
+  season -->|"冲突或未验证"| rejectSeason["拒绝该候选"]
+  availability -->|"通过"| quality["质量排序"]
+  availability -->|"门禁关闭、熔断或来源不可用"| rejectAvail["剔除候选"]
+  quality -->|"按严格字典序"| select["候选选择"]
+```
 
 ### 6.1 聚合匹配与拒绝优先
 

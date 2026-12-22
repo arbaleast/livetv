@@ -50,6 +50,23 @@ Media3 底层错误策略按会话模式注入：
 
 ## 3. 会话故障裁决与防双请求交接
 
+`PlayerManager.playVod()` 从逻辑引用进入解析和 Media3 起播；播放失败事件由 `VodPlaybackFailoverController` 翻译并上报，唯一会话状态所有者 `VodSessionController` 统一裁决同线路退避、候选线路切换、单次预算内强制重解析或终态。具体错误到动作的映射以下方 3.1 矩阵为准。
+
+```mermaid
+flowchart TD
+  ref["VodEpisodeRef"] --> pm["PlayerManager.playVod()"]
+  pm --> resolver["VodSourceResolver"]
+  resolver --> resolved["VodResolvedSession"]
+  resolved --> media["Media3 播放"]
+  media -->|"播放失败事件"| failover["VodPlaybackFailoverController<br/>事件翻译与 Media3 切换协调"]
+  failover -->|"上报会话事件"| controller["VodSessionController<br/>唯一会话状态所有者"]
+  controller -->|"同线路退避重试"| failover
+  failover -->|"协调重试或切换媒体源"| media
+  controller -->|"切换候选线路"| resolved
+  controller -->|"单次预算内强制重解析"| resolver
+  controller -->|"候选耗尽"| terminal["终态错误与人工重试入口"]
+```
+
 ### 3.1 `VodSessionController` 故障动作矩阵
 
 每次 `playVod` 建立独立 `VodSessionController` 实例。`RetryPolicy` 仅负责单条线路的退避阶梯与重试上限；候选游标、失败地址去重与终态裁决统一由 `VodSessionController` 裁定：
