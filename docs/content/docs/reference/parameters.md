@@ -88,7 +88,7 @@ aliases: ["/docs/develop/parameters"]
 | `NEXT_DAY_HOUR` | `21`（北京时间 21 点） | `data/cctv/CctvEpgRepository` | 晚间抓取窗口起点，到点后当日一档补拉次日 |
 | `EARLY_MORNING_END_HOUR` | `5`（北京时间 5 点） | `data/cctv/CctvEpgRepository` | 凌晨跨日边界，未命中时懒补前一日起点 |
 | `SKIP_EPG_ID` | `cctv4k` | `data/cctv/CctvEpgRepository` | 点播轮播频道，无节目单，直接跳过不抓取 |
-| **节目时区** | `Asia/Shanghai` 固定 | `domain/epg/CctvEpgTime` | 仅用于请求日期 `d` 与展示时刻格式化，不参与绝对时刻比较 |
+| **节目时区** | `Asia/Shanghai` 固定 | `domain/epg/CctvEpgTime` | 用于请求日期 `d`、展示时刻格式化与手机端当日节目单日界，不参与绝对时刻比较 |
 {#cctv-epg-param-table .wide}
 
 ### 手机端 EPG 融合底栏与节目单抽屉
@@ -98,8 +98,9 @@ aliases: ["/docs/develop/parameters"]
 | 参数常量 | 当前值 | 归属类 / 资源 | 作用说明 |
 |---|---|---|---|
 | `EPG_CLOCK_INTERVAL_MS` | `1000 ms`（1 秒） | `ui/mobile/MobilePlayerChromePolicy` | 融合时间轴与节目单抽屉的进度刷新周期；电视端时钟由 `util/TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS` 管理 |
+| `MAX_DAILY_PROGRAMS` | `64` | `util/MobileEpgGuidePolicy` | 手机端当日节目单窗口的防御上限；实际窗口按北京时间自然日截断 |
 | 时间轴进度条高度 | `2 dp` | `res/values/dimens.xml` 的 `cb_progress_height`、`res/layout/view_mobile_player_chrome.xml` 的 `chrome_epg_progress_track` | 融合时间轴细进度条高度；电视端 `tv_progress_height` 同为 `2 dp` |
-| 节目单抽屉宽度 | `280 dp` | `res/layout/view_mobile_player_chrome.xml` 的 `chrome_epg_drawer_panel` | 右侧贴边不透明节目单抽屉宽度；换台抽屉改用视口钳制宽度，与之不一致 |
+| 节目单抽屉宽度 | `280 dp`（竖屏）/ `320 dp`（横屏） | `res/values/dimens.xml` 与 `res/values-land/dimens.xml` 的 `cb_epg_drawer_panel_width` | 右侧贴边不透明节目单抽屉宽度；换台抽屉改用视口钳制宽度，与之不一致 |
 {#mobile-epg-present-param-table .wide}
 
 ### 双端视觉与布局阈值

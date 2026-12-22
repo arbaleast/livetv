@@ -148,7 +148,6 @@ class TvThemeGuardTest {
             "app/src/main/res/drawable/bg_player_drawer_item.xml",
             "app/src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt",
             "app/src/main/java/com/livetv/android/ui/mobile/MobileNativePlayerActivity.kt",
-            "app/src/main/java/com/livetv/android/ui/tv/TvPlayerActivity.kt",
             "app/src/main/java/com/livetv/android/webplayer/",
             "app/src/debug/",
         )

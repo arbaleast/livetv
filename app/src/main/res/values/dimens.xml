@@ -75,6 +75,7 @@
     <dimen name="cb_drawer_panel_min_width">264dp</dimen>
     <dimen name="cb_drawer_panel_max_width">328dp</dimen>
     <dimen name="cb_drawer_panel_portrait_max_width">288dp</dimen>
+    <dimen name="cb_epg_drawer_panel_width">280dp</dimen>
     <dimen name="cb_drawer_segment_height">34dp</dimen>
     <dimen name="cb_drawer_segment_radius">12dp</dimen>
     <dimen name="cb_drawer_segment_slider_radius">9dp</dimen>

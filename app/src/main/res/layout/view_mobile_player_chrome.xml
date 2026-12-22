@@ -645,7 +645,7 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- 右侧节目单抽屉：与选台抽屉完全同款的 280dp 深黑竖向面板，完全不透背后字幕 -->
+    <!-- 右侧节目单抽屉：与选台抽屉同款的深黑竖向面板，宽度按横竖屏取 dimen -->
     <View
         android:id="@+id/chrome_epg_drawer_scrim"
         android:layout_width="match_parent"
@@ -658,7 +658,7 @@
 
     <FrameLayout
         android:id="@+id/chrome_epg_drawer_panel"
-        android:layout_width="280dp"
+        android:layout_width="@dimen/cb_epg_drawer_panel_width"
         android:layout_height="match_parent"
         android:layout_gravity="end"
         android:background="@drawable/bg_cb_drawer_panel"
@@ -732,7 +732,7 @@
             android:paddingBottom="2dp"
             android:visibility="gone">
 
-            <!-- 第一行：当前节目名（左）+ 下一档入口（右，点击滑出右侧完整节目单抽屉） -->
+            <!-- 第一行：当前节目名（左）+ 节目单入口（右，点击滑出右侧完整节目单抽屉） -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -762,15 +762,26 @@
                     android:ellipsize="end"
                     android:focusable="true"
                     android:fontFamily="sans-serif-medium"
-                    android:maxWidth="220dp"
+                    android:gravity="center_vertical"
                     android:maxLines="1"
-                    android:paddingStart="4dp"
-                    android:paddingTop="8dp"
+                    android:paddingStart="8dp"
+                    android:paddingTop="4dp"
                     android:paddingEnd="0dp"
-                    android:paddingBottom="8dp"
+                    android:paddingBottom="4dp"
                     android:textColor="@color/cb_drawer_text_secondary"
                     android:textSize="@dimen/stage_text_micro" />
             </LinearLayout>
+
+            <!-- 第二行：下一档辅助信息，单行省略；无下一档时显示空态文案 -->
+            <TextView
+                android:id="@+id/chrome_epg_next_info"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/cb_drawer_text_secondary"
+                android:textSize="@dimen/stage_text_micro" />
 
             <!-- 通栏细进度条 -->
             <FrameLayout

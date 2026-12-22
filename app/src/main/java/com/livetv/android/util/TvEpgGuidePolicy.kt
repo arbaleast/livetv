@@ -9,7 +9,7 @@ import kotlin.math.roundToInt
  *
  * `TvEpgGuidePolicy` 仅服务电视端；手机端完整竖向节目单由 `MobileEpgGuidePolicy` 管理，
  * 时钟刷新由 `MobilePlayerChromePolicy.EPG_CLOCK_INTERVAL_MS` 独立管理。
- * 当前仅 `MAX_EPG_GUIDE_CARDS` 被手机端复用，以保持窗口档数口径一致。
+ * 两端的节目窗口口径互不复用：电视端快速预览保持 6 档，手机端按当日完整节目单截取。
  *
  * 承载三件可测的纯计算：当前节目进度、节目卡片按分钟换算的钳制宽度、焦点在连续窗口内的
  * 边界移动。视觉（半透明容器、渐变遮罩、位移）与动画由视图层负责，不在此对象里出现。
@@ -17,10 +17,10 @@ import kotlin.math.roundToInt
 object TvEpgGuidePolicy {
 
     /**
-     * 完整节目流的可见窗口档数。
+     * 电视端完整节目流快速预览的可见窗口档数。
      *
-     * 电视端与手机端 `MobileEpgGuidePolicy` 都按同一档数截取窗口，避免两端口径漂移；消费方直接引用此常量，
-     * 不得各自另立数值。
+     * 仅电视端展开面板消费；手机端当日节目单由 `MobileEpgGuidePolicy` 按自然日独立截取，
+     * 不复用此上限。
      */
     const val MAX_EPG_GUIDE_CARDS = 6
 
@@ -72,6 +72,17 @@ object TvEpgGuidePolicy {
         val raw = (minutes * CARD_DP_PER_MINUTE).roundToInt()
         return raw.coerceIn(MIN_CARD_WIDTH_DP, MAX_CARD_WIDTH_DP)
     }
+
+    /**
+     * 从完整窗口中切出横向卡片区展示的后续节目；当前档只留在头部与进度条，不重复成卡片。
+     */
+    fun upcomingPrograms(window: List<CctvEpgProgram>): List<CctvEpgProgram> = window.drop(1)
+
+    /**
+     * 展开态初始焦点：有后续节目时落在第一张后续卡片，只有当前档或空窗口时返回 -1（空态无焦点）。
+     */
+    fun initialFocusIndex(window: List<CctvEpgProgram>): Int =
+        if (upcomingPrograms(window).isEmpty()) -1 else 0
 
     /**
      * 焦点在长度为 [size] 的节目窗口内移动，结果钳制到 `[0, size - 1]`。

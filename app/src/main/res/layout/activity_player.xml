@@ -333,7 +333,7 @@
             android:textColor="@color/tv_text_secondary"
             android:textSize="@dimen/stage_text_caption" />
 
-        <!-- 横向多档节目卡片流：代码按窗口动态填充，当前卡片高亮 -->
+        <!-- 横向后续节目卡片流：代码按窗口动态填充，当前档只留在头部 -->
         <HorizontalScrollView
             android:id="@+id/tv_epg_guide_cards_scroll"
             android:layout_width="match_parent"
@@ -347,6 +347,18 @@
                 android:layout_height="wrap_content"
                 android:orientation="horizontal" />
         </HorizontalScrollView>
+
+        <!-- 后续档为空时的不可聚焦空态 -->
+        <TextView
+            android:id="@+id/tv_epg_guide_empty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:focusable="false"
+            android:text="@string/tv_epg_guide_no_upcoming"
+            android:textColor="@color/tv_text_secondary"
+            android:textSize="@dimen/stage_text_body"
+            android:visibility="gone" />
 
         <!-- 按键提示条：文案随覆层态切换，必须与仲裁逐项一致 -->
         <TextView

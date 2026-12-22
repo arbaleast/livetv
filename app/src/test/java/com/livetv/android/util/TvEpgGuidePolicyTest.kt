@@ -2,6 +2,7 @@ package com.livetv.android.util
 
 import com.livetv.android.domain.epg.CctvEpgProgram
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -69,5 +70,27 @@ class TvEpgGuidePolicyTest {
     fun `move focus with empty window returns minus one`() {
         assertEquals(-1, TvEpgGuidePolicy.moveFocus(0, 1, 0))
         assertEquals(-1, TvEpgGuidePolicy.moveFocus(0, 1, -2))
+    }
+
+    @Test
+    fun `upcoming programs exclude current and preserve order`() {
+        val programs = listOf(program(0, 100), program(100, 200), program(200, 300))
+        val upcoming = TvEpgGuidePolicy.upcomingPrograms(programs)
+        assertEquals(2, upcoming.size)
+        assertEquals(Instant.ofEpochSecond(100), upcoming.first().startInstant)
+        assertEquals(Instant.ofEpochSecond(200), upcoming.last().startInstant)
+    }
+
+    @Test
+    fun `only current program yields empty upcoming and no focus`() {
+        val programs = listOf(program(0, 100))
+        assertTrue(TvEpgGuidePolicy.upcomingPrograms(programs).isEmpty())
+        assertEquals(-1, TvEpgGuidePolicy.initialFocusIndex(programs))
+    }
+
+    @Test
+    fun `upcoming programs start focus at first card`() {
+        val programs = listOf(program(0, 100), program(100, 200))
+        assertEquals(0, TvEpgGuidePolicy.initialFocusIndex(programs))
     }
 }

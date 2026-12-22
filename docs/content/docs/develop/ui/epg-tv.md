@@ -17,7 +17,7 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 | 形态 | 触发 | 内容 | 退场 |
 |---|---|---|---|
 | 切台轻提示 | 切台完成、播放器渲染出新频道 | 右下角 `tv_epg_bar` 展示“正在播 / 接下来播”两行文案 | 4 秒后自动隐藏；再次切台时替换内容并重新计时 |
-| 展开节目流 | 纯播放状态（含轻提示显示期间）按 <kbd>右</kbd> 键 | 底部面板展示当前节目、刷新中的进度和横向多档节目卡片 | 确认键、返回键或切台后收起，回到纯播放状态 |
+| 展开节目流 | 纯播放状态（含轻提示显示期间）按 <kbd>右</kbd> 键 | 底部面板头部展示当前节目与刷新中的进度，横向卡片展示后续多档节目；无后续档时卡片区显示空态 | 确认键、返回键或切台后收起，回到纯播放状态 |
 | 无节目数据 | 频道无节目单、当前无节目或刷新未命中 | 不显示 `tv_epg_bar`，也不展开空面板 | 保持纯播放，不弹提示、不阻塞切台 |
 
 切台轻提示按共享节目数据的当前档与下一档生成：当前档没有节目标题时整条隐藏；只缺少下一档时，仅隐藏第二行。`refreshAsync` 返回后在同一世代内更新两行文案，不让旧频道的异步结果覆盖新频道。轻提示的 4 秒计时与切台防抖复用 `TvPlayerActivity` 的 `Handler` 和世代检查；每次绑定先移除旧定时回调，再为新频道重新计时。
@@ -26,22 +26,22 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 
 ### 2.1 当前档与连续窗口
 
-电视端只展示从当前档开始的连续节目窗口，最多 `TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS` 档。窗口取数与时间判定由共享数据层负责；界面侧负责以下展示约束：
+电视端快速预览只展示从当前档开始的连续节目窗口，最多 `TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS` 档；该上限只属于电视端，手机端当日节目单按自然日独立截取。窗口取数与时间判定由共享数据层负责；界面侧负责以下展示约束：
 
 - 当前档按绝对时间判定，已经结束的节目不带入面板；没有正在播出的节目时整块隐藏，跨夜空档不把下一档提升为当前档。
 - 界面只消费节目标题与起止时刻，据此生成起止时间、时长、进度和卡片宽度，不预留封面、分类或简介占位。
 
 ### 2.2 展开态数据装载
 
-`TvPlayerActivity` 按当前频道 `epgId` 取 `CctvEpgRepository.currentPrograms(epgId)`，通过 `CctvEpgSchedule.windowFromNow` 得到窗口。`epgId` 为空或为 `CctvEpgRepository.SKIP_EPG_ID` 时不展开；窗口为空时同样不展开，不改变 `epgOverlayState`。
+`TvPlayerActivity` 按当前频道 `epgId` 取 `CctvEpgRepository.currentPrograms(epgId)`，通过 `CctvEpgSchedule.windowFromNow` 得到窗口。`epgId` 为空或为 `CctvEpgRepository.SKIP_EPG_ID` 时不展开；窗口为空时同样不展开，不改变 `epgOverlayState`。窗口只有当前档时仍展开，头部显示当前档，卡片区转为空态。
 
-展开后，面板头部显示频道名、`LIVE` 标记、当前系统时刻、当前节目标题和起止时段。横向卡片按窗口顺序创建，每张卡显示节目时段、标题和分钟数。节目时间文案沿用 `CctvEpgTime` 的统一展示口径。
+展开后，面板头部显示频道名、`LIVE` 标记、当前系统时刻、当前节目标题、起止时段与进度条。横向卡片从窗口的第二档起创建，当前档不重复成卡片；每张后续卡显示节目时段、标题和分钟数。后续档为空时，横向卡片区隐藏并显示不可聚焦的“今日已无后续节目”空态。节目时间文案沿用 `CctvEpgTime` 的统一展示口径。
 
 ### 2.3 每秒刷新与进度
 
 面板展开期间，`TvPlayerActivity` 在主线程每 `TvEpgGuidePolicy.EPG_GUIDE_CLOCK_INTERVAL_MS`（1000 ms）刷新一次头部时刻、已播与剩余分钟文案，以及当前档进度条填充宽度。每次刷新重新读取 `Instant.now()`，不依赖动画推进，也不从零开始累计。收起面板、切台或销毁页面时移除时钟回调，避免面板关闭后继续计算。
 
-进度比例由 `TvEpgGuidePolicy.progressOf` 计算并限制在 `0..1`；进度填充宽度按轨道当前像素宽度计算。当前档是窗口的第一张卡，其进度线单独高亮；焦点移动到其他卡片时，播放进度仍只属于当前档。
+进度比例由 `TvEpgGuidePolicy.progressOf` 计算并限制在 `0..1`；进度填充宽度按轨道当前像素宽度计算。当前档的播放进度只由头部进度条表达，不再生成当前档卡片；焦点移动到后续卡片时，播放进度仍只属于当前档。
 
 ## 3. 状态机与按键仲裁
 
@@ -58,12 +58,12 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 | 当前状态 | 上 / 下 | 左 | 右 | 确认（OK） | 返回 |
 |---|---|---|---|---|---|
 | 纯播放，包含轻提示显示期（`HIDDEN`） | 切上一台 / 下一台，300 ms 防抖 | 打开选台抽屉 | 展开底部节目流 | 打开播放控制条；错误卡可见时先由错误卡按钮接管 | 关闭抽屉、关闭控制条；无覆层时透传给宿主 |
-| 节目流展开（`EXPANDED`） | 切换上一台 / 下一台 | 焦点移到上一张节目卡片 | 焦点移到下一张节目卡片 | 收起面板回纯播放 | 收起面板回纯播放 |
+| 节目流展开（`EXPANDED`） | 切换上一台 / 下一台 | 焦点移到上一张后续节目卡片；空态无动作 | 焦点移到下一张后续节目卡片；空态无动作 | 收起面板回纯播放 | 收起面板回纯播放 |
 | 兼容值（`COMPACT`） | 沿用展开态的上下切台 | 移到上一档焦点 | 移到下一档焦点 | 展开节目流 | 收起覆层回纯播放 |
 
 展开态下，上下键仍通过切换频道入口处理；切台后 `resetEpgOverlay` 清空窗口、卡片、焦点和时钟。错误卡内的重试、选台按钮是真实可聚焦控件，错误卡可见时按键先透传给其焦点；抽屉和用户打开的控制条也高于 EPG 覆层。控制条淡出后若面板仍处于 `EXPANDED`，左右键与确认键继续由节目流接管。
 
-展开态面板底部的提示文案固定为 `左右键 选择节目 · 确认/返回 关闭 · 上下键 切台`，与 `PlayerKeyPolicy` 的实际映射一致；修改任一按键路径时同步修改该文案与对应 JVM 单测。
+展开态面板底部的提示文案固定为 `左右键 浏览节目 · 确认/返回 关闭 · 上下键 切台`；无后续档的空态提示为 `确认/返回 关闭 · 上下键 切台`。两者与 `PlayerKeyPolicy` 的实际映射一致；修改任一按键路径时同步修改文案与对应 JVM 单测。
 
 ## 4. 视觉、层级与动效
 
@@ -80,19 +80,19 @@ aliases: ["/docs/develop/cctv/cctv-epg-ui"]
 
 头部使用频道名与 `LIVE` 标签，当前节目标题使用 `stage_text_headline` 并加粗；时钟、时段和进度文案使用次级文字色。`tv_epg_guide_clock`、`tv_epg_guide_range`、`tv_epg_guide_progress_text`、`tv_epg_card_time`、`tv_epg_card_duration` 均设置 `fontFeatureSettings="tnum"`，保持时间与时长数字等宽。
 
-节目卡片宽度按节目时长换算，约每分钟 4.5 dp，结果限制在 160 dp 到 380 dp。卡片使用 `bg_tv_epg_card` 作为常态背景，使用 `bg_tv_epg_card_focused` 作为当前焦点背景；两者分别采用浮起表面色与焦点态表面色，并带 1 dp 或 2 dp 的描边。当前档的进度线与焦点卡片的白色描边是两个独立视觉信号，不能互相代替。
+后续节目卡片宽度按节目时长换算，约每分钟 4.5 dp，结果限制在 160 dp 到 380 dp。卡片使用 `bg_tv_epg_card` 作为常态背景，使用 `bg_tv_epg_card_focused` 作为当前焦点背景；两者分别采用浮起表面色与焦点态表面色，并带 1 dp 或 2 dp 的描边。头部当前档的进度条与焦点卡片的白色描边是两个独立视觉信号，不能互相代替。当前档没有后续节目时，卡片区显示不可聚焦空态，不生成可聚焦卡片。
 
 ### 4.3 入场、退场与焦点移动
 
 展开时先把面板和遮罩的透明度置零，面板额外下移 16 dp；随后两者在 `TvEpgGuidePolicy.PANEL_ANIM_MS`（220 ms）内淡入，面板回到原位。收起时执行反向位移和淡出，动画结束后再把面板和遮罩设为不可见并复位变换。切台、手动收起和重入展开前都先取消旧动画。
 
-展开态左右键按 `TvEpgGuidePolicy.moveFocus` 在窗口索引内移动焦点，到达边界时不改变索引。焦点移动后，用 `bg_tv_epg_card_focused` 与 `bg_tv_epg_card` 更新卡片背景；当前卡片被居中滚入可视区，横向滚动使用 `smoothScrollTo`。卡片容器不可聚焦，焦点由电视播放页的按键逻辑管理，面板节点不抢抽屉、错误卡或控制条焦点。
+展开态左右键按 `TvEpgGuidePolicy.moveFocus` 在后续卡片索引内移动焦点，到达边界时不改变索引；空态焦点下标为 -1，左右键不产生动作。焦点移动后，用 `bg_tv_epg_card_focused` 与 `bg_tv_epg_card` 更新卡片背景；选中的后续卡片被居中滚入可视区，横向滚动使用 `smoothScrollTo`。卡片容器不可聚焦，焦点由电视播放页的按键逻辑管理，面板节点不抢抽屉、错误卡或控制条焦点。
 
 ## 5. 双端边界与真机核验
 
 ### 5.1 双端数据共享与 UI 隔离
 
-两端数据契约一致，但各自维护界面策略：电视端使用 `TvEpgGuidePolicy`（`MAX_EPG_GUIDE_CARDS`、`EPG_GUIDE_CLOCK_INTERVAL_MS`），手机端使用 `MobileEpgGuidePolicy` 与 `MobilePlayerChromePolicy`（`EPG_CLOCK_INTERVAL_MS`），不互借策略常量；参数唯一表见[运行阈值与常量]({{< relref "/docs/reference/parameters" >}})。
+两端数据契约一致，但各自维护界面策略：电视端使用 `TvEpgGuidePolicy`（`MAX_EPG_GUIDE_CARDS`、`EPG_GUIDE_CLOCK_INTERVAL_MS`），其中 6 档上限只服务电视端快速预览；手机端使用 `MobileEpgGuidePolicy` 与 `MobilePlayerChromePolicy`（当日节目单按自然日截取、`EPG_CLOCK_INTERVAL_MS`），不互借窗口上限或策略常量；参数唯一表见[运行阈值与常量]({{< relref "/docs/reference/parameters" >}})。
 
 电视端布局、视觉和按键实现不引用 `mobile_*` 资源；手机端布局不引用 `tv_*` 资源。动效时长、卡片宽度和面板内边距按各自平台策略定义，避免在手机端触控页面触发 Leanback 或电视遥控器逻辑。
 

@@ -1,7 +1,6 @@
 package com.livetv.android.util
 
 import com.livetv.android.domain.epg.CctvEpgProgram
-import com.livetv.android.domain.epg.CctvEpgSchedule
 import java.time.Instant
 
 /**
@@ -51,20 +50,16 @@ object CctvEpgPresentation {
     ): EpgDataState = when {
         !generationCurrent || !requestComplete -> EpgDataState.Loading
         programs.isEmpty() -> EpgDataState.NoSource
-        CctvEpgSchedule.windowFromNow(
-            programs, now, TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS,
-        ).isEmpty() -> EpgDataState.OvernightGap
+        MobileEpgGuidePolicy.windowFromNow(programs, now).isEmpty() -> EpgDataState.OvernightGap
         else -> EpgDataState.Ready
     }
 
-    /** 取当前档与下一档；窗口来自共享权威，档数沿用电视端单一数值。 */
+    /** 取当前档与下一档；窗口来自手机端当日节目单策略。 */
     fun currentAndNext(
         programs: List<CctvEpgProgram>,
         now: Instant,
     ): EpgCurrentNext {
-        val window = CctvEpgSchedule.windowFromNow(
-            programs, now, TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS,
-        )
+        val window = MobileEpgGuidePolicy.windowFromNow(programs, now)
         return EpgCurrentNext(window.firstOrNull(), window.getOrNull(1))
     }
 

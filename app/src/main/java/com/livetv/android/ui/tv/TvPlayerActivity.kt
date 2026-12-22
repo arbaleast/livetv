@@ -97,7 +97,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     /** 展开态的连续节目窗口，进入展开时从仓储快照+窗口函数计算一次。 */
     private var epgGuideWindow: List<CctvEpgProgram> = emptyList()
 
-    /** 展开态当前聚焦的卡片下标，钳制在窗口范围内。 */
+    /** 展开态当前聚焦的后续卡片下标；只有当前档时为空态，值为 -1。 */
     private var epgGuideFocusIndex = 0
 
     /** 当前展示的 EPG 频道 id（切台时更新；空或跳过时为 null）。 */
@@ -291,6 +291,8 @@ class TvPlayerActivity : NativePlayerHostActivity() {
             binding.tvEpgScrim.visibility = View.GONE
             binding.tvEpgGuide.visibility = View.GONE
             binding.tvEpgGuideCards.removeAllViews()
+            binding.tvEpgGuideCardsScroll.visibility = View.VISIBLE
+            binding.tvEpgGuideEmpty.visibility = View.GONE
         }
     }
 
@@ -334,8 +336,8 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     }
 
     /**
-     * 按右键呼出完整节目流：窗口函数从仓储快照取「当前 + 后续 N 档」，
-     * 与 resolveNow 共用排序与跨夜判定。无数据则不弹空面板。
+     * 按右键呼出完整节目流：头部展示当前档与进度，横向卡片只展示后续档；
+     * 与 resolveNow 共用排序与跨夜判定。无数据则不弹空面板，只有当前档时展示空态。
      */
     private fun expandEpgGuide() {
         if (epgOverlayState == PlayerKeyPolicy.EpgOverlayState.EXPANDED) return
@@ -351,11 +353,15 @@ class TvPlayerActivity : NativePlayerHostActivity() {
 
         zapHandler.removeCallbacks(hideEpgBarRunnable)
         epgGuideWindow = window
-        epgGuideFocusIndex = 0
+        val upcoming = TvEpgGuidePolicy.upcomingPrograms(window)
+        epgGuideFocusIndex = TvEpgGuidePolicy.initialFocusIndex(window)
         epgOverlayState = PlayerKeyPolicy.EpgOverlayState.EXPANDED
         renderEpgGuideHeader(window[0], now)
-        renderEpgGuideCards(window)
-        binding.tvEpgGuideHint.text = getString(R.string.tv_epg_guide_hint_expanded)
+        renderEpgGuideCards(upcoming)
+        binding.tvEpgGuideHint.text = getString(
+            if (upcoming.isEmpty()) R.string.tv_epg_guide_hint_empty
+            else R.string.tv_epg_guide_hint_expanded,
+        )
         if (!isFinishing && !isDestroyed) {
             binding.tvEpgBar.visibility = View.GONE
             binding.tvEpgScrim.visibility = View.VISIBLE
@@ -380,10 +386,10 @@ class TvPlayerActivity : NativePlayerHostActivity() {
         hidePersistentEpgBar()
     }
 
-    /** 展开态左右键：在窗口内移动焦点，重绘高亮并把选中卡片滚到可视区。 */
+    /** 展开态左右键：在后续卡片内移动焦点，重绘高亮并把选中卡片滚到可视区。 */
     private fun moveEpgGuideFocus(delta: Int) {
         if (epgOverlayState != PlayerKeyPolicy.EpgOverlayState.EXPANDED) return
-        val next = TvEpgGuidePolicy.moveFocus(epgGuideFocusIndex, delta, epgGuideWindow.size)
+        val next = TvEpgGuidePolicy.moveFocus(epgGuideFocusIndex, delta, epgGuideCardViews.size)
         if (next < 0 || next == epgGuideFocusIndex) return
         epgGuideFocusIndex = next
         epgGuideCardViews.forEachIndexed { index, view ->
@@ -413,12 +419,14 @@ class TvPlayerActivity : NativePlayerHostActivity() {
         binding.tvEpgGuideClock.text = CctvEpgTime.formatClock(now)
     }
 
-    /** 展开态节目卡片：时长换算宽度并钳制，当前档显示顶部进度细线。 */
-    private fun renderEpgGuideCards(window: List<CctvEpgProgram>) {
+    /** 展开态后续节目卡片：当前档只留在头部，空列表展示不可聚焦空态。 */
+    private fun renderEpgGuideCards(cards: List<CctvEpgProgram>) {
         binding.tvEpgGuideCards.removeAllViews()
         epgGuideCardViews.clear()
+        binding.tvEpgGuideCardsScroll.visibility = if (cards.isEmpty()) View.GONE else View.VISIBLE
+        binding.tvEpgGuideEmpty.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE
         val density = resources.displayMetrics.density
-        window.forEachIndexed { index, program ->
+        cards.forEachIndexed { index, program ->
             val cardBinding = ViewTvEpgCardBinding.inflate(layoutInflater, binding.tvEpgGuideCards, false)
             cardBinding.tvEpgCardTime.text = getString(
                 R.string.tv_epg_guide_time_range,
@@ -430,8 +438,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
                 R.string.tv_epg_guide_duration,
                 program.durationSeconds / 60,
             )
-            cardBinding.tvEpgCardProgress.visibility =
-                if (index == 0) View.VISIBLE else View.GONE
+            cardBinding.tvEpgCardProgress.visibility = View.GONE
             val widthPx = (TvEpgGuidePolicy.cardWidthDp(program.durationSeconds) * density).toInt()
             cardBinding.root.layoutParams = ViewGroup.LayoutParams(widthPx, ViewGroup.LayoutParams.WRAP_CONTENT)
             cardBinding.root.setBackgroundResource(

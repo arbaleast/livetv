@@ -1467,7 +1467,7 @@ internal class MobilePlayerChromeController(
         syncScrimVisibility(animate)
     }
 
-    /** 渲染融合在底栏上方的 2 行 EPG 信息条：当前节目 + 下一档入口 + 进度条与剩余分钟。 */
+    /** 渲染融合在底栏上方的 EPG 信息区：当前节目与节目单入口、下一档辅助信息、进度条与剩余分钟。 */
     private fun renderEpgGuide() {
         val window = epgGuideWindow
         val current = window.firstOrNull() ?: return
@@ -1476,10 +1476,11 @@ internal class MobilePlayerChromeController(
         val now = Instant.now()
 
         binding.chromeEpgPanelTitle.text = current.title
-        binding.chromeEpgNextBtn.text = if (next != null) {
+        binding.chromeEpgNextBtn.text = ctx.getString(R.string.mobile_epg_today_guide)
+        binding.chromeEpgNextInfo.text = if (next != null) {
             ctx.getString(R.string.mobile_epg_next_program, next.title)
         } else {
-            ctx.getString(R.string.mobile_epg_today_guide)
+            ctx.getString(R.string.mobile_epg_no_next)
         }
         binding.chromeEpgStartTime.text = CctvEpgTime.formatClock(current.startInstant)
         updateEpgGuideProgress(current, now)
@@ -2146,12 +2147,9 @@ internal class MobilePlayerChromeController(
     }
 
     private fun epgDrawerSlideOffsetPx(): Float {
-        val width = binding.chromeEpgDrawerPanel.width
-        return if (width > 0) {
-            width.toFloat()
-        } else {
-            DRAWER_WIDTH_DP * binding.chromeRoot.resources.displayMetrics.density
-        }
+        val width = binding.chromeEpgDrawerPanel.width.takeIf { it > 0 }
+            ?: binding.chromeRoot.resources.getDimensionPixelSize(R.dimen.cb_epg_drawer_panel_width)
+        return width.toFloat()
     }
 
     // ---------------- 动效（淡出结束必置 View.GONE） ----------------
@@ -2303,7 +2301,6 @@ internal class MobilePlayerChromeController(
     companion object {
         private const val VOD_DISABLED_ICON_ALPHA = 0.35f
         private const val MIN_TOUCH_TARGET_DP = 48
-        private const val DRAWER_WIDTH_DP = 280
         private const val DRAWER_STABLE_BOTTOM_MARGIN_DP = 8
         private const val MORE_PANEL_GAP_DP = 10
         private const val BOTTOM_BAR_FALLBACK_DP = 64

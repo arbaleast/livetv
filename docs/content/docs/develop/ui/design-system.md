@@ -78,7 +78,7 @@ Cinematic Broadcast 把内容颜色与控件语义分开。画布用 `cb_canvas`
 
 ### 4.3 播放器暗幕分组、更多面板与换台抽屉尺寸
 
-手机原生播放页与 CCTV WebView 兜底页共用 `view_mobile_player_chrome.xml`。`chrome_top_scrim` 与 `chrome_bottom_scrim` 是贴屏幕物理边缘的三段暗幕，高度由 `cb_scrim_top_*`、`cb_scrim_bottom_*` 约束；系统栏与挖孔只用于定位控件，不重复计入暗幕高度。当前节目使用无框白色大标题，下一档入口为低对比辅助入口；右下角次级控制保留画中画、更多与旋转三个圆钮（`chrome_pip`、`chrome_more_btn`、`chrome_rotate`），其余可见项按当前引擎能力掩码显示，能力不可用的入口不占位。
+手机原生播放页与 CCTV WebView 兜底页共用 `view_mobile_player_chrome.xml`。`chrome_top_scrim` 与 `chrome_bottom_scrim` 是贴屏幕物理边缘的三段暗幕，高度由 `cb_scrim_top_*`、`cb_scrim_bottom_*` 约束；系统栏与挖孔只用于定位控件，不重复计入暗幕高度。当前节目使用无框白色大标题，节目单入口与下一档辅助信息使用低对比次级样式；右下角次级控制保留画中画、更多与旋转三个圆钮（`chrome_pip`、`chrome_more_btn`、`chrome_rotate`），其余可见项按当前引擎能力掩码显示，能力不可用的入口不占位。
 
 `chrome_more_panel` 与 `chrome_more_scrim` 位于播放器根视图树内，承载广告静音、视频信息、超分与画面比例四项。`PlayerChromeCapabilities.hasMorePanelItems` 决定更多入口与面板条目的可见性；广告静音、超分或非默认画面比例任一有效时，`MobilePlayerChromeActionPolicy.shouldShowMoreIndicator` 让更多入口显示激活点并更新无障碍描述。面板展开期间暂停自动隐藏，关闭后由控制器恢复计时，并把焦点归还更多按钮；与选台、锁屏、EPG、错误卡的互斥和返回键顺序见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})。
 

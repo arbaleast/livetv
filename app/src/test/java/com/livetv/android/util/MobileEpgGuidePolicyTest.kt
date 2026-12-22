@@ -89,13 +89,44 @@ class MobileEpgGuidePolicyTest {
     }
 
     @Test
-    fun `window from now is truncated to shared max cards`() {
+    fun `window from now keeps all same day programs beyond tv card limit`() {
         val programs = (0..10).map { i ->
             program("档$i", (i * 100).toLong(), (i * 100 + 100).toLong())
         }
         val window = MobileEpgGuidePolicy.windowFromNow(programs, Instant.ofEpochSecond(0))
-        assertEquals(TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS, window.size)
+        assertEquals(programs.size, window.size)
         assertEquals("档0", window.first().title)
+    }
+
+    @Test
+    fun `window from now marks empty when current program is absent`() {
+        val programs = listOf(program("早间档", 0, 100))
+        val window = MobileEpgGuidePolicy.windowFromNow(programs, Instant.ofEpochSecond(0))
+        assertFalse(window.isEmpty())
+        val lateWindow = MobileEpgGuidePolicy.windowFromNow(programs, Instant.ofEpochSecond(100))
+        assertTrue(lateWindow.isEmpty())
+    }
+
+    @Test
+    fun `window from now truncates at shanghai day boundary`() {
+        val dayStart = Instant.parse("2026-12-21T16:00:00Z")
+        val programs = listOf(
+            program("当前档", dayStart.plusSeconds(22 * 3600 + 30 * 60).epochSecond, dayStart.plusSeconds(23 * 3600).epochSecond),
+            program("当日末档", dayStart.plusSeconds(23 * 3600).epochSecond, dayStart.plusSeconds(24 * 3600).epochSecond),
+            program("次日档", dayStart.plusSeconds(24 * 3600).epochSecond, dayStart.plusSeconds(25 * 3600).epochSecond),
+        )
+        val now = dayStart.plusSeconds(22 * 3600 + 45 * 60)
+        val window = MobileEpgGuidePolicy.windowFromNow(programs, now)
+        assertEquals(listOf("当前档", "当日末档"), window.map { it.title })
+    }
+
+    @Test
+    fun `window from now applies defensive daily cap`() {
+        val programs = (0 until 70).map { i ->
+            program("档$i", (i * 60).toLong(), (i * 60 + 60).toLong())
+        }
+        val window = MobileEpgGuidePolicy.windowFromNow(programs, Instant.ofEpochSecond(0))
+        assertEquals(MobileEpgGuidePolicy.MAX_DAILY_PROGRAMS, window.size)
     }
 
     @Test

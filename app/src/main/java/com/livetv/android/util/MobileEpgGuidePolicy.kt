@@ -2,6 +2,7 @@ package com.livetv.android.util
 
 import com.livetv.android.domain.epg.CctvEpgProgram
 import com.livetv.android.domain.epg.CctvEpgSchedule
+import com.livetv.android.domain.epg.CctvEpgTime
 import java.time.Instant
 
 /** 频道号角标：从 epgId 数字段派生两位数字与后缀（plus / 4k 等），与频道名并列显示。 */
@@ -10,7 +11,8 @@ data class EpgChannelBadge(val number: String, val suffix: String?)
 /**
  * 手机端完整节目流面板的纯策略（无 Android 依赖，可纯 JVM 单测）。
  *
- * 与电视端 [TvEpgGuidePolicy] 分工：进度、窗口档数、时钟周期这类**逻辑口径**共享同一权威；
+ * 与电视端 [TvEpgGuidePolicy] 分工：进度与时钟周期共享同一权威；电视端快速预览保持 6 档上限，
+ * 手机端当日节目单按北京时间自然日独立截取，不复用电视端窗口上限。
  * 卡片宽度与面板高度是**手机端独立尺寸**，改由调用方从横竖屏 dimens 传入间距与内边距，
  * 本对象只做尺寸分配与纯派生计算，不持有任何几何坐标状态。
  *
@@ -36,6 +38,9 @@ object MobileEpgGuidePolicy {
 
     /** 竖屏窄屏一屏预设可见档数（约一到两档，靠横滑浏览后续）。 */
     const val PORTRAIT_VISIBLE_CARDS = 2
+
+    /** 手机端当日节目单窗口的防御上限，避免异常数据无限膨胀列表。 */
+    const val MAX_DAILY_PROGRAMS = 64
 
     /** 按横竖屏选预设可见档数。 */
     fun visibleCards(isLandscape: Boolean): Int =
@@ -174,18 +179,25 @@ object MobileEpgGuidePolicy {
     }
 
     /**
-     * 取从当前节目起的连续窗口，档数引用双端共享权威 [TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS]。
+     * 取手机端当日节目单窗口：从当前节目起到当日末档，按北京时间自然日截断，
+     * 次日起播的节目不纳入；最多 [MAX_DAILY_PROGRAMS] 档做防御。
      *
-     * 跨夜空档返回空窗口，调用方据此自动收起面板，不把下一档提升为当前。
+     * 找不到当前节目（空列表或跨夜空档）返回空窗口，调用方据此自动收起面板，
+     * 不把下一档提升为当前。
      */
     fun windowFromNow(
         programs: List<CctvEpgProgram>,
         now: Instant,
-    ): List<CctvEpgProgram> = CctvEpgSchedule.windowFromNow(
-        programs,
-        now,
-        TvEpgGuidePolicy.MAX_EPG_GUIDE_CARDS,
-    )
+    ): List<CctvEpgProgram> {
+        val window = CctvEpgSchedule.windowFromNow(programs, now, MAX_DAILY_PROGRAMS)
+        if (window.isEmpty()) return emptyList()
+        val dayEndExclusive = now.atZone(CctvEpgTime.ZONE_SHANGHAI)
+            .toLocalDate()
+            .plusDays(1)
+            .atStartOfDay(CctvEpgTime.ZONE_SHANGHAI)
+            .toInstant()
+        return window.takeWhile { it.startInstant < dayEndExclusive }
+    }
 
     /**
      * 从 epgId 的数字段派生频道号角标，不查写死映射表。
