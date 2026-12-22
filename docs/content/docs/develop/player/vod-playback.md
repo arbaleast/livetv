@@ -1,30 +1,30 @@
 ---
 title: VOD 播控会话与故障转移
 linkTitle: VOD 播控与故障转移
-description: PlayerManager VOD 独立入口、Media3 快失败错误策略、播放会话状态管理、one-shot 交接、TTFF 观测与跨源时间轴续播规则
+description: PlayerManager VOD 独立入口、Media3 快失败错误策略、播放会话状态所有权、one-shot 交接、TTFF 观测与跨源时间轴续播规格
 weight: 70
 ---
 
-本页说明 VOD 播放内核层的实现，包括 `PlayerManager` VOD 接入、Media3 底层错误策略、会话状态管理、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，三源优先级与失效源治理见[VOD 多源治理与站点接入]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，双端播放页控件与手势交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
+本页是 VOD 播放内核层的唯一真源，覆盖 `PlayerManager` VOD 接入、Media3 底层错误策略、会话状态所有权、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存持久化边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，三源优先级与失效源治理见[VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，双端播放页控件与手势交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
 
-> [!NOTE] 包边界
-> 本文位于 `develop/player/`，说明播放内核；`domain/vod/` 保持纯 Kotlin 包结构与零 Android / Media3 依赖。直播入口 `start(Channel?)`、`switchChannel(Channel)`、`RoutingStreamResolver` 与 `CompositeCatalogCoordinator` 不受 VOD 改动影响。
+> [!NOTE] 文档归属与包结构边界
+> 本文归入 `develop/player/` 仅调整文档职责归属，不改变 `domain/vod/` 的纯 Kotlin 包结构与零 Android / Media3 依赖红线；直播入口 `start(Channel?)`、`switchChannel(Channel)`、`RoutingStreamResolver` 与 `CompositeCatalogCoordinator` 保持零侵入。
 
 ## 1. 状态所有权与组件边界
 
-VOD 播控由五个组件协作完成，每类状态只由一个组件维护，不保留第二份候选游标或预算：
+VOD 播控涉及初始选源、候选准备、会话状态、故障转移与跨请求负缓存五个协作组件，各自持有单一事实，严禁维护第二份候选游标或预算：
 
-| 组件 | 所属包与定位 | 主要职责 | 明确不负责 |
+| 组件 | 所属包与定位 | 唯一所有权 | 明确不负责 |
 |---|---|---|---|
 | `VodAutoSourceSelector` | `domain/vod/`（数据与领域层） | 初始自动选源的硬门禁过滤、严格字典序排序与 500 ms 有界升级决策 | 不接管运行中播放会话，不操作 ExoPlayer，不发起网络请求 |
-| `VodSessionController` | `domain/vod/`（播放会话内核） | **统一维护播放会话状态**：持有当前候选游标、会话内 `failedUrls`、单次重解析预算与 `resumePositionMs` | 不执行 HTTP 抓取，不维护跨会话持久健康分 |
+| `VodSessionController` | `domain/vod/`（播放会话内核） | **播放会话状态唯一所有者**：持有当前候选游标、会话内 `failedUrls`、单次重解析预算与 `resumePositionMs` | 不执行 HTTP 抓取，不维护跨会话持久健康分 |
 | `VodPlaybackFailoverController` | `domain/vod/`（通过 `VodPlaybackSurface` 对接 `PlayerManager`） | 将播放器事件转为会话动作并协调 Media3 同源重取与跨源切换；采集 TTFF 与实际视频规格 | 不维护第二份候选游标或重解析预算，不因纸面画质在稳定播放期切源 |
-| `VodLineNegativeCache` | `domain/vod/`（跨请求健康记忆） | 在进程内记录跨请求的失效线路（`siteKey + lineId` 与有效期），用于跳过已确认失效的线路 | 不等同于当前会话 `failedUrls`；无网、本地 DNS 故障、瞬时超时与用户取消不写入 |
-| `VodCandidatePreparationCoordinator` | `data/vod/`（控制面准备编排） | 受限并发候选准备（默认 2 路，必要时第 3 路）、全局截止时间、取消旧请求与 `VodOneShotManifestHandoff` 内存交接 | 不创建第二个真实播放器实例，不替代匹配器准入 |
+| `VodLineNegativeCache` | `domain/vod/`（跨请求健康记忆） | 进程内跨请求的失效线路记忆（`siteKey + lineId` + 单调时钟 TTL），用于跳过已确认确定性失效的线路 | 不等同于当前会话 `failedUrls`；无网、本地 DNS 故障、瞬时超时与用户取消不写入 |
+| `VodCandidatePreparationCoordinator` | `data/vod/`（控制面准备编排） | 受限并发候选准备（默认 2 路，必要时第 3 路）、全局截止时间、世代取消与 `VodOneShotManifestHandoff` 内存交接 | 不创建第二个真实播放器实例，不替代匹配器准入 |
 
 ## 2. `PlayerManager` VOD 接入与 Media3 错误策略
 
-### 2.1 独立播控入口与请求隔离
+### 2.1 独立播控入口与世代隔离
 
 `PlayerManager` 提供独立于直播的点播入口：
 
@@ -36,8 +36,8 @@ fun playVod(
 )
 ```
 
-- **解析与缓存刷新**：首次起播传 `forceRefresh = false` 读取进程内会话缓存；播放期触发单次重解析时传 `forceRefresh = true`，由 `VodSessionCacheResolver` 主动失效并覆盖对应键。两种路径共用解析执行器，并校验响应是否仍属于当前请求，不在界面层各自发起请求。
-- **切集与重解析隔离**：切集、退出播放页与 `stop()` 会销毁旧控制器并使其未完成请求失效；同集切线或重解析保留会话内 `failedUrls` 与 `resumePositionMs`，只接受当前请求的结果。旧请求的解析回包、播放器状态、错误与首帧回调一律静默丢弃。
+- **解析与缓存刷新**：首次起播传 `forceRefresh = false` 读取进程内会话缓存；播放期触发单次重解析时传 `forceRefresh = true`，由 `VodSessionCacheResolver` 主动失效并覆盖对应键。两种路径共用解析执行器与世代校验链路，不在界面层各自发起请求。
+- **双世代隔离**：切集、退出播放页与 `stop()` 递增**会话世代**并销毁旧控制器；同集切线或重解析递增**加载世代**，保留会话内 `failedUrls` 与 `resumePositionMs`。旧世代的解析回包、播放器状态、错误与首帧回调一律静默丢弃。
 - **模式隔离**：播放模式明确区分 `LIVE` 与 `VOD`。VOD 正常 `STATE_ENDED` 不触发断流重试、不自动切线，也不复用 4K 轮播的自动连播标记。
 
 ### 2.2 Media3 底层快失败策略
@@ -48,9 +48,9 @@ Media3 底层错误策略按会话模式注入：
 - VOD 注入包含 `404` 与 `410` 的快失败集合：`401`、`403`、`429` 在应用层与底层均快失败；VOD 命中 `404` 首次即刻上抛给 `VodSessionController` 切线，避免在无效分片上空耗退避时间。
 - `PlaybackErrorMapper` 将 HTTP 错误统一映射为 `PlaybackError.HttpStatus(code)`，再由播控层转换为脱敏领域错误，不透传原始上游文本。
 
-## 3. 会话故障裁决与 one-shot 清单交接
+## 3. 会话故障裁决与防双请求交接
 
-`PlayerManager.playVod()` 从逻辑引用进入解析和 Media3 起播；播放失败事件由 `VodPlaybackFailoverController` 翻译并上报，由 `VodSessionController` 统一维护的会话状态裁决同线路退避、候选线路切换、单次预算内强制重解析或终态。具体错误到动作的映射以下方 3.1 矩阵为准。
+`PlayerManager.playVod()` 从逻辑引用进入解析和 Media3 起播；播放失败事件由 `VodPlaybackFailoverController` 翻译并上报，唯一会话状态所有者 `VodSessionController` 统一裁决同线路退避、候选线路切换、单次预算内强制重解析或终态。具体错误到动作的映射以下方 3.1 矩阵为准。
 
 ```mermaid
 flowchart TD
@@ -59,7 +59,7 @@ flowchart TD
   resolver --> resolved["VodResolvedSession"]
   resolved --> media["Media3 播放"]
   media -->|"播放失败事件"| failover["VodPlaybackFailoverController<br/>事件翻译与 Media3 切换协调"]
-  failover -->|"上报会话事件"| controller["VodSessionController<br/>会话状态统一维护"]
+  failover -->|"上报会话事件"| controller["VodSessionController<br/>唯一会话状态所有者"]
   controller -->|"同线路退避重试"| failover
   failover -->|"协调重试或切换媒体源"| media
   controller -->|"切换候选线路"| resolved
@@ -82,7 +82,7 @@ flowchart TD
 
 限流 `429` 必须同时满足三项约束：终止当前请求、会话立即进入终态且不自动重试、线路不写入失败集合（用户主动重播可建新会话重试）。
 
-### 3.2 单播放器与 one-shot 清单交接
+### 3.2 防双请求与 one-shot 清单交接
 
 - **单播放器约束**：自动择优期间只允许存在一个活跃 ExoPlayer 实例，其余候选由 `VodCandidatePreparationCoordinator` 在控制面并发准备，严禁为抢首帧创建第二个真实播放器。
 - **一次性内存交接**：控制面预读的 HLS 清单仅驻留 `VodOneShotManifestHandoff` 内存槽，携带 `generation`、`sessionKey` 与重定向后的最终 `finalPlaylistUrl`，单次消费后立即清除，确保相对 TS 与 `enc.key` 按最终基址解析并避免签名 URL 被二次消费。
