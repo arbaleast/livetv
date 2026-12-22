@@ -36,16 +36,16 @@ class VodCircuitBreaker(
     /** 记录一次成功请求。只有被显式放行的半开探测成功才允许关闭已打开的熔断。 */
     @Synchronized
     fun recordSuccess(layer: VodCircuitLayer, key: String) {
-        val state = state(layer, key)
+        val state = states[layer to key] ?: return
         if (state.open) {
+            // 打开态且没有半开探测时保持原状态与记录；探测成功才关闭并清理。
             if (state.probeInFlight) {
-                state.open = false
-                state.probeInFlight = false
-                state.consecutiveFailures = 0
+                states.remove(layer to key)
             }
             return
         }
-        state.consecutiveFailures = 0
+        // closed 成功不再保留 consecutiveFailures = 0 的空条目，避免 SIGNED_SESSION key 累积。
+        states.remove(layer to key)
     }
 
     /** 记录一次失败；前置过滤类型不会计入失败率，但若占用半开探测则先释放探测资格。 */
@@ -110,6 +110,10 @@ class VodCircuitBreaker(
     @Synchronized
     fun isHalfOpenProbeInFlight(layer: VodCircuitLayer, key: String): Boolean =
         states[layer to key]?.probeInFlight ?: false
+
+    /** 供单测确认成功清理后不会残留无状态 key。 */
+    @Synchronized
+    internal fun trackedStateCount(): Int = states.size
 
     private fun state(layer: VodCircuitLayer, key: String): FailureState =
         states.getOrPut(layer to key) { FailureState() }
