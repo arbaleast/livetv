@@ -738,9 +738,6 @@ class MobileMainActivity : AppCompatActivity() {
             ) {
                 val progress = if (position == PAGE_LIVE) positionOffset.coerceIn(0f, 1f) else 1f
                 currentPagerProgress = progress
-                if (progress > 0.01f) {
-                    ensureVodPaneAttached()
-                }
                 applyPagerVisualProgress(progress)
                 applyAmbientScrollTransform()
             }
@@ -816,7 +813,7 @@ class MobileMainActivity : AppCompatActivity() {
     private fun vodEntryVisible(): Boolean =
         BuildConfig.DEBUG &&
             VodEntryVisibilityPolicy.resolve(
-                VodHostWiring.hasValidatedProfile(),
+                VodHostWiring.enabledSiteKeys().isNotEmpty(),
                 VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN,
             ) == VodEntryVisibility.VISIBLE
 

@@ -198,7 +198,9 @@ class VodCatalogTest {
                 )
             }
         }
-        val resolver = VodSessionCacheResolver(adapter, { now }, ttlMs = 100L, maxEntries = 1)
+        val resolver = VodSessionCacheResolver(
+            adapter, { now }, ttlMs = 100L, maxEntries = 1, policyStamp = "stamp-1",
+        )
         val r1 = ref("1")
         val r2 = ref("2")
 
@@ -297,5 +299,68 @@ class VodCatalogTest {
         assertNotNull(coordinator.snapshotOf("site-a", "movie"))
         now += 150L // 超过 ttlMs
         assertNull(coordinator.snapshotOf("site-a", "movie")) // 过期淘汰
+    }
+
+    // 15) 会话键纳入 providerId 与策略戳；长度前缀键按站点元数据失效
+    @Test
+    fun `session cache key includes provider and policy stamp and invalidates by site metadata`() {
+        var calls = 0
+        val adapter = object : VodSourceAdapter {
+            override val siteKey = "site-a"
+            override fun resolve(ref: VodEpisodeRef): VodResolveResult {
+                calls++
+                return VodResolveResult.Success(VodResolvedSession(ref, emptyList(), resolvedAtMs = 1_000L))
+            }
+        }
+        val base = ref("1")
+        val otherProvider = base.copy(providerId = "provider-2")
+        val otherSite = base.copy(siteKey = "site-b")
+
+        val resolver = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 8, "stamp-1")
+        resolver.resolve(base)
+        resolver.resolve(base) // 命中
+        assertEquals(1, calls)
+
+        resolver.resolve(otherProvider) // providerId 参与键，独立解析
+        assertEquals(2, calls)
+        resolver.resolve(otherSite) // 跨站独立：长度前缀键不能用 sitePrefix 匹配
+        assertEquals(3, calls)
+        assertEquals(3, resolver.size())
+
+        // 另一策略戳的解析器不会复用本实例缓存；policyStamp 无静默默认值。
+        val stamped = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 8, "stamp-2")
+        stamped.resolve(base)
+        assertEquals(4, calls)
+
+        resolver.invalidateSite("site-a") // 只清 site-a 两条，site-b 保留
+        assertEquals(1, resolver.size())
+        resolver.resolve(base)
+        assertEquals(5, calls)
+    }
+
+    // 16) 不透明页游标进入目录快照，在途分页按游标去重，页码行为保持
+    @Test
+    fun `opaque page cursor is tracked in snapshot and dedups in flight pages`() {
+        val coordinator = VodCatalogCoordinator(maxPagesPerCategory = 3)
+        val g = coordinator.nextCatalogGeneration("site-a", "movie")
+        val snap = coordinator.applyPageResult(
+            "site-a", "movie",
+            VodPageResult.Success(1, listOf(work("w1")), false, pageCursor = "cursor-1"),
+            g,
+        )!!
+        assertEquals(setOf(1), snap.loadedPages)
+        assertEquals(setOf("cursor-1"), snap.loadedCursors)
+
+        assertTrue(coordinator.beginPageLoad("site-a", "movie", "cursor-2"))
+        assertFalse(coordinator.beginPageLoad("site-a", "movie", "cursor-2"))
+        assertTrue(coordinator.hasInFlightPage("site-a", "movie", "cursor-2"))
+        coordinator.endPageLoad("site-a", "movie", "cursor-2")
+        assertFalse(coordinator.hasInFlightPage("site-a", "movie", "cursor-2"))
+
+        // 缺省游标退化为页码字符串，既有按页分页行为不变。
+        val legacy = coordinator.applyPageResult(
+            "site-a", "movie", VodPageResult.Success(2, listOf(work("w2")), false), g,
+        )!!
+        assertEquals(setOf("cursor-1", "2"), legacy.loadedCursors)
     }
 }

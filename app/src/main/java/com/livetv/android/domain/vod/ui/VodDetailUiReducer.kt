@@ -1,8 +1,10 @@
 package com.livetv.android.domain.vod.ui
 
+import com.livetv.android.domain.vod.VodAsyncSourcesState
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodWorkDetail
 
 /**
@@ -59,6 +61,13 @@ sealed interface VodDetailEvent {
 
 object VodDetailUiReducer {
 
+    /** L2 六态来源视图统一由 [VodMultiSiteUiPolicy] 归约，避免 Activity 读取过渡字段。 */
+    fun sourcesView(
+        detail: VodWorkDetail?,
+        activeSourceId: String?,
+    ): VodMultiSiteUiPolicy.SourcesView =
+        VodMultiSiteUiPolicy.sourcesView(detail, activeSourceId)
+
     fun initial(): VodDetailUiState = VodDetailUiState(
         workId = null,
         detail = null,
@@ -111,4 +120,19 @@ object VodDetailUiReducer {
         val source = state.activeSourceId
         return if (source == null) detail.episodes else detail.episodes.filter { it.ref.sourceId == source }
     }
+
+    /** L2 现行事实源：只为 `Loaded` 状态产出剧集，其余六态一律不读旧 `episodes`。 */
+    fun visibleSourceEpisodes(state: VodDetailUiState): List<VodEpisode> {
+        val groups = loadedGroups(state.detail) ?: return emptyList()
+        val playable = groups.filter {
+            it.availability == VodSourceAvailability.AVAILABLE ||
+                it.availability == VodSourceAvailability.DEGRADED
+        }
+        val selected = state.activeSourceId?.let { id -> playable.firstOrNull { it.sourceId == id } }
+        return (selected ?: playable.firstOrNull())?.episodes.orEmpty()
+    }
+
+    /** `Loaded` 时返回来源组，其余状态返回 null，避免非 Loaded 态读取旧 `sourceNames`。 */
+    fun loadedGroups(detail: VodWorkDetail?): List<com.livetv.android.domain.vod.VodSourceGroup>? =
+        (detail?.sourcesState as? VodAsyncSourcesState.Loaded)?.groups
 }

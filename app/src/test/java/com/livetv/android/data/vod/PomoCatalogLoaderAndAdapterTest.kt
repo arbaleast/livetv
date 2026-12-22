@@ -20,6 +20,7 @@ import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -376,11 +377,11 @@ class PomoCatalogLoaderAndAdapterTest {
         val ref = firstRef(state, PomoSiteProfile.PROVIDER_FENGBAO)
         val adapter = PomoSourceAdapter(loader, clockMs = { 1_000L })
 
-        assertEquals("", ref.playPageUrl)
+        assertNull(ref.playPageUrl)
         val result = adapter.resolve(ref) as VodResolveResult.Success
         val candidate = result.session.candidates.single()
         assertEquals("https://media.pomo-fixture.example/fengbao/main-ep1.m3u8", candidate.url)
-        assertEquals("", result.session.episodeRef.playPageUrl)
+        assertNull(result.session.episodeRef.playPageUrl)
         assertEquals(emptyMap<String, String>(), candidate.headers)
         assertEquals(emptySet<String>(), candidate.allowedHeaderHosts)
         assertEquals(UrlSafetyState.VALIDATED_HTTPS, candidate.urlSafety)
@@ -403,7 +404,7 @@ class PomoCatalogLoaderAndAdapterTest {
         val ref = xiguaAdapterRef(state)
         val adapter = PomoSourceAdapter(loader, clockMs = { 5_000L })
 
-        assertTrue(ref.playPageUrl.startsWith("https://pomo.mom/?plugin=plyr_player&gid="))
+        assertTrue(ref.playPageUrl!!.startsWith("https://pomo.mom/?plugin=plyr_player&gid="))
         val result = adapter.resolve(ref) as VodResolveResult.Success
         val candidate = result.session.candidates.single()
         assertEquals("https://media.pomo-fixture.example/xigua/master.m3u8", candidate.url)

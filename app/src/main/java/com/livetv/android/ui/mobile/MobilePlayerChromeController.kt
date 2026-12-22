@@ -74,6 +74,7 @@ internal class MobilePlayerChromeController(
         fun onPrepareDrawer(requestedTabIndex: Int? = null) {}
         fun onSelectDrawerPrimaryTab(tabIndex: Int) {}
         fun onSelectEpisodeSegment(segmentIndex: Int) {}
+        fun onVodModeClick() {}
     }
 
     /**
@@ -302,6 +303,7 @@ internal class MobilePlayerChromeController(
         binding.chromeMoreBtnContainer.visibility = moreVisibility
         binding.chromeMorePanel.visibility = View.GONE
         binding.chromeMoreScrim.visibility = View.GONE
+        binding.chromeVodMode.visibility = if (mode == ChromeMode.VOD) View.VISIBLE else View.GONE
         if (mode == ChromeMode.VOD) {
             val ctx = binding.chromeRoot.context
             binding.chromeTitle.maxWidth = Int.MAX_VALUE
@@ -490,6 +492,11 @@ internal class MobilePlayerChromeController(
         }
         binding.chromePip.setOnClickListener {
             callbacks.onEnterPip()
+        }
+        binding.chromeVodMode.setOnClickListener {
+            closeMorePanel(restoreFocus = true)
+            vodCallbacks?.onVodModeClick()
+            rescheduleAutoHideIfNeeded()
         }
         binding.chromeRotate.setOnClickListener {
             callbacks.onRotate()
@@ -961,6 +968,12 @@ internal class MobilePlayerChromeController(
     fun setVodDrawerAdapter(adapter: RecyclerView.Adapter<*>) {
         if (mode != ChromeMode.VOD) return
         binding.chromeDrawerList.adapter = adapter
+    }
+
+    /** 更新“更多”面板里的选线模式标签；内容由播放器传入，控制器不解析领域对象。 */
+    fun setVodModeLabel(label: String) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeVodModeLabel.text = label
     }
 
     /** VOD 模式绑定抽屉顶部 20 集动态分段胶囊；空列表时隐藏分段条（`<= 20` 集单列或线路页）。 */
@@ -2200,6 +2213,7 @@ internal class MobilePlayerChromeController(
             binding.chromeInfo,
             binding.chromeEnhance,
             binding.chromeAspect,
+            binding.chromeVodMode,
             binding.chromeMoreBtn,
             binding.chromeEpgNextBtn,
             binding.chromeErrorRetry,

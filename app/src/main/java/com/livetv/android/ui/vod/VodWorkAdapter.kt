@@ -56,7 +56,7 @@ class VodWorkAdapter(
             binding.vodWorkSubtitle.text = work.subtitle
 
             val targetW = posterTargetWidthPx
-            posterLoader.load(work.posterUrl, binding.vodWorkPoster, targetW, targetW * 3 / 2)
+            posterLoader.load(work.siteKey, work.posterUrl, binding.vodWorkPoster, targetW, targetW * 3 / 2)
             binding.root.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))

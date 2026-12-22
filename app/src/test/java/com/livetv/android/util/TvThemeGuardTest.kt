@@ -288,7 +288,7 @@ class TvThemeGuardTest {
         assertTrue("VOD 入口未接入", activity.contains("setupVodEntry()"))
         assertTrue("缺少单宿主水平分页装配", activity.contains("setupHomePager(") && activity.contains("binding.homePager"))
         assertTrue("缺少 Debug 门控", activity.contains("BuildConfig.DEBUG"))
-        assertTrue("缺少配置校验门控", activity.contains("VodHostWiring.hasValidatedProfile()"))
+        assertTrue("缺少启用站点门控", activity.contains("VodHostWiring.enabledSiteKeys()"))
         assertTrue("缺少显式 optIn 门控", activity.contains("VodEntryVisibilityPolicy.resolve("))
         assertTrue("缺少 optIn 常量", activity.contains("VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN"))
         assertTrue("缺少可见性判定", activity.contains("== VodEntryVisibility.VISIBLE"))

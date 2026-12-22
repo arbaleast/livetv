@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.GestureDetector
@@ -22,14 +24,34 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.common.util.UnstableApi
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
 import com.livetv.android.databinding.ActivityVodPlayerBinding
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.perf.PlaybackPerfRecorder
 import com.livetv.android.domain.stream.StreamResolveError
+import com.livetv.android.data.vod.VodPreparationOutcome
+import com.livetv.android.domain.vod.VodAutoSourceCandidate
+import com.livetv.android.domain.vod.VodAutoSourceSelector
 import com.livetv.android.domain.vod.VodEpisode
+import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodFailoverDecision
+import com.livetv.android.domain.vod.VodKeys
 import com.livetv.android.domain.vod.VodLineCandidate
+import com.livetv.android.domain.vod.VodMatchStatus
+import com.livetv.android.domain.vod.VodPlaybackErrorContext
+import com.livetv.android.domain.vod.VodPlaybackFailoverController
+import com.livetv.android.domain.vod.VodPlaybackMode
+import com.livetv.android.domain.vod.VodPlaybackStatus
+import com.livetv.android.domain.vod.VodPlaybackSurface
+import com.livetv.android.domain.vod.VodPlaybackSwitchTrigger
+import com.livetv.android.domain.vod.VodQualityOutcome
+import com.livetv.android.domain.vod.VodRequestStage
+import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodSourceResolver
+import com.livetv.android.domain.vod.VodTimelineContinuityAction
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodBackAction
 import com.livetv.android.domain.vod.ui.VodBackLayer
@@ -60,6 +82,109 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
+ * 播放页本地统计口径：有效播放只累计 `isPlaying == true` 的连续区间；重缓冲只在
+ * 首帧之后、非 seek、非离线且缓冲前确实处于播放态时计数，同一缓冲区间只计一次。
+ */
+internal class VodPlaybackStatsTracker(
+    private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+) {
+    private var playingSinceMs: Long? = null
+    private var totalPlayedMs: Long = 0L
+    private var isPlaying: Boolean = false
+    private var isBuffering: Boolean = false
+    private var hasRenderedFirstFrame: Boolean = false
+    private var isSeeking: Boolean = false
+    private var isOffline: Boolean = false
+    private var wasPlaying: Boolean = false
+    private var bufferEpisodeActive: Boolean = false
+
+    val playedTotalMs: Long get() = totalPlayedMs
+
+    /** 返回累计有效播放时长；暂停态调用会先 flush 当前播放区间。 */
+    fun onPlayingChanged(playing: Boolean, bufferingHint: Boolean = false, nowMs: Long = clockMs()): Long {
+        if (!playing && bufferingHint) isBuffering = true
+        if (playing) {
+            if (playingSinceMs == null) playingSinceMs = nowMs
+            isPlaying = true
+            wasPlaying = true
+            if (!isBuffering) bufferEpisodeActive = false
+        } else {
+            flushPlayed(nowMs)
+            isPlaying = false
+            if (!isBuffering) wasPlaying = false
+        }
+        return totalPlayedMs
+    }
+
+    fun flushPlayed(nowMs: Long = clockMs()): Long {
+        val start = playingSinceMs ?: return totalPlayedMs
+        val delta = (nowMs - start).coerceAtLeast(0L)
+        if (delta > 0L) totalPlayedMs += delta
+        playingSinceMs = null
+        return totalPlayedMs
+    }
+
+    fun onFirstFrame() {
+        hasRenderedFirstFrame = true
+    }
+
+    fun onSeekStarted() {
+        isSeeking = true
+        bufferEpisodeActive = false
+    }
+
+    fun onSeekCompleted() {
+        isSeeking = false
+        bufferEpisodeActive = false
+    }
+
+    fun setOffline(offline: Boolean) {
+        isOffline = offline
+        if (offline) bufferEpisodeActive = false
+    }
+
+    /** 返回 true 表示本次是首个可计数重缓冲；调用方只应在此刻记录一次。 */
+    fun onBufferingStarted(): Boolean {
+        isBuffering = true
+        if (hasRenderedFirstFrame && !isSeeking && !isOffline && wasPlaying && !bufferEpisodeActive) {
+            bufferEpisodeActive = true
+            return true
+        }
+        return false
+    }
+
+    fun onPlaybackReady() {
+        isBuffering = false
+        bufferEpisodeActive = false
+        if (!isPlaying) wasPlaying = false
+    }
+
+    /** 切集、切线或跨源续播：flush 后开启新播放尝试，返回重置前的累计值。 */
+    fun resetForNewPlayback(resetTotal: Boolean, nowMs: Long = clockMs()): Long {
+        val flushedTotal = flushPlayed(nowMs)
+        if (resetTotal) totalPlayedMs = 0L
+        playingSinceMs = null
+        isPlaying = false
+        isBuffering = false
+        hasRenderedFirstFrame = false
+        isSeeking = false
+        isOffline = false
+        wasPlaying = false
+        bufferEpisodeActive = false
+        return flushedTotal
+    }
+
+    /** 页面进入后台或销毁：flush 并结束当前播放区间，但不重置本次会话累计值。 */
+    fun onHostStopped(nowMs: Long = clockMs()) {
+        flushPlayed(nowMs)
+        isPlaying = false
+        isBuffering = false
+        wasPlaying = false
+        bufferEpisodeActive = false
+    }
+}
+
+/**
  * L3 VOD 播放页（ui/vod，共享 [MobilePlayerChromeController] 的 [ChromeMode.VOD]）。
  *
  * 默认传感器横屏进场（旋转钮可不断流切换竖屏），顶底栏、上下暗幕、锁屏、亮度/音量 HUD
@@ -73,6 +198,7 @@ class VodPlayerActivity : AppCompatActivity() {
     private lateinit var work: VodWorkSummary
     private lateinit var ordered: List<VodEpisode>
     private lateinit var playerManager: PlayerManager
+    private lateinit var failoverController: VodPlaybackFailoverController
     private lateinit var gestureDetector: GestureDetector
 
     private val audioManager: AudioManager? by lazy {
@@ -95,20 +221,143 @@ class VodPlayerActivity : AppCompatActivity() {
 
     private var lineCandidates: List<VodLineCandidate> = emptyList()
     private var activeLineIndex: Int = -1
+    private var sourceModeAuto: Boolean = true
+    private var observedQualityLabel: String = ""
+    private var failoverRefetchGeneration: Long = 0L
+    private var playStartedAtMs: Long = 0L
+    private var vodPlayStartPositionMs: Long = 0L
+    private val vodStatsTracker = VodPlaybackStatsTracker()
+    private var playerPlaybackState: Int = Player.STATE_IDLE
+
+    private val failoverSurface = object : VodPlaybackSurface {
+        override fun currentPositionMs(): Long =
+            (binding.vodPlayerView.player as? ExoPlayer)?.currentPosition?.coerceAtLeast(0L) ?: 0L
+
+        override fun currentDurationMs(): Long? =
+            (binding.vodPlayerView.player as? ExoPlayer)?.duration
+                ?.takeIf { it != C.TIME_UNSET && it > 0L }
+
+        override fun cancelPendingPreparations() {
+            playerManager.stop()
+        }
+
+        override fun refetchCurrentSource(): Long {
+            val ref = ordered.getOrNull(currentIndex)?.ref ?: return -1L
+            // 同源重取仍属于同一质量观测；只 flush 当前区间并重置播放尝试，不重置累计值。
+            flushVodPlayedDuration()
+            vodStatsTracker.resetForNewPlayback(resetTotal = false)
+            val resolver = object : VodSourceResolver {
+                override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean) =
+                    VodHostWiring.sessionResolver.resolve(ref, forceRefresh = true)
+            }
+            playerManager.playVod(ref, resolver, currentPositionMs())
+            return ++failoverRefetchGeneration
+        }
+
+        override fun applyContinuity(
+            action: VodTimelineContinuityAction,
+            target: VodAutoSourceCandidate,
+            startPositionMs: Long,
+        ) {
+            val index = lineCandidates.indexOfFirst { candidate ->
+                providerIdOf(candidate) == target.providerId
+            }
+            if (index in lineCandidates.indices && index != activeLineIndex) {
+                switchLine(index, lineCandidates[index], manual = false, startPositionMs = startPositionMs)
+            } else {
+                val ref = ordered.getOrNull(currentIndex)?.ref ?: return
+                flushVodPlayedDuration()
+                vodStatsTracker.resetForNewPlayback(resetTotal = true)
+                playerManager.playVod(ref, VodHostWiring.sessionResolver, startPositionMs)
+            }
+        }
+
+        override fun requireUserConfirm(reason: String) {
+            runOnUiThread {
+                android.app.AlertDialog.Builder(this@VodPlayerActivity)
+                    .setTitle(R.string.vod_switch_confirm_title)
+                    .setMessage(reason)
+                    .setPositiveButton(R.string.vod_switch_confirm_positive, null)
+                    .setNegativeButton(R.string.vod_switch_confirm_negative, null)
+                    .show()
+            }
+        }
+
+        override fun reportFatal(reason: String) {
+            runOnUiThread {
+                chrome.showError(reason, showRetry = true)
+            }
+        }
+    }
+
+    @UnstableApi
+    private val failoverAnalyticsListener = object : AnalyticsListener {
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: androidx.media3.common.Format,
+            decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+        ) {
+            failoverController.observeInputFormat(format.sampleMimeType, format.bitrate)
+        }
+
+        // TTFB 不使用 onLoadCompleted 的 loadDurationMs：那是整次资源下载时长，且会随分片重复触发。
+        // 真实首字节需由 ScopedHeaderDataSourceFactory / TransferListener 接入；当前保留 ttfbMs = null。
+    }
 
     private val exoPlayerListener = object : Player.Listener {
+        override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+            failoverController.observeVideoSize(videoSize.width, videoSize.height)
+        }
+
         override fun onRenderedFirstFrame() {
+            vodPlayStartPositionMs = failoverSurface.currentPositionMs()
+            vodStatsTracker.onFirstFrame()
+            failoverController.observeTimeToFirstFrame(
+                SystemClock.elapsedRealtime() - playStartedAtMs,
+            )
             dispatch(VodPlaybackEvent.FirstFrame(sessionGeneration))
             syncVodLinesFromManager()
             syncHeaderAndTransport()
             chrome.markPlaybackReady()
         }
 
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            val buffering = playerPlaybackState == Player.STATE_BUFFERING ||
+                (binding.vodPlayerView.player as? ExoPlayer)?.playbackState == Player.STATE_BUFFERING
+            val total = vodStatsTracker.onPlayingChanged(isPlaying, bufferingHint = buffering)
+            if (::failoverController.isInitialized) {
+                failoverController.observePlayedDuration(total)
+            }
+        }
+
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                vodStatsTracker.onSeekCompleted()
+            }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
+            playerPlaybackState = playbackState
             when (playbackState) {
-                Player.STATE_ENDED -> dispatch(VodPlaybackEvent.Ended(sessionGeneration))
-                Player.STATE_BUFFERING -> dispatch(VodPlaybackEvent.Buffering(sessionGeneration))
+                Player.STATE_ENDED -> {
+                    flushVodPlayedDuration()
+                    failoverController.commitObservation(VodQualityOutcome.SUCCESS)
+                    dispatch(VodPlaybackEvent.Ended(sessionGeneration))
+                }
+                Player.STATE_BUFFERING -> {
+                    vodStatsTracker.setOffline(isNetworkOffline())
+                    if (vodStatsTracker.onBufferingStarted()) {
+                        failoverController.observeRebuffer(atDiscontinuity = false)
+                    }
+                    dispatch(VodPlaybackEvent.Buffering(sessionGeneration))
+                }
                 Player.STATE_READY -> {
+                    vodStatsTracker.setOffline(false)
+                    vodStatsTracker.onPlaybackReady()
                     syncVodLinesFromManager()
                     dispatch(VodPlaybackEvent.Ready(sessionGeneration))
                 }
@@ -129,6 +378,7 @@ class VodPlayerActivity : AppCompatActivity() {
                     chrome.setPlaying(state.isPlaying)
                 }
                 is PlaybackState.Error -> {
+                    handleFailoverError(playback.error)
                     if (playback.fatal) {
                         dispatch(
                             VodPlaybackEvent.Fatal(
@@ -148,6 +398,7 @@ class VodPlayerActivity : AppCompatActivity() {
         }
     }
 
+    @UnstableApi
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val context = VodNavigationHolder.takePlayer(intent.getLongExtra(EXTRA_NAV_TOKEN, -1L))
@@ -201,6 +452,7 @@ class VodPlayerActivity : AppCompatActivity() {
 
                 override fun onSeekTo(positionMs: Long) {
                     val clamped = VodPlaybackUiReducer.clampSeek(positionMs, state.durationMs) ?: return
+                    vodStatsTracker.onSeekStarted()
                     (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                 }
 
@@ -228,6 +480,39 @@ class VodPlayerActivity : AppCompatActivity() {
                     selectedSegmentIndex = segmentIndex
                     renderDrawerContent(resetToActiveChunk = false)
                 }
+
+                override fun onVodModeClick() {
+                    val activity = this@VodPlayerActivity
+                    val autoLabel = if (observedQualityLabel.isBlank()) {
+                        activity.getString(R.string.player_vod_mode_auto)
+                    } else {
+                        activity.getString(R.string.player_vod_mode_auto_quality, observedQualityLabel)
+                    }
+                    val lines = lineCandidates
+                    val labels = listOf(autoLabel) + lines.indices.map { index ->
+                        activity.getString(R.string.player_vod_line_fallback, index + 1)
+                    }
+                    android.app.AlertDialog.Builder(activity)
+                        .setTitle(R.string.player_cd_vod_source_mode)
+                        .setItems(labels.toTypedArray()) { _, which ->
+                            if (which == 0) {
+                                failoverController.restoreAuto()
+                                sourceModeAuto = true
+                                updateVodModeLabel()
+                            } else if (which - 1 in lines.indices) {
+                                val index = which - 1
+                                failoverController.switchToManual(providerIdOf(lines[index]))
+                                switchLine(
+                                    index,
+                                    lines[index],
+                                    manual = true,
+                                    startPositionMs = failoverSurface.currentPositionMs(),
+                                )
+                                updateVodModeLabel()
+                            }
+                        }
+                        .show()
+                }
             },
         )
         chrome.setVodDrawerAdapter(drawerAdapter)
@@ -245,10 +530,19 @@ class VodPlayerActivity : AppCompatActivity() {
         )
         playerManager.listener = managerListener
 
+        val qualityStore = VodHostWiring.qualityStore(applicationContext)
+        failoverController = VodPlaybackFailoverController(
+            selector = VodAutoSourceSelector(qualityStore),
+            qualityStore = qualityStore,
+            surface = failoverSurface,
+        )
+        failoverController.setStatusListener { status -> applyFailoverStatus(status) }
+
         binding.vodPlayerView.player = null
         playerManager.onPlayerChanged = { exo ->
             binding.vodPlayerView.player = exo
             exo?.addListener(exoPlayerListener)
+            exo?.addAnalyticsListener(failoverAnalyticsListener)
         }
         playerManager.start(null)
 
@@ -425,13 +719,34 @@ class VodPlayerActivity : AppCompatActivity() {
 
     private enum class DragMode { NONE, BRIGHTNESS, VOLUME }
 
+    private fun flushVodPlayedDuration() {
+        val total = vodStatsTracker.flushPlayed()
+        if (::failoverController.isInitialized) {
+            failoverController.observePlayedDuration(total)
+        }
+    }
+
+    private fun isNetworkOffline(): Boolean = runCatching {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+        val network = manager.activeNetwork ?: return@runCatching true
+        val capabilities = manager.getNetworkCapabilities(network) ?: return@runCatching true
+        !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
+
     private fun playCurrent() {
         if (currentIndex !in ordered.indices) return
+        flushVodPlayedDuration()
+        vodStatsTracker.resetForNewPlayback(resetTotal = true)
+        playerPlaybackState = Player.STATE_IDLE
         sessionGeneration++
         state = VodPlaybackUiReducer.initial(sessionGeneration)
         lastRenderedView = null
         lineCandidates = emptyList()
         activeLineIndex = -1
+        observedQualityLabel = ""
+        sourceModeAuto = true
+        playStartedAtMs = SystemClock.elapsedRealtime()
+        updateVodModeLabel()
         chrome.hideError()
         chrome.setVodProgress(positionMs = null, durationMs = null)
         dispatch(VodPlaybackEvent.LoadStarted(sessionGeneration))
@@ -467,6 +782,115 @@ class VodPlayerActivity : AppCompatActivity() {
         chrome.setVodNextEpisodeVisible(
             VodDrawerChunkPolicy.shouldShowNextEpisode(ordered.size, currentIndex),
         )
+        updateVodModeLabel()
+    }
+
+    private fun updateVodModeLabel() {
+        val label = if (!sourceModeAuto) {
+            getString(R.string.player_vod_mode_manual)
+        } else if (observedQualityLabel.isBlank()) {
+            getString(R.string.player_vod_mode_auto)
+        } else {
+            getString(R.string.player_vod_mode_auto_quality, observedQualityLabel)
+        }
+        chrome.setVodModeLabel(label)
+    }
+
+    private fun applyFailoverStatus(status: VodPlaybackStatus) {
+        runOnUiThread {
+            sourceModeAuto = status.mode == VodPlaybackMode.AUTO
+            observedQualityLabel = status.qualityLabel
+                ?.takeIf { it.isNotBlank() && it != VodPlaybackFailoverController.QUALITY_LABEL_AUTO }
+                .orEmpty()
+            updateVodModeLabel()
+            status.notice?.let {
+                chrome.showHudText(it)
+                binding.root.post { failoverController.clearNotice() }
+            }
+        }
+    }
+
+    private fun syncFailoverPool() {
+        if (lineCandidates.isEmpty()) return
+        val ref = ordered.getOrNull(currentIndex)?.ref ?: return
+        val providerIds = lineCandidates.map(::providerIdOf)
+        val candidates = lineCandidates.mapIndexed { index, line ->
+            VodAutoSourceCandidate(
+                siteKey = ref.siteKey,
+                providerId = providerIds[index],
+                sourceId = ref.sourceId.ifBlank { "source" },
+                mediaUrl = line.url,
+                matchStatus = VodMatchStatus.EXACT_MATCH,
+            )
+        }
+        val activeIndex = activeLineIndex.coerceIn(0, candidates.lastIndex)
+        failoverController.beginPlayback(
+            candidates[activeIndex],
+            candidates,
+            failoverSurface.currentDurationMs(),
+        )
+        val siteGeneration = VodHostWiring.generationTracker.beginRequest(ref.siteKey)
+        val sessionKey = VodKeys.sessionKey(ref, providerIds[activeIndex], VodHostWiring.policyStamp)
+        playerManager.configureVodOneShot(
+            handoff = VodHostWiring.oneShotManifestHandoff,
+            generation = siteGeneration,
+            sessionKey = sessionKey,
+        )
+        VodHostWiring.prepareAutoSource(ref, candidates) { outcome ->
+            if (outcome is VodPreparationOutcome.Success) {
+                val readyIndex = candidates.indexOfFirst { it.providerId == outcome.candidate.providerId }
+                if (readyIndex >= 0) {
+                    playerManager.configureVodOneShot(
+                        handoff = VodHostWiring.oneShotManifestHandoff,
+                        generation = outcome.generation,
+                        sessionKey = VodKeys.sessionKey(
+                            ref,
+                            outcome.candidate.providerId,
+                            VodHostWiring.policyStamp,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleFailoverError(error: PlaybackError) {
+        val siteError: VodSiteError = when (error) {
+            is PlaybackError.HttpStatus -> VodSiteError.HttpStatus(
+                error.code,
+                VodRequestStage.MEDIA,
+            )
+            PlaybackError.Network -> VodSiteError.NetworkUnavailable
+            PlaybackError.Timeout -> VodSiteError.Timeout(VodRequestStage.MEDIA)
+            PlaybackError.SourceParsing ->
+                VodSiteError.ContractMismatch(VodRequestStage.MEDIA, "playlist")
+            is PlaybackError.Unknown ->
+                VodSiteError.ContractMismatch(VodRequestStage.MEDIA, "player")
+        }
+        val trigger = when (error) {
+            is PlaybackError.HttpStatus ->
+                VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK
+            PlaybackError.Network -> VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK
+            PlaybackError.Timeout -> VodPlaybackSwitchTrigger.CONTINUOUS_LOAD_TIMEOUT
+            PlaybackError.SourceParsing, is PlaybackError.Unknown ->
+                VodPlaybackSwitchTrigger.PERSISTENT_PLAYER_FAILURE
+        }
+        val currentUrl = lineCandidates.getOrNull(activeLineIndex)?.url
+        val decision = failoverController.onPlaybackError(
+            VodPlaybackErrorContext(
+                error = siteError,
+                trigger = trigger,
+                isSignedUrl = currentUrl?.contains('?') == true,
+                alreadyRefetched = failoverRefetchGeneration > 0L,
+                positionMs = failoverSurface.currentPositionMs(),
+                newDurationMs = failoverSurface.currentDurationMs(),
+                timelineEvidenceVerified = false,
+                nowMs = SystemClock.elapsedRealtime(),
+            ),
+        )
+        if (decision is VodFailoverDecision.RefetchedSameSource) {
+            sessionGeneration = decision.generation
+        }
     }
 
     private fun handleDrawerRowClick(targetIndex: Int) {
@@ -554,6 +978,7 @@ class VodPlayerActivity : AppCompatActivity() {
         activeLineIndex = latestIdx
         if (changed) {
             syncHeaderAndTransport()
+            syncFailoverPool()
             if (chrome.isDrawerOpen && activeDrawerTab == VodDrawerTab.LINES) {
                 renderDrawerContent(resetToActiveChunk = false)
             }
@@ -567,10 +992,36 @@ class VodPlayerActivity : AppCompatActivity() {
         playCurrent()
     }
 
-    private fun switchLine(index: Int, candidate: VodLineCandidate) {
-        if (index == activeLineIndex) return
+    private fun providerIdOf(candidate: VodLineCandidate): String {
+        val ref = ordered.getOrNull(currentIndex)?.ref
+        val explicit = ref?.providerId?.takeIf { it.isNotBlank() }
+        val index = lineCandidates.indexOf(candidate).coerceAtLeast(0)
+        return explicit ?: listOf(
+            ref?.siteKey.orEmpty(),
+            ref?.sourceId.orEmpty(),
+            ref?.episodeId.orEmpty(),
+            index.toString(),
+        ).filter { it.isNotBlank() }.joinToString(":").ifBlank { "line-$index" }
+    }
+
+    private fun switchLine(
+        index: Int,
+        candidate: VodLineCandidate,
+        manual: Boolean = true,
+        startPositionMs: Long? = null,
+    ) {
+        if (index == activeLineIndex && startPositionMs == null) return
+        flushVodPlayedDuration()
+        vodStatsTracker.resetForNewPlayback(resetTotal = true)
+        playerPlaybackState = Player.STATE_IDLE
+        if (manual) sourceModeAuto = false
         activeLineIndex = index
-        playerManager.switchVodLine(candidate.url)
+        if (startPositionMs != null) {
+            val ref = ordered.getOrNull(currentIndex)?.ref ?: return
+            playerManager.playVod(ref, VodHostWiring.sessionResolver, startPositionMs)
+        } else {
+            playerManager.switchVodLine(candidate.url)
+        }
         syncVodLinesFromManager()
         syncHeaderAndTransport()
         if (chrome.isDrawerOpen && activeDrawerTab == VodDrawerTab.LINES) {
@@ -707,7 +1158,31 @@ class VodPlayerActivity : AppCompatActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::binding.isInitialized && ::playerManager.isInitialized) {
+            val exo = binding.vodPlayerView.player as? ExoPlayer
+            if (exo?.isPlaying == true) {
+                val total = vodStatsTracker.onPlayingChanged(
+                    playing = true,
+                    bufferingHint = exo.playbackState == Player.STATE_BUFFERING,
+                )
+                if (::failoverController.isInitialized) {
+                    failoverController.observePlayedDuration(total)
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        flushVodPlayedDuration()
+        vodStatsTracker.onHostStopped()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        flushVodPlayedDuration()
+        vodStatsTracker.onHostStopped()
         progressJob?.cancel()
         if (::chrome.isInitialized) {
             chrome.release()

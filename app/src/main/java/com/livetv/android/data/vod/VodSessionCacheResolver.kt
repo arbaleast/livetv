@@ -15,7 +15,11 @@ import com.livetv.android.domain.vod.VodSourceResolver
  * 401/403/410 重解析命中新结果而非刚失败的旧缓存。未命中或强制刷新时才委托适配器。
  *
  * 只驻留进程内存，不落盘：`VodResolvedSession` 含时效凭据与第三方地址，落盘会绕过
- * 有效期与合规边界。所有键以 siteKey 前缀，支持按站点失效。
+ * 有效期与合规边界。缓存键取长度前缀的 [VodKeys.sessionKey]，站点、作品、providerId、
+ * 播放源、剧集与策略版本戳共同参与，杜绝分隔符歧义与旧策略会话复活。
+ *
+ * 按站失效不依赖字符串前缀：长度前缀键无法用 `sitePrefix` 匹配，改由每个条目自带的
+ * `siteKey` 元数据判定归属，切站点只清目标站点的会话。
  *
  * 有效期折算（P1-2）：服务端 `expiresAtMs` 与 `resolvedAtMs` 同为绝对时钟，先折算为
  * `serverRemaining = expiresAtMs - resolvedAtMs`，再叠加到本类的单调时钟 `now` 上，
@@ -32,17 +36,22 @@ import com.livetv.android.domain.vod.VodSourceResolver
  * @param clockMs 单调时钟注入，便于 JVM 单测推进时间；生产用 `SystemClock.elapsedRealtime`。
  * @param ttlMs 会话缓存有效期；阈值由调用方从参数唯一权威表注入，不在本类写死。
  * @param maxEntries LRU 容量上限；同样由调用方注入。
+ * @param policyStamp 站点画像经 `VodKeys.policyStamp` 生成的策略戳，必须显式传入：缺省会让策略变更后的
+ * 旧会话被新策略误用，故不提供静默默认值。
  */
 class VodSessionCacheResolver(
     private val adapter: VodSourceAdapter,
     private val clockMs: () -> Long,
     private val ttlMs: Long,
     private val maxEntries: Int,
+    private val policyStamp: String,
 ) : VodSourceResolver {
 
     private data class Entry(
         val session: VodResolvedSession,
         val expiresAt: Long,
+        /** key -> siteKey 元数据：长度前缀键不能用 sitePrefix 前缀匹配，按此字段失效。 */
+        val siteKey: String,
     )
 
     private data class Probe(
@@ -51,7 +60,7 @@ class VodSessionCacheResolver(
         val epoch: Long,
     )
 
-    /** accessOrder=true 实现 LRU；键以 siteKey 前缀。所有访问受 [cacheLock] 保护。 */
+    /** accessOrder=true 实现 LRU；键为长度前缀的 sessionKey。所有访问受 [cacheLock] 保护。 */
     private val cacheLock = Any()
     private val cache = object : LinkedHashMap<String, Entry>(maxEntries, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean =
@@ -62,7 +71,7 @@ class VodSessionCacheResolver(
     private var cacheEpoch: Long = 0L
 
     override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult {
-        val key = VodKeys.episodeKey(ref)
+        val key = VodKeys.sessionKey(ref, ref.providerId, policyStamp)
         val now = clockMs()
         // 命中判定与代次快照在锁内完成；网络 I/O 放到锁外。
         val probe = synchronized(cacheLock) {
@@ -97,7 +106,7 @@ class VodSessionCacheResolver(
                 synchronized(cacheLock) {
                     // 失效发生在在途期间则丢弃本次结果，防止旧会话复活。
                     if (cacheEpoch == probe.epoch) {
-                        cache[key] = Entry(session, expiresAt)
+                        cache[key] = Entry(session, expiresAt, ref.siteKey)
                     }
                 }
             }
@@ -105,11 +114,10 @@ class VodSessionCacheResolver(
         return result
     }
 
-    /** 切站点或配置变更时只清理该站点的列表、详情与会话缓存，不影响其他站点。 */
+    /** 切站点或配置变更时按条目元数据只清理该站点的会话缓存，不影响其他站点。 */
     fun invalidateSite(siteKey: String) {
-        val prefix = VodKeys.sitePrefix(siteKey)
         synchronized(cacheLock) {
-            cache.keys.removeAll { it.startsWith(prefix) }
+            cache.entries.removeAll { it.value.siteKey == siteKey }
             cacheEpoch++
         }
     }

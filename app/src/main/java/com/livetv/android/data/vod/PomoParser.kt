@@ -111,7 +111,7 @@ data class PomoSourceHandle(
  * pomo 页面与聚合接口解析器（纯离线、无 JS 执行）。
  *
  * 解析器只使用静态 HTML 与 JSON；不执行 `<script>`、不访问 WebView、不调用
- * `api.php?type=parse`。脏集数交由公共 `VodEpisodeListParser` 处理，缺集不补造。
+ * 第三方 parse API。脏集数交由公共 `VodEpisodeListParser` 处理，缺集不补造。
  */
 object PomoParser {
 
@@ -488,8 +488,8 @@ object PomoParser {
                         return@entryLoop
                     }
 
-                    val playPageUrl = when (providerId) {
-                        PomoSiteProfile.PROVIDER_FENGBAO -> ""
+                    val playPageUrl: String? = when (providerId) {
+                        PomoSiteProfile.PROVIDER_FENGBAO -> null
                         PomoSiteProfile.PROVIDER_XIGUA -> {
                             val normalized = normalizePlaybackPage(url, PomoSiteProfile.BASE_URL)
                             if (normalized != null && PomoSiteProfile.isNonSignedPlaybackPageUrl(normalized)) {

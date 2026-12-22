@@ -1,8 +1,15 @@
 package com.livetv.android.data.vod
 
 import com.livetv.android.domain.vod.VodCategory
+import com.livetv.android.domain.vod.VodHttpMethod
+import com.livetv.android.domain.vod.VodRequestPolicy
+import com.livetv.android.domain.vod.VodRequestStage
+import com.livetv.android.domain.vod.VodSiteCapabilities
+import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteProfile
 import com.livetv.android.domain.vod.VodSiteProfileValidator
+import com.livetv.android.domain.vod.VodSiteRegistration
+import com.livetv.android.domain.vod.VodSiteRequestPolicies
 
 /**
  * xingfan.cc 站点配置（方案 B V1，P5-2A-1）。
@@ -17,6 +24,7 @@ import com.livetv.android.domain.vod.VodSiteProfileValidator
  */
 object XingfanSiteProfile {
     const val SITE_KEY: String = "xingfan"
+    const val SITE_HOST: String = "www.xingfan.cc"
     const val NORMALIZED_HOST: String = "https://www.xingfan.cc"
     const val RESOLVE_ENDPOINT: String = "https://new.playerla.com/api/hub/resolve"
     const val PARSER_VERSION: String = "xingfan-html-1"
@@ -46,6 +54,64 @@ object XingfanSiteProfile {
         VodCategory(SITE_KEY, CATEGORY_ANIME, "动漫"),
         VodCategory(SITE_KEY, CATEGORY_VARIETY, "综艺"),
     )
+
+    /** 既有单站能力：保留 xingfan 的播放期媒体头兼容标识，不扩散到新站。 */
+    val CAPABILITIES: VodSiteCapabilities = VodSiteCapabilities(
+        categories = true,
+        paging = true,
+        search = true,
+        detail = true,
+        detailSecondaryEpisodeFetch = false,
+        multiProvider = true,
+        lineSwitch = true,
+    )
+
+    private val CATEGORY_PATHS: Map<String, String> = CATEGORIES.associate { it.categoryId to "/${it.categoryId}" }
+
+    val ENDPOINT: VodSiteEndpointConfig = VodSiteEndpointConfig(
+        baseUrl = NORMALIZED_HOST,
+        categoryPaths = CATEGORY_PATHS,
+        exactSiteHeaderHosts = setOf(SITE_HOST),
+    )
+
+    fun defaultSiteHeaders(userAgent: String = DEFAULT_SITE_USER_AGENT): Map<String, String> =
+        linkedMapOf(USER_AGENT_HEADER to userAgent, ACCEPT_ENCODING_HEADER to ACCEPT_ENCODING_GZIP)
+
+    fun requestPolicies(
+        siteHeaders: Map<String, String> = defaultSiteHeaders(),
+    ): VodSiteRequestPolicies {
+        fun control(stage: VodRequestStage): VodRequestPolicy = VodRequestPolicy(
+            stage = stage,
+            method = VodHttpMethod.GET,
+            siteHeaders = siteHeaders,
+            followRedirects = true,
+        )
+        return VodSiteRequestPolicies(
+            catalog = control(VodRequestStage.CATALOG),
+            detail = control(VodRequestStage.DETAIL),
+            resolve = control(VodRequestStage.RESOLVE),
+            playbackPage = control(VodRequestStage.PLAYBACK_PAGE),
+            media = VodRequestPolicy(stage = VodRequestStage.MEDIA),
+            poster = VodRequestPolicy(stage = VodRequestStage.POSTER),
+        )
+    }
+
+    /** A0-2b：与三站同构的注册项；是否进入运行时注册表仍由 VodSiteGate 决定。 */
+    fun createRegistration(
+        siteHeaders: Map<String, String> = defaultSiteHeaders(),
+        capabilities: VodSiteCapabilities = CAPABILITIES,
+    ): VodSiteRegistration = VodSiteRegistration(
+        profile = VodSiteProfileValidator.requireAccepted(profile(), registry()),
+        endpoint = ENDPOINT,
+        requestPolicy = requestPolicies(siteHeaders),
+        capabilities = capabilities,
+    )
+
+    const val USER_AGENT_HEADER: String = "User-Agent"
+    const val ACCEPT_ENCODING_HEADER: String = "Accept-Encoding"
+    const val ACCEPT_ENCODING_GZIP: String = "gzip"
+    const val DEFAULT_SITE_USER_AGENT: String =
+        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
     fun profile(): VodSiteProfile = VodSiteProfile(
         schemaVersion = SCHEMA_VERSION,

@@ -29,7 +29,7 @@ class VodCatalogActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val optIn = intent.getBooleanExtra(EXTRA_VOD_OPT_IN, false)
-        if (VodEntryVisibilityPolicy.resolve(VodHostWiring.hasValidatedProfile(), optIn)
+        if (VodEntryVisibilityPolicy.resolve(VodHostWiring.enabledSiteKeys().isNotEmpty(), optIn)
             == VodEntryVisibility.HIDDEN
         ) {
             finish()

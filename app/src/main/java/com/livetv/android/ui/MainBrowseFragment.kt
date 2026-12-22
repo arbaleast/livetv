@@ -248,14 +248,14 @@ class MainBrowseFragment : BrowseSupportFragment() {
      * TV 影视点播入口门控：仅 Debug 构建且站点配置校验通过并显式开启时显示。
      *
      * 与 [VodCatalogActivity] 的入口二次校验同口径：同为
-     * `VodEntryVisibilityPolicy.resolve(VodHostWiring.hasValidatedProfile(), optIn = true)`。
+     * `VodEntryVisibilityPolicy.resolve(VodHostWiring.enabledSiteKeys().isNotEmpty(), optIn = true)`。
      * 入口一旦展示，点击后必能通过二次校验进入目录页，不产生闪退/秒关的死按钮；
      * 生产构建（非 Debug）恒不显示，零占位、零焦点。
      */
     private fun vodEntryVisible(): Boolean =
         BuildConfig.DEBUG &&
             VodEntryVisibilityPolicy.resolve(
-                VodHostWiring.hasValidatedProfile(),
+                VodHostWiring.enabledSiteKeys().isNotEmpty(),
                 VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN,
             ) == VodEntryVisibility.VISIBLE
 

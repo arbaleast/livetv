@@ -4,21 +4,31 @@ import com.livetv.android.domain.vod.VodWorkSummary
 import java.io.File
 import java.io.IOException
 
-/** 磁盘兜底快照内容：仅第 1 页的作品摘要、页码、是否还有后续页与写入时间戳。 */
+/**
+ * 磁盘兜底快照内容：仅首页的作品摘要、不透明页游标、是否还有后续页与写入时间戳。
+ *
+ * [pageCursor] 是站点画像的分页游标；页码型站点把页码编码为游标字符串（首页为 null 或 "1"），
+ * [page] 只是给按页码消费的调用方保留的折算视图。
+ */
 data class VodCatalogSnapshotPage(
-    val page: Int,
+    val pageCursor: String?,
     val works: List<VodWorkSummary>,
     val hasMore: Boolean,
     val savedAtMs: Long,
-)
+) {
+    val page: Int get() = pageCursor?.toIntOrNull() ?: 1
+}
 
 /**
  * L1 目录离线兜底快照存储（`cacheDir/vod_snapshots/`，纯 JVM 可测）。
  *
- * 每个 `siteKey + categoryId` 一个文件，只落第 1 页的 [VodWorkSummary] 轻量展示字段，
+ * 每个 `siteKey + categoryId` 一个文件，只落首页的 [VodWorkSummary] 轻量展示字段，
  * 不含流地址、解析器原始 HTML 与播放定位。采用带版本头的行文本格式（制表符分隔并转义），
  * 先写临时文件再原子改名；读取时遇到版本不符、字段残缺、键不匹配、过期或时间戳落在未来
  * 一律删除该文件并返回 null，调用方降级为普通网络加载，不把异常抛到界面。
+ *
+ * 页标识改为不透明游标串（[HEADER_V2]）；旧版页码头 [HEADER_V1] 只读到版本不符即删除，
+ * 不做迁移，避免按旧页码语义误用新游标。
  */
 class VodCatalogSnapshotStore(
     private val dir: File,
@@ -27,40 +37,55 @@ class VodCatalogSnapshotStore(
 ) {
     private val lock = Any()
 
-    fun save(siteKey: String, categoryId: String, page: Int, works: List<VodWorkSummary>, hasMore: Boolean): Boolean =
-        synchronized(lock) {
-            if (page != 1 || works.isEmpty()) return false
-            if (!dir.isDirectory && !dir.mkdirs()) return false
-            val target = fileFor(siteKey, categoryId)
-            val tmp = File(dir, "${target.name}.tmp${System.nanoTime()}")
-            val body = buildString {
-                append(HEADER).append('\n')
+    /** 以不透明游标保存首页；`null` 表示首页无游标，页码型站点传 "1"。 */
+    fun save(
+        siteKey: String,
+        categoryId: String,
+        pageCursor: String?,
+        works: List<VodWorkSummary>,
+        hasMore: Boolean,
+    ): Boolean = synchronized(lock) {
+        if (!isFirstPageCursor(pageCursor) || works.isEmpty()) return false
+        if (!dir.isDirectory && !dir.mkdirs()) return false
+        val target = fileFor(siteKey, categoryId)
+        val tmp = File(dir, "${target.name}.tmp${System.nanoTime()}")
+        val body = buildString {
+            append(HEADER_V2).append('\n')
+            append(
+                listOf(
+                    escape(siteKey), escape(categoryId), clockMs().toString(),
+                    encodeCursor(pageCursor), if (hasMore) "1" else "0",
+                ).joinToString("\t"),
+            ).append('\n')
+            works.forEach { w ->
                 append(
                     listOf(
-                        escape(siteKey), escape(categoryId), clockMs().toString(),
-                        page.toString(), if (hasMore) "1" else "0",
-                    ).joinToString("\t"),
+                        w.siteKey, w.workId, w.categoryId, w.title, w.posterUrl,
+                        w.detailPageUrl, w.badgeText, w.subtitle,
+                    ).joinToString("\t") { escape(it) },
                 ).append('\n')
-                works.forEach { w ->
-                    append(
-                        listOf(
-                            w.siteKey, w.workId, w.categoryId, w.title, w.posterUrl,
-                            w.detailPageUrl, w.badgeText, w.subtitle,
-                        ).joinToString("\t") { escape(it) },
-                    ).append('\n')
-                }
             }
-            return try {
-                tmp.writeText(body, Charsets.UTF_8)
-                if (tmp.renameTo(target)) true else {
-                    tmp.delete()
-                    false
-                }
-            } catch (_: IOException) {
+        }
+        return try {
+            tmp.writeText(body, Charsets.UTF_8)
+            if (tmp.renameTo(target)) true else {
                 tmp.delete()
                 false
             }
+        } catch (_: IOException) {
+            tmp.delete()
+            false
         }
+    }
+
+    /** 兼容按页码调用的首页写入；页码编码为游标串后走同一条不透明游标通道。 */
+    fun save(
+        siteKey: String,
+        categoryId: String,
+        page: Int,
+        works: List<VodWorkSummary>,
+        hasMore: Boolean,
+    ): Boolean = save(siteKey, categoryId, page.toString(), works, hasMore)
 
     fun load(siteKey: String, categoryId: String): VodCatalogSnapshotPage? = synchronized(lock) {
         val file = fileFor(siteKey, categoryId)
@@ -86,14 +111,24 @@ class VodCatalogSnapshotStore(
         synchronized(lock) { fileFor(siteKey, categoryId).delete() }
     }
 
+    private fun isFirstPageCursor(cursor: String?): Boolean =
+        cursor == null || cursor == FIRST_PAGE_CURSOR
+
+    private fun encodeCursor(cursor: String?): String =
+        if (cursor == null) NULL_CURSOR else "S${escape(cursor)}"
+
+    private fun decodeCursor(raw: String): String? =
+        if (raw.startsWith("S")) unescape(raw.substring(1)).takeIf { it.isNotEmpty() } else null
+
     private fun parse(text: String, siteKey: String, categoryId: String): VodCatalogSnapshotPage? {
         val lines = text.split('\n')
-        if (lines.size < 3 || lines[0] != HEADER) return null
+        if (lines.size < 3 || lines[0] != HEADER_V2) return null
         val meta = lines[1].split('\t')
         if (meta.size != 5) return null
         if (unescape(meta[0]) != siteKey || unescape(meta[1]) != categoryId) return null
         val savedAt = meta[2].toLongOrNull() ?: return null
-        val page = meta[3].toIntOrNull() ?: return null
+        val cursor = if (meta[3] == NULL_CURSOR) null else decodeCursor(meta[3]) ?: return null
+        if (!isFirstPageCursor(cursor)) return null
         val hasMore = when (meta[4]) {
             "1" -> true
             "0" -> false
@@ -112,7 +147,7 @@ class VodCatalogSnapshotStore(
             )
         }
         if (works.isEmpty()) return null
-        return VodCatalogSnapshotPage(page, works, hasMore, savedAt)
+        return VodCatalogSnapshotPage(cursor, works, hasMore, savedAt)
     }
 
     private fun fileFor(siteKey: String, categoryId: String): File =
@@ -144,6 +179,8 @@ class VodCatalogSnapshotStore(
     }
 
     private companion object {
-        const val HEADER = "VODSNAP1"
+        const val HEADER_V2 = "VODSNAP2"
+        const val NULL_CURSOR = "N"
+        const val FIRST_PAGE_CURSOR = "1"
     }
 }

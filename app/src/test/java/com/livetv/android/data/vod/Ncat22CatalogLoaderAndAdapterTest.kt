@@ -86,7 +86,7 @@ class Ncat22CatalogLoaderAndAdapterTest {
         assertEquals(1_000L, session.resolvedAtMs)
         assertEquals(31_000L, session.expiresAtMs)
         assertEquals("/play/ncat_movie_1001-src_main-ep_01.html", session.episodeRef.playPageUrl)
-        assertFalse(session.episodeRef.playPageUrl.contains(".m3u8", ignoreCase = true))
+        assertFalse(session.episodeRef.playPageUrl!!.contains(".m3u8", ignoreCase = true))
         assertEquals("prov_main", session.episodeRef.providerId)
 
         assertEquals(3, server.openCalls)
@@ -329,20 +329,30 @@ class Ncat22CatalogLoaderAndAdapterTest {
         assertTrue(resolved is VodResolveResult.Success)
         val session = (resolved as VodResolveResult.Success).session
         assertEquals("/play/ncat_movie_1001-src_main-ep_01.html", session.episodeRef.playPageUrl)
-        assertFalse(session.episodeRef.playPageUrl.contains("token"))
+        assertFalse(session.episodeRef.playPageUrl!!.contains("token"))
         assertEquals("prov_main", session.episodeRef.providerId)
         assertTrue(session.candidates.single().url.contains("fixture-token-0001"))
         assertEquals(1_000L, session.resolvedAtMs)
         assertEquals(31_000L, session.expiresAtMs)
 
-        server.enqueueRaw(fixtureResponse("play_inline.html"))
-        val fallback = adapter.resolve(ref(providerId = ""))
-        assertTrue(fallback is VodResolveResult.Success)
+        val blankProvider = adapter.resolve(ref(providerId = ""))
+        assertTrue(blankProvider is VodResolveResult.Failure)
         assertEquals(
-            "src_main",
-            (fallback as VodResolveResult.Success).session.episodeRef.providerId,
+            StreamResolveError.PARSE_ERROR,
+            (blankProvider as VodResolveResult.Failure).error,
         )
-        assertEquals(2, server.openCalls)
+        assertEquals(1, server.openCalls)
+
+        val mismatchedPath = ref().copy(
+            playPageUrl = Ncat22SiteProfile.playPageUrl(
+                "ncat_movie_1001",
+                "src_main",
+                "ep_02",
+            ),
+        )
+        val mismatched = adapter.resolve(mismatchedPath)
+        assertTrue(mismatched is VodResolveResult.Failure)
+        assertEquals(1, server.openCalls)
     }
 
     @Test

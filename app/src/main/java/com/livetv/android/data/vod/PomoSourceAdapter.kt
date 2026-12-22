@@ -14,15 +14,11 @@ import com.livetv.android.domain.vod.VodUrlSafetyPolicy
  * pomo 的无状态播放适配器（A3）。
  *
  * 不直接访问媒体，只调用注入的 [PomoCatalogLoader] 做静态控制面解析：
- * - `fengbao` 的 HLS 直链来自 `auto_detail` 的内存索引，不写入引用；
+ * - `fengbao` 无单集播放页，`VodEpisodeRef.playPageUrl` 为 `null`，直链只在内存索引；
  * - `xigua` 只接受非签名播放页，再静态提取页面内联 HTTPS m3u8；Adapter 单次解析，
  *   签名 401/403 的同源单次重取由 A0-2 的 `VodSessionController` 与播放器层负责，
  *   不在 Adapter 内重复手写 `MEDIA` 重取循环；TLS/404 同样不在此重取；
  * - `tiantang` 与 `feifan` 不进入可播放分支。
- *
- * A0-1 兼容说明：`VodEpisodeRef.playPageUrl` 当前仍是非空 `String`，因此 `fengbao`
- * 在这里以空串 `""` 表示“无单集播放页”；A0-2 将字段迁为 `String?` 时，应同步改为
- * `null`，并保持不写直链的约束。
  */
 class PomoSourceAdapter(
     private val loader: PomoCatalogLoader = PomoCatalogLoader(),
@@ -61,7 +57,7 @@ class PomoSourceAdapter(
     }
 
     private fun resolveFengbao(ref: VodEpisodeRef): VodResolveResult {
-        if (ref.playPageUrl.isNotEmpty()) {
+        if (ref.playPageUrl != null) {
             return failure(
                 StreamResolveError.UNSUPPORTED_SOURCE,
                 "fengbao must not carry a play page or media url",
@@ -76,20 +72,21 @@ class PomoSourceAdapter(
             ref = ref.copy(
                 siteKey = PomoSiteProfile.SITE_KEY,
                 providerId = PomoSiteProfile.PROVIDER_FENGBAO,
-                playPageUrl = "",
+                playPageUrl = null,
             ),
             mediaUrl = mediaUrl,
         )
     }
 
     private fun resolveXigua(ref: VodEpisodeRef): VodResolveResult {
-        if (!PomoSiteProfile.isNonSignedPlaybackPageUrl(ref.playPageUrl)) {
+        val pageUrl = ref.playPageUrl
+        if (pageUrl == null || !PomoSiteProfile.isNonSignedPlaybackPageUrl(pageUrl)) {
             return failure(
                 StreamResolveError.UNSUPPORTED_SOURCE,
                 "xigua requires a non-signed play page",
             )
         }
-        val uri = runCatching { java.net.URI(ref.playPageUrl) }.getOrNull()
+        val uri = runCatching { java.net.URI(pageUrl) }.getOrNull()
             ?: return failure(StreamResolveError.PARSE_ERROR, "invalid play page")
         if (!"https".equals(uri.scheme, ignoreCase = true) ||
             uri.host?.equals(PomoSiteProfile.SITE_HOST, ignoreCase = true) != true ||
@@ -104,7 +101,7 @@ class PomoSourceAdapter(
         return when (
             val pageResult = loader.loadPlaybackPage(
                 gid = gid,
-                playPageUrl = ref.playPageUrl,
+                playPageUrl = pageUrl,
                 providerId = PomoSiteProfile.PROVIDER_XIGUA,
             )
         ) {
@@ -131,7 +128,7 @@ class PomoSourceAdapter(
                     ref = ref.copy(
                         siteKey = PomoSiteProfile.SITE_KEY,
                         providerId = PomoSiteProfile.PROVIDER_XIGUA,
-                        playPageUrl = ref.playPageUrl,
+                        playPageUrl = pageUrl,
                     ),
                     mediaUrl = inline,
                 )

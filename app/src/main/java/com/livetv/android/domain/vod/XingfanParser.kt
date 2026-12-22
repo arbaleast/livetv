@@ -295,6 +295,20 @@ object XingfanParser {
         val metaTags = extractMetaTags(heroScope)
         val sourceNames = extractSourceNames(html)
         val episodes = extractEpisodes(html, siteKey, workId)
+        val groups = episodes.groupBy { it.ref.sourceId }.map { (sourceId, items) ->
+            VodSourceGroup(
+                sourceId = sourceId,
+                providerId = items.first().ref.providerId.ifBlank { siteKey },
+                displayName = sourceNames[sourceId]?.takeIf { it.isNotBlank() } ?: sourceId,
+                availability = VodSourceAvailability.AVAILABLE,
+                episodes = items,
+            )
+        }
+        val sourcesState = if (groups.isEmpty()) {
+            VodAsyncSourcesState.Failed(VodSiteError.EmptyPlayableSources)
+        } else {
+            VodAsyncSourcesState.Loaded(groups)
+        }
 
         return VodDetailResult.Success(
             VodWorkDetail(
@@ -306,6 +320,7 @@ object XingfanParser {
                 episodes = episodes,
                 metaTags = metaTags,
                 sourceNames = sourceNames,
+                sourcesState = sourcesState,
             ),
         )
     }
@@ -528,6 +543,7 @@ object XingfanParser {
                 sourceId = sourceId,
                 episodeId = episodeId,
                 playPageUrl = path.toAbsolute(siteKey),
+                providerId = siteKey,
             )
             out.putIfAbsent(dedupeKey, VodEpisode(label, ref))
         }

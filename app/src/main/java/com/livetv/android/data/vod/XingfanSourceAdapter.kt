@@ -35,8 +35,11 @@ class XingfanSourceAdapter(
 
     override fun resolve(ref: VodEpisodeRef): VodResolveResult {
         val pageUrl = ref.playPageUrl
-        if (pageUrl.isBlank()) {
+        if (pageUrl.isNullOrBlank()) {
             return VodResolveResult.Failure(StreamResolveError.UNSUPPORTED_SOURCE, "empty play page")
+        }
+        if (ref.providerId.isBlank()) {
+            return VodResolveResult.Failure(StreamResolveError.PARSE_ERROR, "providerId missing")
         }
         val page = safeGet(pageUrl) ?: return VodResolveResult.Failure(lastError, "play page fetch")
         if (page.status !in 200..299 || isChallenge(page)) {

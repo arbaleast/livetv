@@ -50,6 +50,7 @@ import com.livetv.android.util.VideoEnhancePolicy
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLineCandidate
 import com.livetv.android.domain.vod.VodLineSelectionPolicy
+import com.livetv.android.domain.vod.VodOneShotManifestHandoff
 import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodSessionController
 import com.livetv.android.domain.vod.VodSourceResolver
@@ -295,6 +296,12 @@ class PlayerManager(
     /** 当前 VOD 单集引用与解析委托，供播放期 forceRefresh 重解析使用。 */
     private var vodRef: VodEpisodeRef? = null
     private var vodResolver: VodSourceResolver? = null
+
+    /** 当前点播会话的一次性预读清单交接槽，由宿主在 playVod 前注入。 */
+    private var vodOneShotHandoff: VodOneShotManifestHandoff? = null
+    private var vodOneShotGeneration: Long = -1L
+    private var vodOneShotSessionKey: String? = null
+    private var vodOneShotPlaylistUrl: String? = null
     /**
      * 当前 VOD 线路是否真正进入过 READY（即取到首帧、可采样有效位置）。
      * 未 READY 时 `currentPosition` 恒为 0，此时采样会把已有续播点清零；
@@ -344,6 +351,9 @@ class PlayerManager(
         val autoAdvanceOnEnd: Boolean = false,
         val vodPageUrl: String? = null,
         val isVod: Boolean = false,
+        val oneShotGeneration: Long = -1L,
+        val oneShotSessionKey: String? = null,
+        val oneShotPlaylistUrl: String? = null,
     )
 
     /**
@@ -435,6 +445,10 @@ class PlayerManager(
         vodController = null
         vodRef = null
         vodResolver = null
+        vodOneShotHandoff = null
+        vodOneShotGeneration = -1L
+        vodOneShotSessionKey = null
+        vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
         if (player == null) {
             hasAppliedVideoEffectsOnce = false
@@ -503,6 +517,10 @@ class PlayerManager(
         vodController = null
         vodRef = null
         vodResolver = null
+        vodOneShotHandoff = null
+        vodOneShotGeneration = -1L
+        vodOneShotSessionKey = null
+        vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
         CctvNativeDecryptor.releaseNativeThreadContext()
         if (!resolutionExecutor.isShutdown) {
@@ -695,6 +713,10 @@ class PlayerManager(
         vodController = null
         vodRef = null
         vodResolver = null
+        vodOneShotHandoff = null
+        vodOneShotGeneration = -1L
+        vodOneShotSessionKey = null
+        vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
         val generation = generationGate.next()
         // 开启性能会话：世代号与解析代际号同源，切台后的迟到回调按世代号被 Recorder 丢弃。
@@ -839,6 +861,22 @@ class PlayerManager(
      * 当前 VOD 会话的有序可用线路只读快照（供 L3 线路抽屉展示）。
      * 非 VOD 会话或线路已全部失败时返回空列表。
      */
+    /**
+     * 注入当前点播会话的一次性清单交接参数。宿主必须在 [playVod] 前调用；
+     * 未注入或世代/sessionKey 非法时 DataSource 一律走正常网络路径。
+     */
+    fun configureVodOneShot(
+        handoff: VodOneShotManifestHandoff?,
+        generation: Long,
+        sessionKey: String?,
+        expectedPlaylistUrl: String? = null,
+    ) {
+        vodOneShotHandoff = handoff
+        vodOneShotGeneration = generation
+        vodOneShotSessionKey = sessionKey
+        vodOneShotPlaylistUrl = expectedPlaylistUrl
+    }
+
     fun currentVodLines(): List<VodLineCandidate> = vodController?.candidatesSnapshot() ?: emptyList()
 
     /** 当前在播线路在可用快照中的索引；非 VOD 会话或未起播返回 -1。 */
@@ -880,6 +918,9 @@ class PlayerManager(
                     expiresAtMs = null,
                     dynamic = false, // VOD 错误走独立分支，不进直播 streamCoordinator
                     isVod = true,
+                    oneShotGeneration = vodOneShotGeneration,
+                    oneShotSessionKey = vodOneShotSessionKey,
+                    oneShotPlaylistUrl = vodOneShotPlaylistUrl,
                 )
                 retryState = RetryPolicy.onChannelSwitched(1)
                 logSink.i(LogTag.PLAYER) {
@@ -1192,6 +1233,10 @@ class PlayerManager(
                 urlSafetyCheck = if (isVod) {
                     vodUrlSafetyCheckOverride ?: { candidateUrl -> VodUrlSafetyPolicy.isAllowed(candidateUrl) }
                 } else null,
+                oneShotHandoff = if (isVod) vodOneShotHandoff else null,
+                oneShotGeneration = if (isVod) session?.oneShotGeneration ?: -1L else -1L,
+                oneShotSessionKey = if (isVod) session?.oneShotSessionKey else null,
+                oneShotPlaylistUrl = if (isVod) session?.oneShotPlaylistUrl else null,
             )
         } else {
             baseFactory

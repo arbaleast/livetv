@@ -4,12 +4,16 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import com.livetv.android.domain.logging.LogSanitizer
+import com.livetv.android.domain.vod.VodOneShotManifestHandoff
+import com.livetv.android.domain.vod.VodOneShotManifestResolver
+import com.livetv.android.domain.vod.VodOneShotResolution
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
@@ -47,12 +51,24 @@ class ScopedHeaderDataSourceFactory(
      */
     private val requireHttps: Boolean = false,
     private val urlSafetyCheck: ((String) -> Boolean)? = null,
+    /**
+     * VOD 专用：预读清单的一次性交接槽。默认 `null`，直播/MGTV 行为零回归。
+     * 只有 `(generation, sessionKey)` 命中、未过期且 URL 匹配时才从内存消费一次，
+     * 其余情况一律回退正常网络路径。
+     */
+    private val oneShotHandoff: VodOneShotManifestHandoff? = null,
+    private val oneShotGeneration: Long = -1L,
+    private val oneShotSessionKey: String? = null,
+    private val oneShotPlaylistUrl: String? = null,
+    private val oneShotClockMs: () -> Long = { System.currentTimeMillis() },
 ) : DataSource.Factory {
 
     override fun createDataSource(): DataSource =
         ScopedHeaderDataSource(
             delegate.createDataSource(), headers, allowedHostSuffixes, logSink,
             requireHttps, urlSafetyCheck,
+            oneShotHandoff, oneShotGeneration, oneShotSessionKey,
+            oneShotPlaylistUrl, oneShotClockMs,
         )
 }
 
@@ -64,9 +80,32 @@ private class ScopedHeaderDataSource(
     private val logSink: LogSink,
     private val requireHttps: Boolean = false,
     private val urlSafetyCheck: ((String) -> Boolean)? = null,
+    private val oneShotHandoff: VodOneShotManifestHandoff? = null,
+    private val oneShotGeneration: Long = -1L,
+    private val oneShotSessionKey: String? = null,
+    private val oneShotPlaylistUrl: String? = null,
+    private val oneShotClockMs: () -> Long = { System.currentTimeMillis() },
 ) : DataSource by delegate {
 
+    /** 命中一次性交接时由内存清单供数；未命中时始终走 delegate 网络路径。 */
+    private var memoryDelegate: ByteArrayDataSource? = null
+
     override fun open(dataSpec: DataSpec): Long {
+        val actualUrl = dataSpec.uri.toString()
+        val resolution = VodOneShotManifestResolver.resolve(
+            handoff = oneShotHandoff,
+            generation = oneShotGeneration,
+            sessionKey = oneShotSessionKey,
+            expectedPlaylistUrl = oneShotPlaylistUrl,
+            actualPlaylistUrl = actualUrl,
+            nowMs = oneShotClockMs(),
+        )
+        if (resolution is VodOneShotResolution.Hit) {
+            val memory = ByteArrayDataSource(resolution.bytes)
+            memory.open(dataSpec)
+            memoryDelegate = memory
+            return resolution.bytes.size.toLong()
+        }
         var spec = dataSpec
         var hops = 0
         while (true) {
@@ -115,6 +154,21 @@ private class ScopedHeaderDataSource(
             }
         }
     }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        memoryDelegate?.read(buffer, offset, length) ?: delegate.read(buffer, offset, length)
+
+    override fun close() {
+        val memory = memoryDelegate
+        if (memory != null) {
+            memory.close()
+            memoryDelegate = null
+        } else {
+            delegate.close()
+        }
+    }
+
+    override fun getUri(): Uri? = memoryDelegate?.uri ?: delegate.uri
 
     /**
      * 从 3xx 响应里解析下一跳地址。

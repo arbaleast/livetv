@@ -92,7 +92,7 @@ class VodCandidatePreparationCoordinatorTest {
         workId = "1001",
         sourceId = "source-1",
         episodeId = "episode-1",
-        playPageUrl = "",
+        playPageUrl = null,
         providerId = "fengbao",
     )
 

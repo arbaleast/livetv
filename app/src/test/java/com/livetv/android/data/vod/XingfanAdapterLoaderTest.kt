@@ -29,6 +29,7 @@ class XingfanAdapterLoaderTest {
         sourceId = "1",
         episodeId = "1-1",
         playPageUrl = "https://www.xingfan.cc/xijupian/gongfu2026/1-1.html",
+        providerId = "xingfan",
     )
 
     private fun fetcherOf(vararg responses: Pair<String, XingfanHttpResult>) =
@@ -48,7 +49,7 @@ class XingfanAdapterLoaderTest {
     @Test
     fun `adapter resolves play page to direct https lines in priority order`() {
         val ref = ref()
-        val pageUrl = ref.playPageUrl
+        val pageUrl = ref.playPageUrl!!
         val resolveUrl = XingfanSiteProfile.RESOLVE_ENDPOINT + "?id=AGG001"
         val fetcher = fetcherOf(
             pageUrl to ok(playPageHtml("AGG001")),
@@ -75,7 +76,7 @@ class XingfanAdapterLoaderTest {
         val ref = ref()
         val resolveUrl = XingfanSiteProfile.RESOLVE_ENDPOINT + "?id=AGG002"
         val fetcher = fetcherOf(
-            ref.playPageUrl to ok(playPageHtml("AGG002")),
+            ref.playPageUrl!! to ok(playPageHtml("AGG002")),
             resolveUrl to ok(
                 resolveJson(
                     line("https://v1.example.test/a.m3u8", 20),
@@ -91,7 +92,7 @@ class XingfanAdapterLoaderTest {
     fun `adapter rejects challenge and html fake 200 without leaking`() {
         val ref = ref()
         val challenge = XingfanHttpResult(200, "Just a moment...", mapOf("cf-mitigated" to "challenge"))
-        val fetcher = fetcherOf(ref.playPageUrl to challenge)
+        val fetcher = fetcherOf(ref.playPageUrl!! to challenge)
         val result = adapter(fetcher).resolve(ref)
         assertTrue(result is VodResolveResult.Failure)
         assertEquals(StreamResolveError.HTTP_FORBIDDEN, (result as VodResolveResult.Failure).error)
@@ -100,14 +101,14 @@ class XingfanAdapterLoaderTest {
     @Test
     fun `adapter rejects missing aggregate id and empty direct lines`() {
         val ref = ref()
-        val noId = adapter(fetcherOf(ref.playPageUrl to ok("<html>无播放器</html>"))).resolve(ref)
+        val noId = adapter(fetcherOf(ref.playPageUrl!! to ok("<html>无播放器</html>"))).resolve(ref)
         assertTrue(noId is VodResolveResult.Failure)
         assertEquals(StreamResolveError.PARSE_ERROR, (noId as VodResolveResult.Failure).error)
 
         val resolveUrl = XingfanSiteProfile.RESOLVE_ENDPOINT + "?id=AGG003"
         val allSigned = adapter(
             fetcherOf(
-                ref.playPageUrl to ok(playPageHtml("AGG003")),
+                ref.playPageUrl!! to ok(playPageHtml("AGG003")),
                 resolveUrl to ok(resolveJson(line("https://v.example.test/a.m3u8", 20, signed = true))),
             ),
         ).resolve(ref)

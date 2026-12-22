@@ -34,6 +34,8 @@ class VodCatalogCoordinator(
         val snapshot: VodCatalogSnapshot,
         /** 每页抓取的作品，按页码存放；淘汰最旧页时一起移除。 */
         val pageWorks: LinkedHashMap<Int, List<VodWorkSummary>>,
+        /** 页码 -> 站点画像的不透明游标；淘汰最旧页时一起移除，对外暴露为 loadedCursors。 */
+        val pageCursors: Map<Int, String> = emptyMap(),
     )
 
     private data class TimedDetail(val detail: VodWorkDetail, val updatedAt: Long)
@@ -90,22 +92,33 @@ class VodCatalogCoordinator(
         return activeDetailGeneration
     }
 
-    /** 尝试占用一次分页请求：同一分类同一页已有在途任务时返回 false。 */
+    /** 尝试占用一次分页请求：站点、分类与不透明游标共同参与键，已在途返回 false。 */
     @Synchronized
-    fun beginPageLoad(siteKey: String, categoryId: String, page: Int): Boolean {
-        val key = VodKeys.pageKey(siteKey, categoryId, page)
-        return inFlightPages.add(key)
-    }
+    fun beginPageLoad(siteKey: String, categoryId: String, pageCursor: String?): Boolean =
+        inFlightPages.add(inFlightKey(siteKey, categoryId, pageCursor))
 
     /** 分页请求结束（成功或失败）后释放占用。 */
     @Synchronized
-    fun endPageLoad(siteKey: String, categoryId: String, page: Int) {
-        inFlightPages.remove(VodKeys.pageKey(siteKey, categoryId, page))
+    fun endPageLoad(siteKey: String, categoryId: String, pageCursor: String?) {
+        inFlightPages.remove(inFlightKey(siteKey, categoryId, pageCursor))
     }
 
     @Synchronized
+    fun hasInFlightPage(siteKey: String, categoryId: String, pageCursor: String?): Boolean =
+        inFlightKey(siteKey, categoryId, pageCursor) in inFlightPages
+
+    /** 页码型站点的兼容入口：页码编码为游标串后走同一条不透明游标通道。 */
+    fun beginPageLoad(siteKey: String, categoryId: String, page: Int): Boolean =
+        beginPageLoad(siteKey, categoryId, page.toString())
+
+    fun endPageLoad(siteKey: String, categoryId: String, page: Int) =
+        endPageLoad(siteKey, categoryId, page.toString())
+
     fun hasInFlightPage(siteKey: String, categoryId: String, page: Int): Boolean =
-        VodKeys.pageKey(siteKey, categoryId, page) in inFlightPages
+        hasInFlightPage(siteKey, categoryId, page.toString())
+
+    private fun inFlightKey(siteKey: String, categoryId: String, pageCursor: String?): String =
+        VodKeys.catalogKey(siteKey, categoryId, pageCursor, "")
 
     /** 把一次分页结果合并进目录快照。世代过期时直接丢弃，返回 null。 */
     @Synchronized
@@ -142,6 +155,7 @@ class VodCatalogCoordinator(
         val pageWorks = LinkedHashMap<Int, List<VodWorkSummary>>()
         if (!startFresh) pageWorks.putAll(state.pageWorks)
         var hasMore = if (startFresh) true else state.snapshot.hasMore
+        var pageCursors = if (startFresh) emptyMap() else state.pageCursors
 
         when (result) {
             is VodPageResult.PageError -> {
@@ -153,6 +167,8 @@ class VodCatalogCoordinator(
                 loadedPages = loadedPages + result.page
                 failedPages = failedPages - result.page
                 pageWorks[result.page] = result.works
+                // 页码型站点缺省用 page.toString() 作游标，保留既有按页分页语义。
+                pageCursors = pageCursors + (result.page to (result.pageCursor ?: result.page.toString()))
                 // P1-1：仅当本页是当前已加载的最大页时才更新 hasMore，避免乱序重试的
                 // 旧页把「后面是否还有页」标志改错。
                 if (result.page >= (loadedPages.maxOrNull() ?: 0)) {
@@ -163,6 +179,7 @@ class VodCatalogCoordinator(
                     val oldest = pageWorks.keys.firstOrNull() ?: break
                     pageWorks.remove(oldest)
                     loadedPages = loadedPages - oldest
+                    pageCursors = pageCursors - oldest
                 }
             }
         }
@@ -185,8 +202,9 @@ class VodCatalogCoordinator(
             failedPages = failedPages,
             // 失败页沿用旧世代值，保证后续成功页仍能触发一次干净起步。
             loadGeneration = if (result is VodPageResult.Success) generation else state.snapshot.loadGeneration,
+            loadedCursors = pageCursors.values.toSet(),
         )
-        categories[key] = CategoryState(updated, pageWorks)
+        categories[key] = CategoryState(updated, pageWorks, pageCursors)
         categoryUpdatedAt[key] = now
         return updated
     }

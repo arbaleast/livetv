@@ -63,6 +63,27 @@ class VodOneShotManifestHandoff(
     }
 
     /**
+     * 只查看不消费：供 DataSource 在决定是否为某次 playlist 请求走交接前校验 URL。
+     * 命中条件与 [take] 完全一致，不会清世代旧项，也不会删除过期项。
+     */
+    @Synchronized
+    fun peek(
+        generation: Long,
+        sessionKey: String,
+        nowMs: Long = clockMs(),
+    ): VodOneShotManifestEntry? {
+        val exact = entries[key(generation, sessionKey)] ?: return null
+        return if (exact.generation == generation &&
+            exact.sessionKey == sessionKey &&
+            nowMs < exact.expiresAtMs
+        ) {
+            exact
+        } else {
+            null
+        }
+    }
+
+    /**
      * 取出并删除一次交接项。错误世代不会命中，并会清除该 session 下其他世代的旧项；
      * 过期项在返回前删除。重复调用返回 `null`。
      */

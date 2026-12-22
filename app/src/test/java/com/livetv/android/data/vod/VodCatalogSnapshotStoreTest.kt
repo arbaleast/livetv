@@ -100,6 +100,33 @@ class VodCatalogSnapshotStoreTest {
         val text = File(dir, "s").listFiles()!!.single().readText()
         assertFalse(text.contains("m3u8"))
         assertFalse(text.contains("<html", ignoreCase = true))
-        assertTrue(text.lines().first() == "VODSNAP1")
+        assertTrue(text.lines().first() == "VODSNAP2")
+    }
+
+    @Test
+    fun `old schema header is rejected and file deleted without migration`() {
+        val s = store()
+        assertTrue(s.save("site", "tv", 1, listOf(work("1")), true))
+        val file = File(dir, "s").listFiles()!!.single()
+        file.writeText(file.readText().replace("VODSNAP2", "VODSNAP1"))
+        assertNull(s.load("site", "tv"))
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun `opaque page cursor round trips and non first cursor is refused`() {
+        val s = store()
+        assertTrue(s.save("site", "tv", null, listOf(work("1")), true))
+        val first = s.load("site", "tv")!!
+        assertNull(first.pageCursor)
+        assertEquals(1, first.page) // 页码视图由首页游标折算
+
+        s.remove("site", "tv")
+        assertTrue(s.save("site", "tv", "1", listOf(work("2")), false))
+        assertEquals("1", s.load("site", "tv")!!.pageCursor)
+        assertFalse(s.load("site", "tv")!!.hasMore)
+
+        assertFalse(s.save("site", "tv", "2", listOf(work("3")), true))
+        assertEquals("1", s.load("site", "tv")!!.pageCursor)
     }
 }

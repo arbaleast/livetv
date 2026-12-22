@@ -10,17 +10,24 @@ package com.livetv.android.domain.vod
 /** 列表与详情抓取的加载期错误，独立于 P1 的 StreamResolveError。 */
 enum class VodLoadError { NETWORK, TIMEOUT, PARSE, UPSTREAM }
 
-/** 单次分页请求结果，只描述一次请求。 */
+/**
+ * 单次分页请求结果，只描述一次请求。
+ *
+ * [pageCursor] 是站点画像的不透明分页游标；页码型站点把页码编码为游标串，缺省时由
+ * [page] 推导，保证既有按页码分页的站点行为不变。
+ */
 sealed interface VodPageResult {
     data class Success(
         val page: Int,
         val works: List<VodWorkSummary>,
         val hasMore: Boolean,
+        val pageCursor: String? = null,
     ) : VodPageResult
 
     data class PageError(
         val page: Int,
         val error: VodLoadError,
+        val pageCursor: String? = null,
     ) : VodPageResult
 }
 
@@ -33,6 +40,8 @@ data class VodCatalogSnapshot(
     val hasMore: Boolean,
     val failedPages: Map<Int, VodLoadError>,
     val loadGeneration: Long,
+    /** 已加载页的不透明游标；非页码型站点也用它定位页面，loadedPages 保留为页码视图。 */
+    val loadedCursors: Set<String> = emptySet(),
 )
 
 /** L2 详情请求结果；Failure 不覆盖既有有效详情缓存。 */

@@ -45,7 +45,12 @@ class IkanbotSourceAdapter(
         if (ref.sourceId.isBlank() || ref.episodeId.isBlank()) {
             return failure(StreamResolveError.UNSUPPORTED_SOURCE, "source or episode missing")
         }
-        if (!isCanonicalPlayPageUrl(ref.playPageUrl, ref.workId)) {
+        if (ref.providerId.isBlank()) {
+            return failure(StreamResolveError.PARSE_ERROR, "providerId missing")
+        }
+        val pageUrl = ref.playPageUrl
+            ?: return failure(StreamResolveError.UNSUPPORTED_SOURCE, "playPageUrl missing")
+        if (!isCanonicalPlayPageUrl(pageUrl, ref.workId)) {
             return failure(StreamResolveError.UNSUPPORTED_SOURCE, "playPageUrl must be a canonical play page")
         }
 
@@ -74,7 +79,7 @@ class IkanbotSourceAdapter(
                     sourceId = ref.sourceId,
                     episodeId = ref.episodeId,
                     playPageUrl = IkanbotSiteProfile.detailPagePath(ref.workId),
-                    providerId = episode.ref.providerId,
+                    providerId = ref.providerId,
                 )
                 val now = clockMs()
                 VodResolveResult.Success(

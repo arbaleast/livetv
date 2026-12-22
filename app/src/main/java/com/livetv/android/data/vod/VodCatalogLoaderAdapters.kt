@@ -1,0 +1,68 @@
+package com.livetv.android.data.vod
+
+import com.livetv.android.domain.vod.VodCatalogLoader
+import com.livetv.android.domain.vod.VodDetailResult
+import com.livetv.android.domain.vod.VodLoadError
+import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodSearchPageResult
+
+/**
+ * 把四个站点的加载器收敛到 [VodCatalogLoader] 接口，供 `VodHostWiring` 按 siteKey 分发。
+ *
+ * 适配层不缓存清单、不保存请求头、不改写站点特有重载；站点门禁在注册表构建期已生效，
+ * 这里只做签名对齐。不支持站内搜索的站点返回 [VodSearchPageResult.PageError]，不发网络请求。
+ */
+class XingfanCatalogLoaderAdapter(
+    private val delegate: XingfanCatalogLoader,
+) : VodCatalogLoader {
+    override fun loadPage(categoryId: String, page: Int): VodPageResult =
+        delegate.loadPage(categoryId, page)
+
+    override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+        delegate.loadDetail(workId, detailPageUrl)
+
+    override fun searchPage(query: String, page: Int): VodSearchPageResult =
+        delegate.searchPage(query, page)
+}
+
+class IkanbotCatalogLoaderAdapter(
+    private val delegate: IkanbotCatalogLoader,
+) : VodCatalogLoader {
+    override fun loadPage(categoryId: String, page: Int): VodPageResult =
+        delegate.loadPage(categoryId, page)
+
+    override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+        delegate.loadDetail(workId, detailPageUrl)
+
+    override fun searchPage(query: String, page: Int): VodSearchPageResult =
+        VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
+}
+
+class Ncat22CatalogLoaderAdapter(
+    private val delegate: Ncat22CatalogLoader,
+) : VodCatalogLoader {
+    override fun loadPage(categoryId: String, page: Int): VodPageResult =
+        delegate.loadPage(categoryId, page)
+
+    override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+        delegate.loadDetail(workId, detailPageUrl)
+
+    override fun searchPage(query: String, page: Int): VodSearchPageResult =
+        VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
+}
+
+class PomoCatalogLoaderAdapter(
+    private val delegate: PomoCatalogLoader,
+) : VodCatalogLoader {
+    // Pomo 以 pageCursor:String? 翻页，没有按 Int 页码取页的能力；page>1 直接返回错误，
+    // 不发网络请求，也不把页码误当游标传给上游。
+    override fun loadPage(categoryId: String, page: Int): VodPageResult =
+        if (page == 1) delegate.loadPage(categoryId)
+        else VodPageResult.PageError(page, VodLoadError.PARSE)
+
+    override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+        delegate.loadDetail(workId, detailPageUrl)
+
+    override fun searchPage(query: String, page: Int): VodSearchPageResult =
+        VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
+}

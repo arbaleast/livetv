@@ -182,7 +182,7 @@ class IkanbotParserTest {
         assertEquals(first.sourceId, ref.sourceId)
         assertEquals("线路一", ref.providerId)
         assertEquals("/play/work-1", ref.playPageUrl)
-        assertFalse(ref.playPageUrl.contains("?"))
+        assertFalse(ref.playPageUrl!!.contains("?"))
         assertEquals(
             "https://cdn.example.test/multi/line-a-1.m3u8?token=alpha",
             success.mediaUrl(first.sourceId, first.episodes[0].ref.episodeId),

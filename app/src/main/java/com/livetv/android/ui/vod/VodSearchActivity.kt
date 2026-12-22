@@ -26,7 +26,9 @@ import com.livetv.android.R
 import com.livetv.android.data.vod.VodSearchHistoryStore
 import com.livetv.android.databinding.ActivityVodSearchBinding
 import com.livetv.android.domain.vod.VodLoadError
+import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodWorkSummary
+import com.livetv.android.domain.vod.ui.VodMultiSiteUiPolicy
 import com.livetv.android.domain.vod.ui.VodSearchEvent
 import com.livetv.android.domain.vod.ui.VodSearchHistoryPolicy
 import com.livetv.android.domain.vod.ui.VodSearchUiReducer
@@ -226,13 +228,43 @@ class VodSearchActivity : AppCompatActivity() {
     private fun fetchPage(query: String, page: Int, generation: Long) {
         searchJob?.cancel()
         searchJob = lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                VodHostWiring.catalogLoader.searchPage(query, page)
-            }
+            val result = withContext(Dispatchers.IO) { collectCrossSitePage(query, page) }
             if (generation != activeGeneration) return@launch
             state = VodSearchUiReducer.reduce(state, VodSearchEvent.PageLoaded(generation, result))
             render()
         }
+    }
+
+    /** 仅查询启用且声明搜索能力的站点，EXACT_MATCH 合并，其余结果独立保留。 */
+    private fun collectCrossSitePage(query: String, page: Int): VodSearchPageResult {
+        val siteKeys = VodHostWiring.searchSiteKeys()
+        if (siteKeys.isEmpty()) {
+            return VodSearchPageResult.Success(page, emptyList(), hasMore = false, totalCount = 0)
+        }
+        val succeeded = ArrayList<VodWorkSummary>()
+        var firstError: VodLoadError? = null
+        var hasMore = false
+        for (siteKey in siteKeys) {
+            val loader = VodHostWiring.catalogLoader(siteKey) ?: continue
+            when (val siteResult = loader.searchPage(query, page)) {
+                is VodSearchPageResult.Success -> {
+                    succeeded.addAll(siteResult.works)
+                    hasMore = hasMore || siteResult.hasMore
+                }
+
+                is VodSearchPageResult.PageError -> if (firstError == null) firstError = siteResult.error
+            }
+        }
+        if (succeeded.isEmpty() && firstError != null) {
+            return VodSearchPageResult.PageError(page, firstError!!)
+        }
+        val merged = VodMultiSiteUiPolicy.mergeSearchWorks(succeeded, siteKeys)
+        return VodSearchPageResult.Success(
+            page = page,
+            works = merged.works,
+            hasMore = hasMore,
+            totalCount = merged.works.size,
+        )
     }
 
     private fun render() {

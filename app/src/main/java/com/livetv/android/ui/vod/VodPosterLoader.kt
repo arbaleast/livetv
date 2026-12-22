@@ -6,7 +6,6 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.ImageView
 import com.livetv.android.R
-import com.livetv.android.data.vod.VodPosterCacheKey
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -41,11 +40,24 @@ class VodPosterLoader(
     private val tokenSeq = AtomicLong(0L)
 
     /**
-     * 发起一次加载；调用方须在主线程调用，并在列表项回收时调用 [cancel]。
-     * [targetWidthPx] / [targetHeightPx] 为卡片 2:3 目标尺寸，大于 0 时按其采样解码；
-     * 否则退回按最大边长采样。
+     * 兼容入口：未传 siteKey 的旧调用方归入独立占位分区，隔离语义需由带 siteKey 的重载提供。
+     * 新接线一律改用 [load] 的站点重载，避免同 URL 跨站串图。
      */
     fun load(
+        url: String,
+        view: ImageView,
+        targetWidthPx: Int = 0,
+        targetHeightPx: Int = 0,
+        onResult: ((Boolean) -> Unit)? = null,
+    ) = load(LEGACY_SITE_KEY, url, view, targetWidthPx, targetHeightPx, onResult)
+
+    /**
+     * 发起一次加载；调用方须在主线程调用，并在列表项回收时调用 [cancel]。
+     * [siteKey] 参与海报缓存键，站点间同 URL 各自独立；[targetWidthPx] / [targetHeightPx]
+     * 为卡片 2:3 目标尺寸，大于 0 时按其采样解码，否则退回按最大边长采样。
+     */
+    fun load(
+        siteKey: String,
         url: String,
         view: ImageView,
         targetWidthPx: Int = 0,
@@ -60,7 +72,7 @@ class VodPosterLoader(
             return
         }
         val caches = VodPosterCaches.get(view.context)
-        val key = VodPosterCacheKey.normalize(url)
+        val key = caches.cacheKey(siteKey, url)
         val cached = caches.memory.get(key)
         if (cached != null && !cached.isRecycled && cached.width >= targetWidthPx) {
             view.setImageBitmap(cached)
@@ -97,10 +109,10 @@ class VodPosterLoader(
 
     private fun resolve(caches: VodPosterCaches, url: String, key: String, tw: Int, th: Int): Bitmap? {
         var bitmap: Bitmap? = null
-        val onDisk = caches.disk.get(url)
+        val onDisk = caches.disk.get(key)
         if (onDisk != null) {
             bitmap = decodeSampled(onDisk, tw, th)
-            if (bitmap == null) caches.disk.remove(url)
+            if (bitmap == null) caches.disk.remove(key)
         }
         if (bitmap == null && !caches.cooldown.isCoolingDown(key)) {
             val fetched = fetchChecked(url)
@@ -109,14 +121,14 @@ class VodPosterLoader(
                 bytes != null -> {
                     bitmap = decodeSampled(bytes, tw, th)
                     if (bitmap != null) {
-                        caches.disk.put(url, bytes)
+                        caches.disk.put(key, bytes)
                     } else {
-                        caches.disk.remove(url)
+                        caches.disk.remove(key)
                         caches.cooldown.markFailed(key)
                     }
                 }
                 fetched.status == 403 || fetched.status == 410 -> {
-                    caches.disk.remove(url)
+                    caches.disk.remove(key)
                     caches.cooldown.markFailed(key)
                 }
             }
@@ -195,5 +207,7 @@ class VodPosterLoader(
     private companion object {
         const val CONNECT_TIMEOUT_MS: Int = 10_000
         const val READ_TIMEOUT_MS: Int = 10_000
+        /** 旧入口的占位站点分区；仅用于尚未传入 siteKey 的遗留调用。 */
+        const val LEGACY_SITE_KEY: String = "legacy-unscoped"
     }
 }

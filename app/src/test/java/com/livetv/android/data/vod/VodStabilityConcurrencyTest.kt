@@ -57,7 +57,7 @@ class VodStabilityConcurrencyTest {
                 )
             }
         }
-        val resolver = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 4)
+        val resolver = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 4, "stamp-1")
 
         val slowDone = CountDownLatch(1)
         Thread { resolver.resolve(episode("site", "slow")); slowDone.countDown() }.start()
@@ -92,7 +92,7 @@ class VodStabilityConcurrencyTest {
                 )
             }
         }
-        val resolver = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 4)
+        val resolver = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 4, "stamp-1")
         val ref = episode("site", "episode")
 
         val done = CountDownLatch(1)
@@ -126,7 +126,7 @@ class VodStabilityConcurrencyTest {
                 )
             }
         }
-        val resolver = VodSessionCacheResolver(adapter, { now }, 1_000L, 4)
+        val resolver = VodSessionCacheResolver(adapter, { now }, 1_000L, 4, "stamp-1")
         val ref = episode("site", "episode")
 
         resolver.resolve(ref)
@@ -145,7 +145,7 @@ class VodStabilityConcurrencyTest {
                 VodResolvedSession(ref, emptyList(), expiresAtMs = 10_000L, resolvedAtMs = 10_000L)
             )
         }
-        val expiredResolver = VodSessionCacheResolver(expiredAdapter, { 100L }, 1_000L, 4)
+        val expiredResolver = VodSessionCacheResolver(expiredAdapter, { 100L }, 1_000L, 4, "stamp-1")
         expiredResolver.resolve(episode("site", "episode"))
         assertEquals("已过期响应不得写缓存", 0, expiredResolver.size())
     }
@@ -162,7 +162,7 @@ class VodStabilityConcurrencyTest {
                 )
             }
         }
-        val resolver = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 3)
+        val resolver = VodSessionCacheResolver(adapter, { 1_000L }, 10_000L, 3, "stamp-1")
         val errors = ConcurrentLinkedQueue<Throwable>()
         val start = CyclicBarrier(8)
         val done = CountDownLatch(8)

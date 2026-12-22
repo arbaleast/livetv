@@ -152,6 +152,17 @@
     <string name="player_cd_play_pause">播放或暂停</string>
     <string name="player_cd_next">下一台</string>
     <string name="player_cd_aspect">切换画面比例</string>
+    <string name="player_cd_vod_source_mode">切换自动选线或人工选线</string>
+    <string name="player_vod_mode_auto">自动</string>
+    <string name="player_vod_mode_manual">人工</string>
+    <string name="player_vod_mode_auto_quality">自动（当前：%1$s）</string>
+    <string name="player_vod_line_fallback">线路 %1$d</string>
+    <string name="vod_auto_switch_notice">已自动切换线路</string>
+    <string name="vod_restart_notice">已从头开始播放</string>
+    <string name="vod_switch_confirm_title">切换线路</string>
+    <string name="vod_switch_confirm_message">当前线路无法续播，是否从头开始播放？</string>
+    <string name="vod_switch_confirm_positive">从头播放</string>
+    <string name="vod_switch_confirm_negative">取消</string>
     <string name="player_cd_pip">小窗播放</string>
     <string name="player_cd_rotate">切换横竖屏</string>
     <string name="player_cd_more">更多播放设置</string>

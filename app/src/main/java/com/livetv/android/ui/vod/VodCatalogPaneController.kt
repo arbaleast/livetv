@@ -9,7 +9,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.livetv.android.data.vod.XingfanSiteProfile
+import com.livetv.android.domain.vod.ui.VodMultiSiteUiPolicy
 import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.databinding.ViewVodCatalogPaneBinding
 import com.livetv.android.domain.vod.VodCategory
@@ -40,6 +40,7 @@ class VodCatalogPaneController(
     private val binding: ViewVodCatalogPaneBinding,
     initialCategoryId: String? = null,
     private val showTopScrim: Boolean = true,
+    initialSiteKey: String? = null,
 ) {
 
     private val posterLoader = VodPosterLoader()
@@ -47,10 +48,17 @@ class VodCatalogPaneController(
         VodWorkAdapter(posterLoader) { openDetail(it) }
     }
 
-    private val siteKey: String get() = XingfanSiteProfile.SITE_KEY
+    private val enabledSites = VodHostWiring.siteRegistry.enabledSites
+    private val siteKey: String = initialSiteKey
+        ?: VodHostWiring.primaryCatalogSiteKey().orEmpty()
+    private val categories: List<VodCategory> =
+        VodHostWiring.siteRegistry.findBySiteKey(siteKey)?.profile?.categories.orEmpty()
+    private val pagingEnabled: Boolean =
+        VodHostWiring.siteRegistry.findBySiteKey(siteKey)?.capabilities?.paging == true
     private var currentCategory: VodCategory =
-        XingfanSiteProfile.CATEGORIES.firstOrNull { it.categoryId == initialCategoryId }
-            ?: XingfanSiteProfile.CATEGORIES.first()
+        categories.firstOrNull { it.categoryId == initialCategoryId }
+            ?: categories.firstOrNull()
+            ?: error("No enabled VOD catalog site with categories")
     private var activeGeneration: Long = 0L
     private var loadJob: Job? = null
     private var snapshotJob: Job? = null
@@ -169,7 +177,7 @@ class VodCatalogPaneController(
     private fun buildCategoryTabs() {
         binding.vodCategoryTabs.removeAllViews()
         val inflater = LayoutInflater.from(hostActivity)
-        XingfanSiteProfile.CATEGORIES.forEach { category ->
+        categories.forEach { category ->
             val selected = category.categoryId == currentCategory.categoryId
             val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodCategoryTabs, false)
             chipBinding.vodChipText.text = category.name
@@ -243,6 +251,7 @@ class VodCatalogPaneController(
     }
 
     private fun loadPage(page: Int) {
+        if (page > 1 && !VodMultiSiteUiPolicy.pagingEnabled(enabledSites, siteKey)) return
         val categoryId = currentCategory.categoryId
         if (!VodHostWiring.catalogCoordinator.beginPageLoad(siteKey, categoryId, page)) return
         val generation = activeGeneration
@@ -251,7 +260,9 @@ class VodCatalogPaneController(
         loadJob = hostActivity.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    VodHostWiring.catalogLoader.loadPage(categoryId, page)
+                    checkNotNull(VodHostWiring.catalogLoader(siteKey)) {
+                        "No catalog loader for enabled site: $siteKey"
+                    }.loadPage(categoryId, page)
                 }
                 if (generation != activeGeneration || categoryId != currentCategory.categoryId) return@launch
                 val applied = VodHostWiring.catalogCoordinator.applyPageResult(siteKey, categoryId, result, generation)
@@ -277,6 +288,7 @@ class VodCatalogPaneController(
     }
 
     private fun maybeLoadMore() {
+        if (!VodMultiSiteUiPolicy.pagingEnabled(enabledSites, siteKey)) return
         val state = currentState() ?: return
         if (state.view != VodCatalogViewState.LIST || !state.hasMore) return
         val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, currentCategory.categoryId)

@@ -1167,5 +1167,38 @@
                 android:textColor="@color/cb_on_dark_text"
                 android:textSize="@dimen/stage_text_body" />
         </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/chrome_vod_mode"
+            android:layout_width="@dimen/cb_more_panel_cell_width"
+            android:layout_height="@dimen/cb_more_panel_cell_height"
+            android:background="@drawable/bg_cb_more_panel_item"
+            android:clickable="true"
+            android:contentDescription="@string/player_cd_vod_source_mode"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="6dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_player_info" />
+
+            <TextView
+                android:id="@+id/chrome_vod_mode_label"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:text="@string/player_vod_mode_auto"
+                android:textColor="@color/cb_on_dark_text"
+                android:textSize="@dimen/stage_text_body" />
+        </LinearLayout>
     </GridLayout>
 </FrameLayout>

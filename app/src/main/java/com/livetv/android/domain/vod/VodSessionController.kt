@@ -124,17 +124,35 @@ class VodSessionController(
     }
 
     /**
-     * 401 / 403 / 410：记入失败地址，预算未耗尽时触发一次 `forceRefresh` 重解析，
-     * 不在重解析返回同一地址时提前失败；预算耗尽或回包无新地址则沿游标切线。
+     * 401 / 403 / 410：记入失败地址，预算未耗尽时触发一次 `forceRefresh` 重解析。
+     *
+     * 403 统一经 [classifyHttp403] 判定：首次签名失败归类为 `SignedUrlExpired` 并消耗一次
+     * 重取预算；预算耗尽后归类为 `GeoOrRoleBlocked` 或 `HttpStatus(403, MEDIA)`，两者都不
+     * 再重取。404/TLS 不进入本方法，由调用方直接切线。
      */
-    fun onForbidden(failedUrl: String): Decision {
+    fun onForbidden(
+        failedUrl: String,
+        isSignedUrl: Boolean = true,
+        alreadyRefetched: Boolean = reResolveBudget <= 0,
+    ): Decision {
         failedUrls += failedUrl.ifBlank { currentUrl ?: failedUrl }
-        return if (reResolveBudget > 0) {
-            reResolveBudget--
-            loadGeneration++
-            Decision.ReResolve(loadGeneration, sessionGeneration)
-        } else {
-            advanceOrFatal(StreamResolveError.HTTP_FORBIDDEN)
+        val classified = classifyHttp403(
+            stage = VodRequestStage.MEDIA,
+            isSignedUrl = isSignedUrl,
+            alreadyRefetched = alreadyRefetched,
+        )
+        return when (classified) {
+            VodSiteError.SignedUrlExpired -> if (reResolveBudget > 0) {
+                reResolveBudget--
+                loadGeneration++
+                Decision.ReResolve(loadGeneration, sessionGeneration)
+            } else {
+                advanceOrFatal(StreamResolveError.HTTP_FORBIDDEN)
+            }
+            VodSiteError.GeoOrRoleBlocked,
+            is VodSiteError.HttpStatus,
+            -> advanceOrFatal(StreamResolveError.HTTP_FORBIDDEN)
+            else -> advanceOrFatal(StreamResolveError.UNSUPPORTED_SOURCE)
         }
     }
 

@@ -78,6 +78,10 @@ class XingfanParserTest {
         assertEquals("gongfu2026", first.ref.workId)
         assertEquals("1", first.ref.sourceId)
         assertEquals("https://www.xingfan.cc/xijupian/gongfu2026/1-1.html", first.ref.playPageUrl)
+        val loaded = detail.sourcesState as VodAsyncSourcesState.Loaded
+        assertTrue(loaded.canPlayImmediately)
+        assertEquals(2, loaded.groups.sumOf { it.episodes.size })
+        assertTrue(loaded.groups.all { it.providerId == "xingfan" })
     }
 
     @Test
@@ -92,6 +96,7 @@ class XingfanParserTest {
             noEpisodes, "xingfan", "x", "https://www.xingfan.cc/x/",
         ) as VodDetailResult.Success
         assertTrue(result.detail.episodes.isEmpty())
+        assertTrue(result.detail.sourcesState is VodAsyncSourcesState.Failed)
     }
 
     @Test

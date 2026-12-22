@@ -16,15 +16,15 @@ enum class UrlSafetyState { VALIDATED_HTTPS, REJECTED }
  * 一集的稳定引用。
  *
  * 既有五个字段保持原位置以兼容既有调用与续播定位；`providerId` 带默认值追加在末尾，
- * 让多站聚合身份在 A0-1 先可表达，不改变旧站点构造。`playPageUrl` 仍为显式播放页定位，
- * 保证进程内播放不依赖目录缓存。
+ * `playPageUrl` 为可空：非空时只允许单集播放页 URL，`null` 表示该来源没有单集播放页，
+ * 由 `resolvePlayback(ref)` 重取详情或解析接口；禁止写入 `.m3u8` 或签名 URL。
  */
 data class VodEpisodeRef(
     val siteKey: String,
     val workId: String,
     val sourceId: String,
     val episodeId: String,
-    val playPageUrl: String,
+    val playPageUrl: String?,
     val providerId: String = "",
 )
 

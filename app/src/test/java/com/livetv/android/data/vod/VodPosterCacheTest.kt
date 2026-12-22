@@ -6,6 +6,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -124,5 +125,29 @@ class VodPosterCacheTest {
         now += 2
         assertFalse(cd.isCoolingDown("k"))
         assertFalse(cd.isCoolingDown("other"))
+    }
+
+    @Test
+    fun `site partitioned key separates same url and keeps url normalization`() {
+        val noisy = "HTTPS://IMG.Example.test:443/a/b.jpg?utm_source=x&v=2#frag"
+        val a = VodPosterCacheKey.cacheKey("site-a", noisy)
+        val b = VodPosterCacheKey.cacheKey("site-b", noisy)
+        assertNotEquals(a, b)
+        assertEquals(VodPosterCacheKey.cacheKey("site-a", "https://img.example.test/a/b.jpg?v=2"), a)
+    }
+
+    @Test
+    fun `disk cache keeps same url separate across site keys`() {
+        val cache = disk(max = 100, low = 60, ttl = 1_000_000)
+        val url = "https://img.example.test/shared.jpg"
+        val a = VodPosterCacheKey.cacheKey("site-a", url)
+        val b = VodPosterCacheKey.cacheKey("site-b", url)
+        assertTrue(cache.put(a, ByteArray(10) { 1 }))
+        assertTrue(cache.put(b, ByteArray(10) { 2 }))
+        assertArrayEquals(ByteArray(10) { 1 }, cache.get(a))
+        assertArrayEquals(ByteArray(10) { 2 }, cache.get(b))
+        cache.remove(a)
+        assertNull(cache.get(a))
+        assertArrayEquals(ByteArray(10) { 2 }, cache.get(b))
     }
 }

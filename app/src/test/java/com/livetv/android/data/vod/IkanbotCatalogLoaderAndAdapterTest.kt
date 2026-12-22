@@ -219,7 +219,7 @@ class IkanbotCatalogLoaderAndAdapterTest {
         assertEquals(ref.sourceId, session.episodeRef.sourceId)
         assertEquals(ref.episodeId, session.episodeRef.episodeId)
         assertEquals("/play/movie-1001", session.episodeRef.playPageUrl)
-        assertFalse(session.episodeRef.playPageUrl.contains(".m3u8"))
+        assertFalse(session.episodeRef.playPageUrl!!.contains(".m3u8"))
         assertEquals(1_000L, session.resolvedAtMs)
         assertEquals(31_000L, session.expiresAtMs)
 

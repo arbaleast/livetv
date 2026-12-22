@@ -4,6 +4,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import com.livetv.android.data.vod.VodPosterCacheKey
 import com.livetv.android.data.vod.VodPosterDiskCache
 import com.livetv.android.data.vod.VodPosterFailureCooldown
 import com.livetv.android.data.vod.VodPosterMemoryCache
@@ -34,6 +35,9 @@ class VodPosterCaches private constructor(context: Context) {
         cooldownMs = VodHostWiring.POSTER_FAILURE_COOLDOWN_MS,
         clockMs = { android.os.SystemClock.elapsedRealtime() },
     )
+
+    /** 内存 / 磁盘 / 冷却三层共用的站点隔离键，避免调用方各自拼出不一致的键。 */
+    fun cacheKey(siteKey: String, url: String): String = VodPosterCacheKey.cacheKey(siteKey, url)
 
     init {
         context.registerComponentCallbacks(object : ComponentCallbacks2 {

@@ -47,14 +47,18 @@ class Ncat22SourceAdapter(
             ref.sourceId,
             ref.episodeId,
         )
-        if (!isCanonicalPlayPageUrl(ref.playPageUrl, canonicalPath)) {
+        val pageUrl = ref.playPageUrl
+            ?: return failure(StreamResolveError.UNSUPPORTED_SOURCE, "playPageUrl missing")
+        if (!isCanonicalPlayPageUrl(pageUrl, canonicalPath)) {
             return failure(
                 StreamResolveError.UNSUPPORTED_SOURCE,
                 "playPageUrl must be a canonical play page",
             )
         }
-
-        val providerId = ref.providerId.ifBlank { ref.sourceId }
+        if (ref.providerId.isBlank()) {
+            return failure(StreamResolveError.PARSE_ERROR, "providerId missing")
+        }
+        val providerId = ref.providerId
         val resolved = loader.loadPlaybackPage(
             vodId = ref.workId,
             sourceId = ref.sourceId,

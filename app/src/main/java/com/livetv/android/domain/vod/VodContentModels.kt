@@ -43,7 +43,10 @@ data class VodWorkSummary(
     val genres: List<String> = emptyList(),
 )
 
-/** 详情容器视图。`episodes` 为有序剧集，`sourceNames` 保持页面源顺序映射可读源名。 */
+/**
+ * 详情容器视图。A0-2b 起 [sourcesState] 是来源与选集的单事实源；[episodes] 与
+ * [sourceNames] 只为既有单站路径最小改动暂留，Stage B-2 界面收口后移除。
+ */
 data class VodWorkDetail(
     val siteKey: String,
     val workId: String,

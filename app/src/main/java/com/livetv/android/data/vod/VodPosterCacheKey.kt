@@ -1,5 +1,6 @@
 package com.livetv.android.data.vod
 
+import com.livetv.android.domain.vod.VodKeys
 import java.net.URI
 import java.net.URISyntaxException
 import java.security.MessageDigest
@@ -12,6 +13,13 @@ import java.security.MessageDigest
  * 文件名取规范化地址的 `SHA-256` 十六进制，不把原始地址写进文件名。
  */
 object VodPosterCacheKey {
+
+    /**
+     * 站点隔离的海报缓存键：先按图片策略规范化地址，再与 siteKey 组成长度前缀键。
+     * 同一 URL 在不同站点下不共用内存条目或磁盘文件；等价地址仍归一到同一键。
+     */
+    fun cacheKey(siteKey: String, url: String): String =
+        VodKeys.posterKey(siteKey, normalize(url))
 
     fun normalize(url: String): String {
         val trimmed = url.trim()

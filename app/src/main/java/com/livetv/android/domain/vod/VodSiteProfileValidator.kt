@@ -19,7 +19,18 @@ object VodSiteProfileValidator {
         val imageUrlPolicies: Set<String>,
         /** 已知但仍兼容的旧 schemaVersion 集合；不在注册表又不在此集合即拒绝。 */
         val compatibleLegacySchemaVersions: Set<Int> = emptySet(),
-    )
+    ) {
+        /** 合入另一站的策略集合；重复项取并集，用于构建全站统一校验注册表。 */
+        fun merge(other: Registry): Registry = Registry(
+            schemaVersions = schemaVersions + other.schemaVersions,
+            parserVersions = parserVersions + other.parserVersions,
+            pagingStrategies = pagingStrategies + other.pagingStrategies,
+            mediaUrlPolicies = mediaUrlPolicies + other.mediaUrlPolicies,
+            headerPolicies = headerPolicies + other.headerPolicies,
+            imageUrlPolicies = imageUrlPolicies + other.imageUrlPolicies,
+            compatibleLegacySchemaVersions = compatibleLegacySchemaVersions + other.compatibleLegacySchemaVersions,
+        )
+    }
 
     /** 校验结果。拒绝时给出稳定的原因码，便于日志与单测断言。 */
     sealed interface Result {

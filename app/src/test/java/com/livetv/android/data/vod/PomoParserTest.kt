@@ -177,8 +177,8 @@ class PomoParserTest {
         assertEquals(2, source.groups.size)
         val main = source.groups.single { it.displayName == "暴风主线" }
         assertEquals(2, main.episodes.size)
-        assertTrue(main.episodes.all { it.ref.playPageUrl == "" })
-        assertFalse(main.episodes.any { it.ref.playPageUrl.endsWith(".m3u8") })
+        assertTrue(main.episodes.all { it.ref.playPageUrl == null })
+        assertFalse(main.episodes.any { it.ref.playPageUrl?.endsWith(".m3u8") == true })
         assertEquals("https://media.pomo-fixture.example/fengbao/main-ep1.m3u8", source.directMediaByEpisode[PomoParser.mediaKey(main.sourceId, main.episodes.first().ref.episodeId)])
         assertEquals(VodSourceAvailability.AVAILABLE, main.availability)
 
@@ -217,7 +217,7 @@ class PomoParserTest {
         val group = source.groups.single()
         assertEquals(1, group.episodes.size)
         assertEquals("第1集", group.episodes.single().title)
-        assertTrue(group.episodes.none { it.ref.playPageUrl.contains("pan.fixture.example") })
+        assertTrue(group.episodes.none { it.ref.playPageUrl?.contains("pan.fixture.example") == true })
         assertTrue(source.directMediaByEpisode.values.all { it.startsWith("https://") && it.endsWith(".m3u8") })
         assertFalse(source.directMediaByEpisode.values.any { it.contains("pan.fixture.example") || it.startsWith("magnet:") })
         assertEquals(VodSourceAvailability.DEGRADED, group.availability)
@@ -230,8 +230,8 @@ class PomoParserTest {
         assertEquals("xigua", source.providerId)
         val group = source.groups.single()
         assertEquals(2, group.episodes.size)
-        assertTrue(group.episodes.all { it.ref.playPageUrl.startsWith("https://pomo-fixture.example/?plugin=plyr_player&gid=") })
-        assertTrue(group.episodes.none { it.ref.playPageUrl.endsWith(".m3u8") })
+        assertTrue(group.episodes.all { it.ref.playPageUrl!!.startsWith("https://pomo-fixture.example/?plugin=plyr_player&gid=") })
+        assertTrue(group.episodes.none { it.ref.playPageUrl!!.endsWith(".m3u8") })
         assertTrue(source.directMediaByEpisode.isEmpty())
         assertEquals(VodSourceAvailability.AVAILABLE, group.availability)
     }
@@ -264,8 +264,8 @@ class PomoParserTest {
 
         val mixed = autoDetailSuccess(PomoParser.parseAutoDetail(resource("auto_detail_mixed.json"), "1001"))
         assertEquals(listOf("fengbao", "xigua"), mixed.sources.map { it.providerId })
-        assertEquals("", mixed.sources.first().groups.single().episodes.single().ref.playPageUrl)
-        assertTrue(mixed.sources[1].groups.single().episodes.single().ref.playPageUrl.startsWith("https://pomo-fixture.example/?plugin=plyr_player&gid="))
+        assertNull(mixed.sources.first().groups.single().episodes.single().ref.playPageUrl)
+        assertTrue(mixed.sources[1].groups.single().episodes.single().ref.playPageUrl!!.startsWith("https://pomo-fixture.example/?plugin=plyr_player&gid="))
     }
 
     @Test

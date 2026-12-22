@@ -90,6 +90,29 @@ class VodStabilitySessionTest {
     }
 
     @Test
+    fun `forbidden uses 403 classification and keeps a single re resolve budget`() {
+        val c1 = candidate("https://a.example.test/1.m3u8", 30)
+        val c2 = candidate("https://b.example.test/2.m3u8", 20)
+        val signed = VodSessionController(listOf(c1, c2))
+        signed.initial()
+
+        assertTrue(signed.onForbidden(c1.url, isSignedUrl = true) is VodSessionController.Decision.ReResolve)
+        val second = signed.onForbidden(c1.url, isSignedUrl = true)
+        assertFalse(second is VodSessionController.Decision.ReResolve)
+        val third = signed.onForbidden(c2.url, isSignedUrl = true)
+        assertEquals(
+            StreamResolveError.HTTP_FORBIDDEN,
+            (third as VodSessionController.Decision.Fatal).error,
+        )
+
+        // 非签名 403 直接归类为 GeoOrRoleBlocked，不消耗重解析预算。
+        val unsigned = VodSessionController(listOf(c1, c2))
+        unsigned.initial()
+        val unsignedDecision = unsigned.onForbidden(c1.url, isSignedUrl = false)
+        assertFalse(unsignedDecision is VodSessionController.Decision.ReResolve)
+    }
+
+    @Test
     fun `matrix 9 re resolve failure follows error contract and recovered resets budget`() {
         val c1 = candidate("https://a.example.test/1.m3u8", 30)
         val c2 = candidate("https://b.example.test/2.m3u8", 20)

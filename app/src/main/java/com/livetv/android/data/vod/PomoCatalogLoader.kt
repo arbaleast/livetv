@@ -108,7 +108,7 @@ private class PomoDefaultSecondaryScheduler(maxConcurrent: Int) : PomoSecondaryS
  * pomo 控制面加载器（A3）。
  *
  * 首屏只取目录/详情基础元数据；聚合来源通过 `auto_search` + 逐来源 `auto_detail` 在详情
- * 之后异步加载。加载器不调用 `api.php?type=parse`，不执行页面脚本，也不访问媒体分片；
+ * 之后异步加载。加载器不调用第三方 parse API，不执行页面脚本，也不访问媒体分片；
  * `fengbao` 直链只在内存索引中保留，不写入 `VodEpisodeRef`。
  */
 class PomoCatalogLoader(
@@ -490,7 +490,7 @@ class PomoCatalogLoader(
      */
     fun resolveDirectMedia(ref: VodEpisodeRef): String? {
         if (ref.siteKey != PomoSiteProfile.SITE_KEY) return null
-        if (ref.playPageUrl.isNotEmpty()) return null
+        if (ref.playPageUrl != null) return null
         val handle = PomoParser.parseSourceId(ref.sourceId) ?: return null
         if (handle.providerId != PomoSiteProfile.PROVIDER_FENGBAO) return null
         val key = PomoParser.mediaKey(ref.sourceId, ref.episodeId)
