@@ -5,12 +5,12 @@ description: 冻结 pomo 站点的能力声明、端点外置配置、聚合匹�
 weight: 41
 ---
 
-本页冻结 `pomo` 站点的接入规格。公共分层、实体契约、请求策略与跨站门禁以[VOD 多站架构设计]({{< relref "/docs/design/vod-multi-site-architecture" >}})为准，协议与内容模型以[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})和[VOD P2 内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})为准。本页只写站点事实、站点配置、适配契约与 Fixture/单测规格，不重复公共架构定义。
+本页冻结 `pomo` 站点的接入规格。公共分层、实体契约、请求策略与跨站启用边界以[VOD 多站架构设计]({{< relref "/docs/design/vod-multi-site-architecture" >}})为准，协议与内容模型以[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})和[VOD P2 内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})为准。本页只写站点事实、站点配置、适配契约与 Fixture/单测规格，不重复公共架构定义。
 
 > [!NOTE]
 > 本页实测链路摘要来自前期受控探针摘要，原件未入仓，落地前需以脱敏 Fixture 复核。示例地址使用 `media.example.invalid` 占位或标注 `<REDACTED>`，不包含真实签名地址与真实媒体地址。
 
-## 1. 站点概览、能力声明与门禁
+## 1. 站点概览、能力声明与启用开关
 
 | 项 | 值 |
 |---|---|
@@ -25,16 +25,16 @@ weight: 41
 VodSiteCapabilities:
   categories = true
   paging = true
-  search = true
+  search = true           # SEARCH_CONTRACT_VERIFIED = true
   detail = true
   detailSecondaryEpisodeFetch = true
   multiProvider = true
   lineSwitch = true
 ```
 
-`detailSecondaryEpisodeFetch = true` 表示详情页只提供基础元数据，来源分组与选集需要二次聚合请求；`multiProvider` 与 `lineSwitch` 表示同一作品可聚合多个上游来源并按来源切换。`paging = true` 表示列表存在分页；搜索字段与分页规则待 Fixture 复核，复核前不暴露搜索入口。
+`detailSecondaryEpisodeFetch = true` 表示详情页只提供基础元数据，来源分组与选集需要二次聚合请求；`multiProvider` 与 `lineSwitch` 表示同一作品可聚合多个上游来源并按来源切换。`paging = true` 表示列表存在分页。`SEARCH_CONTRACT_VERIFIED = true` 且 `search = true` 表示 `/?keyword={kw}` 的卡片与字段已通过脱敏 Fixture 与本地回环验证，真实站点的排序与稳定性仍需真机实测。
 
-三项使用许可（内容访问、播放使用、分发与再传播）未闭合前，`VodSiteGate` 对本站返回拒绝：站点不进入注册表，不创建加载器与适配器，界面不显示入口，验证只使用脱敏 Fixture。本站仅作为可选三期（`A3`）接入源，不阻塞早期站点与多站界面的交付。
+`pomo` 是第三方公开站点，本仓库不对其内容授权、播放使用、分发与再传播作保证。`VodSiteGate` 在当前生产装配中放行本站，同时作为上游改版、协议未实测或故障时的紧急停用开关（Kill Switch）：关闭时站点不进入注册表，不创建加载器与适配器，界面不显示入口，离线验证只使用脱敏 Fixture；真实外部协议与长期稳定性仍需逐站实测确认。
 
 ## 2. 端点外置配置与前期探针摘要
 
@@ -60,7 +60,7 @@ VodSiteCapabilities:
 前期探针观察到的站点分类路径包括 `/dianshiju`、`/huayurm`、`/jiating`、`/donghuadadiany`、`/lengmenjiapian`、`/paihangbang` 与 `/sort/12`。栏目表由配置表持有，未纳入栏目表的路径不进入界面导航；栏目页的卡片解析只提取标题、封面、详情链接与稳定的 `gid`。
 
 - 列表第一页为 `/dianshiju`，后续页为 `/dianshiju/page/{N}`；适配器把页码编码为不透明 `pageCursor: String?`，控制器与归约器不感知整数页码。
-- 搜索页为 `/?keyword={kw}`；搜索结果的字段、排序与分页规则待 Fixture 复核，复核前只保留能力声明，不暴露搜索入口。
+- 搜索页为 `/?keyword={kw}`；`PomoSiteProfile.SEARCH_CONTRACT_VERIFIED` 为 `true`，卡片字段与分页边界由脱敏 Fixture 与本地回环验证覆盖，真实站点排序与稳定性待真机实测确认。
 - 列表卡片缺少详情链接、标题或 `gid` 时按卡片级跳过并计入降级计数，不生成缺少 `detailPageUrl` 的条目。
 
 ### 2.2 详情页基础元数据与网盘链接边界
@@ -205,5 +205,5 @@ VodSiteCapabilities:
 | `tiantang` 的地区限制是否固定不可用 | 决定 Provider 状态与冷却策略是否长期保留 |
 | `auto_detail` 的字段集合与多条目 `sourceId` 稳定键 | 决定二次取集、来源隔离与 Fixture 断言 |
 | 分类路径全集与列表分页末页行为 | 决定栏目配置、`nextCursor` 与 `hasMore` 判定 |
-| 搜索页字段、排序与分页规则 | 决定 `search` 能力是否启用 |
+| 搜索页真实站点排序与分页稳定性 | 决定是否开放下一页入口 |
 | 成功语义下 `xigua` 的签名有效期窗口 | 决定短 TTL 与签名过期重取的 Fixture 断言 |

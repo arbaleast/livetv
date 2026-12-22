@@ -5,12 +5,12 @@ description: 冻结 ncat22 站点的能力声明、端点配置、播放页解�
 weight: 40
 ---
 
-本页冻结 `ncat22` 站点的接入规格。公共分层、实体契约、请求策略与跨站门禁以[VOD 多站架构设计]({{< relref "/docs/design/vod-multi-site-architecture" >}})为准，协议与内容模型以[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})和[VOD P2 内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})为准。本页只写站点事实、站点配置、适配契约与 Fixture/单测规格，不重复公共架构定义。
+本页冻结 `ncat22` 站点的接入规格。公共分层、实体契约、请求策略与跨站启用边界以[VOD 多站架构设计]({{< relref "/docs/design/vod-multi-site-architecture" >}})为准，协议与内容模型以[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})和[VOD P2 内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})为准。本页只写站点事实、站点配置、适配契约与 Fixture/单测规格，不重复公共架构定义。
 
 > [!NOTE]
 > 本页实测链路摘要来自前期受控探针摘要，原件未入仓，落地前需以脱敏 Fixture 复核。
 
-## 1. 站点概览、能力声明与门禁
+## 1. 站点概览、能力声明与启用开关
 
 | 项 | 值 |
 |---|---|
@@ -32,9 +32,9 @@ VodSiteCapabilities:
   lineSwitch = true
 ```
 
-`paging = false` 表示当前站点只声明单页栏目能力，界面不暴露下一页入口。`detailSecondaryEpisodeFetch = false` 表示当前以详情页已返回的线路与选集为准；切换来源后是否需要二次取集列入待核实项。`multiProvider` 与 `lineSwitch` 表示同一作品存在多条来源线路并可切换。
+`paging = false` 表示当前站点只声明单页栏目能力，界面不暴露下一页入口。`detailSecondaryEpisodeFetch = false` 表示当前以详情页已返回的线路与选集为准；切换来源后是否需要二次取集列入待核实项。`multiProvider` 与 `lineSwitch` 表示同一作品存在多条来源线路并可切换。`search = true` 仅表示代码能力位已开启；搜索的 `t` token 提取与轮换策略仍待人工拍板，且尚未经过真机验收，不视为已验收能力。
 
-三项使用许可（内容访问、播放使用、分发与再传播）未闭合前，`VodSiteGate` 对本站返回拒绝：站点不进入注册表，不创建加载器与适配器，界面不显示入口，验证只使用脱敏 Fixture。
+`ncat22` 是第三方公开站点，本仓库不对其内容授权、播放使用、分发与再传播作保证。`VodSiteGate` 在当前生产装配中放行本站，同时作为上游改版、协议未实测或故障时的紧急停用开关（Kill Switch）：关闭时站点不进入注册表，不创建加载器与适配器，界面不显示入口；离线验证只使用脱敏 Fixture。本站的 `search = true` 已开启，但 `t` token 的提取与轮换未经过真机实测验证，真机实测后再决定保留或收为 `false`，不在未验证情况下对外承诺搜索稳定可用。
 
 ## 2. 端点配置与实测链路摘要
 
@@ -48,7 +48,7 @@ VodSiteCapabilities:
 | 排除栏目 | `/channel/4.html` 实测 403，标记为不可用与排除项，不做硬编码绕过 |
 | 详情 | `/detail/{vodId}.html` |
 | 选集与播放页 | `/play/{vodId}-{sourceId}-{episodeId}.html` |
-| 搜索 | `/search?k={kw}&t={token}`（token 轮换机制待核实） |
+| 搜索 | `/search?k={kw}&t={token}`（代码能力位已开启；`t` token 轮换策略待拍板，真机未验收） |
 
 ### 2.1 详情、线路与选集
 

@@ -5,12 +5,12 @@ description: 冻结 ikanbot 站点的能力声明、端点配置、请求策略�
 weight: 39
 ---
 
-本页冻结 `ikanbot` 站点的接入规格。公共分层、实体契约、请求策略与跨站门禁以[VOD 多站架构设计]({{< relref "/docs/design/vod-multi-site-architecture" >}})为准，协议与内容模型以[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})和[VOD P2 内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})为准。本页只写站点事实、站点配置、适配契约与 Fixture/单测规格，不重复公共架构定义。
+本页冻结 `ikanbot` 站点的接入规格。公共分层、实体契约、请求策略与跨站启用边界以[VOD 多站架构设计]({{< relref "/docs/design/vod-multi-site-architecture" >}})为准，协议与内容模型以[VOD P1 接入协议]({{< relref "/docs/design/vod-p1-protocol" >}})和[VOD P2 内容模型与数据流设计]({{< relref "/docs/design/vod-p2-model-and-dataflow" >}})为准。本页只写站点事实、站点配置、适配契约与 Fixture/单测规格，不重复公共架构定义。
 
 > [!NOTE]
 > 本页实测链路摘要来自前期受控探针摘要，原件未入仓，落地前需以脱敏 Fixture 复核。
 
-## 1. 站点概览、能力声明与门禁
+## 1. 站点概览、能力声明与启用开关
 
 | 项 | 值 |
 |---|---|
@@ -32,9 +32,9 @@ VodSiteCapabilities:
   lineSwitch = true
 ```
 
-`detailSecondaryEpisodeFetch = true` 表示作品基础字段来自播放页，来源分组与分集来自 `getResN` 二次请求；`multiProvider` 与 `lineSwitch` 表示同一作品可聚合多个来源并切换线路。搜索能力已声明，但字段与分页规则尚待 Fixture 复核，复核前不暴露搜索入口。
+`detailSecondaryEpisodeFetch = true` 表示作品基础字段来自播放页，来源分组与分集来自 `getResN` 二次请求；`multiProvider` 与 `lineSwitch` 表示同一作品可聚合多个来源并切换线路。`search = true` 表示搜索页 `/search?q={kw}` 的卡片与字段已通过脱敏 Fixture 与本地回环验证，真实站点的分页与长期稳定性仍需真机实测。
 
-三项使用许可（内容访问、播放使用、分发与再传播）未闭合前，`VodSiteGate` 对本站返回拒绝：站点不进入注册表，不创建加载器与适配器，界面不显示入口，验证只使用脱敏 Fixture。
+`ikanbot` 是第三方公开站点，本仓库不对其内容授权、播放使用、分发与再传播作保证。`VodSiteGate` 在当前生产装配中放行本站，同时作为上游改版、协议未实测或故障时的紧急停用开关（Kill Switch）：关闭时站点不进入注册表，不创建加载器与适配器，界面不显示入口；离线验证只使用脱敏 Fixture，真实外部协议与长期稳定性仍需逐站实测确认。
 
 ## 2. 端点配置与实测链路摘要
 
@@ -48,7 +48,7 @@ VodSiteCapabilities:
 | 分页 | 列表页使用 `-p-N.html` 后缀；适配器内部与该后缀互转，对外使用 `pageCursor: String?` |
 | 详情与播放页 | `/play/{videoId}` |
 | 线路解析接口 | `GET /api/getResN?videoId={videoId}&mtype={1\|2}` |
-| 搜索 | `/search?q={kw}`（字段与分页待核实） |
+| 搜索 | `/search?q={kw}`（仅第 1 页；真机分页规则待实测） |
 
 列表、播放页与线路接口的请求携带站点 UA，且只发往精确域名白名单；跨主机重定向时清空并按公共契约重新判定。
 
@@ -148,13 +148,13 @@ VodSiteCapabilities:
 | 相对密钥解析 | `enc.key` 相对最终播放基址解析，并经过逐跳安全校验 |
 | `playPageUrl` 约束 | `VodEpisodeRef.playPageUrl` 为 `/play/{videoId}`，不含 m3u8 或签名参数 |
 | `state != 1` | 返回 `ContractMismatch(RESOLVE, "state")`，不当作空来源 |
-| 搜索解析 | 从 `/search?q=` 提取结果字段；分页规则复核后补充断言 |
+| 搜索解析 | 从 `/search?q=` 提取 `div.media` 卡片的标题、路径、年份、地区与海报，忽略非同站详情链接 |
 
 ### 6.3 待核实项
 
 | 事项 | 影响 |
 |---|---|
-| 搜索页结果选择器、字段与分页参数 | 决定 `search` 能力能否接入 UI 与分页实现 |
+| 搜索页分页参数与真实站点分页稳定性 | 决定是否开放下一页入口 |
 | 列表分页 `-p-N.html` 的精确拼接规则与末页行为 | 决定游标编码与 `hasMore` 判定 |
 | `resData` 中 URL 带 query 时 `.m3u8` 后缀判定 | 决定候选过滤规则 |
 | `flag` 全集与各来源额外媒体头需求 | 决定 `providerId` 归一化与媒体头策略边界 |
