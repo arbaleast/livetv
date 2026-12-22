@@ -7,7 +7,7 @@ aliases:
   - "/docs/develop/data/vod-architecture-and-cache"
 ---
 
-本页介绍 VOD 多站架构的站点注册表、内容模型、请求与 URL 安全、领域接入协议、跨站匹配、自动选源与缓存边界。播放会话与故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，站点事实与来源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources" >}})，验证与 Fixture 见[VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})，双端交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。
+本页介绍 VOD 多站架构的站点注册表、内容模型、请求与 URL 安全、领域接入协议、跨站匹配、自动选源与缓存边界。播放会话与故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，站点事实与解析规则见[影视源]({{< relref "/docs/develop/data/vod-sources" >}})，验证与 Fixture 见[VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})，双端交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。
 
 > [!IMPORTANT] 工程启用开关与安全边界
 > `ikanbot`、`ncat22`、`pomo` 是第三方公开站点，本仓库不对其内容授权、播放使用、分发与再传播作保证。`VodSiteGate` 是工程启用开关，也是上游改版、协议未实测或故障时的紧急停用开关（Kill Switch）。当前生产装配放行 `ikanbot`、`ncat22` 与 `xingfan` 三个站点，`pomo` 默认关闭；`VodSiteRegistry.build` 默认使用 fail-closed 的 `VodSiteGate.Closed`。上线验收严格区分本地回环工程验证与真实外部站点协议实测两类工作，具体放行条件见[VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})。所有接入不执行页面脚本、不打开 WebView，不绕过地区限制、角色校验、反调试或人机验证。
@@ -33,7 +33,7 @@ aliases:
 
 ### 1.3 相关文档
 
-相关主题分为播控、站点接入与验证、双端交互四条线，分别见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})、[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources" >}})、[VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}}) 与[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。各页只写所属主题，跨页事项以链接衔接。
+相关主题分为播控、站点接入与验证、双端交互四条线，分别见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})、[影视源]({{< relref "/docs/develop/data/vod-sources" >}})、[VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}}) 与[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。各页只写所属主题，跨页事项以链接衔接。
 
 ### 1.4 超出当前公共契约的方向
 

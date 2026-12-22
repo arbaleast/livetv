@@ -7,7 +7,7 @@ aliases:
   - "/docs/develop/vod-verification"
 ---
 
-本页说明 VOD 多站验收口径、脱敏 Fixture、稳定性矩阵与真机实测。双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，站点事实、搜索降级与失效源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources" >}})。
+本页说明 VOD 多站验收口径、脱敏 Fixture、稳定性矩阵与真机实测。双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，站点事实、搜索降级与解析规则见[影视源]({{< relref "/docs/develop/data/vod-sources" >}})。
 
 ## 1. 验收口径与边界
 

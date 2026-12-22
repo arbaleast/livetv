@@ -1,126 +1,67 @@
 ---
-title: VOD 站点接入与来源治理
-linkTitle: 站点接入与来源治理
-description: 说明默认三源顺序与工程门禁、站点事实与能力位、搜索可播降级、自动校验、站点请求头差异与失效源治理
+title: 影视源
+linkTitle: 影视源
+description: 当前接入的影视站点、播放来源、支持情况与解析规则
 weight: 3
-aliases:
-  - "/docs/develop/data/vod-sources-and-governance"
+aliases: ["/docs/develop/data/vod-sources-and-governance"]
 ---
 
-本页说明 VOD 可用源顺序、站点接入事实、搜索降级与失效源治理。公共分层、注册表、请求安全、内容模型、缓存与自动择优见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，跨站守卫、脱敏 Fixture 规范与真机退出条件见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})。
+本文介绍 LiveTV 当前接入的影视源、各站点支持的功能及其解析规则。站点顺序、启用门禁与单站红线为当前稳定契约，各站解析细节与待核实项随上游变化。站点、Provider 与播放线路的分层定义见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
 
-## 1. 默认三源顺序与站点门禁
+## 站点顺序与支持情况
 
-多源调度按“可用优先三源 + 后置观察源”组织，避免高不确定性来源拖慢首帧或污染搜索结果：
+生产装配按 ikanbot、ncat22、xingfan、pomo 的顺序登记：前三站放行，pomo 作为后置观察源默认关闭。`VodSiteGate` 与注册表的内部机制见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
 
-| 顺序 | `siteKey` | 定位 | 当前生产开关 | 未闭环或降级时的处理 |
+下表的能力声明只表示代码接口支持范围，不代表上游已通过真机实测。
+
+| 站点 | 目录与分页 | 搜索 | 详情与选集 | 当前限制 |
 |---|---|---|---|---|
-| 1 | `ikanbot` | 首选可用源，覆盖目录、详情、搜索与线路解析 | 放行 | 单线失败记短期负缓存并同源换线；同源耗尽后顺延次优先级 |
-| 2 | `ncat22` | 次选可用源，承接缺片、缺集或线路失效后的补位 | 放行 | 签名过期在预算内重取一次；仍失败顺延 `xingfan` |
-| 3 | `xingfan` | 既有稳定兜底源，保留既有目录、搜索与播放基线 | 放行 | 作为自动回退终站；仍失败时进入错误态并保留人工重试 |
-| 后置 | `pomo` | 后置观察源，受上游地区限制与匹配约束影响较大 | 关闭 | 仅在独立开关显式打开并通过离线与真机验收后参与候选池 |
+| ikanbot（生产启用，目录与直链解析一体） | 电影、电视剧两栏目，按页拼接分页，支持多页目录 | 按关键词分页搜索 | 详情同时给出标题与 `mtype`，`getResN` 返回分组、选集与 HTTPS 直链 | 仅接受 HTTPS HLS 直链，`mtype` 等关键字段缺失即判契约不符，不做猜测；外部实测未闭环 |
+| ncat22（生产启用，静态单页目录与播放页） | 电影、电视剧、动漫三栏目单页，不合成下一页 | 关键词搜索，从页面提取 `t` Token 并随请求携带 | 详情与播放页给出稳定来源标识、剧集与 HLS 地址，支持 302 跟随 | 无分页能力，不含二次选集抓取；只解析静态 HTML，不执行 JS，加密播放列表拒绝 |
+| xingfan（生产启用，四栏目索引与集中解析） | 电视剧、电影、动漫、综艺四栏目，索引页分页 | 支持关键词搜索 | 详情给出基础信息与选集，`zanpiancms_player` 聚合 id 经解析接口换取线路 | 挑战页与签名线路不绕过，仅取直连 HTTPS 线路；广告片段与 `#EXT-X-DISCONTINUITY` V1 不清洗 |
+| pomo（生产关闭，聚合来源后置观察） | 七栏目目录，游标分页 | 站内目录搜索 `/?keyword=` | 详情先给基础元数据，再通过多 Provider 异步发现来源与剧集 | 不调用返回 500 的第三方 `parse` 接口，网盘链接不包装为播放候选；上游协议与真机实测未闭环 |
 
-`VodSiteGate` 默认关闭，是站点注册与紧急停用的工程开关。关闭后站点不进入 `VodSiteRegistry`，不创建加载器与适配器，不暴露入口、搜索卡片与直达路由；打开也不代表上游所有线路长期可用。生产放行范围为 `ikanbot`、`ncat22`、`xingfan`，`pomo` 保持关闭。开关状态以 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}}) 的注册表规则为准，直播链路不读取该开关。
+## 各站点解析规则
 
-## 2. 站点事实、能力位与解析边界
+### ikanbot
 
-### 2.1 能力位与事实口径
+**契约边界**：详情与线路解析缺失 `mtype`、`videoId` 等关键字段时返回 `ContractMismatch`，不猜测；播放候选仅接受通过安全白名单的 HTTPS HLS 地址，不把 `.m3u8` 或签名地址回写进播放页引用。
 
-站点能力由 `VodSiteProfile.capabilities` 显式声明，包括 `categories`、`paging`、`search`、`detail`、`detailSecondaryEpisodeFetch`、`multiProvider` 与 `lineSwitch`。能力位描述当前实现的接口范围，不等于上游长期可用性：`search = true` 仍可能因 Token 提取或风控未闭环而不承诺稳定搜索；`paging = false` 的站点界面不展示下一页。
+**解析要点**：电影 `/hot/index-movie-热门.html`、电视剧 `/hot/index-tv-热门.html` 与 `/search?q=` 提供目录与搜索；详情页同时给出标题和 `mtype`，随后请求 `/api/getResN?videoId=...&mtype=1|2`，从 `data.list` 的 `resData` 得到分组、选集与 `url`，按 `sourceId` 与 `episodeId` 精确定位线路。
 
-站点策略标识、通用请求头作用域与 URL 安全规则见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，本节只记录各站点的接口差异与当前解析事实。
+**待核实与测试样本**：真实站点协议与线上播放尚未闭环，当前结论基于脱敏夹具与单测。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
-| 站点 | 主机与基础地址 | `categories` | `paging` | `search` | `detail` | 二次选集拉取 | `multiProvider` | `lineSwitch` | 当前状态 |
-|---|---|---|---|---|---|---|---|---|---|
-| `ikanbot` | `www2.ikanbot.com` | 支持 | 支持 | 支持 | 支持 | 支持 | 支持 | 支持 | 已接入，作为首选源 |
-| `ncat22` | `www.ncat22.com` | 支持 | 不支持 | 能力位支持 | 支持 | 不支持 | 支持 | 支持 | 线路播放已接入；搜索 Token 与真机验收未闭环 |
-| `pomo` | `pomo.mom` | 支持 | 支持 | 支持 | 支持 | 支持 | 支持 | 支持 | 默认关闭；仅离线接入，未放开生产 |
-| `xingfan` | `www.xingfan.cc` | 支持 | 支持 | 支持 | 支持 | 不支持 | 支持 | 支持 | 既有稳定兜底源 |
+### ncat22
 
-以下端点、字段和失败语义是当前实现的契约边界。站点改版时先更新 Fixture 与单测，再调整解析器；不得通过执行页面脚本、反调试、绕过地区或角色限制、绕过人机验证来维持解析。
+**契约边界**：`paging=false`，目录不合成下一页；只解析静态 HTML，不执行 JS，也不绕过挑战或人机验证。播放页拒绝非规范 URL、非 HTTPS 媒体地址与不支持的 `#EXT-X-KEY`。
 
-### 2.2 ikanbot
+**解析要点**：电影 `/channel/1.html`、电视剧 `/channel/2.html`、动漫 `/channel/3.html` 为单页栏目，搜索 `/search?k=` 从页面提取 `t` Token 并随请求携带；`/detail/` 与规范 `/play/{vodId}-{sourceId}-{episodeId}.html` 给出稳定 `sourceId`、`providerId` 和剧集引用，播放页经 302 跟随取 HLS `src`，签名地址只留在会话候选中。
 
-- **目录与详情**：电影热门列表 `/hot/index-movie-热门.html`，剧集热门列表 `/hot/index-tv-热门.html`，分页为 `-p-N.html`；详情与播放页定位为 `/play/{videoId}`。搜索入口为 `/search?q={关键词}`，第一页可验证，真实搜索分页、末页与排序仍需真机复核。
-- **解析接口**：`GET /api/getResN?videoId={videoId}&mtype={1|2}`；`mtype` 只取播放页 `#mtype` 的值，1 表示电影，2 表示剧集。`#mtype` 缺失或非法返回 `ContractMismatch(DETAIL, "mtype")`，不默认猜测。`resData` 是嵌套 JSON 字符串，线路条目的地址分布在以 `$` 分隔的字段中，多地址以 `#` 分隔；只接受以 `.m3u8` 结尾且通过 HTTPS 与安全校验的候选。`state != 1`、外层响应非法或 `resData` 无法解析均返回对应阶段的 `ContractMismatch`。
-- **选集与失败**：`#current_id` 必须与请求的 `videoId` 一致，`#article_title` 缺失视为详情契约失败。选集末尾单个 `#` 忽略，中间出现 `##`、缺 `$`、空地址、非法 URL、非 HTTPS 或非 HLS 地址时跳过该条并计入降级；全部候选被跳过时来源为 `UNAVAILABLE`。若 HLS 清单含相对 `enc.key`，按最终清单的基址解析并逐跳校验。
-- **请求头与 Token**：站点 UA 只发往 `www2.ikanbot.com`；播放页的 `e_token` 只用于本站解析请求，不写日志、不进磁盘、不导出，也不透传给第三方分片或海报请求。`www2.ikanbot.com` 之外的密钥、分片 CDN 与海报通道不携带站点头。
-- **Fixture 契约**：当前 `app/src/test/resources/vod/ikanbot/` 覆盖 `catalog_movie_hot.html`、`catalog_movie_page2.html`、`catalog_tv_hot.html`、`getResN_dirty_resData.json`、`getResN_multi_entry.json`、`getResN_multi_entry_reordered.json`、`getResN_source_pruned.json`、`getResN_state_error.json`、`play_detail_missing_mtype.html`、`play_detail_movie.html`、`play_detail_tv.html`、`playlist_aes128_relative.m3u8`、`search_result.html` 与 `search_result_media.html`。本页列出的未闭环项在 Fixture 中只能标明待核实，不能写成稳定承诺。
+**待核实与测试样本**：真实站点使用许可与线上稳定性尚未闭环，当前结论以离线夹具为准。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
-### 2.3 ncat22
+### xingfan
 
-- **目录与端点**：栏目页 `/channel/1.html`（电影）、`/channel/2.html`（剧集）、`/channel/3.html`（动漫）；`/channel/4.html` 返回 `403`，不绕过并排除。详情为 `/detail/{vodId}.html`，播放页为 `/play/{vodId}-{sourceId}-{episodeId}.html`，搜索为 `/search?k={关键词}&t={token}`。
-- **能力与搜索边界**：当前只声明单页目录，`paging = false`，不合成原站不存在的下一页。`search` 能力位保留，但 `t` Token 的提取、轮换、失效与真机搜索验收尚未闭环，在完成实测前不将搜索视为稳定可用。
-- **线路与选集**：线路来自 `a.source-item`，选集来自 `a.episode-item`；`sourceId` 与 `episodeId` 使用稳定条目标识，不使用数组下标或展示顺序。播放页只解析静态 HTML 中的 `playSource.src` 与 `application/x-mpegURL` 信息，不执行 JavaScript、不启用 WebView 逃逸。缺少 `playSource.src`、地址非 HTTPS 或非 HLS 时返回 `ContractMismatch(PLAYBACK_PAGE, "playSource.src")`。
-- **签名与重定向**：播放页可能返回公网 IPv4 字面量，经 `302` 跳转到另一公网 IPv4 的 `host:port`；分片地址可以是相对路径并携带签名查询串。每跳都重新校验 HTTPS、主机安全与已解析 IP，拒绝环回、私网、链路本地、组播、保留地址以及前导零、十六进制等歧义 IPv4 表示；4 段点分十进制才可作为 IPv4 字面量。密钥标签与 `#EXT-X-DISCONTINUITY` 必须原样保留，不得静默忽略密钥或删除不连续标记。
-- **失败语义**：`401`、`403` 或签名过期先在单集 `reResolveBudget` 内重新获取播放页一次；重取后仍失败按 `GeoOrRoleBlocked` 或 `HttpStatus(403, MEDIA)` 处理。`404` 直接按 `HttpStatus(404, MEDIA)` 处理，不重取；TLS 或主机名校验失败进入 `TlsOrSafetyReject`，不重试该目标。禁止通过修改反调试、控制台、地区或角色状态来恢复播放。
-- **Fixture 契约**：当前 `app/src/test/resources/vod/ncat22/` 覆盖 `catalog_anime_hot.html`、`catalog_movie_hot.html`、`catalog_tv_hot.html`、`detail_multi_source.html`、`detail_reordered.html`、`play_geo_blocked.html`、`play_inline.html`、`play_malformed_source.html`、`play_missing_source.html`、`play_obfuscated.html`、`playlist_clean.m3u8`、`playlist_mixed.m3u8`、`search_missing_token.html` 与 `search_with_token.html`；`channel/4` 拒绝、302 链与播放地址安全由内联或用例构造覆盖。
+**契约边界**：`back.playerla.com` 挑战页与 `cf-mitigated: challenge` 一律拒绝，不绕过；`signed` 线路、指向挑战路径的 `cleanUrl` 与 `smartUrl` 不选用，广告片段与 `#EXT-X-DISCONTINUITY` 原样播放，V1 不清洗。
 
-### 2.4 pomo
+**解析要点**：只登记电视剧 `/dianshiju/`、电影 `/dianying/`、动漫 `/dongman/`、综艺 `/zongyi/` 四个栏目，`/xijupian/` 不在登记范围；索引页按 `index-N` 分页并支持搜索，播放页提取 `zanpiancms_player` 聚合 id，请求 `https://new.playerla.com/api/hub/resolve` 解包 `lines[]`，按 `priority` 降序取通过 HTTPS 校验的直连 `url`。
 
-- **站点与端点**：基础地址为 `https://pomo.mom`；剧集栏目为 `/dianshiju` 与 `/dianshiju/page/{N}`，其他已知栏目包含 `/huayurm`、`/jiating`、`/donghuadadiany`、`/lengmenjiapian`、`/paihangbang` 与 `/sort/12`。详情为 `/{gid}`，搜索为 `/?keyword={关键词}`，播放页为 `/?plugin=plyr_player&gid={gid}`。
-- **数据来源与禁止调用项**：基础元数据从详情页提取标题、年份、地区、类型、别名、国家、导演、时间、语言、演员、简介、剧照与封面；聚合搜索使用 `api.php?type=auto_search&wd={关键词}`，聚合详情使用 `api.php?type=auto_detail&site={source}&id={id}`。`api.php?type=parse&url={episodeUrl}` 在实测中返回 `500`，当前不接入、不调用、不用它生成播放入口。网盘下载、分享链接和提取码只作为元数据展示或忽略，严禁包装为 `VodSourceGroup`、`VodEpisodeRef` 或播放候选。
-- **两段式解析**：详情先返回首屏基础元数据，再按标题或关键词请求 `auto_search`，用命中的来源与 ID 请求 `auto_detail`。两段请求异步执行，可按作品与世代取消，同作品与关键词防抖合并；响应中的 `play_url` 分集串按 `#` 与 `$` 拆解，末尾单个 `#` 忽略，`##`、缺 `$`、空项、非法 URL、非 HTTPS 或非 HLS 地址跳过并计数，全部无效时该来源不可用。
-- **匹配与来源裁决**：匹配只使用规范化片名与可信年份作为最小元数据，海报、地区与题材只作辅助，输出 `EXACT_MATCH`、`AMBIGUOUS`、`NOT_FOUND` 或 `INSUFFICIENT_METADATA`；歧义不自动选首条，不自动起播。来源裁决保持保守：`fengbao`/`暴风` 仅有直连 HLS、没有单集页时 `playPageUrl = null`，不得把 `.m3u8` 填入播放页引用；`xigua`/`西瓜` 的两段短时效跳转在未通过 Fixture 验收前不视为可播，`tiantang`/`天堂` 的 `403` 地区限制归为 `GeoOrRoleBlocked` 并使来源 `UNAVAILABLE`；`feifan`/`非凡` 未验证时保持 `UNVERIFIED`，不注册为可播放来源。`403` 地区或角色限制、`500` 解析失败、接口超时与解析契约错误按阶段返回明确错误，单个来源失败不拖累其他来源组。
-- **开关与 Fixture**：`pomo` 当前不进入生产注册表，只有显式打开后才参与候选池。当前 `app/src/test/resources/vod/pomo/` 覆盖 `auto_detail_data_routes.json`、`auto_detail_feifan.json`、`auto_detail_fengbao.json`、`auto_detail_fengbao_deleted.json`、`auto_detail_fengbao_missing_episode.json`、`auto_detail_fengbao_netdisk.json`、`auto_detail_fengbao_reordered.json`、`auto_detail_mixed.json`、`auto_detail_tiantang.json`、`auto_detail_xigua.json`、`catalog_anime_hot.html`、`catalog_movie_hot.html`、`catalog_tv_hot.html`、`detail_missing_title.html`、`detail_multi_source.html`、`detail_reordered.html`、`play_geo_blocked.html`、`play_inline.html`、`play_malformed_source.html`、`play_missing_source.html`、`play_obfuscated.html`、`search_ambiguous.json`、`search_data_routes.json`、`search_fengbao.json`、`search_fengbao_tiantang.json`、`search_not_found.json`、`search_page.html`、`search_single_source.json` 与 `search_xigua.json`。
+**待核实与测试样本**：`xingfan` 同时承担默认首选目录站角色，上游模板与线路字段变化需要重新比对。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
-### 2.5 xingfan
+### pomo
 
-- **站点与目录**：基础地址为 `https://www.xingfan.cc`；四个现有栏目为电影、电视剧、动漫与综艺，栏目根路径分别为 `/dianying/`、`/dianshiju/`、`/xijupian/`、`/dongman/`、`/zongyi/`，分页为 `/栏目/index-N.html`。HAR 当前观测中综艺栏为空，目录末页、每页条数与站点范围会随上游变化。
-- **搜索**：首页请求为 `GET /search/?wd={UTF-8 百分号编码关键词}`；第二页起为 `/search/{编码关键词}-{N}.html`，不是查询串 `?page=N`。关键词中的 `/` 与 `-` 需要按路径安全方式编码；结果位于 `<main>`，使用 `a.rim-card` 提取，翻页链接来自 `.pagination-wrap li.next > a`，不根据页面文案推断总页数。
-- **详情与线路**：详情标题与海报从 `#hero-section` 提取，海报优先使用 `img.mxu-ar23-cover`，无法取得时使用页面主图元数据；线路入口位于 `#playlist` 的 `data-tab-group=detail-lines`，线路名取按钮文本，`#detail_line_N` 面板中的 `a.episode-link` 为选集入口。播放页的 `zanpiancms_player` 字段提供聚合 ID 与名称，解析请求发往 `https://new.playerla.com/api/hub/resolve`；`back.playerla.com` 的 Cloudflare 挑战页不绕过、不重试成规范来源。
-- **播放与隔离**：返回的线路优先使用 `lines[].url` 中通过 HTTPS 与 HLS 校验的地址；`cleanUrl` 指向 `back.playerla.com` 挑战时不选用，`skipCleaner` 仅在原始地址安全且为 HLS 时生效。清单中的广告片段与 `#EXT-X-DISCONTINUITY` 原样交给播放器，V1 不重写、不清洗、不去广告；HAR 单样本无 `#EXT-X-KEY`，一旦出现密钥标签必须保留并逐跳校验其地址。站点请求头只用于 `www.xingfan.cc` 控制面；`xingfan` 兼容的播放期媒体头仅按 `allowedHeaderHosts` 白名单发送并在跨主机重定向时清空。
-- **Fixture 契约**：`app/src/test/resources/vod/xingfan/` 当前无独立资源文件，`XingfanParserTest` 使用内联脱敏 HTML 与 HLS 样本，新增文件遵守[脱敏 Fixture 规范与清单]({{< relref "/docs/develop/testing/vod#4-脱敏-fixture-规范与清单" >}})。
+**契约边界**：不调用返回 500 的第三方 `parse` 接口，不执行页面脚本，也不访问媒体分片；网盘链接不包装为播放候选，`fengbao` 直链只保留在内存索引，不写入选集引用。
 
-## 3. 搜索聚合与可用性降级
+**解析要点**：站内目录与搜索（`/?keyword=`）取栏目、作品与基础详情；播放来源发现走另一套多 Provider 接口，先 `api.php?type=auto_search` 发现 Provider，再 `api.php?type=auto_detail` 取来源与剧集；`fengbao`、`xigua`、`tiantang`、`feifan` 按稳定 provider 别名归类。
 
-### 3.1 站点侧搜索聚合
+**待核实与测试样本**：生产门禁默认关闭，聚合来源的线上可用性与真机播放尚未闭环。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
-跨站搜索只并发查询 `VodSiteGate` 放行且 `capabilities.search = true` 的站点，站内结果按 `siteKey + workId` 去重，并保留 `ikanbot` → `ncat22` → `xingfan` 的来源顺序。严格匹配、候选自动池和排序规则见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
+## 搜索与可播性边界
 
-### 3.2 “搜得到且可播”降级
+跨站搜索只查询门禁放行且支持搜索的站点，单站失败与其他站隔离；搜到但无可用线路时，详情保留作品与选集信息并禁用播放，禁止静默替换为同名不同作品。跨站匹配与自动选源见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，运行期故障切换见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 
-1. 进入合并卡片的来源先过静态字段、协议与安全预检；缺失必需字段、`UNAVAILABLE`、`UNVERIFIED`、已知 `GeoOrRoleBlocked` 或熔断 `OPEN` 的来源不排入首播位。
-2. 同一卡片内高优先级来源在详情或解析阶段返回 `EmptyPlayableSources`、`ContractMismatch` 或全部线路命中负缓存时，按来源顺序顺延到下一站，直至 `xingfan`。
-3. 单站命中但无可用线路时，详情保留基础片名、封面与简介，显示“暂无可播放线路”并禁用“立即播放”；禁止静默替换为同名不同年份或不同季的作品。
-4. 某站缺集时不补造。跨源只在通过同作品、同季、同集严格匹配且未熔断的来源中查找对应集，找不到则如实显示缺集，不拼造占位剧集。
+## 相关文档
 
-## 4. 自动校验与失效源治理
-
-### 4.1 状态流转
-
-```mermaid
-stateDiagram-v2
-    [*] --> StaticPrecheck: 用户触发起播或切集
-    StaticPrecheck --> NegativeCacheFilter: 字段、协议与安全合法
-    StaticPrecheck --> NextCandidate: 契约、地址或安全校验失败
-    NegativeCacheFilter --> StartPlayback: 未命中负缓存
-    NegativeCacheFilter --> NextCandidate: 命中短期负缓存
-    StartPlayback --> Playing: 首帧就绪
-    StartPlayback --> SameSourceRetry: 可恢复失败或 401/403/410
-    SameSourceRetry --> StartPlayback: 签名重取或同源换线成功
-    SameSourceRetry --> CrossSourceFallback: 同源重解析预算耗尽
-    CrossSourceFallback --> StaticPrecheck: 切换至下一严格匹配来源
-    CrossSourceFallback --> TerminalFailure: 自动池无可用候选
-    NextCandidate --> SameSourceRetry: 同源仍有候选线
-    NextCandidate --> CrossSourceFallback: 同源无候选线
-    TerminalFailure --> [*]: 展示错误与人工选源入口
-```
-
-候选预检、熔断、负缓存、同源重试、跨源回退与世代隔离见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}}) 与 [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。本页只保留站点接入与自动校验状态。
-
-## 5. 站点观测待核实项与验收边界
-
-以下项目只能作为“已知事实待复核”记录，不得在文案中表述为稳定保证：
-
-| 范围 | 待核实项 | 约束 |
-|---|---|---|
-| `ikanbot` | 搜索分页、末页、排序与 `resData` 查询后缀 | 完成 Fixture 与真机复核前，搜索分页不作为承诺 |
-| `ikanbot` | `flag` 全集、额外媒体头、`enc.key` 的最终实例基址 | 只允许通过 HTTPS 与逐跳安全校验的地址 |
-| `ncat22` | 搜索 `t` Token 的获取、轮换、失效与风控表现 | Token 未闭环前不进入稳定搜索路径 |
-| `ncat22` | 签名有效期与 `302` 到公网 IPv4 的长期行为 | 每次起播及重定向逐跳校验，不用静态白名单代替 |
-| `pomo` | `feifan` 来源可用性、详情标题年份提取、限流与防抖边界 | 保持 `UNVERIFIED`，不注册为可播来源 |
-| `pomo` | `tiantang` 地区限制持续时间、`xigua` 跳转时效与栏目全集 | 以 Fixture 与实测为准，不绕过地区或角色限制 |
-| `xingfan` | 目录末页、每页条数与栏目变化，`back.playerla.com` 挑战表现 | 挑战页不绕过，不将单样本可用性外推为长期保证 |
-
-所有站点解析器验收只使用脱敏合成 Fixture，不在测试进程发真实网络请求。Fixture 目录、脱敏自检、测试矩阵与真机退出条件统一见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})。
+- [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})
+- [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})
+- [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})
+- [VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})
