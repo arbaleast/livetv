@@ -7,7 +7,7 @@ aliases:
   - "/docs/develop/data/vod-sources-and-governance"
 ---
 
-本页说明 VOD 可用源顺序、站点接入事实、搜索降级与失效源治理。公共分层、注册表、请求安全、内容模型、缓存与自动择优见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，跨站守卫、脱敏 Fixture 规范与真机退出条件见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-testing" >}})。
+本页说明 VOD 可用源顺序、站点接入事实、搜索降级与失效源治理。公共分层、注册表、请求安全、内容模型、缓存与自动择优见 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，跨站守卫、脱敏 Fixture 规范与真机退出条件见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})。
 
 ## 1. 默认三源顺序与站点门禁
 
@@ -70,7 +70,7 @@ aliases:
 - **搜索**：首页请求为 `GET /search/?wd={UTF-8 百分号编码关键词}`；第二页起为 `/search/{编码关键词}-{N}.html`，不是查询串 `?page=N`。关键词中的 `/` 与 `-` 需要按路径安全方式编码；结果位于 `<main>`，使用 `a.rim-card` 提取，翻页链接来自 `.pagination-wrap li.next > a`，不根据页面文案推断总页数。
 - **详情与线路**：详情标题与海报从 `#hero-section` 提取，海报优先使用 `img.mxu-ar23-cover`，无法取得时使用页面主图元数据；线路入口位于 `#playlist` 的 `data-tab-group=detail-lines`，线路名取按钮文本，`#detail_line_N` 面板中的 `a.episode-link` 为选集入口。播放页的 `zanpiancms_player` 字段提供聚合 ID 与名称，解析请求发往 `https://new.playerla.com/api/hub/resolve`；`back.playerla.com` 的 Cloudflare 挑战页不绕过、不重试成规范来源。
 - **播放与隔离**：返回的线路优先使用 `lines[].url` 中通过 HTTPS 与 HLS 校验的地址；`cleanUrl` 指向 `back.playerla.com` 挑战时不选用，`skipCleaner` 仅在原始地址安全且为 HLS 时生效。清单中的广告片段与 `#EXT-X-DISCONTINUITY` 原样交给播放器，V1 不重写、不清洗、不去广告；HAR 单样本无 `#EXT-X-KEY`，一旦出现密钥标签必须保留并逐跳校验其地址。站点请求头只用于 `www.xingfan.cc` 控制面；`xingfan` 兼容的播放期媒体头仅按 `allowedHeaderHosts` 白名单发送并在跨主机重定向时清空。
-- **Fixture 契约**：`app/src/test/resources/vod/xingfan/` 当前无独立资源文件，`XingfanParserTest` 使用内联脱敏 HTML 与 HLS 样本，新增文件遵守[脱敏 Fixture 规范与清单]({{< relref "/docs/develop/vod-testing#4-脱敏-fixture-规范与清单" >}})。
+- **Fixture 契约**：`app/src/test/resources/vod/xingfan/` 当前无独立资源文件，`XingfanParserTest` 使用内联脱敏 HTML 与 HLS 样本，新增文件遵守[脱敏 Fixture 规范与清单]({{< relref "/docs/develop/testing/vod#4-脱敏-fixture-规范与清单" >}})。
 
 ## 3. 搜索聚合与可用性降级
 
@@ -123,4 +123,4 @@ stateDiagram-v2
 | `pomo` | `tiantang` 地区限制持续时间、`xigua` 跳转时效与栏目全集 | 以 Fixture 与实测为准，不绕过地区或角色限制 |
 | `xingfan` | 目录末页、每页条数与栏目变化，`back.playerla.com` 挑战表现 | 挑战页不绕过，不将单样本可用性外推为长期保证 |
 
-所有站点解析器验收只使用脱敏合成 Fixture，不在测试进程发真实网络请求。Fixture 目录、脱敏自检、测试矩阵与真机退出条件统一见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/vod-testing" >}})。
+所有站点解析器验收只使用脱敏合成 Fixture，不在测试进程发真实网络请求。Fixture 目录、脱敏自检、测试矩阵与真机退出条件统一见 [VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})。

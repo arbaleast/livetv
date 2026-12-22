@@ -6,6 +6,8 @@ weight: 70
 aliases: ["/docs/testing", "/docs/dev/testing"]
 ---
 
+VOD 多站专项验收、脱敏 Fixture 规范、稳定性矩阵与外部站点实测见[VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})。
+
 ## 快速跑通测试
 
 所有测试与构建命令统一附带 `--console=plain --no-daemon`，完整的构建、单测、Lint 命令表与报告路径见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})；本节只讲测试分层与真机门禁。失败定位可用可视化报告 `app/build/reports/tests/testDebugUnitTest/index.html`，或命令行 `grep -rn "<failure" app/build/test-results/testDebugUnitTest/`。
@@ -132,6 +134,6 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 - **`animationsDisabled = true`**：命令行统一关动画，避免 CI 与开发机表现不一致。
 
 > [!NOTE]
-> 新增或扩展仪器测试基础设施仍按文档先行门禁：先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。VOD 线路选源与播放接缝的验证设计与故障注入项见[VOD 多站验证与双端验收规格]({{< relref "/docs/develop/vod-testing" >}})。
+> 新增或扩展仪器测试基础设施仍按文档先行门禁：先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。VOD 线路选源与播放接缝的验证设计与故障注入项见[VOD 多站验证与双端验收规格]({{< relref "/docs/develop/testing/vod" >}})。
 
-现状：手机真机 `OP5D2BL1` 已完成目录→详情→实播的 L1→L3 验收，并完成连续 3 轮、每轮 18/18 全绿的仪器化回归；电视端与手机共用 `VodPlayerActivity` 播放壳，端到端真机回归仍按[VOD 验收规格]({{< relref "/docs/develop/vod-testing" >}})补齐。VOD 入口仅在 Debug 构建且站点启用时可见，生产构建隐藏。
+现状：手机真机 `OP5D2BL1` 已完成目录→详情→实播的 L1→L3 验收，并完成连续 3 轮、每轮 18/18 全绿的仪器化回归；电视端与手机共用 `VodPlayerActivity` 播放壳，端到端真机回归仍按[VOD 验收规格]({{< relref "/docs/develop/testing/vod" >}})补齐。VOD 入口仅在 Debug 构建且站点启用时可见，生产构建隐藏。

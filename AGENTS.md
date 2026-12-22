@@ -17,7 +17,7 @@
 | 从零配环境、编译第一个 APK（新手向） | `docs/content/docs/develop/quickstart.md` |
 | 查日常构建命令、Intent Extra 契约、ADB 调试与抓日志 | `docs/content/docs/reference/commands.md` |
 | 查工具链版本基线、运行期阈值常量与存储边界 | `docs/content/docs/reference/parameters.md` |
-| 写单测、评估守卫测试与真机回归风险 | `docs/content/docs/develop/testing.md` |
+| 写单测、评估守卫测试与真机回归风险 | `docs/content/docs/develop/testing/_index.md` |
 
 ## 2. 全局硬约束
 

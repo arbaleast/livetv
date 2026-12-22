@@ -17,7 +17,7 @@ docs/
         ├── _index.md                 # 文档总入口与导航表
         ├── introduction.md           # 简介（Introduction）：产品定位、双端频道差异与边界
         ├── guide/                    # 入门篇 / 使用篇（Basics）：环境准备、安装、设置与双端操作
-        ├── develop/                  # 进阶篇 / 开发篇（Advanced）：横切工程 + 四层语义分区，子目录仅 data / player / ui
+        ├── develop/                  # 进阶篇 / 开发篇（Advanced）：横切工程 + 四层语义分区，子目录仅 data / player / ui / testing
         ├── reference/                # 参考手册（Reference）：命令 / 日志契约与版本 / 阈值唯一权威表
         ├── appendix/                 # 附录（Appendix）：术语表、故障处理、版本说明、反馈与免责声明
         └── archive/                  # 历史档案（保留顶部历史横幅，不充当现行功能说明）
@@ -45,7 +45,7 @@ docs/
 | 播放内核（`player/`） | Media3 播控管线、分片解密、302 清头、超分与广告静音、WebView 兜底引擎闭环 | 签名算法与选源细节、存储落点清单、UI 分流规则 |
 | 交互与界面（`ui/`） | 双端入口分流、遥控器按键拦截、触控浮层、节目单界面接线 | 数据契约、播控细节、单向依赖红线 |
 
-物理路径按层归一，子目录只允许 `data`、`player`、`ui` 三个，禁止在 `develop/` 根下新增专题目录或按设备切目录。
+物理路径按层归一，子目录只允许 `data`、`player`、`ui`、`testing` 四个，禁止在 `develop/` 根下新增专题目录或按设备切目录。
 
 | 主题 | 唯一落点 | 相邻主题用链接指向 |
 |---|---|---|
@@ -53,7 +53,7 @@ docs/
 | 五类数据、存储边界、签名选源、鉴权、EPG 链路 | `develop/data/` | 播控参数链 `player/`，界面接线链 `ui/` |
 | Media3 管线、分片解密、WebView 兜底 | `develop/player/` | 数据来源链 `data/`，界面入口链 `ui/` |
 | 双端分流、按键拦截、节目单界面 | `develop/ui/` | 数据契约链 `data/`，播控链 `player/` |
-| 环境、构建、测试 | `develop/quickstart.md`、`develop/testing.md` | 架构链 `architecture` |
+| 环境、构建、测试 | `develop/quickstart.md`、`develop/testing/_index.md` | 架构链 `architecture` |
 
 ### UI 文档约束
 

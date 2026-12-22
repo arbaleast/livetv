@@ -37,7 +37,7 @@ const REQUIRED_KEY_DOCS = [
   'docs/content/docs/archive/vod-p5-ui-and-interaction.md',
 ];
 const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'reference', 'appendix', 'archive']);
-const ALLOWED_DEVELOP_SUBDIRS = new Set(['data', 'player', 'ui']);
+const ALLOWED_DEVELOP_SUBDIRS = new Set(['data', 'player', 'ui', 'testing']);
 
 // ============================================================
 // 三层互斥符号定义（与 Phase 0b 同口径；☑ U+2611 仅归层 1）
@@ -319,7 +319,7 @@ function findUnexpectedDevelopSubdirs(developRoot = path.join(DOCROOT, 'develop'
 }
 function checkDevelopDirWhitelist(errors, errorsPush) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
-  for (const d of findUnexpectedDevelopSubdirs()) push(d, 1, 'UNEXPECTED_DEVELOP_SUBDIR: develop/ 下仅允许 data / player / ui');
+  for (const d of findUnexpectedDevelopSubdirs()) push(d, 1, 'UNEXPECTED_DEVELOP_SUBDIR: develop/ 下仅允许 data / player / ui / testing');
 }
 
 // ============================================================
@@ -1002,7 +1002,8 @@ function runSelfTest() {
 
     group('C4 静态规则矩阵（目录白名单/职责边界/横幅/内部编号）', () => {
       assert.deepEqual(findUnexpectedDocsSubdirs(DOCROOT), []);
-      // develop/ 子目录白名单：真实仓库仅 data / player / ui；合成目录下多余子目录被检出。
+      // develop/ 子目录白名单：真实仓库仅 data / player / ui / testing；合成目录下多余子目录被检出。
+      assert.ok(ALLOWED_DEVELOP_SUBDIRS.has('testing'), 'testing 未列入 develop 子目录白名单');
       assert.deepEqual(findUnexpectedDevelopSubdirs(), [], '真实 develop/ 含越界子目录');
       const synthDev = path.join(tmpRoot, 'develop-wl');
       fs.mkdirSync(path.join(synthDev, 'data'), { recursive: true });

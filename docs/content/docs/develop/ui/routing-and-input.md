@@ -38,7 +38,7 @@ flowchart TD
 > [!IMPORTANT]+ CCTV 原生优先
 > 除 4K 点播轮播天生走 WebView 外，所有央视频道一律优先原生播放；只有原生解析或起播失败才降级兜底，且在兜底选台抽屉里再选 `cctv1`–`cctv17` 会回流原生，不会长期停留在 WebView。本页只保留入口级分流概览；WebView 的接管时机、预热保活与尾帧交接等引擎闭环见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，全局装配与单向依赖红线见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
 
-影视入口是独立于直播切台序列的另一条路径：仅在 Debug 构建且 `VodEntryVisibilityPolicy` 放行时可见，进入后由 `ui/vod/` 的目录、详情、播放三级宿主承接，播放页复用 `PlayerManager` 的 VOD 会话入口而不走直播的选源与切台逻辑，返回逐级退出、不回落直播频道墙。三级界面的交互设计、门控与双端验收条件见[VOD 多站验证与双端验收规格]({{< relref "/docs/develop/vod-testing" >}})。
+影视入口是独立于直播切台序列的另一条路径：仅在 Debug 构建且 `VodEntryVisibilityPolicy` 放行时可见，进入后由 `ui/vod/` 的目录、详情、播放三级宿主承接，播放页复用 `PlayerManager` 的 VOD 会话入口而不走直播的选源与切台逻辑，返回逐级退出、不回落直播频道墙。三级界面的交互设计、门控与双端验收条件见[VOD 多站验证与双端验收规格]({{< relref "/docs/develop/testing/vod" >}})。
 
 ### 设备形态判定（`util/DeviceUtils`）
 
