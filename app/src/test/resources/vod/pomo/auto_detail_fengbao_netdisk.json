@@ -1,0 +1,18 @@
+{
+  "code": 0,
+  "data": {
+    "sources": [
+      {
+        "site": "fengbao",
+        "id": "f1001",
+        "routes": [
+          {
+            "line_id": "main",
+            "name": "暴风主线",
+            "play_url": "第1集$https://media.pomo-fixture.example/fengbao/main-ep1.m3u8#第2集$https://pan.fixture.example/s/fixture-pomo#第3集$magnet:?xt=urn:btih:fixturepomo#"
+          }
+        ]
+      }
+    ]
+  }
+}

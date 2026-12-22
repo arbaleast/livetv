@@ -1,0 +1,23 @@
+{
+  "code": 0,
+  "data": {
+    "sources": [
+      {
+        "site": "fengbao",
+        "id": "f1001",
+        "routes": [
+          {
+            "line_id": "main",
+            "name": "暴风主线",
+            "play_url": "第1集$https://media.pomo-fixture.example/fengbao/main-ep1.m3u8#第2集$https://media.pomo-fixture.example/fengbao/main-ep2.m3u8#"
+          },
+          {
+            "line_id": "backup",
+            "name": "暴风备用",
+            "play_url": "第1集$https://media.pomo-fixture.example/fengbao/backup-ep1.m3u8#"
+          }
+        ]
+      }
+    ]
+  }
+}

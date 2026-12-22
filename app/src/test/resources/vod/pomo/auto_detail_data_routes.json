@@ -1,0 +1,14 @@
+{
+  "code": 0,
+  "data": {
+    "site": "fengbao",
+    "id": "f2001",
+    "routes": [
+      {
+        "line_id": "main",
+        "name": "暴风主线",
+        "play_url": "第1集$https://media.pomo-fixture.example/fengbao/data-ep1.m3u8#"
+      }
+    ]
+  }
+}

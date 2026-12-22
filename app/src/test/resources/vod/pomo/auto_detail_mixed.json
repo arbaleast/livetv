@@ -1,0 +1,29 @@
+{
+  "code": 0,
+  "data": {
+    "sources": [
+      {
+        "site": "fengbao",
+        "id": "f1001",
+        "routes": [
+          {
+            "line_id": "main",
+            "name": "暴风主线",
+            "play_url": "第1集$https://media.pomo-fixture.example/fengbao/mixed-ep1.m3u8#"
+          }
+        ]
+      },
+      {
+        "site": "xigua",
+        "id": "x1001",
+        "routes": [
+          {
+            "line_id": "main",
+            "name": "西瓜主线",
+            "play_url": "第1集$https://pomo-fixture.example/?plugin=plyr_player&gid=4001#"
+          }
+        ]
+      }
+    ]
+  }
+}
