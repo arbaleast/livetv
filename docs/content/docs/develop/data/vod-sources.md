@@ -57,11 +57,11 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 
 ## 搜索与可播性边界
 
-跨站搜索只查询门禁放行且支持搜索的站点，单站失败与其他站隔离；搜到但无可用线路时，详情保留作品与选集信息并禁用播放，禁止静默替换为同名不同作品。跨站匹配与自动选源见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，运行期故障转移见[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+跨站搜索只查询门禁放行且支持搜索的站点，单站失败与其他站隔离；搜到但无可用线路时，详情保留作品与选集信息并禁用播放，禁止静默替换为同名不同作品。跨站匹配与自动选源见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，运行期故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 
 ## 相关文档
 
 - [点播数据架构]({{< relref "/docs/develop/data/vod" >}})
-- [点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})
+- [点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})
 - [点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})
 - [点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})

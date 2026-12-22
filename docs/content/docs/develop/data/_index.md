@@ -201,4 +201,4 @@ flowchart TD
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控与故障转移见[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控与故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。

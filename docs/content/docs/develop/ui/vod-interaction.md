@@ -5,10 +5,10 @@ description: 点播目录、搜索、详情与播放页在手机端与电视端�
 weight: 65
 ---
 
-本页说明点播双端目录、搜索、详情与播放页的页面层级、入口、选集来源态、手势、D-Pad 焦点与共享播放壳交互约束。视觉语义色板、材质与安全区以[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})为准，双端路由与按键分发见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，播放会话状态机、one-shot 交接与故障转移见[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，运行期阈值与字号见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+本页说明点播双端目录、搜索、详情与播放页的页面层级、入口、选集来源态、手势、D-Pad 焦点与共享播放壳交互约束。视觉语义色板、材质与安全区以[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})为准，双端路由与按键分发见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，播放会话状态机、one-shot 交接与故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，运行期阈值与字号见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 > [!NOTE] 职责边界
-> 本页只定义 Mobile 与 Android TV 双端的点播界面层级、交互流程、状态展示与输入约束。多源并发编排、站点优先级裁决与跨站匹配算法归数据层（[点播数据架构]({{< relref "/docs/develop/data/vod" >}})与[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})）；播放期线路重试、自动切线与跨源续播归播放层（[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})）；跨层验收口径见测试层（[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})）。界面层只消费数据层输出的 `VodAsyncSourcesState` / `VodWorkDetail` 与播放层 `VodSessionController` 的会话状态，不维护第二套健康状态机或播放状态。
+> 本页只定义 Mobile 与 Android TV 双端的点播界面层级、交互流程、状态展示与输入约束。多源并发编排、站点优先级裁决与跨站匹配算法归数据层（[点播数据架构]({{< relref "/docs/develop/data/vod" >}})与[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})）；播放期线路重试、自动切线与跨源续播归播放层（[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})）；跨层验收口径见测试层（[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})）。界面层只消费数据层输出的 `VodAsyncSourcesState` / `VodWorkDetail` 与播放层 `VodSessionController` 的会话状态，不维护第二套健康状态机或播放状态。
 
 ## 1. 页面层级与双端入口隔离
 
@@ -33,7 +33,7 @@ flowchart TD
 - **双门禁显隐**：入口可见性由 `VodSiteGate` 放行站点集合与 `VodEntryVisibilityPolicy` 共同决定，严禁常显死按钮；无已放行站点时入口完全隐藏、不占布局与焦点，零实例化点播类。`VodCatalogActivity` 保留二次纵深防御校验。
 - **Mobile 单宿主水平分页**：`MobileMainActivity` 保留唯一固定顶栏与左右跟手滑动分页（覆盖竖屏与 `w600dp` 宽屏布局），影视目录逻辑封装于 `VodCatalogPaneController`。门控开启时顶栏左侧呈现“直播 | 影视”切换与插值短底线，滑向影视页时根层氛围平滑融黑，右上角搜索与刷新按当前激活页分发；采用真实懒加载，首次选中或主动拖向影视页时才挂载视图并触发加载。门控关闭时退化为单页纯直播标题。
 - **TV 独立入口**：仅在门控可见时向 `MainBrowseFragment` 设置行追加点播动作项，点击进入独立 `VodCatalogActivity`，不侵入直播频道表或 `TvPlayerActivity`；TV 端播放页保持独立 OSD，不复用手机触控布局。
-- **纯归约层边界**：`domain/vod/ui/` 仅承载零 Android 依赖的纯状态归约辅助，不维护第二套播放会话状态；会话世代、线路游标与重试预算严格归属[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+- **纯归约层边界**：`domain/vod/ui/` 仅承载零 Android 依赖的纯状态归约辅助，不维护第二套播放会话状态；会话世代、线路游标与重试预算严格归属[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 
 ## 2. L1 目录与 L1.5 跨站搜索
 

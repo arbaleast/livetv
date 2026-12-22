@@ -169,7 +169,7 @@ aliases:
 
 ### 9.1 运行期动作边界
 
-错误枚举到运行期动作的映射以[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的 `VodSessionController` 故障动作矩阵为准，错误分类见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，界面不转发上游原始错误文本。验收时仍按第 2、3、5、6 节的断言检查重试、切换来源与终态，不再在本页重复动作表。
+错误枚举到运行期动作的映射以[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的 `VodSessionController` 故障动作矩阵为准，错误分类见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，界面不转发上游原始错误文本。验收时仍按第 2、3、5、6 节的断言检查重试、切换来源与终态，不再在本页重复动作表。
 
 ### 9.2 风险追踪
 

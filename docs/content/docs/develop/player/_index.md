@@ -19,7 +19,7 @@ weight: 40
 4. [4K 点播迁原生 Media3]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})：点播洗牌袋、纯 HTTP 解析与原生状态机；当前 `cctv4k` 因 wasm 解密 trap 临时回退 WebView。
 5. [4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})：VOD 导出族分派与会话驱动，当前仅保留设计与离线验证依据。
 6. [性能监测与 Debug 工具]({{< relref "/docs/develop/player/playback-perf-debug" >}})：双引擎性能打点、结构化日志、HUD 与故障注入。
-7. [点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})：`PlayerManager` VOD 独立入口、Media3 快失败策略、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移。
+7. [点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})：`PlayerManager` VOD 独立入口、Media3 快失败策略、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移。
 
 > [!NOTE]
 > 当前 4K 路由事实以[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})和[央视流本地解密]({{< relref "/docs/develop/player/stream-decrypt" >}})为准：`cctv4k` 暂因原生 wasm 解密 trap 回退 WebView，4K 解密页保留为历史实现依据。
