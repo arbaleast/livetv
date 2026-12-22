@@ -29,7 +29,13 @@ const CONTENT = path.join(ROOT, 'docs', 'content');
 const DOCROOT = path.join(CONTENT, 'docs');
 const README = path.join(ROOT, 'README.md');
 const ROOT_AGENTS = path.join(ROOT, 'AGENTS.md');
+const DOCS_AGENTS = path.join(ROOT, 'docs', 'AGENTS.md');
 const DEPRECATED = ['docs/content/docs/dev/', 'docs/content/docs/develop/cctv/', 'docs/content/docs/design/'];
+const REQUIRED_KEY_DOCS = [
+  'docs/content/docs/develop/ui/design-system.md',
+  'docs/content/docs/archive/tv-cinematic-broadcast-redesign.md',
+  'docs/content/docs/archive/vod-p5-ui-and-interaction.md',
+];
 const ALLOWED_DOCS_SUBDIRS = new Set(['guide', 'develop', 'reference', 'appendix', 'archive']);
 const ALLOWED_DEVELOP_SUBDIRS = new Set(['data', 'player', 'ui']);
 
@@ -195,14 +201,34 @@ function checkDuplicateH1(errors, errorsPush) {
     }
   }
 }
-function checkDeprecatedPaths(errors, errorsPush) {
+function checkDeprecatedPaths(errors, errorsPush, repoRoot = ROOT) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
-  const targets = walkMd(CONTENT).concat([README, ROOT_AGENTS]);
+  const contentRoot = path.join(repoRoot, 'docs', 'content');
+  const extras = [
+    path.join(repoRoot, 'README.md'),
+    path.join(repoRoot, 'AGENTS.md'),
+    path.join(repoRoot, 'docs', 'AGENTS.md'),
+    path.join(repoRoot, 'docs', 'data', 'home.yaml'),
+    path.join(repoRoot, 'docs', 'data', 'home.yml'),
+  ];
+  const targets = walkMd(contentRoot).concat(extras);
   for (const p of targets) {
     if (!fs.existsSync(p)) continue;
+    const r = rel(p, repoRoot);
+    // archive/ 历史正文豁免物理旧路径检查（checkRelrefs 仍校验 archive/ 内所有 relref）。
+    if (isArchive(r)) continue;
     readText(p).split('\n').forEach((line, i) => {
-      for (const dep of DEPRECATED) if (line.includes(dep)) push(rel(p), i + 1, `DEPRECATED_PATH: 残留 ${dep}`);
+      for (const dep of DEPRECATED) if (line.includes(dep)) push(r, i + 1, `DEPRECATED_PATH: 残留 ${dep}`);
     });
+  }
+}
+function checkRequiredKeyDocs(errors, errorsPush, repoRoot = ROOT) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const relDoc of REQUIRED_KEY_DOCS) {
+    const abs = path.join(repoRoot, relDoc);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      push(relDoc, 1, 'REQUIRED_DOC_MISSING: 关键设计或归档文档缺失');
+    }
   }
 }
 function checkRelrefs(errors, errorsPush) {
@@ -434,6 +460,7 @@ function runStatic() {
   checkHomeData(errors);
   checkDuplicateH1(errors);
   checkDeprecatedPaths(errors);
+  checkRequiredKeyDocs(errors);
   checkRelrefs(errors);
   checkReadmeLinks(errors);
   checkSymlinks(errors);
@@ -453,7 +480,8 @@ function runStatic() {
   console.log(`  - ${nDocs} 篇文档 Front Matter 合规（含 title / weight）`);
   console.log('  - OINK 根首页数据文件（docs/data/home.yaml）存在且包含 sections');
   console.log('  - 正文无一级 # 标题（已跳过代码围栏）');
-  console.log('  - 无废弃 dev/ 与 develop/cctv/ 路径残留');
+  console.log('  - 无废弃 dev/、develop/cctv/ 与 design/ 路径残留');
+  console.log(`  - 关键设计文档存在性守卫：${REQUIRED_KEY_DOCS.length}/${REQUIRED_KEY_DOCS.length} 存在`);
   console.log(`  - ${nRelref} 处 relref 目标全部存在；README 相对链接/图片全部存在`);
   console.log('  - 逐级 symlink 拦截：无符号链接');
   console.log('  - 目录白名单：docs/content/docs/ 分区目录、develop/ 子目录全部合法');
@@ -474,10 +502,10 @@ function hasHugo() {
 }
 
 module.exports = {
-  ROOT, CONTENT, DOCROOT, README, DEPRECATED,
+  ROOT, CONTENT, DOCROOT, README, ROOT_AGENTS, DOCS_AGENTS, DEPRECATED, REQUIRED_KEY_DOCS,
   ALLOW_TEXT_PRESENTATION_EP, BLOCK_UNICODE_EMOJI_RE, BLOCK_STATUS_GLYPH_RE, BLOCK_DECORATIVE_SYMBOL_RE,
   scanSymbols, codePoint, fmBlock, walkMd, walkAll, bodyLines, hugoPath, collectResolvable, isUnder, stripInlineCode,
-  checkFrontMatter, checkDuplicateH1, checkDeprecatedPaths, checkRelrefs, checkReadmeLinks,
+  checkFrontMatter, checkDuplicateH1, checkDeprecatedPaths, checkRequiredKeyDocs, checkRelrefs, checkReadmeLinks,
   checkSymlinks, findUnexpectedDocsSubdirs, checkDirWhitelist, findUnexpectedDevelopSubdirs, checkDevelopDirWhitelist,
   isArchive, symbolTarget, USER_LIKE, boundaryLeaks, sourceCoordLeaks, internalIdLeaks,
   relrefTarget, inlineCodeSpans, bareOrCodeRelrefFindings,
@@ -982,11 +1010,24 @@ function runSelfTest() {
       const synthBad = findUnexpectedDevelopSubdirs(synthDev);
       assert.equal(synthBad.length, 1, '越界 develop 子目录未检出');
       assert.ok(synthBad[0].endsWith('develop-wl/bogus'), '检出的不是越界子目录');
-      // 废弃路径清单必须同时含 dev/ 与 develop/cctv/。
+      // 废弃路径真实文件自测：拦截 docs/AGENTS.md、home.yaml、develop/ 残留物理路径；放行 archive/ 正文与 YAML aliases。
       assert.ok(DEPRECATED.includes('docs/content/docs/dev/'));
       assert.ok(DEPRECATED.includes('docs/content/docs/develop/cctv/'));
       assert.ok(DEPRECATED.includes('docs/content/docs/design/'));
-      assert.ok(!'aliases: ["/docs/design"]'.includes('docs/content/docs/design/'), '合法 /docs/design alias 不应触发废弃目录检查');
+      const synthDep = path.join(tmpRoot, 'dep-repo');
+      const writeDep = (rr, ss) => { const p = path.join(synthDep, rr); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ss); };
+      writeDep('docs/AGENTS.md', '旧路径 docs/content/docs/design/foo.md\n');
+      writeDep('docs/data/home.yaml', 'note: "docs/content/docs/design/bar.md"\n');
+      writeDep('docs/content/docs/develop/bad.md', '---\ntitle: B\nweight: 1\n---\n残留 docs/content/docs/design/baz.md\n');
+      writeDep('docs/content/docs/archive/hist.md', '---\ntitle: H\nweight: 1\n---\n> 历史档案\n提及 docs/content/docs/design/old.md\n');
+      writeDep('docs/content/docs/develop/roadmap.md', '---\ntitle: R\nweight: 1\naliases: ["/docs/design", "/docs/design/epg"]\n---\n正文合规\n');
+      const depErrs = [];
+      checkDeprecatedPaths(depErrs, null, synthDep);
+      assert.ok(depErrs.some(e => e.startsWith('docs/AGENTS.md:')), 'docs/AGENTS.md 残留物理路径未拦截');
+      assert.ok(depErrs.some(e => e.startsWith('docs/data/home.yaml:')), 'docs/data/home.yaml 残留物理路径未拦截');
+      assert.ok(depErrs.some(e => e.startsWith('docs/content/docs/develop/bad.md:')), 'develop/ 残留物理路径未拦截');
+      assert.ok(!depErrs.some(e => e.startsWith('docs/content/docs/archive/hist.md:')), 'archive/ 正文历史路径不应误报');
+      assert.ok(!depErrs.some(e => e.startsWith('docs/content/docs/develop/roadmap.md:')), '合法 /docs/design alias 不应触发废弃目录检查');
       assert.ok(boundaryLeaks('docs/content/docs/introduction.md', '见 TvPlayerActivity.kt 与 app/src/main').length >= 2);
       assert.equal(boundaryLeaks('docs/content/docs/archive/old.md', 'TvPlayerActivity.kt').length, 0);
       assert.ok(sourceCoordLeaks('docs/content/docs/develop/architecture.md', '见 Foo.kt:12 与 Bar.kt:20-25').length >= 2);
