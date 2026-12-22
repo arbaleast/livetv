@@ -10,7 +10,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## 数据全景与分层设计
 
-所有领域模型和处理策略集中在 `domain` 包（零 Android 依赖的纯 Kotlin），`data` 包负责抓包、签名、DTO 映射与线程切换；完整包结构、单向依赖红线与装配方式见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。五类数据各走一条独立链路，互不写对方的存储。
+所有领域模型和处理策略集中在 `domain` 包（零 Android 依赖的纯 Kotlin），`data` 包负责抓包、签名、DTO 映射与线程切换；完整包结构、单向依赖红线与装配方式见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。各类数据各走独立链路，不互写对方的存储。
 
 | 数据类别 | 领域模型（`domain`） | 来源与解析（`data`） | 处理协调 | 存储归属 |
 |---|---|---|---|---|
@@ -25,13 +25,13 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## VOD 影视内容数据
 
-VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、站点装配、内容模型、三级懒加载、缓存与持久化边界见[VOD 多站架构与数据缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，站点事实、元数据路由与来源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，本节只固定数据结构与存储契约。
+VOD 是独立于直播的数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。站点接入与处理流程见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，站点事实与来源治理见[VOD 多源治理与站点接入]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})，本节说明数据结构与存放位置。
 
-**结构**。`VodCategory` 是站点下的影视分类；`VodWorkSummary` 是列表条目，`VodWorkDetail` 是含剧集列表的详情，`VodEpisode` 持剧集标题与唯一定位引用 `VodEpisodeRef`（站点、作品、播放源、剧集标识与播放页地址）。播放源与线路是瞬态对象，复用 P1 协议里的 `VodLineCandidate` 与 `VodResolvedSession`，不进内容模型。站点画像与解析器版本由 `VodSiteProfileValidator` 校验，未知版本或策略标识直接拒绝。
+**结构**。`VodCategory` 是站点下的影视分类；`VodWorkSummary` 是列表条目，`VodWorkDetail` 是含剧集列表的详情，`VodEpisode` 持剧集标题与定位引用 `VodEpisodeRef`（站点、作品、Playback Provider、来源分组、剧集标识与播放页地址）。播放线路是瞬态对象，使用 `VodLineCandidate` 与 `VodResolvedSession`，不进入内容模型。站点画像与解析器版本由 `VodSiteProfileValidator` 校验，未知版本或策略标识直接拒绝。
 
-**处理**。目录、详情、线路解析分三级懒加载，各自带世代与在途标记，过期回包不提交给界面或会话；目录按站点与分类分页合并，详情失败不覆盖已缓存详情，线路解析结果交给 `PlayerManager` 的 VOD 会话入口。线路选择、URL 安全校验与请求头隔离是 `domain/vod/` 纯策略，互不混淆；站点启用与紧急停用由 `VodSiteGate` 控制；生产装配放行 `ikanbot`、`ncat22`、`xingfan`，`pomo` 默认关闭，入口仍仅在 Debug 构建显示。
+**处理**。目录、详情、线路解析三级懒加载，过期回包不提交给界面或播放会话；目录按站点与分类分页合并，详情失败不覆盖已缓存详情，线路解析结果交给 `PlayerManager` 的 VOD 会话入口。线路选择、URL 安全校验与请求头隔离由 `domain/vod/` 纯策略负责；`VodSiteGate` 控制站点启用与紧急停用；当前生产装配放行 `ikanbot`、`ncat22`、`xingfan`，`pomo` 默认关闭；界面入口在 Debug 构建可见。
 
-**存储**。VOD 存储按内存运行态与私有磁盘缓存严格分离：详情快照、线路会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）与短期负缓存（`VodLineNegativeCache`）仅驻留进程内存，进程结束即释放，严禁落盘流地址、签名 URL、Token、Cookie 或原始 HTML；L1 首屏兜底快照（`VodCatalogSnapshotStore`）、海报字节缓存（`VodPosterDiskCache`）、搜索历史（`VodSearchHistoryStore`）与聚合源质量统计（`FileVodSourceQualityStore`）落在应用私有目录，受门控、TTL 与 schema 版本约束，具体明细见下方[存储边界总表](#storage-boundary-table)。
+**存储**。目录快照、搜索历史、海报缓存与来源质量统计存放在应用私有目录或偏好中；目录、详情、会话与线路解析的运行状态和一次性清单只留在进程内存。各存储的归属类、是否跨进程保留与清理方式见下方[存储边界总表](#storage-boundary-table)，缓存使用方式与异常处理见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache#7-内容模型缓存隔离与持久化边界" >}})。
 
 ## 频道目录数据
 
@@ -159,7 +159,7 @@ flowchart TD
 
 ## 存储边界总表
 
-判断一份数据该放哪里，看它要不要跨进程存活、是不是随包只读；这张表是全项目存储边界的唯一权威。运行阈值（缓存有效期、冷却窗口、重试上限、请求超时与体积上限）与工具链版本集中在[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本页只讲机制与符号名。
+判断一份数据该放哪里，看它要不要跨进程存活、是不是随包只读；下表列出全项目存储边界。运行阈值（缓存有效期、冷却窗口、重试上限、请求超时与体积上限）与工具链版本集中在[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本页只讲机制与符号名。
 
 | 数据类别 | 进程内存态 | 磁盘态 | 归属类 | 进程重启后 | 生命周期与清理 |
 |---|---|---|---|---|---|
