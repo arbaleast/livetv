@@ -28,7 +28,7 @@ section_index: cards
 |---|---|---|
 | 工程辅助 | [第一次构建与运行]({{< relref "/docs/develop/quickstart" >}}) | 从零配环境、编译装机的新手路径 |
 | 架构骨架 | [代码地图与分层架构]({{< relref "/docs/develop/architecture" >}}) | 单模块包结构、全局装配与单向依赖红线 |
-| 架构骨架 | [设计与路线图]({{< relref "/docs/develop/roadmap" >}}) | 五项核心架构取舍、已放弃方案、当前演进方向与延期项 |
+| 架构骨架 | [开发路线图]({{< relref "/docs/develop/roadmap" >}}) | 按现在、接下来与暂缓探索列出功能方向，附简短架构取舍与历史入口 |
 | 数据与领域 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}}) | 六类数据的模型、抓取解析与存储边界总表 |
 | 数据与领域 | [MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}}) | MGTV 本地签名、四条件过滤、黄金向量守卫与会话缓存刷新 |
 | 数据与领域 | [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}}) | VOD 多站装配、内容模型、三级懒加载与缓存持久化边界 |
