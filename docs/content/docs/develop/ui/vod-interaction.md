@@ -5,7 +5,7 @@ description: VOD 目录、搜索、详情与播放页在手机端与电视端的
 weight: 65
 ---
 
-本页是 VOD 双端界面与交互的唯一真源，覆盖页面层级、双端入口与懒加载、L1 / L1.5 / L2 / L3 布局与状态契约、TV D-Pad 焦点、Mobile 手势仲裁以及共享 `MobilePlayerChrome` 点播模式规格。视觉语义色板、材质与安全区以[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})为准，双端路由与按键分发底层机制见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，播控会话状态机、one-shot 交接与故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，运行期阈值与字号见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。早期单站阶段设计原稿归档见[VOD 界面交互历史档案]({{< relref "/docs/archive/vod-p5-ui-and-interaction" >}})。
+本页说明 VOD 双端目录、搜索、详情与播放页的页面层级、入口、选集来源态、手势、D-Pad 焦点与共享播放壳交互约束。视觉语义色板、材质与安全区以[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})为准，双端路由与按键分发见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，播控会话状态机、one-shot 交接与故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，运行期阈值与字号见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ## 1. 页面层级与双端入口隔离
 
@@ -46,7 +46,7 @@ flowchart TD
 
 ### 2.2 L1.5 影视搜索页
 
-- **多站跨源聚合**：查询 `VodSiteGate` 放行且声明 `search = true` 的站点，`EXACT_MATCH` 合并单卡，`AMBIGUOUS` 与 `INSUFFICIENT_METADATA` 独立展示且不自动起播；`ncat22` 在搜索 Token 与真机验收闭环前不作稳定搜索承诺。（说明：早期单站草案中“仅单站星帆检索、不做跨站聚合”的限制已被多站架构取代并废弃。）
+- **多站跨源聚合**：查询 `VodSiteGate` 放行且声明 `search = true` 的站点，`EXACT_MATCH` 合并单卡，`AMBIGUOUS` 与 `INSUFFICIENT_METADATA` 独立展示且不自动起播；`ncat22` 在搜索 Token 与真机验收闭环前不作稳定搜索承诺。
 - **交互与历史**：沿用纯黑画布与暗玻璃胶囊搜索框（支持清空与软键盘提交）；输入框为空时展示独立本地搜索历史胶囊（支持点击直搜、单条删除与一键清空，与直播数据隔离）；结果区复用 3 列 / 5 列 2:3 竖版海报网格，区分首屏加载、无结果空态、首屏重试与尾部翻页局部重试。
 
 ## 3. L2 作品详情与选集
@@ -69,9 +69,9 @@ flowchart TD
 - **手势优先级**：单击在双击判定窗口结束后生效，命中双击（暂停/播放）即取消待定单击；左半屏纵向调亮度、右半屏纵向调音量（避开左右边缘系统返回热区）；横向拖动或进度条 Seek 在未知时长下禁用，拖动期间暂停控制层自动隐藏。
 - **显隐与面板互斥**：抽屉或浮层打开时屏蔽底层全部播控手势；暂停、拖动进度条、面板展开或错误态期间暂停自动隐藏计时；切集或退出递增手势代次，丢弃旧延迟回调。时序与自动隐藏基线沿用[手机端 EPG 界面设计]({{< relref "/docs/develop/ui/epg-mobile" >}})。
 
-### 5.2 共享 `MobilePlayerChrome` 点播模式硬规格
+### 5.2 共享 `MobilePlayerChrome` 点播模式
 
-`VodPlayerActivity` 直接 `<include>` 共享 `view_mobile_player_chrome.xml` 并以 `ChromeMode.VOD` 驱动 `MobilePlayerChromeController`（控制器默认保持 `ChromeMode.LIVE` 且严禁引入 `domain/vod/` 依赖，确保直播零回归），复用上下独立无边框渐变暗幕，禁止在底栏另建灰框容器遮挡字幕区：
+`VodPlayerActivity` 通过 `<include>` 使用共享 `view_mobile_player_chrome.xml`，以 `ChromeMode.VOD` 驱动 `MobilePlayerChromeController`。控制器默认保持 `ChromeMode.LIVE`，且不依赖 `domain/vod/`，避免影响直播；播放页复用上下独立无边框渐变暗幕，不在底栏另建灰框容器遮挡字幕区。
 
 - **顶栏与右上角合并胶囊**：左侧返回按钮与单行防挤压纯片名（不拼年份/状态）；隐藏直播徽章、收藏与网页控件。右上角复用状态胶囊作为右侧抽屉唯一入口，按四态组合展示：`第XX集 · 线路 X`（多集多线）、`线路 X`（单集多线）、`第XX集`（多集单线）、单集单线整体隐藏杜绝死按钮。
 - **左侧锁屏与手势 HUD**：复用居中锁屏按钮与居中亮度/音量 HUD 胶囊；锁定态隐藏顶底栏、时间轴与浮层，拦截手势与返回键并短时提示解锁。

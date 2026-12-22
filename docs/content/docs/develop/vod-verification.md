@@ -5,7 +5,7 @@ description: 定义跨站守卫、自动择优、脱敏 Fixture、稳定性矩�
 weight: 4
 ---
 
-本页是 VOD 多站验收口径、脱敏 Fixture、稳定性矩阵与真机实测的唯一真源，双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，三源顺序、元数据路由、站点事实与可用性规则见[VOD 多源治理与元数据规格]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})。
+本页说明 VOD 多站验收口径、脱敏 Fixture、稳定性矩阵与真机实测。双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，站点事实、搜索降级与失效源治理见[VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}})。
 
 ## 1. 验收口径与边界
 
@@ -94,15 +94,12 @@ weight: 4
 
 ## 5. 纯 JVM 单测验收矩阵
 
-下表合并内容模型、元数据路由、可用性、播放协议与界面策略的离线验收项。标为“实现时新增”的项目当前没有独立生产实现或测试类，作为契约冻结与后续实现的完成条件，不能视为已通过。
+下表汇总模型、可用性、播放协议与界面策略的离线验收项。
 
 | 范围 | 验收项 | 纯 JVM 断言 | 当前覆盖或状态 |
 |---|---|---|---|
 | 站点与门禁 | 站点 profile、能力位、策略注册与不可变注册表 | 未注册策略标识 fail-fast；关闭站点不进入注册表、不创建加载器；顺序为 `ikanbot` → `ncat22` → `xingfan`，`pomo` 默认关闭 | `IkanbotSiteProfileTest`、`Ncat22SiteProfileTest`、`PomoSiteProfileTest`、`VodSiteRegistryTest`、`B1HostWiringGateTest` |
 | 站点与门禁 | 目录加载器与来源适配器 | `ikanbot` 搜索、详情、分页与解析；`ncat22` 单页、内联源、302 校验与 Token 缺失；`pomo` 两段式、来源裁决与禁止解析接口；`xingfan` 既有基线不回归 | `IkanbotCatalogLoaderAndAdapterTest`、`Ncat22CatalogLoaderAndAdapterTest`、`PomoCatalogLoaderAndAdapterTest`、`XingfanAdapterLoaderTest` 等 |
-| 规范化实体 | `VodCanonicalWork`、`VodSourceBinding` 字段与存储约束 | 实体只保存无凭据逻辑键；绑定缓存拒绝 `.m3u8`、签名 URL、Token、Cookie、请求头；失效绑定不命中播放 | 设计验收；当前以 `VodMultiSiteModelsTest` 的模型边界为基础，实现时新增提供方实体测试 |
-| 元数据路由 | 三级路由、TMDB 与豆瓣隔离 | 有效 TMDB Token 优先，失败回退豆瓣，再回退三源直搜；TMDB API Bearer 不发往图片反代；非法反代基址拒绝；豆瓣 `403`、`429`、挑战页触发熔断且不绕过，熔断期间缓存命中可只读；只有 `doubanio` 精确主机海报请求带 Referer | 实现时新增 |
-| 匹配与补位 | `VodWorkMatcher` 与严格匹配 | 规范名、别名、年份容差、媒体类型与季号硬否决、集数佐证；`EXACT_MATCH`、`AMBIGUOUS`、`NOT_FOUND`、`INSUFFICIENT_METADATA` 四态；异版本、异季、异集不合并 | `VodCrossSiteMatcherTest`、`PomoMatcherTest`；通用提供方匹配器实现时扩展 |
 | 播放协议 | `VodEpisodeRef`、候选选择与会话错误 | `playPageUrl` 只表示播放页而非媒体地址；候选按优先级稳定过滤安全 HTTPS；空候选快速失败；404、410、401、403、429、5xx 与超时映射符合状态机 | `VodProtocolTest`、`VodSitePolicyAndErrorTest`、`VodEpisodeListParserTest` |
 | 播放会话 | 双层世代、重解析预算、时间轴与结束态 | 切集或停止递增会话世代，切线或重解析递增加载世代；预算内 401、403、410 重取一次；404 不重取；未知时长不减法、不启用 seek；`STATE_ENDED` 不重试、不自动下一集 | `VodStabilitySessionTest`、`B1FailoverControllerTest`、`VodTimelineContinuityPolicyTest` |
 | 可用性与质量 | 负缓存、熔断、质量统计与 one-shot | 无网、DNS、取消、瞬时超时不写负缓存、不计熔断；仅确定性失败写入；质量按站点与 Provider 聚合，持久化无凭据；清单单次消费且保留最终重定向基址 | `VodLineNegativeCacheTest`、`VodCircuitBreakerCleanupTest`、`VodSourceQualityStoreTest`、`B1FileQualityStoreTest`、`VodOneShotManifestHandoffTest`、`VodCandidatePreparationCoordinatorTest` |
@@ -168,35 +165,19 @@ weight: 4
 
 ## 9. 失败语义与风险
 
-### 9.1 统一动作映射
+### 9.1 运行期动作边界
 
-数据层与播控层的错误统一映射到四个动作，界面不转发上游原始错误文本。
-
-| 错误枚举或状态 | 统一动作 | 说明 |
-|---|---|---|
-| `NetworkUnavailable` | `Retryable` | 显示网络错误与重试入口，不计入熔断 |
-| `Timeout(stage)` | `Retryable` | 单次超时波动不计熔断，显示重试入口 |
-| `HttpStatus(code, stage)` | `Retryable`、`SwitchSource` 或 `Unavailable` | 目录与详情临时失败为 `Retryable`；解析与播放页在预算内重试，预算耗尽后为 `SwitchSource`；媒体 404 与 5xx 为 `SwitchSource`；不可恢复 4xx 为 `Unavailable` |
-| `TlsOrSafetyReject(reason)` | `Unavailable` | 不重试，显示资源不可用 |
-| `ContractMismatch(stage, missingField)` | `Unavailable` | 标记契约异常，不静默补默认值 |
-| `GeoOrRoleBlocked` | `Unavailable` | 不绕过，不伪造地区或角色 |
-| `SignedUrlExpired` | `SwitchSource` | 先在同一来源预算内重取一次；耗尽后仅在严格匹配自动池内有候选时跨源，否则人工接管或不可用 |
-| `AmbiguousMatch(candidateCount)` | `ManualSelect` | 展示候选并等待人工选择 |
-| `NoTrustedMatch` 或 `INSUFFICIENT_METADATA` | `ManualSelect` | 不自动起播，等待人工选择或人工搜索 |
-| `EmptyPlayableSources` | `Unavailable` | 保留基础元数据，显示暂无可播放线路 |
-
-来源状态中，`AVAILABLE` 可进入播放，`DEGRADED` 允许展示并尝试播放但需提示，`UNAVAILABLE` 不允许自动播放，`UNVERIFIED` 不得作为可播放来源展示。海报失败只降级占位图，不进入播控错误表。
+错误枚举到运行期动作的映射以[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的 `VodSessionController` 故障动作矩阵为准，错误分类见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}})，界面不转发上游原始错误文本。验收时仍按第 2、3、5、6 节的断言检查重试、切换来源与终态，不再在本页重复动作表。
 
 ### 9.2 风险追踪
 
 | 风险 | 影响 | 验证与收口位置 |
 |---|---|---|
-| 外部站点协议变化、签名失效或长期可用性下降 | 对应站点线路失败，搜索结果或首帧延迟 | 第 9 节逐站实测；站点 `VodSiteGate` 紧急停用 |
-| `ncat22` 的 `t` Token、签名有效期与 302 公网 IPv4 行为变化 | 搜索不可用、起播失败或重试浪费 | 第 2、6 节守卫与第 9 节实测 |
-| `ikanbot` 的 `#mtype`、`resData` 嵌套、搜索分页或相对密钥变化 | 解析契约失败、密钥越界或线路漏选 | 第 4 节 Fixture、第 5 节解析器单测与第 9 节实测 |
+| 外部站点协议变化、签名失效或长期可用性下降 | 对应站点线路失败，搜索结果或首帧延迟 | 第 8 节逐站实测；站点 `VodSiteGate` 紧急停用 |
+| `ncat22` 的 `t` Token、签名有效期与 302 公网 IPv4 行为变化 | 搜索不可用、起播失败或重试浪费 | 第 2、6 节守卫与第 8 节实测 |
+| `ikanbot` 的 `#mtype`、`resData` 嵌套、搜索分页或相对密钥变化 | 解析契约失败、密钥越界或线路漏选 | 第 4 节 Fixture、第 5 节解析器单测与第 8 节实测 |
 | `pomo` 的来源可用性、网盘边界与地区限制 | 错误来源进入候选池或被误当作播放地址 | 第 4 节 Fixture、第 5 节两段式与匹配验收；保持生产关闭 |
-| `xingfan` 的聚合接口或挑战页变化 | 播放页解析失败或清单无法获取 | 第 4 节内联样本与第 9 节实测；不绕过挑战页 |
-| 元数据提供方 Token、反代或豆瓣限流泄漏 | 凭据进入日志、缓存或海报请求 | 第 5 节元数据路由验收；实现时强制脱敏与精确主机隔离 |
+| `xingfan` 的聚合接口或挑战页变化 | 播放页解析失败或清单无法获取 | 第 4 节内联样本与第 8 节实测；不绕过挑战页 |
 | 自动池混入错误版本、季或集 | 自动播放错误剧情或跨站误配 | 第 2、3 节严格匹配与门禁验收 |
 | 500 ms 升级预算、并发准备与单播放器交接竞态 | 首帧延迟放大、重复请求或重复播放器 | 假时钟、并发与 one-shot 单测；C6、C7 真机 |
 | 播放统计、时间轴或缓存污染 | 选源偏移、静默错位、潜在凭据残留 | 第 5、6 节统计与持久化测试；`ttfbMs` 未接入保持 `null`，时间轴证据不足从头 |

@@ -76,6 +76,10 @@ CCTV 直播流本地解密落地后，1–17 路直播原生播放已能清晰�
 |---|---|---|
 | 电子节目单（EPG）扩展 | CCTV 1–17 节目单已在双端落地；MGTV 频道仍依赖合规稳定的公开节目单源与频道映射 | [#8](https://github.com/arbaleast/livetv/issues/8) |
 
+**跨站作品规范化与外部元数据接入（未开始）**
+
+目标是用统一作品身份连接多个站点的片名、年份、季集与别名信息，并补充外部元数据来源。范围包括作品规范化、站点绑定与匹配纠偏；当前未开始设计与实现。
+
 ## 已交付的里程碑
 
 已完成事项按版本归档，不在本页堆叠；可查阅[历史路线图（归档）]({{< relref "/docs/archive/roadmap-history" >}})与[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})。Cinematic Broadcast 双端换肤与手机悬浮换台抽屉已落地，决策与验收口径见[双端视觉重设计归档]({{< relref "/docs/archive/cinematic-broadcast-ui-redesign" >}})、[换台侧边栏归档]({{< relref "/docs/archive/player-channel-drawer-redesign" >}})与[TV Phase 4A 换肤归档]({{< relref "/docs/archive/tv-cinematic-broadcast-redesign" >}})；现行交互规则见[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})和[双端入口分流与输入路由]({{< relref "/docs/develop/ui/routing-and-input" >}})。

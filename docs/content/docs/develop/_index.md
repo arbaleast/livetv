@@ -8,7 +8,7 @@ aliases: ["/docs/dev"]
 section_index: cards
 ---
 
-本分区面向克隆仓库、阅读源码或准备提交改动的 Android / Kotlin 开发者。文档按「架构骨架 → 数据与领域 → 播放内核 → 交互与界面」四层组织，四层只表示依赖方向与阅读顺序；`quickstart` 与 `testing` 是横切四层的工程辅助。每层、每篇各有唯一权威职责，同主题不双写。
+本分区面向克隆仓库、阅读源码或准备提交改动的 Android / Kotlin 开发者。文档按「架构骨架 → 数据与领域 → 播放内核 → 交互与界面」四层组织，四层只表示依赖方向与阅读顺序；`quickstart` 与 `testing` 是横切四层的工程辅助。每层、每篇聚焦自己的职责，同主题不双写。
 
 ## 职责与禁区
 
@@ -24,15 +24,15 @@ section_index: cards
 
 ## 分层导航
 
-| 层 | 文档 | 唯一权威职责 |
+| 层 | 文档 | 职责 |
 |---|---|---|
 | 工程辅助 | [第一次构建与运行]({{< relref "/docs/develop/quickstart" >}}) | 从零配环境、编译装机的新手路径 |
 | 架构骨架 | [代码地图与分层架构]({{< relref "/docs/develop/architecture" >}}) | 单模块包结构、全局装配与单向依赖红线 |
 | 架构骨架 | [设计与路线图]({{< relref "/docs/develop/roadmap" >}}) | 五项核心架构取舍、已放弃方案、当前演进方向与延期项 |
 | 数据与领域 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}}) | 六类数据的模型、抓取解析与存储边界总表 |
 | 数据与领域 | [MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}}) | MGTV 本地签名、四条件过滤、黄金向量守卫与会话缓存刷新 |
-| 数据与领域 | [VOD 多站架构与数据缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}}) | VOD 多站装配、内容模型、三级懒加载与缓存持久化边界 |
-| 数据与领域 | [VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}}) | 站点画像、元数据路由、自动校验与失效源治理 |
+| 数据与领域 | [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod-architecture-and-cache" >}}) | VOD 多站装配、内容模型、三级懒加载与缓存持久化边界 |
+| 数据与领域 | [VOD 站点接入与来源治理]({{< relref "/docs/develop/data/vod-sources-and-governance" >}}) | 站点能力、来源顺序、站点请求头与失效源治理 |
 | 数据与领域 | [央视鉴权与直连]({{< relref "/docs/develop/data/cctv-auth" >}}) | CCTV DN 鉴权协议与直连结论 |
 | 数据与领域 | [央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}}) | EPG 接口契约与抓取、解析、时区、缓存四层链路 |
 | 播放内核 | [Media3 播控管线]({{< relref "/docs/develop/player/media3-pipeline" >}}) | 302 清头、Anime4K 超分、KWS 广告静音与退避重试 |
@@ -49,4 +49,4 @@ section_index: cards
 | 工程辅助 | [测试体系与真机回归]({{< relref "/docs/develop/testing" >}}) | 测试分层、守卫测试与真机必验项 |
 | 工程辅助 | [VOD 验证、稳定性与 Fixture]({{< relref "/docs/develop/vod-verification" >}}) | 跨站守卫、Fixture 清单、纯 JVM 与真机验收矩阵 |
 
-第一次接触本项目可按「工程辅助 → 架构骨架 → 数据与领域 → 播放内核 → 交互与界面 → 工程辅助」的顺序用 20 分钟走通主干。日常构建命令与日志标签收在[参考手册]({{< relref "/docs/reference" >}})，纯数值常量与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，存储边界的唯一权威是上表的数据架构页。
+第一次接触本项目可按「工程辅助 → 架构骨架 → 数据与领域 → 播放内核 → 交互与界面 → 工程辅助」的顺序用 20 分钟走通主干。日常构建命令与日志标签收在[参考手册]({{< relref "/docs/reference" >}})，纯数值常量与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，存储边界见上表的数据架构页。
