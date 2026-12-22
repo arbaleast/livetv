@@ -158,7 +158,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### VOD 海报缓存与 L1 目录兜底快照
 
-> 本表参数来自 [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}}) 的编码落地，阈值集中在 `ui/vod/VodHostWiring`；生产门控关闭时不创建缓存实例、不读写磁盘目录。
+> 本表参数来自 [点播数据架构]({{< relref "/docs/develop/data/vod" >}}) 的编码落地，阈值集中在 `ui/vod/VodHostWiring`；生产门控关闭时不创建缓存实例、不读写磁盘目录。
 
 | 参数常量 | 当前设定值 | 归属类 | 作用说明 |
 |---|---|---|---|

@@ -5,7 +5,7 @@ description: PlayerManager VOD 独立入口、Media3 快失败错误策略、播
 weight: 70
 ---
 
-本页介绍 VOD 播放内核层的 `PlayerManager` VOD 接入、Media3 底层错误策略、会话状态所有权、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存边界见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，三源优先级与站点解析规则见[影视源]({{< relref "/docs/develop/data/vod-sources" >}})，双端播放页控件与手势交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
+本页介绍 VOD 播放内核层的 `PlayerManager` VOD 接入、Media3 底层错误策略、会话状态所有权、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，三源优先级与站点解析规则见[影视源]({{< relref "/docs/develop/data/vod-sources" >}})，双端播放页控件与手势交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
 
 > [!NOTE] 文档归属与包结构边界
 > 本文归属 `develop/player/`，不改变 `domain/vod/` 的纯 Kotlin 包结构与零 Android / Media3 依赖红线；直播入口 `start(Channel?)`、`switchChannel(Channel)`、`RoutingStreamResolver` 与 `CompositeCatalogCoordinator` 保持零侵入。
@@ -87,6 +87,10 @@ flowchart TD
 - **单播放器约束**：自动择优期间只允许存在一个活跃 ExoPlayer 实例，其余候选由 `VodCandidatePreparationCoordinator` 在控制面并发准备，严禁为抢首帧创建第二个真实播放器。
 - **一次性内存交接**：控制面预读的 HLS 清单仅驻留 `VodOneShotManifestHandoff` 内存槽，携带 `generation`、`sessionKey` 与重定向后的最终 `finalPlaylistUrl`，单次消费后立即清除，确保相对 TS 与 `enc.key` 按最终基址解析并避免签名 URL 被二次消费。
 - **当前首帧时序说明**：当前 `VodPlayerActivity` 首次 `playVod` 先于 `configureVodOneShot` 与 `prepareAutoSource`，因此首帧起播暂不消费 one-shot；后续同源重取、切线或预读完成后的播放请求消费 one-shot 内存清单。
+
+### 3.3 初始起播与有界画质升级
+
+`VodAutoSourceSelector` 只负责初始自动选源，不接管运行中的播放会话：冷启动没有可靠历史（`sampleCount < minSamples`）时，取最早就绪候选立即起播，不空等升级窗口；当前候选达到稳定基线时零额外等待起播；仅当当前候选低于基线且存在高置信度更高画质候选正在准备时，才在首个候选就绪后为更高画质候选最多额外等待 500 ms。500 ms 是额外等待上限，不是强制等待，也不是完整起播时间；到期用当前最优候选起播，迟到候选不阻塞首帧，全局候选准备截止时间由 `VodCandidatePreparationCoordinator` 独立约束。
 
 ## 4. 播放事件、TTFF 观测与画质证据
 

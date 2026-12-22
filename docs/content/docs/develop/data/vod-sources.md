@@ -6,11 +6,11 @@ weight: 3
 aliases: ["/docs/develop/data/vod-sources-and-governance"]
 ---
 
-本文介绍 LiveTV 当前接入的影视源、各站点支持的功能及其解析规则。站点顺序、启用门禁与单站红线为当前稳定契约，各站解析细节与待核实项随上游变化。站点、Provider 与播放线路的分层定义见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
+本文介绍 LiveTV 当前接入的影视源、各站点支持的功能及其解析规则。站点顺序、启用门禁与单站红线为当前稳定契约，各站解析细节与待核实项随上游变化。站点、Provider 与播放线路的分层定义见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
 
 ## 站点顺序与支持情况
 
-生产装配按 ikanbot、ncat22、xingfan、pomo 的顺序登记：前三站放行，pomo 作为后置观察源默认关闭。`VodSiteGate` 与注册表的内部机制见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})。
+生产装配按 ikanbot、ncat22、xingfan、pomo 的顺序登记：前三站放行，pomo 作为后置观察源默认关闭。`VodSiteGate` 与注册表的内部机制见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
 
 下表的能力声明只表示代码接口支持范围，不代表上游已通过真机实测。
 
@@ -57,11 +57,11 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 
 ## 搜索与可播性边界
 
-跨站搜索只查询门禁放行且支持搜索的站点，单站失败与其他站隔离；搜到但无可用线路时，详情保留作品与选集信息并禁用播放，禁止静默替换为同名不同作品。跨站匹配与自动选源见[VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})，运行期故障切换见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+跨站搜索只查询门禁放行且支持搜索的站点，单站失败与其他站隔离；搜到但无可用线路时，详情保留作品与选集信息并禁用播放，禁止静默替换为同名不同作品。跨站匹配与自动选源见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，运行期故障切换见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 
 ## 相关文档
 
-- [VOD 多站架构与缓存]({{< relref "/docs/develop/data/vod" >}})
+- [点播数据架构]({{< relref "/docs/develop/data/vod" >}})
 - [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})
 - [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})
 - [VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})
