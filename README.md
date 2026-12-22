@@ -1,6 +1,6 @@
 # LiveTV
 
-面向 **Android TV** 与 **Android 手机 / 平板** 的双端直播电视客户端，基于单 `app` 模块与纯原生技术栈构建（无 DI 框架、无数据库、无第三方网络或 UI 重型依赖）。
+面向 **Android TV** 与 **Android 手机 / 平板** 的开源双端媒体播放器客户端，基于单 `app` 模块与纯原生技术栈构建（无 DI 框架、无数据库、无第三方网络或 UI 重型依赖）。
 
 仓库地址：<https://github.com/arbaleast/livetv> · 最新版本发布：[GitHub Releases](https://github.com/arbaleast/livetv/releases)
 
@@ -21,10 +21,10 @@
 ## 核心特性
 
 - **双端自适应入口**（`MainActivity`）：自动识别设备形态，Android TV 进入 Leanback 横向浏览界面，手机与平板进入暗黑影院风触控首页（竖屏网格 / 横屏双栏“继续观看 + 频道墙”）。
-- **双源频道目录**：整合 **CCTV 静态目录**（元数据）与 **MGTV 公开目录**（免签名抓取 + 播放地址解析），由分槽协调器合并写入全局快照。
-- **双端原生 Media3 播放器（CCTV 1–17 / MGTV / IPTV）**：
-  - 支持 HLS 直播流播放、本地 CCTV VDN 鉴权与 wasm 分片实时解密、亮度 / 音量手势、画中画（PiP）、横竖屏切换与选台抽屉；
-  - 支持 **央视电子节目单（EPG）**，双端实时展示正在播与下一档节目及进度时间轴，手机端点击下一档可滑出右侧今日完整节目单抽屉；
+- **双源频道目录**：整合 **CCTV 静态目录**（元数据）与 **MGTV 频道目录**（公开目录与播放地址解析），由分槽协调器合并写入全局快照。
+- **双端原生 Media3 播放器（CCTV 1–17 / MGTV）**：
+  - 支持 HLS 直播流播放、CCTV 1–17 原生播放管线、亮度 / 音量手势、画中画（PiP）、横竖屏切换与选台抽屉；
+  - 支持 **央视电子节目单（EPG）**，双端实时展示正在播与下一档节目及进度时间轴，手机端点击“节目单 ›”可滑出右侧今日完整节目单抽屉；
   - 集成 **Anime4K v4 CNN（2x / 4x）OpenGL 实时超分辨率**（`media3-effect`），支持“超分关 / AI 超分 / AI 强力”三档切换；
   - 集成 **端侧离线语音关键词（KWS）广告自动静音** 与 **Stats for Nerds 视频信息悬浮面板**（实时展示编码、分辨率、帧率、码率、丢帧与超分状态）；
   - 失败时按每源 2 次退避重试（`1500 ms / 3000 ms`）并自动切换备用源；遇到 HTTP `401 / 403 / 429` 跳过退避立即切源。
@@ -126,7 +126,7 @@ app/src/main/java/com/livetv/android/
 |---|---|
 | [产品简介](docs/content/docs/introduction.md) | LiveTV 定位、双端频道支持差异、增强能力与已知限制 |
 | [环境准备](docs/content/docs/guide/prerequisite.md) | Android 9+ 与 64 位兼容性检查、网络与权限前置条件 |
-| [安装指南](docs/content/docs/guide/installation.md) | 官方签名 APK 下载、双端安装步骤与首次启动验证 |
+| [安装指南](docs/content/docs/guide/installation.md) | 签名 APK 下载、双端安装步骤与首次启动验证 |
 | [设置与播放选项](docs/content/docs/guide/configuration.md) | 播放浮层开关、AI 超分、广告静音、画面比例与本地收藏 |
 | [在 Android TV 上观看](docs/content/docs/guide/tv.md) | 遥控器按键速查、0.3 秒连按防抖切台与选台栏操作 |
 | [在手机与平板上观看](docs/content/docs/guide/mobile.md) | 触控首页搜索与收藏、亮度音量手势、画中画与三档超分 |
@@ -157,8 +157,8 @@ app/src/main/java/com/livetv/android/
 |---|---|
 | [术语表](docs/content/docs/appendix/glossary.md) | 项目专有工程术语的白话释义 |
 | [故障处理](docs/content/docs/appendix/troubleshooting.md) | 安装报错、黑屏转圈、广告静音误判与画中画异常排查 |
-| [下载与版本说明](docs/content/docs/appendix/changelog.md) | 官方 APK 兼容性要求、应用内更新与版本变更记录 |
-| [反馈与免责声明](docs/content/docs/appendix/feedback.md) | 问题反馈模板、开源客户端原型定位与合规边界说明 |
+| [下载与版本说明](docs/content/docs/appendix/changelog.md) | 签名 APK 兼容性要求、应用内更新与版本变更记录 |
+| [反馈与免责声明](docs/content/docs/appendix/feedback.md) | 问题反馈模板、开源客户端定位、第三方服务关系与合规说明 |
 
 **历史档案（不作为现行说明）**
 
@@ -175,3 +175,4 @@ app/src/main/java/com/livetv/android/
 - **尚未实现**：MGTV 频道节目单、观看历史云同步与独立设置页。
 - **网络安全**：默认禁止明文 HTTP，Release 构建仅对 MGTV CDN 302 回源域名 `*.qing.mgtv.com` 放行明文；Debug 构建额外对 `127.0.0.1` 与 `localhost` 放行。
 - **测试覆盖**：全部 79 个测试类（639 个用例）均为纯 JVM 单元测试，界面交互与真机播放链路通过 ADB 真机回归验证。
+- **第三方服务与合规边界**：本项目仅提供开源客户端播放器软件，不运营流媒体服务、不内置播放流地址或私有凭据，实际可用性随第三方网络服务变化；详见[反馈与免责声明](docs/content/docs/appendix/feedback.md)。
