@@ -6,7 +6,7 @@ weight: 70
 aliases: ["/docs/testing", "/docs/dev/testing"]
 ---
 
-VOD 多站专项验收、脱敏 Fixture 规范、稳定性矩阵与外部站点实测见[VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})。
+VOD 多站专项验收、脱敏 Fixture 规范、稳定性矩阵与外部站点实测见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
 ## 快速跑通测试
 
@@ -126,7 +126,7 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 
 `app/src/androidTest/` 的 VOD 仪器测试已落地，采用下列组合而非自研点击脚本（概念见[大测试稳定性](https://developer.android.com/training/testing/instrumented-tests/stability)）：
 
-- **fake 优先**：用 `VodLoopbackServer` / `VodLoopbackTls` 在真机本机起 HTTPS 回环假服务，替换真实影视源，线路选源与播放器接缝只验证关键用户旅程，不涉及公网。
+- **fake 优先**：用 `VodLoopbackServer` / `VodLoopbackTls` 在真机本机起 HTTPS 回环假服务，替换真实点播来源，线路选源与播放器接缝只验证关键用户旅程，不涉及公网。
 - **自签 TLS 夹具**：PKCS12 自签证书夹具供回环服务使用，逐跳 URL 校验不被真实网络波动干扰。
 - **测试接缝受控**：播放器仅为测试暴露受控接缝，生产路径不受影响。
 - **IdlingResource / `waitUntil`**：等真实异步条件，替代固定延时。
@@ -134,6 +134,6 @@ Espresso 用 resource-id、Compose 用 `testTag`、Maestro 用可访问性树定
 - **`animationsDisabled = true`**：命令行统一关动画，避免 CI 与开发机表现不一致。
 
 > [!NOTE]
-> 新增或扩展仪器测试基础设施仍按文档先行门禁：先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。VOD 线路选源与播放接缝的验证设计与故障注入项见[VOD 多站验证与双端验收规格]({{< relref "/docs/develop/testing/vod" >}})。
+> 新增或扩展仪器测试基础设施仍按文档先行门禁：先在此文档与[参数基线]({{< relref "/docs/reference/parameters" >}})落位并经人工审核，再改 `app/` 源码与构建配置。VOD 线路选源与播放接缝的验证设计与故障注入项见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
-现状：手机真机 `OP5D2BL1` 已完成目录→详情→实播的 L1→L3 验收，并完成连续 3 轮、每轮 18/18 全绿的仪器化回归；电视端与手机共用 `VodPlayerActivity` 播放壳，端到端真机回归仍按[VOD 验收规格]({{< relref "/docs/develop/testing/vod" >}})补齐。VOD 入口仅在 Debug 构建且站点启用时可见，生产构建隐藏。
+现状：手机真机 `OP5D2BL1` 已完成目录→详情→实播的 L1→L3 验收，并完成连续 3 轮、每轮 18/18 全绿的仪器化回归；电视端与手机共用 `VodPlayerActivity` 播放壳，端到端真机回归仍按[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})补齐。VOD 入口仅在 Debug 构建且站点启用时可见，生产构建隐藏。

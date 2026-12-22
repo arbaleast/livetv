@@ -32,7 +32,7 @@ section_index: cards
 | 数据与领域 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}}) | 六类数据的模型、抓取解析与存储边界总表 |
 | 数据与领域 | [MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}}) | MGTV 本地签名、四条件过滤、黄金向量守卫与会话缓存刷新 |
 | 数据与领域 | [点播数据架构]({{< relref "/docs/develop/data/vod" >}}) | 点播数据模型、多站接入、请求安全、跨站匹配与缓存边界 |
-| 数据与领域 | [影视源]({{< relref "/docs/develop/data/vod-sources" >}}) | 站点能力、来源顺序、站点请求头与失效源治理 |
+| 数据与领域 | [点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}}) | 站点能力、来源顺序、站点请求头与失效源治理 |
 | 数据与领域 | [央视鉴权与直连]({{< relref "/docs/develop/data/cctv-auth" >}}) | CCTV DN 鉴权协议与直连结论 |
 | 数据与领域 | [央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}}) | EPG 接口契约与抓取、解析、时区、缓存四层链路 |
 | 播放内核 | [Media3 播控管线]({{< relref "/docs/develop/player/media3-pipeline" >}}) | 302 清头、Anime4K 超分、KWS 广告静音与退避重试 |
@@ -41,12 +41,12 @@ section_index: cards
 | 播放内核 | [4K 点播迁原生 Media3]({{< relref "/docs/develop/player/cctv4k-native-media3" >}}) | 离线 HLS 通道、点播状态机与双端路由 |
 | 播放内核 | [4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}}) | VOD 导出族分派、会话驱动与降级边界（当前回退 WebView） |
 | 播放内核 | [性能监测与 Debug 工具]({{< relref "/docs/develop/player/playback-perf-debug" >}}) | 双引擎性能打点、结构化日志与 Debug 故障注入 |
-| 播放内核 | [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}}) | `PlayerManager` VOD 接入、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移 |
+| 播放内核 | [点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}}) | `PlayerManager` VOD 接入、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移 |
 | 交互与界面 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) | 双端入口分流、遥控器按键与触控浮层 |
-| 交互与界面 | [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | 首页、搜索、详情、播放与失败态的双端交互契约 |
+| 交互与界面 | [点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | 首页、搜索、详情、播放与失败态的双端交互契约 |
 | 交互与界面 | [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 电视端 EPG 界面接线 |
 | 交互与界面 | [手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}}) | 手机端融合底栏与节目单抽屉 |
 | 工程辅助 | [测试体系与真机回归]({{< relref "/docs/develop/testing" >}}) | 测试分层、守卫测试与真机必验项 |
-| 工程辅助 | [VOD 验证、稳定性与 Fixture]({{< relref "/docs/develop/testing/vod" >}}) | 跨站守卫、Fixture 清单、纯 JVM 与真机验收矩阵 |
+| 工程辅助 | [点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}}) | 跨站守卫、Fixture 清单、纯 JVM 与真机验收矩阵 |
 
 第一次接触本项目可按「工程辅助 → 架构骨架 → 数据与领域 → 播放内核 → 交互与界面 → 工程辅助」的顺序用 20 分钟走通主干。日常构建命令与日志标签收在[参考手册]({{< relref "/docs/reference" >}})，纯数值常量与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，存储边界见上表的数据架构页。

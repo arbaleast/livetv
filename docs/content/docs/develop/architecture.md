@@ -51,7 +51,7 @@ app/src/main/java/com/livetv/android/
 ├── data/                         # 数据获取与解析层
 │   ├── cctv/                     # 读取随包 assets/cctv_channels.json 静态名录、本地 MD5 鉴权选源与央视 EPG 节目单抓取缓存
 │   ├── mgtv/                     # MGTV 在线目录抓取、本地 MD5 签名、白盒选源与流地址解析
-│   ├── vod/                      # VOD 站点配置、目录加载、会话缓存解析与影视源线路适配器
+│   ├── vod/                      # VOD 站点配置、目录加载、会话缓存解析与点播来源线路适配器
 │   └── update/                   # 应用内更新清单解析、多源降级下载、响应守卫与策略判定
 ├── player/                       # 播放状态机与策略层：除 PlayerManager.kt 外全部为纯 Kotlin（重试、切台、错误归约、广告静音状态机），含 VOD 会话播放入口
 ├── media/                        # Media3 扩展与端侧模型：ScopedHeaderDataSourceFactory、CCTV wasm 分片解密 DataSource、Anime4K GLSL 超分特效、sherpa-onnx 广告语音检测，含 VOD 会话的客户端错误快速失败数据源钩子

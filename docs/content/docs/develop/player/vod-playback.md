@@ -1,18 +1,18 @@
 ---
-title: VOD 播控会话与故障转移
+title: 点播播放与故障转移
 linkTitle: VOD 播控与故障转移
-description: PlayerManager VOD 独立入口、Media3 快失败错误策略、播放会话状态所有权、one-shot 交接、TTFF 观测与跨源时间轴续播规格
+description: PlayerManager 点播独立入口、Media3 快失败错误策略、播放会话状态所有权、one-shot 交接、TTFF 观测与跨源时间轴续播规格
 weight: 70
 ---
 
-本页介绍 VOD 播放内核层的 `PlayerManager` VOD 接入、Media3 底层错误策略、会话状态所有权、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，三源优先级与站点解析规则见[影视源]({{< relref "/docs/develop/data/vod-sources" >}})，双端播放页控件与手势交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
+本页介绍点播播放内核层的 `PlayerManager` 点播接入、Media3 底层错误策略、会话状态所有权、one-shot 清单交接、播放器事件与 TTFF 观测以及播放期故障转移。站点注册、内容模型、静态选源排序与缓存边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，来源优先级与站点解析规则见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，双端播放页控件与手势交互见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行期超时、重试与冷却阈值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准。
 
 > [!NOTE] 文档归属与包结构边界
 > 本文归属 `develop/player/`，不改变 `domain/vod/` 的纯 Kotlin 包结构与零 Android / Media3 依赖红线；直播入口 `start(Channel?)`、`switchChannel(Channel)`、`RoutingStreamResolver` 与 `CompositeCatalogCoordinator` 保持零侵入。
 
 ## 1. 状态所有权与组件边界
 
-VOD 播控涉及初始选源、候选准备、会话状态、故障转移与跨请求负缓存五个协作组件，各自持有单一事实，严禁维护第二份候选游标或预算：
+点播播放涉及初始选源、候选准备、会话状态、故障转移与跨请求负缓存五个协作组件，各自持有单一事实，严禁维护第二份候选游标或预算：
 
 | 组件 | 所属包与定位 | 唯一所有权 | 明确不负责 |
 |---|---|---|---|
@@ -22,9 +22,9 @@ VOD 播控涉及初始选源、候选准备、会话状态、故障转移与跨�
 | `VodLineNegativeCache` | `domain/vod/`（跨请求健康记忆） | 进程内跨请求的失效线路记忆（`siteKey + lineId` + 单调时钟 TTL），用于跳过已确认确定性失效的线路 | 不等同于当前会话 `failedUrls`；无网、本地 DNS 故障、瞬时超时与用户取消不写入 |
 | `VodCandidatePreparationCoordinator` | `data/vod/`（控制面准备编排） | 受限并发候选准备（默认 2 路，必要时第 3 路）、全局截止时间、世代取消与 `VodOneShotManifestHandoff` 内存交接 | 不创建第二个真实播放器实例，不替代匹配器准入 |
 
-## 2. `PlayerManager` VOD 接入与 Media3 错误策略
+## 2. `PlayerManager` 点播接入与 Media3 错误策略
 
-### 2.1 独立播控入口与世代隔离
+### 2.1 独立播放入口与世代隔离
 
 `PlayerManager` 提供独立于直播的点播入口：
 
@@ -38,15 +38,15 @@ fun playVod(
 
 - **解析与缓存刷新**：首次起播传 `forceRefresh = false` 读取进程内会话缓存；播放期触发单次重解析时传 `forceRefresh = true`，由 `VodSessionCacheResolver` 主动失效并覆盖对应键。两种路径共用解析执行器与世代校验链路，不在界面层各自发起请求。
 - **双世代隔离**：切集、退出播放页与 `stop()` 递增**会话世代**并销毁旧控制器；同集切线或重解析递增**加载世代**，保留会话内 `failedUrls` 与 `resumePositionMs`。旧世代的解析回包、播放器状态、错误与首帧回调一律静默丢弃。
-- **模式隔离**：播放模式明确区分 `LIVE` 与 `VOD`。VOD 正常 `STATE_ENDED` 不触发断流重试、不自动切线，也不复用 4K 轮播的自动连播标记。
+- **模式隔离**：播放模式明确区分 `LIVE` 与 `VOD`。点播正常 `STATE_ENDED` 不触发断流重试、不自动切线，也不复用 4K 轮播的自动连播标记。
 
 ### 2.2 Media3 底层快失败策略
 
 Media3 底层错误策略按会话模式注入：
 
 - 直播保持默认快失败集合（不含 404 / 410，沿用既定退避重试）。
-- VOD 注入包含 `404` 与 `410` 的快失败集合：`401`、`403`、`429` 在应用层与底层均快失败；VOD 命中 `404` 首次即刻上抛给 `VodSessionController` 切线，避免在无效分片上空耗退避时间。
-- `PlaybackErrorMapper` 将 HTTP 错误统一映射为 `PlaybackError.HttpStatus(code)`，再由播控层转换为脱敏领域错误，不透传原始上游文本。
+- 点播会话注入包含 `404` 与 `410` 的快失败集合：`401`、`403`、`429` 在应用层与底层均快失败；点播会话命中 `404` 首次即刻上抛给 `VodSessionController` 切线，避免在无效分片上空耗退避时间。
+- `PlaybackErrorMapper` 将 HTTP 错误统一映射为 `PlaybackError.HttpStatus(code)`，再由播放层转换为脱敏领域错误，不透传原始上游文本。
 
 ## 3. 会话故障裁决与防双请求交接
 
@@ -92,6 +92,12 @@ flowchart TD
 
 `VodAutoSourceSelector` 只负责初始自动选源，不接管运行中的播放会话：冷启动没有可靠历史（`sampleCount < minSamples`）时，取最早就绪候选立即起播，不空等升级窗口；当前候选达到稳定基线时零额外等待起播；仅当当前候选低于基线且存在高置信度更高画质候选正在准备时，才在首个候选就绪后为更高画质候选最多额外等待 500 ms。500 ms 是额外等待上限，不是强制等待，也不是完整起播时间；到期用当前最优候选起播，迟到候选不阻塞首帧，全局候选准备截止时间由 `VodCandidatePreparationCoordinator` 独立约束。
 
+### 3.4 手动锁定与自动转移边界
+
+- 手动指定来源仅在当前作品播放会话内有效；退出并进入其他作品时恢复自动选择。
+- 手动锁定期间允许同来源内部线路重试，禁止静默跨 Provider、跨站点或跨源故障转移。
+- 当手动来源全部线路失败，或自动连播遇到当前来源缺失目标集数时，停止自动跨源并将明确终态事件回传界面层，由用户确认“切换为自动选源”后恢复自动选源。
+
 ## 4. 播放事件、TTFF 观测与画质证据
 
 `VodPlaybackFailoverController` 与 `VodPlaybackStatsTracker` 负责记录真实播放观测并回写 `VodSourceQualityStore`（维度固定为 `(siteKey, providerId)`，严禁记录 URL 或凭据）：
@@ -105,8 +111,8 @@ flowchart TD
 稳定播放期间禁止因纸面画质更高而主动切源；仅在不可恢复 HTTP / 网络错误、连续加载超时、持续严重重缓冲或播放器持续故障时触发自动故障转移，且按固定三级顺序推进：
 
 1. **同源重取与换线**：签名源命中 `401` / `403` / `410` 时先在单次预算内同源重取；预算耗尽或非签名线路失效后，写入 `VodLineNegativeCache` 并切换同站其余未命中负缓存的备用线路。
-2. **跨源换命中**：当前站点可用线路耗尽后，在 `VodSiteGate` 放行且通过 `EXACT_MATCH` 的跨站候选池中按三源优先级（`ikanbot` → `ncat22`）切换至下一未尝试站点。
-3. **兜底回退 `xingfan`**：优先源均不可播时回退至 `xingfan` 的精确匹配对应集；仍失败则进入终态错误并保留人工选线与手动重试入口。
+2. **跨源换命中**：当前站点可用线路耗尽后，在 `VodSiteGate` 放行且通过 `EXACT_MATCH` 与来源可用性门禁的跨站候选池中，按第一优先组 `ikanbot → ncat22` 切换至下一未尝试站点。
+3. **兜底回退 `xingfan`**：第一优先组均不可播时回退至 `xingfan` 的精确匹配对应集；仍失败则进入终态错误并保留人工选线与手动重试入口。
 
 **时间轴续播边界**：
 

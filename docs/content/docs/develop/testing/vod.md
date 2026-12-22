@@ -1,5 +1,5 @@
 ---
-title: VOD 多站验证与验收规格
+title: 点播多源测试与验收
 linkTitle: 多站验证与验收
 description: 定义跨站守卫、自动择优、脱敏 Fixture、稳定性矩阵、纯 JVM 单测与外部站点实测清单
 weight: 4
@@ -7,7 +7,7 @@ aliases:
   - "/docs/develop/vod-verification"
 ---
 
-本页说明 VOD 多站验收口径、脱敏 Fixture、稳定性矩阵与真机实测。双端界面与交互见[VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，站点事实、搜索降级与解析规则见[影视源]({{< relref "/docs/develop/data/vod-sources" >}})。
+本页说明点播多源验收口径、脱敏 Fixture、稳定性矩阵与真机实测。双端界面与交互见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。架构、注册表、请求安全、内容模型与存储边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，站点事实、搜索降级与解析规则见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})。
 
 ## 1. 验收口径与边界
 
@@ -35,7 +35,7 @@ aliases:
 | 10 | 部分线路失败 | 同一作品多个来源，其中一个返回 `403`、`500`、超时或结构异常，其余来源可用；失败只影响对应来源组，不整站降级 | 来源级 `HttpStatus`、`Timeout` 或 `ContractMismatch`；不误触站点级熔断 |
 | 11 | 缺集不补造 | 来源 A 集数少于来源 B，或分集串含末尾 `#`、中间 `##`、缺 `$`、非法或非 HTTPS 地址；只展示实际可解析剧集，末尾单个 `#` 忽略，脏段跳过并计数，不借用其他来源补齐 | 部分跳过为 `DEGRADED`；全部跳过为 `UNAVAILABLE` |
 | 12 | 聚合匹配歧义拒配 | 聚合搜索返回多个满足最小元数据的同名同年候选；返回 `AMBIGUOUS` 或 `AmbiguousMatch`，候选不含 `VodEpisodeRef` 与播放地址，不自动选首条、不自动起播 | 动作 `ManualSelect`；不进入可自动起播状态 |
-| 13 | 上游局部不可用 | 某来源为 `UNAVAILABLE` 或 `DEGRADED`，其他来源可用；按来源状态展示，不回退到其他来源；全部不可用时显示暂无可播放线路并禁用立即播放 | `UNAVAILABLE`、`DEGRADED` 或 `EmptyPlayableSources` |
+| 13 | 上游局部不可用与 L3 播放来源展示 | 某来源为 `UNAVAILABLE` 或 `DEGRADED`，其他来源可用；L3 播放来源抽屉按 `displayName` 展示并直接映射四态：`AVAILABLE` 可点、`DEGRADED` 弱化并提示“部分线路不稳定”、`UNAVAILABLE` 置灰禁用并标注“暂时不可用”、`UNVERIFIED` 隐藏；L2 隐藏多源胶囊与 `siteKey`/`providerId`/`sourceId`，统一剧集缺集不补造；全源不可用时禁用“立即播放”并支持按需重试 | `UNAVAILABLE`、`DEGRADED` 或 `EmptyPlayableSources` |
 | 14 | URL 安全与 DNS 建连绑定 | 测试私网、环回、链路本地、组播、保留地址、IPv6 转换地址与歧义 IP；DNS 多地址中含禁用地址、证书有效但主机名错误、重定向到未校验地址；任一解析地址被禁即拒绝，每跳重新解析，按已校验 IP 建连并保持原主机名与 SNI | `TlsOrSafetyReject`；不重试该目标 |
 | 15 | 熔断不误杀离线与半开探测 | 注入无网、本地 DNS 故障、请求取消与单次超时；再注入重复上游失败；前置错误不计入熔断，目录站点、播放 Provider 与签名会话三层独立计数，熔断仅驻留内存，主动重试或重新进入触发一次半开探测 | 可恢复错误为 `Retryable`；打开时动作 `Unavailable` |
 | 16 | 孤儿来源下线降级 | 历史、收藏或续播引用的站点或来源已下线；保留基础标题、封面与逻辑引用，显示来源已下线，不按片名静默跳站、不自动起播 | `UNAVAILABLE`；动作 `ManualSelect` |
@@ -60,8 +60,8 @@ aliases:
 | 11 | 不连续标记与观测口径 | HLS 含 `#EXT-X-DISCONTINUITY`，分别记录 TTFB、TTFF、`ttfbMs` 与首帧；不将不连续标记判为广告或质量扣分，TTFB 与 TTFF 分开，当前 `ttfbMs` 未接入时为 `null`，画质排序使用实际视频规格与观测，宣传标签只作弱参考 |
 | 12 | 质量统计隐私与污染 | 注入无网、本地 DNS 故障、取消与正常播放，检查 `(siteKey, providerId)` 聚合、衰减、最小样本、容量与 schema 升版；前置失败不降低健康分、不计熔断，持久化内容不含签名 URL、Token、Cookie、完整查询串、请求头或凭据 |
 | 13 | L1 单主目录与跨站补充卡 | 启用开关开启与关闭的多个站点、分类分页、严格匹配的跨站同作品、无搜索能力站点；L1 只有一个主目录与一套分类分页，不出现默认手动站点切换 Tab，补充卡仅来自开关放行且有搜索能力且严格匹配的站点 |
-| 14 | L2 隐藏站点名与立即播放 | 打开自动池作品详情，状态依次为 `Idle`、`Loading`、`Loaded`、`Ambiguous`、`NoMatch`、`Failed`；L2 隐藏底层站点名与 Provider 展示名，保留立即播放与选集，禁用条件下列表不明示可播来源名 |
-| 15 | L3 更多菜单与人工接管 | 默认不展示线路墙；“更多”菜单显示“自动（当前：…）”与人工兜底切换，人工接管后状态可解释，可返回自动；L2 不因兜底菜单暴露站点名 |
+| 14 | L2 隐藏来源与统一剧集 | 打开自动池作品详情，状态依次为 `Idle`、`Loading`、`Loaded`、`Ambiguous`、`NoMatch`、`Failed`；L2 不展示多源切换胶囊与各源健康卡片，隐藏 `siteKey`、`providerId`、`sourceId` 与 Provider 展示名；统一剧集缺集不补造；全源不可用时禁用“立即播放”并显示“暂无可播放线路”与重试入口 |
+| 15 | L3 播放来源抽屉与人工接管 | 所有多源可见态与人工切源集中收敛在 L3 “播放来源”抽屉；按 `displayName` 展示并映射 `AVAILABLE`/`DEGRADED`/`UNAVAILABLE`/`UNVERIFIED` 四态；抽屉顶部标注自动模式、当前播放来源与“恢复自动”入口；L2 不暴露来源名或底层标识 |
 
 `VodCrossSiteMatcher`、`VodAutoSourceSelector`、`VodSourceQualityStore`、`VodCandidatePreparationCoordinator`、`VodPlaybackStatsTracker` 与 `VodPlaybackFailoverController` 的离线单测覆盖上述契约；`VodCandidatePreparationCoordinator` 的最终接线、播放统计与 TV 共享播放壳由装配测试和真机验收补充，不以离线通过替代真实播放验证。
 
@@ -100,13 +100,13 @@ aliases:
 
 | 范围 | 验收项 | 纯 JVM 断言 | 当前覆盖或状态 |
 |---|---|---|---|
-| 站点与门禁 | 站点 profile、能力位、策略注册与不可变注册表 | 未注册策略标识 fail-fast；关闭站点不进入注册表、不创建加载器；顺序为 `ikanbot` → `ncat22` → `xingfan`，`pomo` 默认关闭 | `IkanbotSiteProfileTest`、`Ncat22SiteProfileTest`、`PomoSiteProfileTest`、`VodSiteRegistryTest`、`B1HostWiringGateTest` |
+| 站点与门禁 | 站点 profile、能力位、策略注册与不可变注册表 | 未注册策略标识 fail-fast；关闭站点不进入注册表、不创建加载器；登记顺序为 `ikanbot` → `ncat22` → `xingfan`，`pomo` 默认关闭；自动选源第一优先组为 `ikanbot` → `ncat22`，兜底回退 `xingfan` | `IkanbotSiteProfileTest`、`Ncat22SiteProfileTest`、`PomoSiteProfileTest`、`VodSiteRegistryTest`、`B1HostWiringGateTest` |
 | 站点与门禁 | 目录加载器与来源适配器 | `ikanbot` 搜索、详情、分页与解析；`ncat22` 单页、内联源、302 校验与 Token 缺失；`pomo` 两段式、来源裁决与禁止解析接口；`xingfan` 既有基线不回归 | `IkanbotCatalogLoaderAndAdapterTest`、`Ncat22CatalogLoaderAndAdapterTest`、`PomoCatalogLoaderAndAdapterTest`、`XingfanAdapterLoaderTest` 等 |
 | 播放协议 | `VodEpisodeRef`、候选选择与会话错误 | `playPageUrl` 只表示播放页而非媒体地址；候选按优先级稳定过滤安全 HTTPS；空候选快速失败；404、410、401、403、429、5xx 与超时映射符合状态机 | `VodProtocolTest`、`VodSitePolicyAndErrorTest`、`VodEpisodeListParserTest` |
 | 播放会话 | 双层世代、重解析预算、时间轴与结束态 | 切集或停止递增会话世代，切线或重解析递增加载世代；预算内 401、403、410 重取一次；404 不重取；未知时长不减法、不启用 seek；`STATE_ENDED` 不重试、不自动下一集 | `VodStabilitySessionTest`、`B1FailoverControllerTest`、`VodTimelineContinuityPolicyTest` |
 | 可用性与质量 | 负缓存、熔断、质量统计与 one-shot | 无网、DNS、取消、瞬时超时不写负缓存、不计熔断；仅确定性失败写入；质量按站点与 Provider 聚合，持久化无凭据；清单单次消费且保留最终重定向基址 | `VodLineNegativeCacheTest`、`VodCircuitBreakerCleanupTest`、`VodSourceQualityStoreTest`、`B1FileQualityStoreTest`、`VodOneShotManifestHandoffTest`、`VodCandidatePreparationCoordinatorTest` |
 | 统计与时间轴 | `VodPlaybackStatsTracker` 与故障转移 | 首帧后累计播放时长、重缓冲门禁、`ttfbMs = null` 不冒充 TTFB、首帧与 TTFB 分开记录；跨源上下文默认 `timelineEvidenceVerified = false`，证据不足从头起播 | `VodPlaybackStatsTrackerTest`、`VodTimelineContinuityPolicyTest`、`B1FailoverControllerTest` |
-| 界面策略 | 入口、分页、搜索、详情、抽屉与返回 | 只有门禁放行且页面可见时显示入口；单主目录与跨站补充卡片；无站点名泄漏；20 集分段与条件下一集；返回按锁屏、选集或线路浮层、播完态、控制层与详情层级仲裁；无死按钮 | `VodEntryVisibilityPolicyTest`、`VodMultiSiteUiPolicyTest`、`VodInteractionTest`、`VodUiReducerTest`、`VodSearchUiReducerTest`、`VodDrawerChunkPolicyTest` |
+| 界面策略 | 入口、分页、搜索、详情、抽屉与返回 | 只有门禁放行且页面可见时显示入口；单主目录与跨站补充卡片；L2 隐藏多源胶囊与底层标识；L3 播放来源按 `displayName` 映射四态；20 集分段与条件下一集；返回按锁屏、选集或播放来源浮层、播完态、控制层与详情层级仲裁；无死按钮 | `VodEntryVisibilityPolicyTest`、`VodMultiSiteUiPolicyTest`、`VodInteractionTest`、`VodUiReducerTest`、`VodSearchUiReducerTest`、`VodDrawerChunkPolicyTest` |
 | 安全与持久化 | URL、DNS、重定向、快照与海报缓存 | 地址安全纯函数与 DNS 已校验 IP 建连；重定向 hop 上限、跨 Host 清头；旧 schema 快照丢弃；海报缓存原子写、坏条目冷却与占位 | `VodUrlSafetyHardeningTest`、`DnsPinnedSocketConnectorTest`、`PinnedHttp1ControlClientTest`、`VodStabilityHttpPolicyTest`、`VodCatalogSnapshotStoreTest`、`VodPosterCacheTest`、`VodCacheGuardTest` |
 
 ## 6. 稳定性与一致性验收矩阵
@@ -131,7 +131,7 @@ aliases:
 | 14 | 播放器生命周期 | 停止、切集、退出与重建均释放播放器、注销监听与定时器，不残留回调，不重复起播 | 设备/回环 |
 | 15 | 播放统计 | 首帧前不累计播放时长，首帧后按 `isPlaying` 区间统计；重缓冲门禁生效；TTFB 与 TTFF 不混用，`ttfbMs` 未接入保持 `null` | 纯 JVM与设备 |
 | 16 | 时间轴与来源转移 | 未验证时间轴不静默续播；跨源证据不足从头；有证据时提示；同源重取保留时间轴，跨源重建证据 | 纯 JVM与设备 |
-| 17 | 直播零回归 | VOD 开关、路由、缓存、播放器与 UI 改动不改变直播频道加载、切换、播放与现有守卫；双端布局与焦点基线不回退 | 纯 JVM与设备 |
+| 17 | 直播零回归 | 点播开关、路由、缓存、播放器与 UI 改动不改变直播频道加载、切换、播放与现有守卫；双端布局与焦点基线不回退 | 纯 JVM与设备 |
 
 ## 7. 双端工程验收清单
 
@@ -139,17 +139,17 @@ aliases:
 
 | 编号 | 端与设备 | 验证步骤 | 通过标准 |
 |---|---|---|---|
-| C1 | 手机端、电视端 | 在测试装配或门禁注入下分别关闭、开启站点开关，核对入口显隐并尝试直达 VOD 路由 | 关闭时入口不显示且直达拒绝；开启时入口出现并可进入；直播既有入口无异常变化 |
-| C2 | 手机端 | 从直播主界面进入影视分页，观察 `ViewPager` 挂载与懒加载，再切回直播并再次进入 | 首次被选中的进入路径只创建一次影视页；未进入前不发起 VOD 请求；切回与重进不残留旧请求 |
+| C1 | 手机端、电视端 | 在测试装配或门禁注入下分别关闭、开启站点开关，核对入口显隐并尝试直达点播路由 | 关闭时入口不显示且直达拒绝；开启时入口出现并可进入；直播既有入口无异常变化 |
+| C2 | 手机端 | 从直播主界面进入影视分页，观察 `ViewPager` 挂载与懒加载，再切回直播并再次进入 | 首次被选中的进入路径只创建一次影视页；未进入前不发起点播请求；切回与重进不残留旧请求 |
 | C3 | 电视端 | 使用遥控器方向键、OK 键与返回键进入影视、切换栏目、打开详情并逐层返回 | 焦点路径可预测，焦点环不被裁切，返回按层级回退且不误退应用，无触控依赖 |
-| C4 | 手机端、电视端 | 在 L1 跨站补充卡片设置站点 A 的慢准备，切到 B 后返回；再从 L3“更多”菜单执行人工切换 | L1 无默认站点 Tab；A 的迟到准备被取消或丢弃，B 状态独立；人工切换有效且可回到自动 |
-| C5 | 手机端、电视端 | 从 L1 或跨站卡片打开详情，观察来源状态，并展开 L3“更多”菜单 | L2 隐藏底层站点名；立即播放与选集状态一致；L3 显示自动当前状态与可用人工来源，不展示 `UNVERIFIED` 来源 |
+| C4 | 手机端、电视端 | 在 L1 跨站补充卡片设置站点 A 的慢准备，切到 B 后返回；再从 L3“播放来源”抽屉执行人工切换，并退出进入另一部作品 | L1 无默认站点 Tab；A 的迟到准备被取消或丢弃，B 状态独立；人工切换有效且可回到自动；手动指定仅在当前作品会话内生效，进入新作品自动重置为“自动选择” |
+| C5 | 手机端、电视端 | 从 L1 或跨站卡片打开详情，观察 L2 统一剧集与隐藏来源，再进入 L3“播放来源”抽屉 | L2 不展示多源切换胶囊，隐藏 `siteKey`/`providerId`/`sourceId`，统一剧集缺集不补造，全源不可用时禁用立即播放并显示重试入口；L3 按 `displayName` 展示，`AVAILABLE` 可点、`DEGRADED` 弱化提示、`UNAVAILABLE` 置灰禁用、`UNVERIFIED` 隐藏，并显示自动模式与恢复自动入口 |
 | C6 | 手机端、电视端、`OP5D2BL1` | 对 `ikanbot`、`ncat22`、`xingfan` 各选一部作品，至少一条线路起播；复核既有 `xingfan` 基线 | 每个生产放行站点至少一条线路持续出画；失败显示脱敏错误，不崩溃；`pomo` 在关闭状态不出现 |
-| C7 | 手机端、电视端 | 播放中制造签名 401 或 403 与不可恢复加载失败，观察同源重取和跨源转移 | 当前签名源先重取一次，预算耗尽后只在严格匹配自动池内转移；不无限重试、不替换孤儿源、不绕过地区或角色限制 |
-| C8 | 手机端、电视端 | 在 L3 打开选集切集，在 L2 观察来源集数不一致 | 选集只显示实际返回集；不补造缺集；切集建立新会话并保持自动或人工状态；立即播放与选集互不改写 |
+| C7 | 手机端、电视端 | 播放中制造签名 401 或 403 与不可恢复加载失败，观察同源重取和跨源转移；另在手动锁定来源下让全部线路失败或下一集缺失目标集 | 自动模式下当前签名源先重取一次，预算耗尽后只在通过 `EXACT_MATCH` 与来源可用性门禁的自动池内转移，不无限重试、不替换孤儿源、不绕过地区或角色限制；手动锁定期间允许同来源内部线路重试，不静默跨 Provider/跨站点/跨源故障转移，手动来源全部失败或缺失目标集时提示“当前来源播放失败”或“当前来源暂无下一集”并提供“切换为自动选源” |
+| C8 | 手机端、电视端 | 在 L2 与 L3 选集观察来源集数不一致 | 只显示实际返回集；不补造缺集；切集建立新会话并保持自动或人工状态；立即播放与选集互不改写 |
 | C9 | 手机端、电视端 | 从 L3 返回 L2、从 L2 返回 L1、从 L1 返回直播，并执行前后台切换与恢复 | 返回层级、站点、栏目、作品与选集状态符合预期；恢复不重复起播、不丢失当前会话 |
-| C10 | 手机端、电视端、`OP5D2BL1` | 执行既有直播回归矩阵并对比基线 | 直播频道、切换、播放、画中画与现有守卫无回退，VOD 状态不影响直播 |
-| C11 | 手机端、电视端、`OP5D2BL1` | 保存 L1、L1.5、L2、L3 截图，记录 Fixture 名称与脱敏日志 | 截图包含入口、单主目录、跨站补充卡、详情隐藏站点名、L3“更多”菜单与自动状态、播放页；日志无 Cookie、Token、签名 URL、真实 IP 与个人标识 |
+| C10 | 手机端、电视端、`OP5D2BL1` | 执行既有直播回归矩阵并对比基线 | 直播频道、切换、播放、画中画与现有守卫无回退，点播状态不影响直播 |
+| C11 | 手机端、电视端、`OP5D2BL1` | 保存 L1、L1.5、L2、L3 截图，记录 Fixture 名称与脱敏日志 | 截图包含入口、单主目录、跨站补充卡、L2 隐藏来源与统一剧集、L3“播放来源”抽屉与自动/手动状态、播放页；日志无 Cookie、Token、签名 URL、真实 IP 与个人标识 |
 | C12 | 仅 `OP5D2BL1` | 重复 C2、C4、C6、C8、C9 的冒烟步骤并记录设备状态 | 屏幕方向、密度、触控与焦点行为一致；恢复测试前系统设置，留存设备信息与软件版本 |
 
 ## 8. 外部站点实测清单
@@ -169,7 +169,7 @@ aliases:
 
 ### 9.1 运行期动作边界
 
-错误枚举到运行期动作的映射以[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的 `VodSessionController` 故障动作矩阵为准，错误分类见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，界面不转发上游原始错误文本。验收时仍按第 2、3、5、6 节的断言检查重试、切换来源与终态，不再在本页重复动作表。
+错误枚举到运行期动作的映射以[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的 `VodSessionController` 故障动作矩阵为准，错误分类见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，界面不转发上游原始错误文本。验收时仍按第 2、3、5、6 节的断言检查重试、切换来源与终态，不再在本页重复动作表。
 
 ### 9.2 风险追踪
 
@@ -184,5 +184,5 @@ aliases:
 | 500 ms 升级预算、并发准备与单播放器交接竞态 | 首帧延迟放大、重复请求或重复播放器 | 假时钟、并发与 one-shot 单测；C6、C7 真机 |
 | 播放统计、时间轴或缓存污染 | 选源偏移、静默错位、潜在凭据残留 | 第 5、6 节统计与持久化测试；`ttfbMs` 未接入保持 `null`，时间轴证据不足从头 |
 | `ViewPager` 懒加载、切站取消或 TV 焦点回归 | 手机串台、重复请求、TV 无法操作 | 第 2、3 节与第 8 节 C2 至 C5、C9 |
-| 共享播放壳改动影响直播 | 直播入口、手势或播控回退 | C10 直播回归与双端真机冒烟 |
+| 共享播放壳改动影响直播 | 直播入口、手势或播放控制回退 | C10 直播回归与双端真机冒烟 |
 | 外部测试网络、设备或系统设置残留 | 验收不可复现或影响后续回归 | C11、C12；清理生成产物与恢复系统设置 |

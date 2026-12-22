@@ -25,7 +25,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## VOD 影视内容数据
 
-VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、站点装配、内容模型、请求安全、跨站匹配、缓存与持久化边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，站点事实与解析规则见[影视源]({{< relref "/docs/develop/data/vod-sources" >}})，本节只固定数据结构与存储契约。
+VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、站点装配、内容模型、请求安全、跨站匹配、缓存与持久化边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，站点事实与解析规则见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，本节只固定数据结构与存储契约。
 
 **结构**。`VodCategory` 是站点下的影视分类；`VodWorkSummary` 是列表条目，`VodWorkDetail` 是含剧集列表的详情，`VodEpisode` 持剧集标题与唯一定位引用 `VodEpisodeRef`（站点、作品、播放源、剧集标识与播放页地址）。播放源与线路是瞬态对象，复用 P1 协议里的 `VodLineCandidate` 与 `VodResolvedSession`，不进内容模型。站点画像与解析器版本由 `VodSiteProfileValidator` 校验，未知版本或策略标识直接拒绝。
 
@@ -201,4 +201,4 @@ flowchart TD
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控与故障转移见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控与故障转移见[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。

@@ -1,16 +1,16 @@
 ---
-title: 影视源
+title: 点播源接入与解析
 linkTitle: 影视源
-description: 当前接入的影视站点、播放来源、支持情况与解析规则
+description: 当前接入的点播站点、播放来源、支持情况与解析规则
 weight: 3
 aliases: ["/docs/develop/data/vod-sources-and-governance"]
 ---
 
-本文介绍 LiveTV 当前接入的影视源、各站点支持的功能及其解析规则。站点顺序、启用门禁与单站红线为当前稳定契约，各站解析细节与待核实项随上游变化。站点、Provider 与播放线路的分层定义见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
+本文介绍 LiveTV 当前接入的点播源、各站点支持的功能及其解析规则。站点顺序、启用门禁与单站红线为当前稳定契约，各站解析细节与待核实项随上游变化。站点、Provider 与播放线路的分层定义见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
 
 ## 站点顺序与支持情况
 
-生产装配按 ikanbot、ncat22、xingfan、pomo 的顺序登记：前三站放行，pomo 作为后置观察源默认关闭。`VodSiteGate` 与注册表的内部机制见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
+生产装配按 ikanbot、ncat22、xingfan、pomo 的顺序登记：ikanbot、ncat22 与 xingfan 放行，pomo 作为后置观察源默认关闭。自动选源第一优先组为 ikanbot → ncat22，兜底回退 xingfan；所有切换必须通过 `EXACT_MATCH` 与来源可用性门禁。`VodSiteGate` 与注册表的内部机制见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
 
 下表的能力声明只表示代码接口支持范围，不代表上游已通过真机实测。
 
@@ -29,7 +29,7 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 
 **解析要点**：电影 `/hot/index-movie-热门.html`、电视剧 `/hot/index-tv-热门.html` 与 `/search?q=` 提供目录与搜索；详情页同时给出标题和 `mtype`，随后请求 `/api/getResN?videoId=...&mtype=1|2`，从 `data.list` 的 `resData` 得到分组、选集与 `url`，按 `sourceId` 与 `episodeId` 精确定位线路。
 
-**待核实与测试样本**：真实站点协议与线上播放尚未闭环，当前结论基于脱敏夹具与单测。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
+**待核实与测试样本**：真实站点协议与线上播放尚未闭环，当前结论基于脱敏夹具与单测。样本覆盖范围与完整清单见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
 ### ncat22
 
@@ -37,7 +37,7 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 
 **解析要点**：电影 `/channel/1.html`、电视剧 `/channel/2.html`、动漫 `/channel/3.html` 为单页栏目，搜索 `/search?k=` 从页面提取 `t` Token 并随请求携带；`/detail/` 与规范 `/play/{vodId}-{sourceId}-{episodeId}.html` 给出稳定 `sourceId`、`providerId` 和剧集引用，播放页经 302 跟随取 HLS `src`，签名地址只留在会话候选中。
 
-**待核实与测试样本**：真实站点使用许可与线上稳定性尚未闭环，当前结论以离线夹具为准。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
+**待核实与测试样本**：真实站点使用许可与线上稳定性尚未闭环，当前结论以离线夹具为准。样本覆盖范围与完整清单见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
 ### xingfan
 
@@ -45,7 +45,7 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 
 **解析要点**：只登记电视剧 `/dianshiju/`、电影 `/dianying/`、动漫 `/dongman/`、综艺 `/zongyi/` 四个栏目，`/xijupian/` 不在登记范围；索引页按 `index-N` 分页并支持搜索，播放页提取 `zanpiancms_player` 聚合 id，请求 `https://new.playerla.com/api/hub/resolve` 解包 `lines[]`，按 `priority` 降序取通过 HTTPS 校验的直连 `url`。
 
-**待核实与测试样本**：`xingfan` 同时承担默认首选目录站角色，上游模板与线路字段变化需要重新比对。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
+**待核实与测试样本**：`xingfan` 同时承担默认首选目录站角色，上游模板与线路字段变化需要重新比对。样本覆盖范围与完整清单见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
 ### pomo
 
@@ -53,15 +53,15 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 
 **解析要点**：站内目录与搜索（`/?keyword=`）取栏目、作品与基础详情；播放来源发现走另一套多 Provider 接口，先 `api.php?type=auto_search` 发现 Provider，再 `api.php?type=auto_detail` 取来源与剧集；`fengbao`、`xigua`、`tiantang`、`feifan` 按稳定 provider 别名归类。
 
-**待核实与测试样本**：生产门禁默认关闭，聚合来源的线上可用性与真机播放尚未闭环。样本覆盖范围与完整清单见[VOD 多站验证与验收]({{< relref "/docs/develop/testing/vod" >}})。
+**待核实与测试样本**：生产门禁默认关闭，聚合来源的线上可用性与真机播放尚未闭环。样本覆盖范围与完整清单见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
 ## 搜索与可播性边界
 
-跨站搜索只查询门禁放行且支持搜索的站点，单站失败与其他站隔离；搜到但无可用线路时，详情保留作品与选集信息并禁用播放，禁止静默替换为同名不同作品。跨站匹配与自动选源见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，运行期故障切换见[VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+跨站搜索只查询门禁放行且支持搜索的站点，单站失败与其他站隔离；搜到但无可用线路时，详情保留作品与选集信息并禁用播放，禁止静默替换为同名不同作品。跨站匹配与自动选源见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，运行期故障转移见[点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 
 ## 相关文档
 
 - [点播数据架构]({{< relref "/docs/develop/data/vod" >}})
-- [VOD 播控会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})
-- [VOD 双端界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})
-- [VOD 多站验证与验收规格]({{< relref "/docs/develop/testing/vod" >}})
+- [点播播放与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})
+- [点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})
+- [点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})
