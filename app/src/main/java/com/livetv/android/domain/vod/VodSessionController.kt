@@ -15,6 +15,8 @@ import com.livetv.android.domain.stream.StreamResolveError
 class VodSessionController(
     candidates: List<VodLineCandidate>,
     val sessionGeneration: Long = 0L,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val rateLimitCooldownMs: Long = DEFAULT_RATE_LIMIT_COOLDOWN_MS,
 ) {
 
     /** 当前生效的有序候选（安全候选在前，已失败地址会从游标推进中跳过）。 */
@@ -22,11 +24,13 @@ class VodSessionController(
         VodLineSelectionPolicy.ordered(candidates).toMutableList()
 
     private val failedUrls = LinkedHashSet<String>()
+    private val providerCooldownUntilMs = HashMap<String, Long>()
     private var cursor = 0
     private var reResolveBudget = DEFAULT_RESOLVE_BUDGET
 
-    /** 当前在播候选 URL；用于防止异常传入空 failedUrl 时重复选中同一线路。 */
+    /** 当前在播候选 URL 与对象；用于防止异常传入空 failedUrl 时重复选中同一线路。 */
     private var currentUrl: String? = null
+    private var currentCandidate: VodLineCandidate? = null
 
     /** 切线/重解析前采样的续播位置；null 表示没有采样值。 */
     var resumePositionMs: Long? = null
@@ -36,19 +40,31 @@ class VodSessionController(
     var loadGeneration: Long = 0L
         private set
 
-    /** 是否仍有未失败、可播放的候选。 */
+    /** 是否仍有未失败、未处于 429 冷却期且可播放的候选。 */
     val hasPlayableCandidate: Boolean
-        get() = activeCandidates.any { addressOf(it) != null && it.url !in failedUrls }
+        get() = activeCandidates.any { isCandidateAvailable(it) }
 
     /** 失败地址快照（供单测与日志断言）。 */
     fun failedUrlsSnapshot(): Set<String> = failedUrls.toSet()
+
+    /** 指定提供者当前是否处于 429 提供者级冷却期。 */
+    fun isProviderInCooldown(providerKey: String, nowMs: Long = clockMs()): Boolean {
+        val key = providerKey.trim()
+        if (key.isEmpty()) return false
+        val until = providerCooldownUntilMs[key] ?: return false
+        if (nowMs >= until) {
+            providerCooldownUntilMs.remove(key)
+            return false
+        }
+        return true
+    }
 
     /**
      * 当前有序且未失败的候选线路快照（供 L3 线路抽屉展示）。
      * 已失败地址与未通过安全校验的候选不返回；顺序与播放层一致（优先级降序）。
      */
     fun candidatesSnapshot(): List<VodLineCandidate> =
-        activeCandidates.filter { addressOf(it) != null && it.url !in failedUrls }
+        activeCandidates.filter { isCandidateAvailable(it) }
 
     /** 当前在播线路在 [candidatesSnapshot] 中的索引；未起播或已失效返回 -1。 */
     fun currentIndex(): Int {
@@ -57,20 +73,20 @@ class VodSessionController(
     }
 
     /**
-     * 手动切到指定地址的候选线路（同集、单次切线，不重建会话世代）。
+     * 切到指定地址的候选线路（同集、单次切线，不重建会话世代）。
      *
      * 目标必须在当前有序未失败候选内；采样续播位置后递增加载世代，产出 [Decision.PlayLine]
-     * 交给播放层执行。目标无效时返回 null，调用方零动作——这是「多线才显示线路入口、
-     * 无有效候选不产生可点按钮」在领域侧的保证。
+     * 交给播放层执行。目标无效时返回 null，调用方零动作。
      */
     fun switchTo(url: String): Decision? {
         if (url.isBlank()) return null
         val target = activeCandidates.firstOrNull {
-            it.url == url && addressOf(it) != null && it.url !in failedUrls
+            it.url == url && isCandidateAvailable(it)
         } ?: return null
         cursor = activeCandidates.indexOfFirst { it.url == url }.coerceAtLeast(0)
         loadGeneration++
         currentUrl = addressOf(target)
+        currentCandidate = target
         return Decision.PlayLine(target, resumePositionMs, loadGeneration, sessionGeneration)
     }
 
@@ -104,6 +120,7 @@ class VodSessionController(
         val first = nextUntried() ?: return Decision.Fatal(StreamResolveError.UNSUPPORTED_SOURCE)
         loadGeneration++
         currentUrl = addressOf(first)
+        currentCandidate = first
         return Decision.PlayLine(first, normalized, loadGeneration, sessionGeneration)
     }
 
@@ -124,11 +141,12 @@ class VodSessionController(
     }
 
     /**
-     * 401 / 403 / 410：记入失败地址，预算未耗尽时触发一次 `forceRefresh` 重解析。
+     * 401 / 403 / 410：区分签名过期与明确无权限/地区限制。
      *
-     * 403 统一经 [classifyHttp403] 判定：首次签名失败归类为 `SignedUrlExpired` 并消耗一次
-     * 重取预算；预算耗尽后归类为 `GeoOrRoleBlocked` 或 `HttpStatus(403, MEDIA)`，两者都不
-     * 再重取。404/TLS 不进入本方法，由调用方直接切线。
+     * - 签名地址首次失败（`isSignedUrl = true` 且重取预算未耗尽）：归类为 `SignedUrlExpired`
+     *   并触发一次 `forceRefresh` 重解析；重取预算耗尽后沿游标降级至下一可用候选。
+     * - 非签名 401/403（`isSignedUrl = false`）：归类为明确无权限/地区限制，立即停止，
+     *   不重试也不通过切线规避。
      */
     fun onForbidden(
         failedUrl: String,
@@ -136,9 +154,12 @@ class VodSessionController(
         alreadyRefetched: Boolean = reResolveBudget <= 0,
     ): Decision {
         failedUrls += failedUrl.ifBlank { currentUrl ?: failedUrl }
+        if (!isSignedUrl) {
+            return Decision.Fatal(StreamResolveError.HTTP_FORBIDDEN)
+        }
         val classified = classifyHttp403(
             stage = VodRequestStage.MEDIA,
-            isSignedUrl = isSignedUrl,
+            isSignedUrl = true,
             alreadyRefetched = alreadyRefetched,
         )
         return when (classified) {
@@ -156,8 +177,37 @@ class VodSessionController(
         }
     }
 
-    /** 429：直接快速失败，不重解析、不切线。 */
-    fun onRateLimited(): Decision = Decision.Fatal(StreamResolveError.HTTP_RATE_LIMITED)
+    /**
+     * 点播 429：立即停止请求当前提供者并记录提供者级冷却时间（不写入永久失败集），
+     * 若存在其他未处于冷却期的独立提供者则顺延切换；否则进入终态 [Decision.Fatal]。
+     */
+    fun onRateLimited(
+        providerKey: String? = null,
+        cooldownMs: Long = rateLimitCooldownMs,
+    ): Decision {
+        val cooledProvider = providerKey?.trim().orEmpty()
+            .ifBlank { currentCandidate?.providerKey?.trim().orEmpty() }
+        if (cooledProvider.isEmpty()) {
+            return Decision.Fatal(StreamResolveError.HTTP_RATE_LIMITED)
+        }
+        val nowMs = clockMs()
+        providerCooldownUntilMs[cooledProvider] = nowMs + cooldownMs.coerceAtLeast(1L)
+        val nextIndex = activeCandidates.indexOfFirst { candidate ->
+            val key = candidate.providerKey.trim()
+            key.isNotEmpty() &&
+                key != cooledProvider &&
+                isCandidateAvailable(candidate, nowMs)
+        }
+        if (nextIndex < 0) {
+            return Decision.Fatal(StreamResolveError.HTTP_RATE_LIMITED)
+        }
+        val next = activeCandidates[nextIndex]
+        cursor = nextIndex
+        loadGeneration++
+        currentUrl = addressOf(next)
+        currentCandidate = next
+        return Decision.PlayLine(next, resumePositionMs, loadGeneration, sessionGeneration)
+    }
 
     /**
      * 消费一次重解析结果：把新地址（过滤失败地址后）置于候选最前并切入恢复位置；
@@ -166,10 +216,10 @@ class VodSessionController(
     fun onReResolveResult(result: VodResolveResult): Decision {
         if (result is VodResolveResult.Success) {
             val fresh = VodLineSelectionPolicy.ordered(result.session.candidates)
-                .filter { addressOf(it) != null && it.url !in failedUrls }
+                .filter { isCandidateAvailable(it) }
             if (fresh.isNotEmpty()) {
                 val oldUntried = activeCandidates.drop(cursor)
-                    .filter { addressOf(it) != null && it.url !in failedUrls }
+                    .filter { isCandidateAvailable(it) }
                 // 按 URL 去重（不是 data class 全字段）：同一 URL 不同 priority/headers 视为同一线路，
                 // 新地址优先，旧未试线路作为后备保留。
                 activeCandidates = (fresh + oldUntried).distinctBy { it.url }.toMutableList()
@@ -194,17 +244,26 @@ class VodSessionController(
         val next = nextUntried() ?: return Decision.Fatal(error)
         loadGeneration++
         currentUrl = addressOf(next)
+        currentCandidate = next
         return Decision.PlayLine(next, resumePositionMs, loadGeneration, sessionGeneration)
     }
 
     private fun nextUntried(): VodLineCandidate? {
+        val nowMs = clockMs()
         while (cursor < activeCandidates.size) {
             val candidate = activeCandidates[cursor]
-            if (addressOf(candidate) != null && candidate.url !in failedUrls) return candidate
+            if (isCandidateAvailable(candidate, nowMs)) return candidate
             cursor++
         }
         return null
     }
+
+    private fun isCandidateAvailable(
+        candidate: VodLineCandidate,
+        nowMs: Long = clockMs(),
+    ): Boolean = addressOf(candidate) != null &&
+        candidate.url !in failedUrls &&
+        !isProviderInCooldown(candidate.providerKey, nowMs)
 
     private fun addressOf(candidate: VodLineCandidate): String? =
         VodLineSelectionPolicy.addressOf(candidate)
@@ -212,6 +271,9 @@ class VodSessionController(
     companion object {
         /** 单次会话的重解析预算，与 `StreamRefreshCoordinator` 的 403 单次刷新语义一致。 */
         const val DEFAULT_RESOLVE_BUDGET = 1
+
+        /** 点播 429 提供者级默认冷却时长（60 秒）。 */
+        const val DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000L
 
         /**
          * 续播位置越界保护：时长未知（null）或非正值时不做减法，但至少夹到非负；

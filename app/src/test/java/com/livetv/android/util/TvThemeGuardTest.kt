@@ -286,11 +286,8 @@ class TvThemeGuardTest {
         // 门控开启采用单宿主 ViewPager 跟手滑动 + 真实懒加载 VodCatalogPaneController + 右上角搜索/刷新按页分发。
         assertTrue("VOD 入口未接入", activity.contains("setupVodEntry()"))
         assertTrue("缺少单宿主水平分页装配", activity.contains("setupHomePager(") && activity.contains("binding.homePager"))
-        assertTrue("缺少 Debug 门控", activity.contains("BuildConfig.DEBUG"))
-        assertTrue("缺少启用站点门控", activity.contains("VodHostWiring.enabledSiteKeys()"))
-        assertTrue("缺少显式 optIn 门控", activity.contains("VodEntryVisibilityPolicy.resolve("))
-        assertTrue("缺少 optIn 常量", activity.contains("VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN"))
-        assertTrue("缺少可见性判定", activity.contains("== VodEntryVisibility.VISIBLE"))
+        assertTrue("缺少元数据三态入口门控", activity.contains("VodHostWiring.resolveEntryState("))
+        assertTrue("缺少三态隐藏判定", activity.contains("VodDiscoveryEntryState.HIDDEN_UNCONFIGURED"))
         assertTrue("门控关闭须退化显示 topTitle", activity.contains("binding.topTitle.visibility = if (visible) View.GONE else View.VISIBLE"))
         assertTrue("门控开启才显示并列标签", activity.contains("binding.layoutHomePrimaryTabs.visibility = if (visible) View.VISIBLE else View.GONE"))
         assertTrue("门控关闭时分页数必须固定为 1（零实例化 VOD）", activity.contains("override fun getCount(): Int = if (allowVod) 2 else 1"))

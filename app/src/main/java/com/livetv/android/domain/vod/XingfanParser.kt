@@ -310,6 +310,13 @@ object XingfanParser {
             VodAsyncSourcesState.Loaded(groups)
         }
 
+        val primaryEpisodes = groups.firstOrNull()?.episodes.orEmpty()
+        val seasons = if (primaryEpisodes.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(VodSeason(seasonNumber = 1, title = "第 1 季", episodes = primaryEpisodes))
+        }
+
         return VodDetailResult.Success(
             VodWorkDetail(
                 siteKey = siteKey,
@@ -317,9 +324,8 @@ object XingfanParser {
                 title = title,
                 posterUrl = poster,
                 synopsis = synopsis,
-                episodes = episodes,
+                seasons = seasons,
                 metaTags = metaTags,
-                sourceNames = sourceNames,
                 sourcesState = sourcesState,
             ),
         )

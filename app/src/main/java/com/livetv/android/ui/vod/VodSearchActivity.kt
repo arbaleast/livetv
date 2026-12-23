@@ -23,12 +23,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.livetv.android.R
+import com.livetv.android.data.vod.VodDiscoveryResult
 import com.livetv.android.data.vod.VodSearchHistoryStore
 import com.livetv.android.databinding.ActivityVodSearchBinding
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodSearchPageResult
+import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodWorkSummary
-import com.livetv.android.domain.vod.ui.VodMultiSiteUiPolicy
 import com.livetv.android.domain.vod.ui.VodSearchEvent
 import com.livetv.android.domain.vod.ui.VodSearchHistoryPolicy
 import com.livetv.android.domain.vod.ui.VodSearchUiReducer
@@ -235,37 +236,45 @@ class VodSearchActivity : AppCompatActivity() {
         }
     }
 
-    /** 仅查询启用且声明搜索能力的站点，EXACT_MATCH 合并，其余结果独立保留。 */
-    private fun collectCrossSitePage(query: String, page: Int): VodSearchPageResult {
-        val siteKeys = VodHostWiring.searchSiteKeys()
-        if (siteKeys.isEmpty()) {
-            return VodSearchPageResult.Success(page, emptyList(), hasMore = false, totalCount = 0)
-        }
-        val succeeded = ArrayList<VodWorkSummary>()
-        var firstError: VodLoadError? = null
-        var hasMore = false
-        for (siteKey in siteKeys) {
-            val loader = VodHostWiring.catalogLoader(siteKey) ?: continue
-            when (val siteResult = loader.searchPage(query, page)) {
-                is VodSearchPageResult.Success -> {
-                    succeeded.addAll(siteResult.works)
-                    hasMore = hasMore || siteResult.hasMore
+    /** 由统一元数据发现层执行搜索，不在 L1.5 界面层直连或探测底层播放站。 */
+    private fun collectCrossSitePage(query: String, page: Int): VodSearchPageResult =
+        when (val result = VodHostWiring.discoveryProvider(this).search(query, page)) {
+            is VodDiscoveryResult.Success -> {
+                val works = result.data.map { item ->
+                    val year = item.metadata.releaseDate?.take(4)?.toIntOrNull()
+                    val id = item.tmdbId?.takeIf { it.isNotBlank() } ?: item.canonicalId
+                    VodWorkSummary(
+                        siteKey = "tmdb",
+                        workId = id,
+                        categoryId = item.mediaType.ifBlank { "movie" },
+                        title = item.metadata.titleZh.ifBlank { item.metadata.originalTitle.orEmpty() },
+                        posterUrl = item.metadata.posterUrl.orEmpty(),
+                        detailPageUrl = "",
+                        subtitle = year?.toString().orEmpty(),
+                        year = year,
+                        area = item.metadata.region,
+                        tmdbRating = item.metadata.tmdbRating,
+                        doubanRating = item.metadata.doubanRating,
+                    )
                 }
-
-                is VodSearchPageResult.PageError -> if (firstError == null) firstError = siteResult.error
+                VodSearchPageResult.Success(
+                    page = page,
+                    works = works,
+                    hasMore = works.isNotEmpty(),
+                    totalCount = works.size,
+                )
             }
+
+            is VodDiscoveryResult.Failure -> VodSearchPageResult.PageError(
+                page = page,
+                error = when (result.error) {
+                    VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
+                    is VodSiteError.Timeout -> VodLoadError.TIMEOUT
+                    is VodSiteError.ContractMismatch -> VodLoadError.PARSE
+                    else -> VodLoadError.UPSTREAM
+                },
+            )
         }
-        if (succeeded.isEmpty() && firstError != null) {
-            return VodSearchPageResult.PageError(page, firstError!!)
-        }
-        val merged = VodMultiSiteUiPolicy.mergeSearchWorks(succeeded, siteKeys)
-        return VodSearchPageResult.Success(
-            page = page,
-            works = merged.works,
-            hasMore = hasMore,
-            totalCount = merged.works.size,
-        )
-    }
 
     private fun render() {
         val showHistory = state.view == VodSearchViewState.IDLE && history.isNotEmpty()

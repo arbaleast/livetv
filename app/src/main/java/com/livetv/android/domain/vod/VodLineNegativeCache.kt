@@ -16,6 +16,53 @@ data class VodLineNegativeKey(
         require(
             !lineId.contains("://") && !lineId.contains('?') && !lineId.contains('&'),
         ) { "lineId must be a stable logical identifier, not a URL or query string" }
+        val trimmedLineId = lineId.trim()
+        require(!PURE_INDEX_PATTERN.matches(trimmedLineId)) {
+            "lineId must not be a pure index fallback: $lineId"
+        }
+        require(!trimmedLineId.startsWith(":") && !trimmedLineId.startsWith("|")) {
+            "lineId must not have an empty providerId prefix: $lineId"
+        }
+    }
+
+    companion object {
+        private val PURE_INDEX_PATTERN = Regex("^(?:\\d+|line-\\d+)$", RegexOption.IGNORE_CASE)
+
+        /**
+         * 构造稳定逻辑键 `(siteKey, providerId, sourceId, episodeId, normalizedRouteKey)`。
+         *
+         * 显式拒绝空 `providerId`、纯下标退化键及带 URL/query 特征的参数。
+         */
+        fun fromStableIdentity(
+            siteKey: String,
+            providerId: String,
+            sourceId: String,
+            episodeId: String,
+            normalizedRouteKey: String = "",
+        ): VodLineNegativeKey {
+            val s = siteKey.trim()
+            val p = providerId.trim()
+            val src = sourceId.trim()
+            val ep = episodeId.trim()
+            val route = normalizedRouteKey.trim()
+            require(s.isNotEmpty()) { "siteKey must not be blank" }
+            require(p.isNotEmpty()) { "providerId must not be blank" }
+            require(!PURE_INDEX_PATTERN.matches(p)) { "providerId must not be a pure index fallback" }
+            require(src.isNotEmpty()) { "sourceId must not be blank" }
+            require(ep.isNotEmpty()) { "episodeId must not be blank" }
+            val parts = buildList {
+                add(p)
+                add(src)
+                add(ep)
+                if (route.isNotEmpty()) add(route)
+            }
+            parts.forEach { part ->
+                require(!part.contains("://") && !part.contains('?') && !part.contains('&')) {
+                    "logical key part must not contain URL or query characters"
+                }
+            }
+            return VodLineNegativeKey(siteKey = s, lineId = parts.joinToString("|"))
+        }
     }
 }
 

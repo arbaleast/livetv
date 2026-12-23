@@ -293,13 +293,12 @@ class PomoCatalogLoader(
                 title = metadata.title,
                 posterUrl = metadata.posterUrl,
                 synopsis = metadata.synopsis,
-                episodes = emptyList(),
+                seasons = emptyList(),
                 metaTags = buildList {
                     metadata.year?.let { add(it.toString()) }
                     metadata.area?.takeIf { it.isNotBlank() }?.let { add(it) }
                     addAll(metadata.genres.filter { it.isNotBlank() })
                 },
-                sourceNames = emptyMap(),
                 year = metadata.year,
                 area = metadata.area,
                 genres = metadata.genres,

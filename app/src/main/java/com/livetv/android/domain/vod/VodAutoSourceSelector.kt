@@ -35,7 +35,9 @@ enum class VodPlaybackSwitchTrigger {
     QUALITY_ONLY,
     UNRECOVERABLE_HTTP_OR_NETWORK,
     CONTINUOUS_LOAD_TIMEOUT,
+    FIRST_FRAME_FAILED,
     SUSTAINED_REBUFFERING,
+    MID_PLAYBACK_SOURCE_LOST,
     PERSISTENT_PLAYER_FAILURE,
 }
 
@@ -61,6 +63,8 @@ data class VodAutoSourceCandidate(
     val qualityKey: VodQualityKey = VodQualityKey(siteKey, providerId),
     val webLabels: Set<String> = emptySet(),
     val discontinuityCount: Int = 0,
+    val displayName: String = "",
+    val episodeId: String = "",
 ) {
     init {
         require(sourceId.isNotBlank()) { "sourceId must not be blank" }

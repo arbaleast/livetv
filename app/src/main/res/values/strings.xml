@@ -152,11 +152,10 @@
     <string name="player_cd_play_pause">播放或暂停</string>
     <string name="player_cd_next">下一台</string>
     <string name="player_cd_aspect">切换画面比例</string>
-    <string name="player_cd_vod_source_mode">切换自动选线或人工选线</string>
+    <string name="player_cd_vod_source_mode">换一条</string>
+    <string name="player_vod_skip_line">换一条</string>
     <string name="player_vod_mode_auto">自动</string>
-    <string name="player_vod_mode_manual">人工</string>
     <string name="player_vod_mode_auto_quality">自动（当前：%1$s）</string>
-    <string name="player_vod_line_fallback">线路 %1$d</string>
     <string name="vod_auto_switch_notice">已自动切换线路</string>
     <string name="vod_restart_notice">已从头开始播放</string>
     <string name="vod_switch_confirm_title">切换线路</string>
@@ -211,7 +210,19 @@
 
     <!-- TV 影视点播入口（仅 Debug 且站点配置校验通过时显示） -->
     <string name="vod_entry_title">影视点播</string>
-    <string name="vod_entry_desc">调试入口，仅供本地验证</string>
+    <string name="vod_entry_desc">浏览与播放点播内容</string>
+    <string name="vod_settings_title">点播元数据设置</string>
+    <string name="vod_settings_desc">配置 TMDB Token 与可选反代</string>
+    <string name="vod_settings_token_label">TMDB Read Access Token</string>
+    <string name="vod_settings_token_hint">粘贴 TMDB Read Access Token</string>
+    <string name="vod_settings_proxy_label">自定义反代基址（可选）</string>
+    <string name="vod_settings_proxy_hint">https://example.com</string>
+    <string name="vod_settings_save">保存</string>
+    <string name="vod_settings_clear">清除</string>
+    <string name="vod_settings_cancel">取消</string>
+    <string name="vod_settings_invalid_proxy">反代地址必须为合法 HTTPS 公网域名，禁止私网/回环 IP</string>
+    <string name="vod_settings_saved">配置已保存</string>
+    <string name="vod_settings_cleared">配置已清除</string>
     <string name="mobile_home_tab_live">直播</string>
     <string name="mobile_home_tab_vod">影视</string>
     <string name="vod_action_search">搜索影视</string>

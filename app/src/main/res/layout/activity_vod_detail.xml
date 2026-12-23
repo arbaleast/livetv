@@ -197,9 +197,9 @@
                     android:textSize="@dimen/stage_text_body" />
             </LinearLayout>
 
-            <!-- 多源播放源区：仅 sources.size > 1 时显示，单源整块 GONE 杜绝空白标题 -->
+            <!-- 分季选择器：仅 seasons.size > 1 时显示，单季或电影整块 GONE -->
             <LinearLayout
-                android:id="@+id/vodSourceSection"
+                android:id="@+id/vodSeasonSection"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="14dp"
@@ -207,10 +207,10 @@
                 android:visibility="gone">
 
                 <TextView
-                    android:id="@+id/vodSourceHeader"
+                    android:id="@+id/vodSeasonHeader"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="播放源"
+                    android:text="分季"
                     android:textColor="@color/cb_on_dark_text"
                     android:textSize="@dimen/stage_text_title"
                     android:textStyle="bold" />
@@ -222,7 +222,7 @@
                     android:scrollbars="none">
 
                     <LinearLayout
-                        android:id="@+id/vodSourceTabs"
+                        android:id="@+id/vodSeasonTabs"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:orientation="horizontal" />

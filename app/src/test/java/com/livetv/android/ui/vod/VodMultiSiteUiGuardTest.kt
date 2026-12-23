@@ -5,83 +5,93 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 多站 UI 静态守卫：入口、聚合、六态详情、L3 选线模式与零新增依赖。纯 JVM 读源码。 */
+/**
+ * 新架构点播 UI 纯净度静态守卫（纯 JVM 读源码）：
+ * - L1/L1.5 入口由元数据三态驱动，发现与搜索走 `discoveryProvider`，零底层播放站直连/探测；
+ * - L2 无多源胶囊、无 `UNVERIFIED` / `4K UHD` 静态标签，以 `VodSeason` 与双独立评分为准；
+ * - L3 无多源选择器 / `VodDrawerTab.LINES` / `sourceModeAuto` / `providerIdOf`，
+ *   「换一条」仅收纳在「更多」面板，播放协调收口至 `VodPlaybackCoordinator`。
+ */
 class VodMultiSiteUiGuardTest {
 
     private fun read(path: String) = File(path).readText(Charsets.UTF_8)
 
     @Test
-    fun `vod entry gates consume enabled sites instead of single valid profile`() {
+    fun `vod entry gates are driven by metadata three-state instead of debug or single site profile`() {
         listOf(
             "src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt",
             "src/main/java/com/livetv/android/ui/MainBrowseFragment.kt",
             "src/main/java/com/livetv/android/ui/vod/VodCatalogActivity.kt",
         ).forEach { path ->
             val text = read(path)
-            assertTrue("$path 必须读取 enabledSiteKeys", text.contains("VodHostWiring.enabledSiteKeys()"))
+            assertTrue("$path 必须使用元数据三态入口门控", text.contains("VodHostWiring.resolveEntryState("))
+            assertTrue("$path 必须判定 VodDiscoveryEntryState.HIDDEN_UNCONFIGURED", text.contains("VodDiscoveryEntryState.HIDDEN_UNCONFIGURED"))
             assertFalse("$path 不得再按单站 profile 门禁", text.contains("VodHostWiring.hasValidatedProfile()"))
+            assertFalse("$path 不得使用 Debug 专属门禁常量", text.contains("DEBUG_ENTRY_OPT_IN"))
         }
     }
 
     @Test
-    fun `catalog pane has no hardcoded single site and obeys paging capability`() {
+    fun `l1 catalog and l15 search use discovery provider without site gate or playback site probing`() {
         val pane = read("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
+        assertTrue(pane.contains("VodHostWiring.discoveryProvider("))
         assertFalse(pane.contains("XingfanSiteProfile"))
-        assertTrue(pane.contains("VodHostWiring.primaryCatalogSiteKey()"))
-        assertTrue(pane.contains("capabilities?.paging"))
+        assertFalse(pane.contains("VodSiteGate"))
+        assertFalse(pane.contains("catalogLoader("))
+
+        val search = read("src/main/java/com/livetv/android/ui/vod/VodSearchActivity.kt")
+        assertTrue(search.contains("VodHostWiring.discoveryProvider("))
+        assertFalse(search.contains("VodHostWiring.searchSiteKeys()"))
+        assertFalse(search.contains("catalogLoader("))
+        assertFalse(search.contains("VodSiteGate"))
+
         val activity = read("src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt")
         assertTrue(activity.contains("override fun onPageSelected(position: Int)"))
         assertTrue(activity.contains("PAGE_VOD"))
     }
 
     @Test
-    fun `cross site search only queries capable sites and never auto plays ambiguous works`() {
-        val search = read("src/main/java/com/livetv/android/ui/vod/VodSearchActivity.kt")
-        assertTrue(search.contains("VodHostWiring.searchSiteKeys()"))
-        assertTrue(search.contains("VodMultiSiteUiPolicy.mergeSearchWorks"))
-        assertFalse(search.contains("VodHostWiring.catalogLoader.searchPage("))
-        val policy = read("src/main/java/com/livetv/android/domain/vod/ui/VodMultiSiteUiPolicy.kt")
-        assertTrue(policy.contains("capabilities.search"))
-        assertTrue(policy.contains("EXACT_MATCH"))
-        assertTrue(policy.contains("AMBIGUOUS"))
-    }
-
-    @Test
-    fun `detail view consumes six state sources and hides site names`() {
+    fun `l2 detail removes multi source capsules unverified badges and renders seasons with dual ratings`() {
         val detail = read("src/main/java/com/livetv/android/ui/vod/VodDetailActivity.kt")
-        assertTrue(detail.contains("VodDetailUiReducer.sourcesView("))
-        assertTrue(detail.contains("canPlayImmediately"))
-        assertTrue(detail.contains("该来源已下线"))
-        assertFalse(detail.contains("detail.sourceNames"))
-        assertFalse(detail.contains("VodDetailUiReducer.visibleEpisodes("))
-        assertFalse(detail.contains("VodSiteProfile.SITE_KEY"))
+        val layout = read("src/main/res/layout/activity_vod_detail.xml")
+        assertTrue(detail.contains("VodHostWiring.discoveryProvider("))
+        assertTrue(detail.contains("vodSeasonTabs"))
+        assertTrue(detail.contains("TMDB %.1f"))
+        assertTrue(detail.contains("豆瓣 %.1f"))
+        assertFalse("L2 不得保留多源胶囊", detail.contains("vodSourceTabs"))
+        assertFalse("L2 布局不得保留多源胶囊", layout.contains("vodSourceTabs"))
+        assertFalse("L2 不得展示来源待验证", detail.contains("来源待验证") || detail.contains("UNVERIFIED"))
+        assertFalse("L2 不得展示静态 4K UHD 标签", detail.contains("4K UHD"))
+        assertFalse("L2 不得直接调用 VodSiteGate 或播放站 catalogLoader", detail.contains("VodSiteGate") || detail.contains("catalogLoader("))
+        assertFalse("L2 不得读取废弃 sourceNames", detail.contains("sourceNames"))
     }
 
     @Test
-    fun `disabled site detail intent and loader degrade without throwing or requesting`() {
-        val detail = read("src/main/java/com/livetv/android/ui/vod/VodDetailActivity.kt")
-        assertFalse(detail.contains("checkNotNull(VodHostWiring.catalogLoader"))
-        assertTrue(detail.contains("getStringExtra(EXTRA_SITE_KEY)"))
-        assertTrue(detail.contains("EXTRA_SITE_KEY = \"siteKey\""))
-        assertTrue(detail.contains("VodHostWiring.catalogLoader(requestedSiteKey) == null"))
-        val loaderGuard = detail.substringAfter("private fun loadDetail").substringBefore("loadJob = lifecycleScope.launch")
-        assertTrue(loaderGuard.contains("val loader = VodHostWiring.catalogLoader(work.siteKey)"))
-        assertTrue(loaderGuard.contains("if (loader == null)"))
-        assertTrue(loaderGuard.contains("showHint(\"该来源已下线\")"))
-        assertTrue(loaderGuard.contains("return"))
-    }
-
-    @Test
-    fun `player exposes automatic mode label and manual line takeover without persistent line wall`() {
+    fun `l3 player delegates to coordinator hides multi source selector and puts skip line in more panel`() {
         val chrome = read("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromeController.kt")
-        assertTrue(chrome.contains("fun onVodModeClick()"))
-        assertTrue(chrome.contains("fun setVodModeLabel(label: String)"))
+        assertTrue(chrome.contains("fun onSkipCurrentLine()"))
         assertTrue(chrome.contains("binding.chromeVodMode"))
+        assertFalse("Chrome 控制器不得依赖 domain/vod", chrome.contains("com.livetv.android.domain.vod"))
+        assertFalse("Chrome 控制器不得保留旧 onVodModeClick", chrome.contains("onVodModeClick"))
+
         val player = read("src/main/java/com/livetv/android/ui/vod/VodPlayerActivity.kt")
-        assertTrue(player.contains("override fun onVodModeClick()"))
-        assertTrue(player.contains("player_vod_mode_auto_quality"))
-        assertTrue(player.contains("sourceModeAuto = true"))
-        assertFalse(player.contains("activeDrawerTab = VodDrawerTab.LINES"))
+        assertTrue("L3 必须委托 VodPlaybackCoordinator", player.contains("VodPlaybackCoordinator("))
+        assertTrue("L3 必须响应更多面板中的换一条", player.contains("override fun onSkipCurrentLine()"))
+        assertTrue(player.contains("coordinator.skipCurrentLine()"))
+        assertFalse("L3 不得保留 VodDrawerTab.LINES", player.contains("VodDrawerTab.LINES"))
+        assertFalse("L3 不得保留 sourceModeAuto", player.contains("sourceModeAuto"))
+        assertFalse("L3 不得保留旧人工模式文案", player.contains("player_vod_mode_manual"))
+        assertFalse("L3 不得保留数组下标退化 providerIdOf", player.contains("fun providerIdOf("))
+        assertFalse("L3 不得直接调用 VodSiteGate", player.contains("VodSiteGate"))
+
+        val coordinator = read("src/main/java/com/livetv/android/ui/vod/VodPlaybackCoordinator.kt")
+        assertTrue(coordinator.contains("failoverController.skipCurrentCandidate("))
+        assertTrue(coordinator.contains("selectEpisodeCandidates("))
+        assertTrue(coordinator.contains("VodLocalLibraryStore"))
+
+        val strings = read("src/main/res/values/strings.xml")
+        assertTrue(strings.contains("<string name=\"player_vod_skip_line\">换一条</string>"))
+        assertFalse(strings.contains("player_vod_mode_manual"))
     }
 
     @Test
@@ -94,23 +104,9 @@ class VodMultiSiteUiGuardTest {
     }
 
     @Test
-    fun `tv vod player shares mobile chrome and exposes l3 mode control`() {
+    fun `tv vod player shares mobile chrome and has no viewpager2 or parse endpoint`() {
         val tvLayout = read("src/main/res/layout/activity_vod_player.xml")
         assertTrue("TV VOD 布局复用手机 chrome", tvLayout.contains("view_mobile_player_chrome"))
-        val chrome = read("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromeController.kt")
-        assertTrue(chrome.contains("chromeVodMode"))
-        assertTrue(chrome.contains("setVodModeLabel(label: String)"))
-        assertTrue(chrome.contains("onVodModeClick()"))
-        val strings = read("src/main/res/values/strings.xml")
-        assertTrue(strings.contains("player_vod_mode_auto_quality"))
-        assertTrue(strings.contains("player_vod_mode_manual"))
-        val player = read("src/main/java/com/livetv/android/ui/vod/VodPlayerActivity.kt")
-        assertTrue(player.contains("R.string.player_vod_mode_auto_quality"))
-        assertTrue(player.contains("R.string.player_vod_mode_manual"))
-    }
-
-    @Test
-    fun `no viewpager2 no parse endpoint and no frozen docs edit in generated sources`() {
         assertFalse(read("build.gradle.kts").contains("ViewPager2"))
         val vodSources = File("src/main/java/com/livetv/android")
             .walkTopDown()

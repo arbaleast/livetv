@@ -110,7 +110,7 @@ class VodVisualGuardTest {
         assertTrue("L2 应包含氛围融黑渐变", detailLayout.contains("@drawable/bg_home_ambient_fade"))
         assertTrue("L2 应使用 2:3 竖版海报分栏而非通栏横裁", detailLayout.contains("VodPosterFrameLayout"))
         assertTrue("L2 应有独立反色立即播放按钮", detailLayout.contains("vodDetailPlayPrimary") && detailLayout.contains("@drawable/bg_cb_inverse_button"))
-        assertTrue("L2 播放源区块默认隐藏防空白标题", detailLayout.contains("vodSourceSection"))
+        assertTrue("L2 分季区块默认隐藏防空白标题", detailLayout.contains("vodSeasonSection"))
 
         val episodeItem = readFile("src/main/res/layout/item_vod_episode.xml")
         assertTrue("L2 选集格应使用圆角暗玻璃背景", episodeItem.contains("@drawable/bg_vod_episode_cell"))
@@ -126,8 +126,8 @@ class VodVisualGuardTest {
         assertTrue("L2 render 必须回写详情规范 title", detailKt.contains("detail.title"))
         assertTrue("L2 render 必须回写详情规范 posterUrl", detailKt.contains("detail.posterUrl"))
         assertTrue("L2 render 必须渲染元信息胶囊", detailKt.contains("detail.metaTags"))
-        assertTrue("L2 单源时必须隐藏 vodSourceSection", detailKt.contains("binding.vodSourceSection.visibility = View.GONE"))
-        assertTrue("L2 多源时必须映射可读 sourceNames", detailKt.contains("detail?.sourceNames") || detailKt.contains("sourceNames[sourceId]"))
+        assertTrue("L2 单季时必须隐藏 vodSeasonSection", detailKt.contains("binding.vodSeasonSection.visibility = View.GONE"))
+        assertTrue("L2 必须渲染 VodSeason 分季", detailKt.contains("seasons.forEach"))
 
         val paneKt = readFile("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
         assertTrue("L1 手机竖屏应为 3 列网格", paneKt.contains("SPAN_COMPACT = 3"))
@@ -191,8 +191,8 @@ class VodVisualGuardTest {
             playerKt.contains("VodDrawerChunkPolicy") && playerKt.contains("VodDrawerEpisodeAdapter"))
         assertTrue("L3 宿主应合并状态至右上角胶囊并条件显隐下一集",
             playerKt.contains("formatTopCapsuleLabel(") && playerKt.contains("setVodNextEpisodeVisible("))
-        assertTrue("L3 宿主应复用 PlayerManager 手动切线与线路快照",
-            playerKt.contains("playerManager.switchVodLine(") && playerKt.contains("playerManager.currentVodLines()"))
+        assertTrue("L3 宿主应委托 VodPlaybackCoordinator 调度播放",
+            playerKt.contains("VodPlaybackCoordinator("))
         assertTrue("L3 宿主应复用 PlayerTouchGestureMath 处理亮度与音量手势", playerKt.contains("PlayerTouchGestureMath"))
         assertTrue("L3 宿主应处理 WindowInsets 与横竖屏配置变更",
             playerKt.contains("chrome.applyCutoutInsets(") && playerKt.contains("override fun onConfigurationChanged"))

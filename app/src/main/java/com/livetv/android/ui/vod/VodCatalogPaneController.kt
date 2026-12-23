@@ -1,5 +1,6 @@
 package com.livetv.android.ui.vod
 
+import android.os.Parcelable
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Toast
@@ -9,12 +10,14 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.livetv.android.domain.vod.ui.VodMultiSiteUiPolicy
+import com.livetv.android.data.vod.VodDiscoveryItem
+import com.livetv.android.data.vod.VodDiscoveryResult
 import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.databinding.ViewVodCatalogPaneBinding
 import com.livetv.android.domain.vod.VodCategory
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodCatalogCachePolicy
 import com.livetv.android.domain.vod.ui.VodCatalogGenerationPolicy
@@ -29,36 +32,32 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * L1 影视目录分页控制器（ui/vod，Cinematic Broadcast 视觉规格）。
+ * L1 影视发现分页控制器（ui/vod，Cinematic Broadcast 视觉规格）。
  *
- * 封装胶囊分类栏、响应式 3 列（宽屏 5 列）2:3 竖版圆角海报网格、上滑翻页、刷新与滚动位置保活，
- * 供 `MobileMainActivity` 单宿主水平分页与独立 `VodCatalogActivity` 复用。
- * 业务状态归约交由 [VodCatalogUiReducer] 与 [VodHostWiring] 协调器，本类不维护平行目录事实。
+ * 目录与分类（电影/电视剧/动漫/综艺）由 `VodHostWiring.discoveryProvider` 驱动，
+ * 不直接耦合底层播放站，列表项绝不触发三站探测；切分类与 L2 返回时保活分类、滚动位与 TV 焦点。
  */
 class VodCatalogPaneController(
     private val hostActivity: AppCompatActivity,
     private val binding: ViewVodCatalogPaneBinding,
     initialCategoryId: String? = null,
     private val showTopScrim: Boolean = true,
-    initialSiteKey: String? = null,
 ) {
 
     private val posterLoader = VodPosterLoader()
     private val workAdapter: VodWorkAdapter by lazy {
-        VodWorkAdapter(posterLoader) { openDetail(it) }
+        VodWorkAdapter(posterLoader) { work ->
+            lastFocusedWorkId = work.workId
+            openDetail(work)
+        }
     }
 
-    private val enabledSites = VodHostWiring.siteRegistry.enabledSites
-    private val siteKey: String = initialSiteKey
-        ?: VodHostWiring.primaryCatalogSiteKey().orEmpty()
-    private val categories: List<VodCategory> =
-        VodHostWiring.siteRegistry.findBySiteKey(siteKey)?.profile?.categories.orEmpty()
-    private val pagingEnabled: Boolean =
-        VodHostWiring.siteRegistry.findBySiteKey(siteKey)?.capabilities?.paging == true
+    private val siteKey: String = DISCOVERY_SITE_KEY
+    private val categories: List<VodCategory> = DEFAULT_CATEGORIES
     private var currentCategory: VodCategory =
-        categories.firstOrNull { it.categoryId == initialCategoryId }
-            ?: categories.firstOrNull()
-            ?: error("No enabled VOD catalog site with categories")
+        categories.firstOrNull { it.categoryId == initialCategoryId } ?: categories.first()
+    private val scrollStates = HashMap<String, Parcelable?>()
+    private var lastFocusedWorkId: String? = null
     private var activeGeneration: Long = 0L
     private var loadJob: Job? = null
     private var snapshotJob: Job? = null
@@ -82,8 +81,10 @@ class VodCatalogPaneController(
         workAdapter.posterTargetWidthPx = hostActivity.resources.displayMetrics.widthPixels / spanCount
         hostActivity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
-                // L2 回写了规范海报后，返回列表时从内存快照重绘，不发请求。
-                if (attached) render()
+                if (attached) {
+                    render()
+                    restoreFocusIfNeeded()
+                }
             }
         })
         binding.vodWorkRecycler.layoutManager = GridLayoutManager(hostActivity, spanCount)
@@ -145,10 +146,18 @@ class VodCatalogPaneController(
                 Toast.LENGTH_SHORT,
             ).show()
         }
-        // 手动 / 下拉刷新直接走网络，绕过旧快照并以新结果覆盖内存与磁盘。
         cancelJobs()
         VodHostWiring.catalogCoordinator.endPageLoad(siteKey, currentCategory.categoryId, 1)
         loadPage(1)
+    }
+
+    /**
+     * 主视觉「立即播放」定位：电影直接 S1E1；电视剧查询本地库进度，有进度续播上次集数，否则默认 S1E1。
+     */
+    fun resolvePrimaryPlayTarget(workId: String, isSeries: Boolean): Pair<Int, Int> {
+        if (!isSeries) return 1 to 1
+        val progress = VodHostWiring.localLibraryStore(hostActivity).findProgress(workId)
+        return if (progress != null) progress.seasonNumber to progress.episodeNumber else 1 to 1
     }
 
     fun scrollToTop() {
@@ -188,21 +197,39 @@ class VodCatalogPaneController(
     }
 
     private fun selectCategory(category: VodCategory) {
+        binding.vodWorkRecycler.layoutManager?.onSaveInstanceState()?.let { saved ->
+            scrollStates[currentCategory.categoryId] = saved
+        }
         currentCategory = category
         buildCategoryTabs()
-        val siteKeyNow = siteKey
         val memoryFresh = VodCatalogCachePolicy.isMemoryFresh(
-            VodHostWiring.catalogCoordinator.snapshotOf(siteKeyNow, category.categoryId)?.loadedPages,
+            VodHostWiring.catalogCoordinator.snapshotOf(siteKey, category.categoryId)?.loadedPages,
         )
         when (VodCatalogCachePolicy.entryPlan(memoryFresh, forceRefresh = false)) {
             VodCatalogCachePolicy.EntryPlan.USE_MEMORY -> {
-                // 内存短 TTL 命中：沿用该分类当前世代，不发请求。
                 cancelJobs()
                 activeGeneration = VodHostWiring.catalogCoordinator
-                    .currentCatalogGeneration(siteKeyNow, category.categoryId)
+                    .currentCatalogGeneration(siteKey, category.categoryId)
                 render()
+                restoreScrollState(category.categoryId)
             }
             else -> loadFromSnapshotThenRefresh(category)
+        }
+    }
+
+    private fun restoreScrollState(categoryId: String) {
+        val saved = scrollStates[categoryId] ?: return
+        binding.vodWorkRecycler.post {
+            binding.vodWorkRecycler.layoutManager?.onRestoreInstanceState(saved)
+        }
+    }
+
+    private fun restoreFocusIfNeeded() {
+        val targetId = lastFocusedWorkId ?: return
+        val index = workAdapter.currentList.indexOfFirst { it.workId == targetId }
+        if (index < 0) return
+        binding.vodWorkRecycler.post {
+            binding.vodWorkRecycler.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
         }
     }
 
@@ -213,16 +240,11 @@ class VodCatalogPaneController(
         snapshotJob = null
     }
 
-    /**
-     * 内存未命中：先读磁盘兜底快照即时展示，再递增世代发后台刷新覆盖；
-     * 快照缺失、过期或损坏则直接走网络。切分类只推进站点级单调世代，不清整站缓存。
-     */
     private fun loadFromSnapshotThenRefresh(category: VodCategory) {
         cancelJobs()
         val categoryId = category.categoryId
         val snapshotGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
         activeGeneration = snapshotGeneration
-        // 取消是异步的，这里主动释放该页占用，避免 A → B → A 快速切换时被旧任务的占用拦住。
         VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, 1)
         if (!VodHostWiring.catalogCoordinator.beginPageLoad(siteKey, categoryId, 1)) return
         render()
@@ -243,7 +265,6 @@ class VodCatalogPaneController(
                     VodPageResult.Success(snap.page, snap.works, snap.hasMore),
                     snapshotGeneration,
                 )
-                // 快照只用于即时展示，随即递增世代发后台刷新并覆盖。
                 activeGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
             }
             loadPage(1)
@@ -251,7 +272,6 @@ class VodCatalogPaneController(
     }
 
     private fun loadPage(page: Int) {
-        if (page > 1 && !VodMultiSiteUiPolicy.pagingEnabled(enabledSites, siteKey)) return
         val categoryId = currentCategory.categoryId
         if (!VodHostWiring.catalogCoordinator.beginPageLoad(siteKey, categoryId, page)) return
         val generation = activeGeneration
@@ -260,9 +280,8 @@ class VodCatalogPaneController(
         loadJob = hostActivity.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    checkNotNull(VodHostWiring.catalogLoader(siteKey)) {
-                        "No catalog loader for enabled site: $siteKey"
-                    }.loadPage(categoryId, page)
+                    val discovery = VodHostWiring.discoveryProvider(hostActivity).discover(categoryId, page)
+                    toPageResult(categoryId, page, discovery)
                 }
                 if (generation != activeGeneration || categoryId != currentCategory.categoryId) return@launch
                 val applied = VodHostWiring.catalogCoordinator.applyPageResult(siteKey, categoryId, result, generation)
@@ -270,6 +289,7 @@ class VodCatalogPaneController(
                     VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page)
                 }
                 render()
+                if (page == 1) restoreScrollState(categoryId)
                 if (applied != null && page == 1 && result is VodPageResult.Success) {
                     withContext(Dispatchers.IO) {
                         runCatching {
@@ -279,7 +299,6 @@ class VodCatalogPaneController(
                     }
                 }
             } finally {
-                // 仅在仍属该分类最新世代时释放在途占用，避免旧协程异步取消误清后续新世代的加载态。
                 if (generation == VodHostWiring.catalogCoordinator.currentCatalogGeneration(siteKey, categoryId)) {
                     VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page)
                 }
@@ -287,8 +306,47 @@ class VodCatalogPaneController(
         }
     }
 
+    private fun toPageResult(
+        categoryId: String,
+        page: Int,
+        result: VodDiscoveryResult<List<VodDiscoveryItem>>,
+    ): VodPageResult = when (result) {
+        is VodDiscoveryResult.Success -> {
+            val works = result.data.map { item -> item.toWorkSummary(categoryId) }
+            VodPageResult.Success(page = page, works = works, hasMore = works.isNotEmpty())
+        }
+        is VodDiscoveryResult.Failure -> VodPageResult.PageError(
+            page = page,
+            error = mapDiscoveryError(result.error),
+        )
+    }
+
+    private fun mapDiscoveryError(error: VodSiteError): VodLoadError = when (error) {
+        VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
+        is VodSiteError.Timeout -> VodLoadError.TIMEOUT
+        is VodSiteError.ContractMismatch -> VodLoadError.PARSE
+        else -> VodLoadError.UPSTREAM
+    }
+
+    private fun VodDiscoveryItem.toWorkSummary(categoryId: String): VodWorkSummary {
+        val year = metadata.releaseDate?.take(4)?.toIntOrNull()
+        val id = tmdbId?.takeIf { it.isNotBlank() } ?: canonicalId
+        return VodWorkSummary(
+            siteKey = DISCOVERY_SITE_KEY,
+            workId = id,
+            categoryId = mediaType.ifBlank { categoryId },
+            title = metadata.titleZh.ifBlank { metadata.originalTitle.orEmpty() },
+            posterUrl = metadata.posterUrl.orEmpty(),
+            detailPageUrl = "",
+            subtitle = year?.toString().orEmpty(),
+            year = year,
+            area = metadata.region,
+            tmdbRating = metadata.tmdbRating,
+            doubanRating = metadata.doubanRating,
+        )
+    }
+
     private fun maybeLoadMore() {
-        if (!VodMultiSiteUiPolicy.pagingEnabled(enabledSites, siteKey)) return
         val state = currentState() ?: return
         if (state.view != VodCatalogViewState.LIST || !state.hasMore) return
         val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, currentCategory.categoryId)
@@ -344,7 +402,7 @@ class VodCatalogPaneController(
         VodLoadError.NETWORK -> "网络异常，请检查连接后重试"
         VodLoadError.TIMEOUT -> "请求超时，请稍后重试"
         VodLoadError.PARSE -> "内容解析失败，请稍后重试"
-        VodLoadError.UPSTREAM -> "上游服务异常，请稍后重试"
+        VodLoadError.UPSTREAM -> "元数据服务异常，请稍后重试"
         null -> "加载失败，请稍后重试"
     }
 
@@ -353,11 +411,19 @@ class VodCatalogPaneController(
     }
 
     companion object {
+        private const val DISCOVERY_SITE_KEY = "tmdb"
         private const val PULL_REFRESH_THRESHOLD_PX = 240
         private const val WIDE_BREAKPOINT_DP = 600
         private const val SPAN_COMPACT = 3
         private const val SPAN_WIDE = 5
         private const val GRID_H_SPACING_DP = 10
         private const val GRID_V_SPACING_DP = 14
+
+        private val DEFAULT_CATEGORIES: List<VodCategory> = listOf(
+            VodCategory(DISCOVERY_SITE_KEY, "movie", "电影"),
+            VodCategory(DISCOVERY_SITE_KEY, "tv", "电视剧"),
+            VodCategory(DISCOVERY_SITE_KEY, "anime", "动漫"),
+            VodCategory(DISCOVERY_SITE_KEY, "variety", "综艺"),
+        )
     }
 }

@@ -3,25 +3,29 @@ package com.livetv.android.ui.vod
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import com.livetv.android.data.vod.VodDiscoveryDetail
+import com.livetv.android.data.vod.VodDiscoveryResult
 import com.livetv.android.databinding.ActivityVodDetailBinding
 import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.databinding.ItemVodMetaChipBinding
+import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisode
-import com.livetv.android.domain.vod.VodMatchCandidate
-import com.livetv.android.domain.vod.VodSourceAvailability
-import com.livetv.android.domain.vod.VodSourceGroup
+import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodLoadError
+import com.livetv.android.domain.vod.VodSeason
+import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodWorkDetail
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodDetailEvent
-import com.livetv.android.domain.vod.VodWorkDetail
 import com.livetv.android.domain.vod.ui.VodDetailUiReducer
 import com.livetv.android.domain.vod.ui.VodDetailUiState
 import com.livetv.android.domain.vod.ui.VodDetailViewState
@@ -32,11 +36,11 @@ import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
- * L2 作品详情与选集页（ui/vod，Cinematic Broadcast 视觉规格）。
+ * L2 影视详情与统一剧集页（ui/vod，Cinematic Broadcast 视觉规格）。
  *
- * 作品身份、世代丢弃、多来源切换与剧集可见性全部由 [VodDetailUiReducer] 归约；
- * 详情返回后立即以规范 `title`/`posterUrl`/`metaTags` 回写覆盖 L1 摘要占位，
- * 单源时自动隐藏「播放源」区块并在选集标题旁轻量呈现「源名 · 共 N 集」。
+ * - 独立展示 TMDB 与豆瓣双评分（不混算），渲染 `VodSeason` 分季选择器与统一剧集网格；
+ * - 彻底移除多源胶囊、来源数量与未验证静态画质标签；
+ * - 剧集与「立即播放」默认乐观可点，不在 L2 前置探测三站，点击后由 L3 按需映射并自动起播。
  */
 class VodDetailActivity : AppCompatActivity() {
 
@@ -49,16 +53,14 @@ class VodDetailActivity : AppCompatActivity() {
     }
     private var state: VodDetailUiState = VodDetailUiReducer.initial()
     private var loadJob: Job? = null
+    private var seasonJob: Job? = null
+    private var loadingSeasonNumber: Int? = null
+    private var failedSeasonNumber: Int? = null
+    private val loadedSeasons = HashMap<Int, VodSeason>()
     private var renderedPosterUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val requestedSiteKey = intent.getStringExtra(EXTRA_SITE_KEY)
-        if (requestedSiteKey != null && VodHostWiring.catalogLoader(requestedSiteKey) == null) {
-            Toast.makeText(this, "该来源已下线", Toast.LENGTH_SHORT).show()
-            finish()
-            return
-        }
         work = VodNavigationHolder.takeDetail(
             intent.getLongExtra(EXTRA_NAV_TOKEN, -1L),
         ) ?: run {
@@ -92,17 +94,25 @@ class VodDetailActivity : AppCompatActivity() {
     private fun applyEdgeToEdgeInsets() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val baseLeft = binding.vodDetailContent.paddingLeft
+        val baseTop = binding.vodDetailContent.paddingTop
         val baseRight = binding.vodDetailContent.paddingRight
         val baseBottom = binding.vodDetailContent.paddingBottom
+        val topBreathingPx = resources.getDimensionPixelSize(com.livetv.android.R.dimen.mobile_home_top_header_breathing)
         ViewCompat.setOnApplyWindowInsetsListener(binding.vodDetailRoot) { _, insets ->
-            val bars = insets.getInsets(
+            val visibleBars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
+            val statusIgnoring = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.statusBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val topInset = maxOf(visibleBars.top, statusIgnoring.top) + topBreathingPx
+            val leftInset = maxOf(visibleBars.left, statusIgnoring.left)
+            val rightInset = maxOf(visibleBars.right, statusIgnoring.right)
             binding.vodDetailContent.setPadding(
-                baseLeft + bars.left,
-                bars.top,
-                baseRight + bars.right,
-                baseBottom + bars.bottom,
+                baseLeft + leftInset,
+                baseTop + topInset,
+                baseRight + rightInset,
+                baseBottom + visibleBars.bottom,
             )
             insets
         }
@@ -116,34 +126,135 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun loadDetail(generation: Long) {
         loadJob?.cancel()
-        val loader = VodHostWiring.catalogLoader(work.siteKey)
-        if (loader == null) {
-            showHint("该来源已下线")
-            return
-        }
         loadJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                loader.loadDetail(work.workId, work.detailPageUrl)
+                val mediaType = resolveMediaType(work.categoryId)
+                when (val discovery = VodHostWiring.discoveryProvider(this@VodDetailActivity)
+                    .loadDetail(mediaType, work.workId)
+                ) {
+                    is VodDiscoveryResult.Success -> VodDetailResult.Success(toWorkDetail(discovery.data))
+                    is VodDiscoveryResult.Failure -> VodDetailResult.Failure(mapError(discovery.error))
+                }
             }
             state = VodDetailUiReducer.reduce(
                 state,
                 VodDetailEvent.DetailResult(work.workId, generation, result),
             )
             render()
+            state.activeSeasonNumber?.let { seasonNumber ->
+                ensureSeasonEpisodesLoaded(seasonNumber)
+            }
         }
+    }
+
+    /**
+     * 按需拉取当前选中季的剧集列表（优先复用内存/磁盘缓存，绝不触发三站探测）。
+     */
+    private fun ensureSeasonEpisodesLoaded(seasonNumber: Int) {
+        val detail = state.detail ?: return
+        val existing = detail.seasons.firstOrNull { it.seasonNumber == seasonNumber } ?: return
+        if (existing.episodes.isNotEmpty()) {
+            loadingSeasonNumber = null
+            failedSeasonNumber = null
+            return
+        }
+        val cached = loadedSeasons[seasonNumber]
+        if (cached != null) {
+            loadingSeasonNumber = null
+            failedSeasonNumber = null
+            state = VodDetailUiReducer.reduce(
+                state,
+                VodDetailEvent.SeasonLoaded(work.workId, state.detailGeneration, cached),
+            )
+            render()
+            return
+        }
+        val generation = state.detailGeneration
+        seasonJob?.cancel()
+        loadingSeasonNumber = seasonNumber
+        failedSeasonNumber = null
+        render()
+        seasonJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                VodHostWiring.discoveryProvider(this@VodDetailActivity)
+                    .loadSeason(work.workId, seasonNumber)
+            }
+            if (generation != state.detailGeneration) return@launch
+            loadingSeasonNumber = null
+            when (result) {
+                is VodDiscoveryResult.Success -> {
+                    failedSeasonNumber = null
+                    loadedSeasons[seasonNumber] = result.data
+                    state = VodDetailUiReducer.reduce(
+                        state,
+                        VodDetailEvent.SeasonLoaded(work.workId, generation, result.data),
+                    )
+                }
+                is VodDiscoveryResult.Failure -> {
+                    Log.w(TAG, "loadSeason failed: workId=${work.workId} season=$seasonNumber error=${result.error}")
+                    failedSeasonNumber = seasonNumber
+                }
+            }
+            render()
+        }
+    }
+
+    private fun toWorkDetail(data: VodDiscoveryDetail): VodWorkDetail {
+        val meta = data.metadata
+        val year = meta.releaseDate?.take(4)?.toIntOrNull()
+        val tags = buildList {
+            year?.let { add(it.toString()) }
+            meta.region?.takeIf { it.isNotBlank() }?.let { add(it) }
+            meta.tmdbRating?.takeIf { it > 0.0 }?.let { add("TMDB %.1f".format(it)) }
+            meta.doubanRating?.takeIf { it > 0.0 }?.let { add("豆瓣 %.1f".format(it)) }
+        }
+        val seasons = if (data.seasons.isNotEmpty()) {
+            data.seasons
+        } else {
+            listOf(
+                VodSeason(
+                    seasonNumber = 1,
+                    title = "正片",
+                    episodes = listOf(
+                        VodEpisode(
+                            title = "正片",
+                            ref = VodEpisodeRef(
+                                siteKey = work.siteKey,
+                                workId = work.workId,
+                                sourceId = "s1",
+                                episodeId = "s1e1",
+                                playPageUrl = null,
+                                providerId = work.siteKey,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
+        return VodWorkDetail(
+            siteKey = work.siteKey,
+            workId = work.workId,
+            title = meta.titleZh.ifBlank { meta.originalTitle.orEmpty().ifBlank { work.title } },
+            posterUrl = meta.posterUrl.orEmpty().ifBlank { work.posterUrl },
+            synopsis = meta.synopsis.orEmpty(),
+            seasons = seasons,
+            metaTags = tags,
+            year = year,
+            area = meta.region,
+            tmdbRating = meta.tmdbRating,
+            doubanRating = meta.doubanRating,
+        )
     }
 
     private fun render() {
         val detail = state.detail
         if (detail != null) {
-            // 详情回包后必须以规范 title、posterUrl 与元信息回写覆盖 L1 摘要占位。
             val canonicalTitle = detail.title.ifBlank { work.title }
             binding.vodDetailTitle.text = canonicalTitle
             val canonicalPoster = detail.posterUrl.ifBlank { work.posterUrl }
             bindPoster(work.siteKey, canonicalPoster)
-            // 规范海报同步回写 L1 内存摘要，返回列表后不再显示旧缩略图。
             VodHostWiring.catalogCoordinator.overrideWorkPoster(work.siteKey, work.workId, detail.posterUrl)
-            renderMetaTags(detail.metaTags)
+            renderMetaTags(buildDisplayMetaTags(detail))
         } else {
             renderMetaTags(emptyList())
         }
@@ -152,22 +263,30 @@ class VodDetailActivity : AppCompatActivity() {
         binding.vodDetailSynopsisCard.visibility = if (synopsis.isBlank()) View.GONE else View.VISIBLE
         binding.vodDetailSynopsis.text = synopsis
 
-        val sourcesView = VodDetailUiReducer.sourcesView(detail, state.activeSourceId)
+        val sourcesView = VodDetailUiReducer.sourcesView(detail, state.activeSeasonNumber)
         val episodes = sourcesView.episodes
         episodeAdapter.submitList(episodes)
         episodeAdapter.setSelected(state.selectedRef)
 
-        val firstEpisode = episodes.firstOrNull()?.takeIf { sourcesView.canPlayImmediately }
-        binding.vodDetailPlayPrimary.visibility = if (firstEpisode != null) View.VISIBLE else View.GONE
+        val primaryEpisode = resolvePrimaryEpisode(episodes)
+        binding.vodDetailPlayPrimary.visibility = if (primaryEpisode != null) View.VISIBLE else View.GONE
         binding.vodDetailPlayPrimary.setOnClickListener {
-            if (firstEpisode != null) openPlayer(firstEpisode)
+            if (primaryEpisode != null) openPlayer(primaryEpisode)
         }
 
-        renderSourcesAndSummary(detail, sourcesView.groups, sourcesView.candidates, episodes.size)
+        renderSeasonsAndSummary(detail?.seasons.orEmpty(), episodes.size)
 
         when (state.view) {
             VodDetailViewState.LOADING -> showHint(sourcesView.message, loading = true)
-            VodDetailViewState.CONTENT -> showHint(sourcesView.message)
+            VodDetailViewState.CONTENT -> when {
+                loadingSeasonNumber != null && loadingSeasonNumber == state.activeSeasonNumber ->
+                    showHint(null, loading = true)
+                failedSeasonNumber != null && failedSeasonNumber == state.activeSeasonNumber ->
+                    showHint("分季剧集加载失败，请重试", retry = {
+                        failedSeasonNumber?.let(::ensureSeasonEpisodesLoaded)
+                    })
+                else -> showHint(sourcesView.message)
+            }
             VodDetailViewState.REFRESH_FAILED -> showHint("刷新失败，显示上次内容")
             VodDetailViewState.FAILURE -> showHint("详情加载失败，请重试", retry = {
                 val gen = VodHostWiring.catalogCoordinator.nextDetailGeneration(work.siteKey, work.workId)
@@ -176,6 +295,27 @@ class VodDetailActivity : AppCompatActivity() {
                 loadDetail(gen)
             })
         }
+    }
+
+    private fun buildDisplayMetaTags(detail: VodWorkDetail): List<String> {
+        val tags = LinkedHashSet<String>()
+        tags.addAll(detail.metaTags)
+        detail.tmdbRating?.takeIf { it > 0.0 }?.let { tags.add("TMDB %.1f".format(it)) }
+        detail.doubanRating?.takeIf { it > 0.0 }?.let { tags.add("豆瓣 %.1f".format(it)) }
+        return tags.toList()
+    }
+
+    private fun resolvePrimaryEpisode(episodes: List<VodEpisode>): VodEpisode? {
+        if (episodes.isEmpty()) return null
+        val progress = VodHostWiring.localLibraryStore(this).findProgress(work.workId)
+        val targetIdx = if (progress != null &&
+            (state.activeSeasonNumber == null || progress.seasonNumber == state.activeSeasonNumber)
+        ) {
+            (progress.episodeNumber - 1).coerceIn(0, episodes.lastIndex)
+        } else {
+            0
+        }
+        return episodes[targetIdx]
     }
 
     private fun bindPoster(siteKey: String, url: String) {
@@ -203,70 +343,28 @@ class VodDetailActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderSourcesAndSummary(
-        detail: VodWorkDetail?,
-        groups: List<VodSourceGroup>,
-        candidates: List<VodMatchCandidate>,
-        visibleEpisodeCount: Int,
-    ) {
-        binding.vodSourceTabs.removeAllViews()
-        if (candidates.isNotEmpty()) {
-            // 消歧候选只展示元数据，不携带播放引用，也不自动选择首条。
-            binding.vodSourceSection.visibility = View.VISIBLE
-            binding.vodEpisodeSummary.visibility = View.GONE
+    private fun renderSeasonsAndSummary(seasons: List<VodSeason>, visibleEpisodeCount: Int) {
+        binding.vodSeasonTabs.removeAllViews()
+        if (seasons.size <= 1) {
+            binding.vodSeasonSection.visibility = View.GONE
+        } else {
+            binding.vodSeasonSection.visibility = View.VISIBLE
             val inflater = LayoutInflater.from(this)
-            candidates.take(DISAMBIGUATION_LIMIT).forEach { candidate ->
-                val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodSourceTabs, false)
-                chipBinding.vodChipText.text = listOfNotNull(
-                    candidate.title,
-                    candidate.year?.toString(),
-                    candidate.area?.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                chipBinding.vodChipRoot.isSelected = false
-                chipBinding.vodChipRoot.isClickable = false
-                binding.vodSourceTabs.addView(chipBinding.root)
+            seasons.forEach { season ->
+                val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodSeasonTabs, false)
+                chipBinding.vodChipText.text = season.title
+                chipBinding.vodChipRoot.isSelected = season.seasonNumber == state.activeSeasonNumber
+                chipBinding.vodChipRoot.setOnClickListener {
+                    state = VodDetailUiReducer.reduce(state, VodDetailEvent.SelectSeason(season.seasonNumber))
+                    render()
+                    ensureSeasonEpisodesLoaded(season.seasonNumber)
+                }
+                binding.vodSeasonTabs.addView(chipBinding.root)
             }
-            return
         }
-
-        if (groups.size <= 1) {
-            binding.vodSourceSection.visibility = View.GONE
-            val summary = when {
-                visibleEpisodeCount <= 0 -> ""
-                groups.firstOrNull()?.availability == VodSourceAvailability.UNAVAILABLE -> "该来源已下线"
-                else -> "共 $visibleEpisodeCount 集"
-            }
-            binding.vodEpisodeSummary.visibility = if (summary.isBlank()) View.GONE else View.VISIBLE
-            binding.vodEpisodeSummary.text = summary
-            return
-        }
-
-        binding.vodSourceSection.visibility = View.VISIBLE
-        binding.vodEpisodeSummary.visibility = if (visibleEpisodeCount > 0) View.VISIBLE else View.GONE
-        binding.vodEpisodeSummary.text = "共 $visibleEpisodeCount 集"
-
-        val inflater = LayoutInflater.from(this)
-        val fallbackNames = detail?.sourceNames ?: emptyMap()
-        val options = listOf<String?>(null) + groups.map { it.sourceId }
-        options.forEach { sourceId ->
-            val group = groups.firstOrNull { it.sourceId == sourceId }
-            val label = when {
-                sourceId == null -> "全部"
-                group?.availability == VodSourceAvailability.UNAVAILABLE -> "该来源已下线"
-                group?.availability == VodSourceAvailability.UNVERIFIED -> "来源待验证"
-                else -> group?.displayName?.takeIf { it.isNotBlank() }
-                    ?: sourceId?.let { fallbackNames[it] }?.takeIf { it.isNotBlank() }
-                    ?: "线路 ${groups.indexOf(group) + 1}"
-            }
-            val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodSourceTabs, false)
-            chipBinding.vodChipText.text = label
-            chipBinding.vodChipRoot.isSelected = sourceId == state.activeSourceId
-            chipBinding.vodChipRoot.setOnClickListener {
-                state = VodDetailUiReducer.reduce(state, VodDetailEvent.SelectSource(sourceId))
-                render()
-            }
-            binding.vodSourceTabs.addView(chipBinding.root)
-        }
+        val summary = if (visibleEpisodeCount > 0) "共 $visibleEpisodeCount 集" else ""
+        binding.vodEpisodeSummary.visibility = if (summary.isBlank()) View.GONE else View.VISIBLE
+        binding.vodEpisodeSummary.text = summary
     }
 
     private fun showHint(text: String?, loading: Boolean = false, retry: (() -> Unit)? = null) {
@@ -279,31 +377,42 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun openPlayer(episode: VodEpisode) {
         state = VodDetailUiReducer.reduce(state, VodDetailEvent.SelectEpisode(episode.ref))
-        val ordered = VodDetailUiReducer.visibleSourceEpisodes(state)
+        val ordered = VodDetailUiReducer.visibleEpisodes(state)
         val effectiveWork = state.detail?.let { d ->
             work.copy(
                 title = d.title.ifBlank { work.title },
                 posterUrl = d.posterUrl.ifBlank { work.posterUrl },
             )
         } ?: work
-        val token = VodNavigationHolder.storePlayer(effectiveWork, ordered, episode.ref)
+        val activeSeason = state.activeSeasonNumber ?: 1
+        val token = VodNavigationHolder.storePlayer(effectiveWork, ordered, episode.ref, activeSeason)
         startActivity(VodPlayerActivity.createIntent(this, token))
+    }
+
+    private fun resolveMediaType(categoryId: String): String =
+        if (categoryId.equals("movie", ignoreCase = true)) "movie" else "tv"
+
+    private fun mapError(error: VodSiteError): VodLoadError = when (error) {
+        VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
+        is VodSiteError.Timeout -> VodLoadError.TIMEOUT
+        is VodSiteError.ContractMismatch -> VodLoadError.PARSE
+        else -> VodLoadError.UPSTREAM
     }
 
     override fun onDestroy() {
         loadJob?.cancel()
+        seasonJob?.cancel()
         posterLoader.shutdown()
         super.onDestroy()
     }
 
     companion object {
+        private const val TAG = "VodDetailActivity"
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
-        const val EXTRA_SITE_KEY = "siteKey"
         private const val WIDE_BREAKPOINT_DP = 600
         private const val EPISODE_SPAN_COMPACT = 4
         private const val EPISODE_SPAN_WIDE = 6
         private const val EPISODE_SPACING_DP = 8
-        private const val DISAMBIGUATION_LIMIT = 8
 
         fun createIntent(context: Context, work: VodWorkSummary): Intent {
             val token = VodNavigationHolder.storeDetail(work)

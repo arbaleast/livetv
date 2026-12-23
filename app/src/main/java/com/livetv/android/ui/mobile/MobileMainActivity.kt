@@ -54,10 +54,10 @@ import com.livetv.android.data.cctv.CctvEpgRepository
 import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.domain.perf.PerfFaultPlan
-import com.livetv.android.domain.vod.ui.VodEntryVisibility
-import com.livetv.android.domain.vod.ui.VodEntryVisibilityPolicy
+import com.livetv.android.data.vod.VodDiscoveryEntryState
 import com.livetv.android.ui.vod.VodCatalogPaneController
 import com.livetv.android.ui.vod.VodHostWiring
+import com.livetv.android.ui.vod.VodMetadataSettingsDialog
 import com.livetv.android.ui.vod.VodSearchActivity
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.shared.ChannelCategoryPolicy
@@ -647,6 +647,9 @@ class MobileMainActivity : AppCompatActivity() {
      * `ViewPager` 平滑切换，短底线与根层氛围光晕随滑动实时插值。
      */
     private fun setupVodEntry() {
+        binding.mobileSettings.setOnClickListener {
+            VodMetadataSettingsDialog.show(this) { refreshVodEntryState() }
+        }
         val visible = vodEntryVisible()
         vodEnabled = visible
         binding.topTitle.visibility = if (visible) View.GONE else View.VISIBLE
@@ -809,13 +812,28 @@ class MobileMainActivity : AppCompatActivity() {
         vodView.setTypeface(null, if (vodActive) Typeface.BOLD else Typeface.NORMAL)
     }
 
-    /** 双端共用的 VOD 入口门控：Debug + 配置校验通过 + 显式开启。 */
+    /** 元数据配置变更后立即刷新首页点播入口显隐与分页状态，无需冷启 App。 */
+    private fun refreshVodEntryState() {
+        val visible = vodEntryVisible()
+        if (!visible) {
+            vodPaneController?.release()
+            vodPaneController = null
+            vodPageSlot?.removeAllViews()
+            currentHomePage = PAGE_LIVE
+            currentPagerProgress = 0f
+            vodPageBackCallback.isEnabled = false
+        }
+        setupVodEntry()
+        setupHomePager(currentHomePage)
+        if (visible && vodPaneController != null) {
+            vodPaneController?.refreshCurrentCategory(userInitiated = false)
+        }
+    }
+
+    /** 双端共用的 VOD 入口门控：由元数据配置三态驱动（未配置隐藏，断网有缓存展示，无缓存可重试）。 */
     private fun vodEntryVisible(): Boolean =
-        BuildConfig.DEBUG &&
-            VodEntryVisibilityPolicy.resolve(
-                VodHostWiring.enabledSiteKeys().isNotEmpty(),
-                VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN,
-            ) == VodEntryVisibility.VISIBLE
+        VodHostWiring.resolveEntryState(applicationContext, isOnline = true) !=
+            VodDiscoveryEntryState.HIDDEN_UNCONFIGURED
 
     // ---------------- 内联实时搜索 ----------------
 

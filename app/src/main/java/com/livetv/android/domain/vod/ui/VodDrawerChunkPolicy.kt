@@ -1,21 +1,20 @@
 package com.livetv.android.domain.vod.ui
 
 /**
- * L3 右侧抽屉模式切换、右上角状态胶囊文案、20 集动态分段与底栏条件下一集纯策略（零 Android 依赖）。
+ * L3 右侧选集抽屉、右上角集数胶囊、只读来源画质信息、20 集动态分段与底栏条件下一集纯策略（零 Android 依赖）。
  *
- * - 右上角状态胶囊：多集多线「第XX集 · 线路 X」、单集多线「线路 X」、多集单线「第XX集」、单集单线隐藏；
- * - 抽屉模式：多集多线时顶部提供「选集 | 线路」胶囊切换；单线隐藏「线路」Tab；单集多线默认进线路页；
+ * 新架构 L3 抽屉仅保留纯选集视图（不再展示多源/线路切换 Tab）：
+ * - 右上角胶囊：多集时显示「第XX集」（单集隐藏）；
+ * - 只读来源信息：展示脱敏可读来源名与 Media3 实际画质（如「当前来源：星帆 · 1080p」）；
  * - 20 集分段：总集数 `<= 20` 时不产出分段栏；`> 20` 时按 20 集切分并定位当前集；
  * - 条件下一集：仅多集且未到最后一集时显示下一集按钮；单集电影与末集隐藏。
  */
 enum class VodDrawerTab {
     EPISODES,
-    LINES,
 }
 
 data class VodDrawerHeaderPlan(
     val topEntryVisible: Boolean,
-    val topEntryIsLinesOnly: Boolean,
     val showTabSwitcher: Boolean,
     val defaultTab: VodDrawerTab,
 )
@@ -45,68 +44,37 @@ object VodDrawerChunkPolicy {
 
     const val CHUNK_SIZE: Int = 20
 
-    fun resolveDrawerHeader(episodeCount: Int, lineCount: Int): VodDrawerHeaderPlan {
-        val multiEpisode = episodeCount > 1
-        val multiLine = lineCount > 1
-        return when {
-            multiEpisode && multiLine -> VodDrawerHeaderPlan(
-                topEntryVisible = true,
-                topEntryIsLinesOnly = false,
-                showTabSwitcher = true,
-                defaultTab = VodDrawerTab.EPISODES,
-            )
-            multiEpisode -> VodDrawerHeaderPlan(
-                topEntryVisible = true,
-                topEntryIsLinesOnly = false,
-                showTabSwitcher = false,
-                defaultTab = VodDrawerTab.EPISODES,
-            )
-            multiLine -> VodDrawerHeaderPlan(
-                topEntryVisible = true,
-                topEntryIsLinesOnly = true,
-                showTabSwitcher = false,
-                defaultTab = VodDrawerTab.LINES,
-            )
-            else -> VodDrawerHeaderPlan(
-                topEntryVisible = false,
-                topEntryIsLinesOnly = false,
-                showTabSwitcher = false,
-                defaultTab = VodDrawerTab.EPISODES,
-            )
-        }
-    }
+    fun resolveDrawerHeader(episodeCount: Int): VodDrawerHeaderPlan = VodDrawerHeaderPlan(
+        topEntryVisible = episodeCount > 1,
+        showTabSwitcher = false,
+        defaultTab = VodDrawerTab.EPISODES,
+    )
 
     /**
-     * 右上角合并状态胶囊文案：
-     * - 多集多线：`第XX集 · 线路 X`
-     * - 单集多线：`线路 X`
-     * - 多集单线：`第XX集`
-     * - 单集且单线：返回 `null`（隐藏胶囊）
+     * 右上角选集胶囊文案：仅多集作品显示当前集标题（或「选集」），单集返回 `null`（隐藏胶囊）。
      */
     fun formatTopCapsuleLabel(
         episodeTitle: String?,
         episodeCount: Int,
-        lineIndex: Int,
-        lineCount: Int,
     ): String? {
-        val multiEpisode = episodeCount > 1
-        val multiLine = lineCount > 1
-        if (!multiEpisode && !multiLine) return null
-        val epPart = if (multiEpisode) {
-            episodeTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "选集"
-        } else {
-            null
-        }
-        val linePart = if (multiLine) {
-            val displayNum = if (lineIndex in 0 until lineCount) lineIndex + 1 else 1
-            "线路 $displayNum"
-        } else {
-            null
-        }
+        if (episodeCount <= 1) return null
+        return episodeTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "选集"
+    }
+
+    /**
+     * L3 只读来源与实际轨道画质展示文案（严禁包含裸 siteKey / providerId / sourceId / URL / Token）。
+     */
+    fun formatReadonlySourceInfo(
+        sourceDisplayName: String?,
+        qualityLabel: String?,
+    ): String? {
+        val source = sourceDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+        val quality = qualityLabel?.trim()?.takeIf { it.isNotEmpty() }
         return when {
-            epPart != null && linePart != null -> "$epPart · $linePart"
-            epPart != null -> epPart
-            else -> linePart
+            source != null && quality != null -> "当前来源：$source · $quality"
+            source != null -> "当前来源：$source"
+            quality != null -> quality
+            else -> null
         }
     }
 

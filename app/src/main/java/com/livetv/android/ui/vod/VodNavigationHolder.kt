@@ -19,6 +19,7 @@ data class VodPlayerNavContext(
     val work: VodWorkSummary,
     val ordered: List<VodEpisode>,
     val selectedRef: VodEpisodeRef?,
+    val seasonNumber: Int = 1,
 )
 
 object VodNavigationHolder {
@@ -37,9 +38,14 @@ object VodNavigationHolder {
 
     fun takeDetail(token: Long): VodWorkSummary? = details.remove(token)?.work
 
-    fun storePlayer(work: VodWorkSummary, ordered: List<VodEpisode>, selectedRef: VodEpisodeRef?): Long {
+    fun storePlayer(
+        work: VodWorkSummary,
+        ordered: List<VodEpisode>,
+        selectedRef: VodEpisodeRef?,
+        seasonNumber: Int = 1,
+    ): Long {
         val token = seq.incrementAndGet()
-        players[token] = VodPlayerNavContext(work, ordered.toList(), selectedRef)
+        players[token] = VodPlayerNavContext(work, ordered.toList(), selectedRef, seasonNumber)
         return token
     }
 

@@ -163,7 +163,11 @@ class VodUiReducerTest {
         title = "作品一",
         posterUrl = "https://img.example.test/w1.jpg",
         synopsis = "简介",
-        episodes = episodes,
+        seasons = if (episodes.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(com.livetv.android.domain.vod.VodSeason(1, "第 1 季", episodes = episodes))
+        },
     )
 
     @Test
@@ -217,26 +221,27 @@ class VodUiReducerTest {
     }
 
     @Test
-    fun `L2 source switch keeps detail and selects episodes without reorder`() {
-        val content = VodDetailUiReducer.reduce(
-            VodDetailUiReducer.reduce(VodDetailUiReducer.initial(), VodDetailEvent.SwitchWork("w1", 1L)),
-            VodDetailEvent.DetailResult(
-                "w1", 1L,
-                VodDetailResult.Success(
-                    detail(
-                        listOf(
-                            VodEpisode("A-src1", ref("a", "src-1")),
-                            VodEpisode("B-src2", ref("b", "src-2")),
-                        ),
-                    ),
-                ),
+    fun `L2 season switch keeps detail and selects episodes without reorder`() {
+        val multiSeasonDetail = VodWorkDetail(
+            siteKey = "site-a",
+            workId = "w1",
+            title = "作品一",
+            posterUrl = "https://img.example.test/w1.jpg",
+            synopsis = "简介",
+            seasons = listOf(
+                com.livetv.android.domain.vod.VodSeason(1, "第 1 季", episodes = listOf(VodEpisode("S1E1", ref("a", "s1")))),
+                com.livetv.android.domain.vod.VodSeason(2, "第 2 季", episodes = listOf(VodEpisode("S2E1", ref("b", "s2")))),
             ),
         )
-        val grouped = VodDetailUiReducer.reduce(content, VodDetailEvent.SelectSource("src-2"))
+        val content = VodDetailUiReducer.reduce(
+            VodDetailUiReducer.reduce(VodDetailUiReducer.initial(), VodDetailEvent.SwitchWork("w1", 1L)),
+            VodDetailEvent.DetailResult("w1", 1L, VodDetailResult.Success(multiSeasonDetail)),
+        )
+        val grouped = VodDetailUiReducer.reduce(content, VodDetailEvent.SelectSeason(2))
         assertEquals(content.detail, grouped.detail)
         assertEquals(1, VodDetailUiReducer.visibleEpisodes(grouped).size)
-        assertEquals("B-src2", VodDetailUiReducer.visibleEpisodes(grouped)[0].title)
-        val selected = VodDetailUiReducer.reduce(grouped, VodDetailEvent.SelectEpisode(ref("b", "src-2")))
+        assertEquals("S2E1", VodDetailUiReducer.visibleEpisodes(grouped)[0].title)
+        val selected = VodDetailUiReducer.reduce(grouped, VodDetailEvent.SelectEpisode(ref("b", "s2")))
         assertEquals("b", selected.selectedRef?.episodeId)
     }
 

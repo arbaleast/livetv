@@ -74,7 +74,7 @@ internal class MobilePlayerChromeController(
         fun onPrepareDrawer(requestedTabIndex: Int? = null) {}
         fun onSelectDrawerPrimaryTab(tabIndex: Int) {}
         fun onSelectEpisodeSegment(segmentIndex: Int) {}
-        fun onVodModeClick() {}
+        fun onSkipCurrentLine() {}
     }
 
     /**
@@ -495,7 +495,7 @@ internal class MobilePlayerChromeController(
         }
         binding.chromeVodMode.setOnClickListener {
             closeMorePanel(restoreFocus = true)
-            vodCallbacks?.onVodModeClick()
+            vodCallbacks?.onSkipCurrentLine()
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeRotate.setOnClickListener {

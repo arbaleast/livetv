@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * B-1 故障转移编排离线单测：全部使用合成候选 / 假播放面 / 假时钟，零网络、零 Media3、零凭据。
+ * VOD 播放故障转移编排离线单测：全部使用合成候选 / 假播放面 / 假时钟，零网络、零 Media3、零凭据。
  */
 class B1FailoverControllerTest {
 
@@ -44,6 +44,8 @@ class B1FailoverControllerTest {
         siteKey: String,
         providerId: String,
         match: VodMatchStatus = VodMatchStatus.EXACT_MATCH,
+        displayName: String = "",
+        episodeId: String = "ep1",
     ) = VodAutoSourceCandidate(
         siteKey = siteKey,
         providerId = providerId,
@@ -51,7 +53,17 @@ class B1FailoverControllerTest {
         mediaUrl = "https://media.example.test/$siteKey/$providerId.m3u8",
         matchStatus = match,
         qualityKey = VodQualityKey(siteKey, providerId),
+        displayName = displayName,
+        episodeId = episodeId,
     )
+
+    private fun stableKey(c: VodAutoSourceCandidate): VodLineNegativeKey =
+        VodLineNegativeKey.fromStableIdentity(
+            siteKey = c.siteKey,
+            providerId = c.providerId,
+            sourceId = c.sourceId,
+            episodeId = c.episodeId.ifBlank { VodPlaybackFailoverController.DEFAULT_EPISODE_ID },
+        )
 
     private fun fixture(): Triple<VodPlaybackFailoverController, FakeSurface, InMemoryVodSourceQualityStore> {
         val store = InMemoryVodSourceQualityStore(clockMs = { 0L })
@@ -124,6 +136,28 @@ class B1FailoverControllerTest {
     }
 
     @Test
+    fun `unsigned 401 403 and geo block stop immediately without retry or cross site bypass`() {
+        listOf(
+            VodSiteError.HttpStatus(401, VodRequestStage.MEDIA),
+            VodSiteError.HttpStatus(403, VodRequestStage.MEDIA),
+            VodSiteError.GeoOrRoleBlocked,
+        ).forEach { blockedError ->
+            val (controller, surface, _) = fixture()
+            val current = candidate("ikanbot", "ik-1")
+            val backup = candidate("ncat22", "nc-1")
+            controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+
+            val decision = controller.onPlaybackError(
+                error(blockedError, signed = false, evidence = true),
+            )
+            assertTrue("明确无权限/地区限制应立即停止: $blockedError", decision is VodFailoverDecision.Failed)
+            assertEquals("不得同源重取", 0, surface.refetchCount)
+            assertNull("不得通过跨站切换规避", surface.applied)
+            assertNotNull(surface.fatalReason)
+        }
+    }
+
+    @Test
     fun `404 tls and network errors never trigger same source refetch`() {
         listOf(
             VodSiteError.HttpStatus(404, VodRequestStage.MEDIA),
@@ -185,7 +219,7 @@ class B1FailoverControllerTest {
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
         val decision = controller.onPlaybackError(
-            error(VodSiteError.HttpStatus(500, VodRequestStage.MEDIA), newDurationMs = 118_000L, evidence = true),
+            error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA), newDurationMs = 118_000L, evidence = true),
         )
         assertTrue(decision is VodFailoverDecision.Switched)
         assertEquals(Triple(VodTimelineContinuityAction.RESUME_AT_POSITION_WITH_NOTICE, "p2", 30_000L), surface.applied)
@@ -222,7 +256,7 @@ class B1FailoverControllerTest {
     fun `media3 observations write real quality metrics and pollution never lowers health`() {
         val (controller, _, store) = fixture()
         val key = VodQualityKey("site-a", "p1")
-        val current = candidate("site-a", "p1")
+        val current = candidate("site-a", "p1", displayName = "高清线路")
         controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
 
         controller.observeTimeToFirstByte(120L)
@@ -244,6 +278,7 @@ class B1FailoverControllerTest {
         assertEquals(1, stats.rebufferCount)
         assertEquals(60_000L, stats.totalPlayMs)
         assertEquals("1080p", controller.currentStatus().qualityLabel)
+        assertEquals("高清线路", controller.currentStatus().currentSourceDisplayName)
 
         listOf(
             VodQualityOutcome.NETWORK_UNAVAILABLE,
@@ -261,30 +296,199 @@ class B1FailoverControllerTest {
     }
 
     @Test
-    fun `manual lock pauses automatic failover and exposes phase2 status api`() {
-        val (controller, surface, _) = fixture()
-        val current = candidate("site-a", "p1")
-        val backup = candidate("site-b", "p2")
-        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+    fun `skipCurrentCandidate advances in priority order without poisoning negative cache until exhausted`() {
+        var nowMs = 1_000L
+        val store = InMemoryVodSourceQualityStore(clockMs = { nowMs })
+        val surface = FakeSurface()
+        val negativeCache = VodLineNegativeCache(clockMs = { nowMs }, ttlMs = 60_000L)
+        val controller = VodPlaybackFailoverController(
+            selector = VodAutoSourceSelector(store),
+            qualityStore = store,
+            surface = surface,
+            clockMs = { nowMs },
+            negativeCache = negativeCache,
+        )
+        val ik1 = candidate("ikanbot", "ik-1", displayName = "优选线路 A")
+        val nc1 = candidate("ncat22", "nc-1", displayName = "备用线路 B")
+        val xf1 = candidate("xingfan", "xf-1", displayName = "兜底线路 C")
         val statuses = mutableListOf<VodPlaybackStatus>()
         controller.setStatusListener { statuses.add(it) }
+        controller.beginPlayback(ik1, listOf(xf1, nc1, ik1), activeDurationMs = 120_000L)
+        assertEquals(VodPlaybackMode.AUTO, controller.currentStatus().mode)
+        assertEquals("优选线路 A", controller.currentStatus().currentSourceDisplayName)
 
-        controller.switchToManual("p2")
-        assertEquals(VodPlaybackMode.MANUAL, controller.currentStatus().mode)
-        assertEquals("p2", controller.currentStatus().manualProviderId)
-        assertEquals(Triple(VodTimelineContinuityAction.RESTART_FROM_START_WITH_NOTICE, "p2", 0L), surface.applied)
+        // 第一次「换一条」：ikanbot -> ncat22，且绝不写入全局负缓存
+        val firstSkip = controller.skipCurrentCandidate()
+        assertTrue(firstSkip is VodFailoverDecision.Switched)
+        assertEquals("ncat22", (firstSkip as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("备用线路 B", controller.currentStatus().currentSourceDisplayName)
+        assertFalse("换一条不得写入全局负缓存", negativeCache.isNegative(stableKey(ik1)))
 
-        val blocked = controller.onPlaybackError(error(VodSiteError.NetworkUnavailable))
-        assertTrue(blocked is VodFailoverDecision.AwaitingUserConfirm)
-        assertEquals("p2", surface.applied?.second)
+        // 第二次「换一条」：ncat22 -> xingfan，仍不写负缓存
+        val secondSkip = controller.skipCurrentCandidate()
+        assertTrue(secondSkip is VodFailoverDecision.Switched)
+        assertEquals("xingfan", (secondSkip as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("兜底线路 C", controller.currentStatus().currentSourceDisplayName)
+        assertFalse("换一条不得写入全局负缓存", negativeCache.isNegative(stableKey(nc1)))
 
+        // 第三次「换一条」：全部候选耗尽 -> 终态提示「暂无其他可用线路」
+        val exhausted = controller.skipCurrentCandidate()
+        assertTrue(exhausted is VodFailoverDecision.Failed)
+        assertEquals(
+            VodPlaybackFailoverController.NO_OTHER_AVAILABLE_LINE_REASON,
+            (exhausted as VodFailoverDecision.Failed).reason,
+        )
+        assertEquals(0, negativeCache.size())
         controller.clearNotice()
         assertNull(controller.currentStatus().notice)
-        controller.restoreAuto()
-        assertEquals(VodPlaybackMode.AUTO, controller.currentStatus().mode)
-        assertNull(controller.currentStatus().manualProviderId)
-        assertTrue(statuses.isNotEmpty())
-        assertTrue(statuses.any { it.mode == VodPlaybackMode.MANUAL })
+        assertTrue(statuses.all { it.mode == VodPlaybackMode.AUTO })
+    }
+
+    @Test
+    fun `rate limit 429 cools down provider without negative cache and falls back to other providers`() {
+        var nowMs = 10_000L
+        val store = InMemoryVodSourceQualityStore(clockMs = { nowMs })
+        val surface = FakeSurface()
+        val negativeCache = VodLineNegativeCache(clockMs = { nowMs }, ttlMs = 60_000L)
+        val controller = VodPlaybackFailoverController(
+            selector = VodAutoSourceSelector(store),
+            qualityStore = store,
+            surface = surface,
+            clockMs = { nowMs },
+            negativeCache = negativeCache,
+            rateLimitCooldownMs = 30_000L,
+        )
+        val ik1 = candidate("ikanbot", "ik-1", displayName = "主线一")
+        val ik2 = candidate("ikanbot", "ik-2", displayName = "主线二")
+        val nc1 = candidate("ncat22", "nc-1", displayName = "备线一")
+        controller.beginPlayback(ik1, listOf(ik1, ik2, nc1), activeDurationMs = 120_000L)
+
+        // ikanbot 返回 429：整个 ikanbot 进入冷却期，直接跳过 ik-2 顺延到独立提供者 ncat22
+        val switched = controller.onPlaybackError(
+            error(VodSiteError.HttpStatus(429, VodRequestStage.MEDIA), evidence = true),
+        )
+        assertTrue(switched is VodFailoverDecision.Switched)
+        assertEquals("ncat22", (switched as VodFailoverDecision.Switched).targetSiteKey)
+        assertTrue(controller.isProviderInCooldown("ikanbot", nowMs))
+        assertFalse("429 不写入永久负缓存", negativeCache.isNegative(stableKey(ik1)))
+
+        // ncat22 也返回 429：所有独立提供者均处于冷却期 -> 终态 Failed
+        val allCooled = controller.onPlaybackError(
+            error(VodSiteError.HttpStatus(429, VodRequestStage.MEDIA), evidence = true),
+        )
+        assertTrue(allCooled is VodFailoverDecision.Failed)
+        assertTrue(controller.isProviderInCooldown("ncat22", nowMs))
+
+        // 冷却期过后自动解除
+        nowMs += 31_000L
+        assertFalse(controller.isProviderInCooldown("ikanbot", nowMs))
+        assertFalse(controller.isProviderInCooldown("ncat22", nowMs))
+    }
+
+    @Test
+    fun `5xx server error performs finite backoff then switches cross source`() {
+        val (controller, surface, _) = fixture()
+        val current = candidate("ikanbot", "ik-1", displayName = "主线一")
+        val backup = candidate("ncat22", "nc-1", displayName = "备线一")
+        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+
+        val backoff = controller.onPlaybackError(
+            error(VodSiteError.HttpStatus(503, VodRequestStage.MEDIA), evidence = true),
+        )
+        assertTrue(backoff is VodFailoverDecision.RetryWithBackoff)
+        assertEquals(1, (backoff as VodFailoverDecision.RetryWithBackoff).attempt)
+        assertNull("退避阶段尚未切源", surface.applied)
+
+        val switched = controller.onPlaybackError(
+            error(VodSiteError.HttpStatus(503, VodRequestStage.MEDIA), evidence = true),
+        )
+        assertTrue(switched is VodFailoverDecision.Switched)
+        assertEquals("ncat22", (switched as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("备线一", controller.currentStatus().currentSourceDisplayName)
+    }
+
+    @Test
+    fun `runtime faults first frame rebuffering mid playback lost switch and sanitize display name`() {
+        val (controller, _, _) = fixture()
+        val rawLeak = candidate("ikanbot", "ik-1", displayName = "ikanbot")
+        val safeBackup = candidate("ncat22", "nc-1", displayName = "高速专线")
+        val urlLeak = candidate("xingfan", "xf-1", displayName = "https://secret.example.test/a?token=1")
+        controller.beginPlayback(rawLeak, listOf(rawLeak, safeBackup, urlLeak), activeDurationMs = 120_000L)
+
+        // 含裸 siteKey 的展示名必须被过滤，不透传给 UI
+        assertNull(controller.currentStatus().currentSourceDisplayName)
+
+        // 首帧失败 -> 自动切换至 ncat22，并同步更新合法可读展示名
+        val afterFirstFrame = controller.onFirstFrameFailed()
+        assertTrue(afterFirstFrame is VodFailoverDecision.Switched)
+        assertEquals("ncat22", (afterFirstFrame as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("高速专线", controller.currentStatus().currentSourceDisplayName)
+
+        // 持续缓冲超时 -> 切换至兜底 xingfan，含 URL/token 的展示名被屏蔽
+        val afterRebuffer = controller.onSustainedRebuffering(positionMs = 40_000L)
+        assertTrue(afterRebuffer is VodFailoverDecision.Switched)
+        assertEquals("xingfan", (afterRebuffer as VodFailoverDecision.Switched).targetSiteKey)
+        assertNull(controller.currentStatus().currentSourceDisplayName)
+
+        // 播中来源失效 -> 全部耗尽后进入明确阻断态
+        val afterLost = controller.onMidPlaybackSourceLost(positionMs = 50_000L)
+        assertTrue(afterLost is VodFailoverDecision.AwaitingUserConfirm)
+    }
+
+    @Test
+    fun `cross episode auto advance switches seamlessly from 38-episode provider to 40-episode provider on ep39`() {
+        val (controller, _, _) = fixture()
+        val entries = buildList {
+            for (ep in 1..40) {
+                add(
+                    VodEpisodeKey(1, ep) to VodPlayCandidate(
+                        siteKey = "ikanbot",
+                        providerId = "ik-main",
+                        sourceId = "src-a",
+                        episodeRef = VodEpisodeRef("ikanbot", "w1", "src-a", "ep-$ep", null, "ik-main"),
+                        displayName = "高速专线 A",
+                        priority = 20,
+                    ),
+                )
+            }
+            for (ep in 1..38) {
+                add(
+                    VodEpisodeKey(1, ep) to VodPlayCandidate(
+                        siteKey = "ncat22",
+                        providerId = "nc-main",
+                        sourceId = "src-b",
+                        episodeRef = VodEpisodeRef("ncat22", "w1", "src-b", "ep-$ep", null, "nc-main"),
+                        displayName = "稳定专线 B",
+                        priority = 10,
+                    ),
+                )
+            }
+        }
+        val playableIndex = VodEpisodePlayableIndex.build(
+            entries = entries,
+            sitePriority = listOf("ikanbot", "ncat22", "xingfan"),
+        )
+
+        // 当前在来源 B（ncat22）播放第 38 集，播完进入第 39 集：ncat22 缺失第 39 集，自动切往 ikanbot
+        val ep39 = controller.selectNextEpisodeCandidates(
+            currentEpisode = VodEpisodeKey(1, 38),
+            playableIndex = playableIndex,
+            preferredSiteKey = "ncat22",
+        )
+        assertEquals(VodEpisodeKey(1, 39), ep39.targetEpisode)
+        assertNotNull(ep39.selected)
+        assertEquals("ikanbot", ep39.selected!!.siteKey)
+        assertEquals("ep-39", ep39.selected!!.episodeRef.episodeId)
+        assertTrue(ep39.switchedProvider)
+
+        // 第 37 -> 38 集时 ncat22 仍有第 38 集，保持在当前提供者不无故切换
+        val ep38 = controller.selectNextEpisodeCandidates(
+            currentEpisode = VodEpisodeKey(1, 37),
+            playableIndex = playableIndex,
+            preferredSiteKey = "ncat22",
+        )
+        assertEquals("ncat22", ep38.selected!!.siteKey)
+        assertFalse(ep38.switchedProvider)
     }
 
     @Test
@@ -309,7 +513,7 @@ class B1FailoverControllerTest {
         )
         assertTrue(first is VodFailoverDecision.RefetchedSameSource)
         assertEquals(1, surface.refetchCount)
-        assertFalse("首次 410 走同源重取，尚不写负缓存", negativeCache.isNegative("ncat22", "p1:ncat22-p1"))
+        assertFalse("首次 410 走同源重取，尚不写负缓存", negativeCache.isNegative(stableKey(current)))
 
         val second = controller.onPlaybackError(
             VodPlaybackErrorContext(
@@ -324,7 +528,7 @@ class B1FailoverControllerTest {
         )
         assertTrue(second is VodFailoverDecision.Switched)
         assertEquals("p2", (second as VodFailoverDecision.Switched).targetProviderId)
-        assertTrue("重取后仍 410 应写入短期负缓存", negativeCache.isNegative("ncat22", "p1:ncat22-p1"))
+        assertTrue("重取后仍 410 应写入短期负缓存", negativeCache.isNegative(stableKey(current)))
     }
 
     @Test
@@ -369,10 +573,10 @@ class B1FailoverControllerTest {
         val step4 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
         assertTrue(step4 is VodFailoverDecision.AwaitingUserConfirm)
 
-        // 确认前三条均在短期负缓存中，且后续同集重试直接跳过
-        assertTrue(negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
-        assertTrue(negativeCache.isNegative("ikanbot", "ik-2:ikanbot-ik-2"))
-        assertTrue(negativeCache.isNegative("ncat22", "nc-1:ncat22-nc-1"))
+        // 确认前三条均以稳定逻辑键记入短期负缓存
+        assertTrue(negativeCache.isNegative(stableKey(ikanbot1)))
+        assertTrue(negativeCache.isNegative(stableKey(ikanbot2)))
+        assertTrue(negativeCache.isNegative(stableKey(ncat1)))
     }
 
     @Test
@@ -410,7 +614,7 @@ class B1FailoverControllerTest {
         assertEquals(oldGeneration, (ignored as VodFailoverDecision.StaleGenerationIgnored).callbackGeneration)
         assertEquals(activeGeneration, ignored.activeGeneration)
         assertNull("过期回调不得触发切换", surface.applied)
-        assertFalse("过期回调不得写入负缓存", negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
+        assertFalse("过期回调不得写入负缓存", negativeCache.isNegative(stableKey(current)))
     }
 
     @Test
@@ -430,7 +634,7 @@ class B1FailoverControllerTest {
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
         controller.onPlaybackError(error(VodSiteError.NetworkUnavailable, evidence = true))
-        assertFalse("无网/DNS 故障不得写入负缓存", negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
+        assertFalse("无网/DNS 故障不得写入负缓存", negativeCache.isNegative(stableKey(current)))
 
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
         controller.onPlaybackError(
@@ -441,6 +645,6 @@ class B1FailoverControllerTest {
                 timelineEvidenceVerified = true,
             ),
         )
-        assertFalse("用户主动取消不得写入负缓存", negativeCache.isNegative("ikanbot", "ik-1:ikanbot-ik-1"))
+        assertFalse("用户主动取消不得写入负缓存", negativeCache.isNegative(stableKey(current)))
     }
 }

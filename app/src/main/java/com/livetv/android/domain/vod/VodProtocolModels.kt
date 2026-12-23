@@ -36,6 +36,7 @@ data class VodLineCandidate(
     val allowedHeaderHosts: Set<String> = emptySet(),
     val mimeType: String? = null,
     val urlSafety: UrlSafetyState,
+    val providerKey: String = "",
 )
 
 /** 一次解析得到的会话快照。候选线路与有效期均为瞬态，不落盘。 */

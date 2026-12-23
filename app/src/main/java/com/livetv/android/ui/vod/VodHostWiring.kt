@@ -14,10 +14,16 @@ import com.livetv.android.data.vod.PomoCatalogLoader
 import com.livetv.android.data.vod.PomoCatalogLoaderAdapter
 import com.livetv.android.data.vod.PomoSiteProfile
 import com.livetv.android.data.vod.PomoSourceAdapter
+import com.livetv.android.data.vod.TmdbMetadataClient
 import com.livetv.android.data.vod.VodCandidatePreparationCoordinator
 import com.livetv.android.data.vod.VodCandidatePreparer
 import com.livetv.android.data.vod.VodCatalogCoordinator
 import com.livetv.android.data.vod.VodCatalogSnapshotStore
+import com.livetv.android.data.vod.VodDiscoveryEntryState
+import com.livetv.android.data.vod.VodDiscoveryProvider
+import com.livetv.android.data.vod.VodLocalLibraryStore
+import com.livetv.android.data.vod.VodMetadataConfigStore
+import com.livetv.android.data.vod.VodMetadataDiskCache
 import com.livetv.android.data.vod.VodPreparationCancellable
 import com.livetv.android.data.vod.VodPreparationOutcome
 import com.livetv.android.data.vod.VodPreparationRequest
@@ -25,6 +31,7 @@ import com.livetv.android.data.vod.VodPreparationResult
 import com.livetv.android.data.vod.VodPreparationScheduler
 import com.livetv.android.data.vod.VodPreparationToken
 import com.livetv.android.data.vod.VodSessionCacheResolver
+import com.livetv.android.data.vod.VodWorkCandidateResolver
 import com.livetv.android.data.vod.XingfanCatalogLoader
 import com.livetv.android.data.vod.XingfanCatalogLoaderAdapter
 import com.livetv.android.data.vod.XingfanSiteProfile
@@ -146,6 +153,40 @@ object VodHostWiring {
                 dir = File(context.applicationContext.cacheDir, SNAPSHOT_CACHE_DIR),
                 ttlMs = SNAPSHOT_TTL_MS,
             ).also { snapshotStoreInstance = it }
+        }
+
+    @Volatile
+    private var metadataConfigStoreInstance: VodMetadataConfigStore? = null
+
+    /** 可选元数据配置存储（独立 SharedPreferences，暂不切换既有 L1 调用链）。 */
+    fun metadataConfigStore(context: Context): VodMetadataConfigStore =
+        metadataConfigStoreInstance ?: synchronized(this) {
+            metadataConfigStoreInstance ?: VodMetadataConfigStore(context.applicationContext)
+                .also { metadataConfigStoreInstance = it }
+        }
+
+    @Volatile
+    private var discoveryProviderInstance: VodDiscoveryProvider? = null
+
+    /** 可选元数据发现提供方（TMDB + 私有目录磁盘缓存，暂不切换既有 L1 调用链）。 */
+    fun discoveryProvider(context: Context): VodDiscoveryProvider =
+        discoveryProviderInstance ?: synchronized(this) {
+            discoveryProviderInstance ?: TmdbMetadataClient(
+                configStore = metadataConfigStore(context),
+                diskCache = VodMetadataDiskCache(
+                    dir = File(context.applicationContext.cacheDir, VodMetadataDiskCache.CACHE_DIR_NAME),
+                ),
+            ).also { discoveryProviderInstance = it }
+        }
+
+    @Volatile
+    private var localLibraryStoreInstance: VodLocalLibraryStore? = null
+
+    /** 零账号本地 VOD 收藏与观看历史存储，与直播偏好隔离。 */
+    fun localLibraryStore(context: Context): VodLocalLibraryStore =
+        localLibraryStoreInstance ?: synchronized(this) {
+            localLibraryStoreInstance ?: VodLocalLibraryStore(context.applicationContext)
+                .also { localLibraryStoreInstance = it }
         }
 
     /**
@@ -412,6 +453,24 @@ object VodHostWiring {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    /** L3 后台按需反查三站映射桥接（ikanbot → ncat22 → xingfan）。 */
+    fun workCandidateResolver(): VodWorkCandidateResolver = VodWorkCandidateResolver(
+        sitePriority = VodWorkCandidateResolver.DEFAULT_SITE_PRIORITY,
+        catalogLoaderProvider = ::catalogLoader,
+    )
+
+    /** 解析点播入口三态：未配置隐藏、断网读缓存、无缓存可重试。 */
+    fun resolveEntryState(context: Context, isOnline: Boolean): VodDiscoveryEntryState {
+        val appContext = context.applicationContext
+        val hasCache = VodMetadataDiskCache(
+            File(appContext.cacheDir, VodMetadataDiskCache.CACHE_DIR_NAME),
+        ).hasAnyCache()
+        return metadataConfigStore(appContext).resolveEntryState(
+            isOnline = isOnline,
+            hasCache = hasCache,
+        )
     }
 
     /** 站点配置是否通过校验，供既有 VodEntryVisibilityPolicy 兼容入口使用。 */

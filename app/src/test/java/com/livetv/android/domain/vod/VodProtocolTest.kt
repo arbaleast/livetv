@@ -98,14 +98,31 @@ class VodProtocolTest {
         assertTrue(again is VodSessionController.Decision.Fatal)
     }
 
-    // 5) 429 直接快速失败，不重解析、不切线
+    // 5) 点播 429：单提供者直接快速失败；多独立提供者记录冷却并顺延下一提供者
     @Test
-    fun `rate limited fails fast without re-resolve`() {
-        val first = candidate("a.example.test", 20)
-        val second = candidate("b.example.test", 10)
-        val controller = VodSessionController(listOf(first, second))
+    fun `rate limited cools down provider and fails when all independent providers are cooled`() {
+        var nowMs = 5_000L
+        val first = candidate("a.example.test", 20).copy(providerKey = "ikanbot")
+        val second = candidate("b.example.test", 10).copy(providerKey = "ncat22")
+        val controller = VodSessionController(
+            candidates = listOf(first, second),
+            clockMs = { nowMs },
+            rateLimitCooldownMs = 30_000L,
+        )
         controller.initial(0L)
-        val decision = controller.onRateLimited()
+
+        val next = controller.onRateLimited()
+        assertTrue(next is VodSessionController.Decision.PlayLine)
+        assertEquals(second.url, (next as VodSessionController.Decision.PlayLine).candidate.url)
+        assertTrue(controller.isProviderInCooldown("ikanbot", nowMs))
+
+        val exhausted = controller.onRateLimited()
+        assertTrue(exhausted is VodSessionController.Decision.Fatal)
+        assertEquals(StreamResolveError.HTTP_RATE_LIMITED, (exhausted as VodSessionController.Decision.Fatal).error)
+
+        val unkeyed = VodSessionController(listOf(candidate("a.example.test", 20), candidate("b.example.test", 10)))
+        unkeyed.initial(0L)
+        val decision = unkeyed.onRateLimited()
         assertTrue(decision is VodSessionController.Decision.Fatal)
         assertEquals(StreamResolveError.HTTP_RATE_LIMITED, (decision as VodSessionController.Decision.Fatal).error)
     }

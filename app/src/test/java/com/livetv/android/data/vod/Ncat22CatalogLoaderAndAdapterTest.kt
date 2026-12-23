@@ -60,11 +60,12 @@ class Ncat22CatalogLoaderAndAdapterTest {
         assertTrue(detail is VodDetailResult.Success)
         val work = (detail as VodDetailResult.Success).detail
         assertEquals("合成多线路影片", work.title)
+        val loaded = work.sourcesState as com.livetv.android.domain.vod.VodAsyncSourcesState.Loaded
         assertEquals(
             mapOf("src_main" to "主线A", "src_backup" to "备用B"),
-            work.sourceNames,
+            loaded.groups.associate { it.sourceId to it.displayName },
         )
-        val episode = work.episodes.first {
+        val episode = loaded.groups.flatMap { it.episodes }.first {
             it.ref.sourceId == "src_main" && it.ref.episodeId == "ep_01"
         }
         assertEquals("/play/ncat_movie_1001-src_main-ep_01.html", episode.ref.playPageUrl)

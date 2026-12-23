@@ -11,6 +11,7 @@ import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSiteRequestPolicies
+import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodWorkDetail
 import java.net.URLEncoder
 
@@ -239,14 +240,19 @@ class IkanbotCatalogLoader(
                             title = detail.title,
                             posterUrl = "",
                             synopsis = "",
-                            episodes = emptyList(),
-                            sourceNames = emptyMap(),
+                            seasons = emptyList(),
                             sourcesState = VodAsyncSourcesState.Failed(resolved.error),
                         ),
                     )
 
                     is IkanbotResolveParseResult.Success -> {
                         val groups = resolved.groups
+                        val primaryEpisodes = groups.firstOrNull()?.episodes.orEmpty()
+                        val seasons = if (primaryEpisodes.isEmpty()) {
+                            emptyList()
+                        } else {
+                            listOf(VodSeason(seasonNumber = 1, title = "第 1 季", episodes = primaryEpisodes))
+                        }
                         VodDetailResult.Success(
                             VodWorkDetail(
                                 siteKey = IkanbotSiteProfile.SITE_KEY,
@@ -254,8 +260,7 @@ class IkanbotCatalogLoader(
                                 title = detail.title,
                                 posterUrl = "",
                                 synopsis = "",
-                                episodes = groups.flatMap { it.episodes },
-                                sourceNames = groups.associate { it.sourceId to it.displayName },
+                                seasons = seasons,
                                 sourcesState = resolved.sourcesState,
                             ),
                         )

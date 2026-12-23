@@ -7,11 +7,9 @@ import com.livetv.android.data.vod.XingfanSiteProfile
 import com.livetv.android.domain.vod.VodAsyncSourcesState
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodEpisodeRef
-import com.livetv.android.domain.vod.VodMatchCandidate
-import com.livetv.android.domain.vod.VodRequestStage
+import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSiteCapabilities
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
-import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSiteRegistration
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodSourceGroup
@@ -23,7 +21,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 简化版多站 UI 纯策略离线测试：零 Android、零网络、零真实站点标识泄漏。 */
+/** 新架构点播 UI 纯策略离线测试：乐观可点 L2 与纯自动 L3 文案契约。 */
 class VodMultiSiteUiPolicyTest {
 
     private fun registration(
@@ -51,29 +49,18 @@ class VodMultiSiteUiPolicyTest {
         year = year,
     )
 
-    private fun ref(site: String, source: String) = VodEpisodeRef(
+    private fun ref(site: String, source: String, ep: String = "e1") = VodEpisodeRef(
         siteKey = site,
         workId = "w1",
         sourceId = source,
-        episodeId = "e1",
-        playPageUrl = "https://site.example.test/play/$site-$source-e1.html",
-    )
-
-    private fun detail(sources: VodAsyncSourcesState) = VodWorkDetail(
-        siteKey = "xingfan",
-        workId = "w1",
-        title = "同一部作品",
-        posterUrl = "https://img.example.test/w1.jpg",
-        synopsis = "",
-        episodes = listOf(VodEpisode("第 1 集", ref("xingfan", "src-1"))),
-        sourcesState = sources,
+        episodeId = ep,
+        playPageUrl = null,
     )
 
     @Test
     fun `all gate closed yields no primary and no search sites`() {
         assertNull(VodMultiSiteUiPolicy.primaryCatalogSite(emptyList()))
         assertTrue(VodMultiSiteUiPolicy.searchSiteKeys(emptyList()).isEmpty())
-        assertFalse(VodMultiSiteUiPolicy.SHOW_PERSISTENT_LINE_WALL)
     }
 
     @Test
@@ -103,89 +90,80 @@ class VodMultiSiteUiPolicyTest {
         )
         val merged = VodMultiSiteUiPolicy.mergeSearchWorks(works, listOf("xingfan", "ncat22", "ikanbot", "pomo"))
         val exact = merged.works.single { it.workId == "a" }
-        assertEquals(
-            merged.works.map { "${it.siteKey}:${it.workId}=${it.badgeText}" }.toString(),
-            "多站可播",
-            exact.badgeText,
-        )
+        assertEquals("多站可播", exact.badgeText)
         assertEquals(2, merged.works.size)
         assertTrue(merged.ambiguous.isEmpty())
     }
 
     @Test
-    fun `ambiguous candidates are never auto merged`() {
-        val works = listOf(
-            work("xingfan", "a", "同名电影", 2020),
-            work("ncat22", "b", "同名电影 导演剪辑版", 2020),
-        )
-        val merged = VodMultiSiteUiPolicy.mergeSearchWorks(works)
-        assertEquals(2, merged.works.size)
-        assertTrue(merged.works.none { it.badgeText == "多站可播" })
-    }
-
-    @Test
-    fun `six sources states gate immediate playback strictly`() {
-        val loaded = VodMultiSiteUiPolicy.sourcesView(
-            detail(
-                VodAsyncSourcesState.Loaded(
-                    listOf(
-                        VodSourceGroup(
-                            sourceId = "src-1",
-                            providerId = "provider-1",
-                            displayName = "线路 1",
-                            availability = VodSourceAvailability.AVAILABLE,
-                            episodes = listOf(VodEpisode("第 1 集", ref("xingfan", "src-1"))),
-                        ),
+    fun `l2 seasons are optimistically clickable without unverified badges or source groups`() {
+        val detail = VodWorkDetail(
+            siteKey = "tmdb",
+            workId = "100",
+            title = "测试剧集",
+            posterUrl = "https://img.example.test/100.jpg",
+            synopsis = "简介",
+            seasons = listOf(
+                VodSeason(
+                    seasonNumber = 1,
+                    title = "第 1 季",
+                    episodes = listOf(VodEpisode("第 1 集", ref("tmdb", "s1", "s1e1"))),
+                ),
+                VodSeason(
+                    seasonNumber = 2,
+                    title = "第 2 季",
+                    episodes = listOf(
+                        VodEpisode("第 1 集", ref("tmdb", "s2", "s2e1")),
+                        VodEpisode("第 2 集", ref("tmdb", "s2", "s2e2")),
                     ),
                 ),
             ),
-            null,
+            tmdbRating = 8.4,
+            doubanRating = 8.9,
         )
-        assertTrue(loaded.canPlayImmediately)
-        assertEquals(1, loaded.episodes.size)
 
-        listOf(
-            VodAsyncSourcesState.Idle,
-            VodAsyncSourcesState.Loading,
-            VodAsyncSourcesState.Ambiguous(listOf(VodMatchCandidate("同名电影", 2020))),
-            VodAsyncSourcesState.NoMatch,
-            VodAsyncSourcesState.Failed(
-            VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "sources"),
-        ),
-        ).forEach { state ->
-            val view = VodMultiSiteUiPolicy.sourcesView(detail(state), null)
-            assertFalse(view.canPlayImmediately)
-            assertTrue(view.episodes.isEmpty())
-        }
+        val s1 = VodMultiSiteUiPolicy.sourcesView(detail, activeSeasonNumber = 1)
+        assertTrue(s1.canPlayImmediately)
+        assertEquals(1, s1.episodes.size)
+        assertTrue("L2 不暴露多源分组", s1.groups.isEmpty())
+        assertNull(s1.message)
+
+        val s2 = VodMultiSiteUiPolicy.sourcesView(detail, activeSeasonNumber = 2)
+        assertTrue(s2.canPlayImmediately)
+        assertEquals(2, s2.episodes.size)
     }
 
     @Test
-    fun `unavailable source keeps snapshot without silent cross site jump`() {
-        val view = VodMultiSiteUiPolicy.sourcesView(
-            detail(
-                VodAsyncSourcesState.Loaded(
-                    listOf(
-                        VodSourceGroup(
-                            sourceId = "src-offline",
-                            providerId = "provider-offline",
-                            displayName = "旧线路",
-                            availability = VodSourceAvailability.UNAVAILABLE,
-                            episodes = emptyList(),
-                        ),
+    fun `unverified source state never blocks optimistic playback or shows unverified copy`() {
+        val detail = VodWorkDetail(
+            siteKey = "tmdb",
+            workId = "200",
+            title = "测试电影",
+            posterUrl = "",
+            synopsis = "",
+            sourcesState = VodAsyncSourcesState.Loaded(
+                listOf(
+                    VodSourceGroup(
+                        sourceId = "s1",
+                        providerId = "p1",
+                        displayName = "线路",
+                        availability = VodSourceAvailability.UNVERIFIED,
+                        episodes = listOf(VodEpisode("正片", ref("tmdb", "s1"))),
                     ),
                 ),
             ),
-            null,
         )
-        assertFalse(view.canPlayImmediately)
-        assertEquals("该来源已下线", view.message)
-        assertEquals(1, view.groups.size)
+        val view = VodMultiSiteUiPolicy.sourcesView(detail, activeSeasonNumber = null)
+        assertTrue(view.canPlayImmediately)
+        assertNull(view.message)
+        assertEquals(1, view.episodes.size)
     }
 
     @Test
-    fun `playback menu label shows real quality without site identifiers`() {
-        assertEquals("自动", VodMultiSiteUiPolicy.playbackMenuLabel(false, null))
-        assertEquals("自动（当前：1080p）", VodMultiSiteUiPolicy.playbackMenuLabel(false, "1080p"))
-        assertEquals("人工（当前：720p）", VodMultiSiteUiPolicy.playbackMenuLabel(true, "720p"))
+    fun `l3 skip label and readonly source summary expose no raw site identifiers`() {
+        assertEquals("换一条", VodMultiSiteUiPolicy.SKIP_CURRENT_LINE_LABEL)
+        assertEquals("当前来源：星帆 · 1080p", VodMultiSiteUiPolicy.readonlySourceSummary("星帆", "1080p"))
+        assertEquals("当前来源：星帆", VodMultiSiteUiPolicy.readonlySourceSummary("星帆", null))
+        assertNull(VodMultiSiteUiPolicy.readonlySourceSummary(null, null))
     }
 }

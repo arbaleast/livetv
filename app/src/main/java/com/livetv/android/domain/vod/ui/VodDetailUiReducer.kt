@@ -4,15 +4,15 @@ import com.livetv.android.domain.vod.VodAsyncSourcesState
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodWorkDetail
 
 /**
- * L2 作品详情与选集页归约器（P5-1 冻结稿，纯 Kotlin，零 Android 依赖）。
+ * L2 作品详情与分季选集页归约器（纯 Kotlin，零 Android 依赖）。
  *
- * 作品身份与视图严格同步，绝不把上一作品详情当作当前作品展示。详情失败按同作品刷新、
- * 切换作品与旧世代迟到回包三种场景区分处理。多来源以 sourceId 轻量分组切换，不清空有效详情。
- * 剧集列表只按上游已排好的顺序渲染，界面不自行重排或补序号。
+ * 作品身份与视图严格同步，绝不把上一作品详情当作当前作品展示。
+ * 以 `VodSeason` 统一剧集为主轴，不再向界面暴露多源切换或来源待验证状态。
  */
 
 /** L2 作品详情展示态。 */
@@ -36,7 +36,7 @@ data class VodDetailUiState(
     val detail: VodWorkDetail?,
     val view: VodDetailViewState,
     val detailGeneration: Long,
-    val activeSourceId: String?,
+    val activeSeasonNumber: Int?,
     val selectedRef: VodEpisodeRef?,
 )
 
@@ -49,31 +49,38 @@ sealed interface VodDetailEvent {
     data class DetailResult(
         val workId: String,
         val generation: Long,
-        val result: com.livetv.android.domain.vod.VodDetailResult,
+        val result: VodDetailResult,
     ) : VodDetailEvent
 
-    /** 多来源分组切换：只切换剧集列表的来源维度。 */
-    data class SelectSource(val sourceId: String?) : VodDetailEvent
+    /** 切换分季：只切换剧集列表的分季维度，不清空有效详情。 */
+    data class SelectSeason(val seasonNumber: Int) : VodDetailEvent
 
-    /** 选中某一集，ref 承载站点/作品/源/集/播放页定位。 */
+    /** 按需加载的分季剧集回包（带作品身份与详情世代防串台）。 */
+    data class SeasonLoaded(
+        val workId: String,
+        val generation: Long,
+        val season: VodSeason,
+    ) : VodDetailEvent
+
+    /** 选中某一集，ref 承载定位。 */
     data class SelectEpisode(val ref: VodEpisodeRef) : VodDetailEvent
 }
 
 object VodDetailUiReducer {
 
-    /** L2 六态来源视图统一由 [VodMultiSiteUiPolicy] 归约，避免 Activity 读取过渡字段。 */
+    /** L2 乐观可点剧集视图统一由 [VodMultiSiteUiPolicy] 归约。 */
     fun sourcesView(
         detail: VodWorkDetail?,
-        activeSourceId: String?,
+        activeSeasonNumber: Int?,
     ): VodMultiSiteUiPolicy.SourcesView =
-        VodMultiSiteUiPolicy.sourcesView(detail, activeSourceId)
+        VodMultiSiteUiPolicy.sourcesView(detail, activeSeasonNumber)
 
     fun initial(): VodDetailUiState = VodDetailUiState(
         workId = null,
         detail = null,
         view = VodDetailViewState.LOADING,
         detailGeneration = Long.MIN_VALUE,
-        activeSourceId = null,
+        activeSeasonNumber = null,
         selectedRef = null,
     )
 
@@ -84,12 +91,11 @@ object VodDetailUiReducer {
             detail = null,
             view = VodDetailViewState.LOADING,
             detailGeneration = event.generation,
-            activeSourceId = null,
+            activeSeasonNumber = null,
             selectedRef = null,
         )
 
         is VodDetailEvent.DetailResult -> {
-            // 身份不符或旧世代迟到回包直接丢弃，绝不覆盖当前作品视图。
             if (event.workId != state.workId || event.generation != state.detailGeneration) {
                 state
             } else {
@@ -97,42 +103,52 @@ object VodDetailUiReducer {
                     is VodDetailResult.Success -> state.copy(
                         detail = result.detail,
                         view = VodDetailViewState.CONTENT,
+                        activeSeasonNumber = state.activeSeasonNumber
+                            ?: result.detail.seasons.firstOrNull { !it.isSpecial }?.seasonNumber
+                            ?: result.detail.seasons.firstOrNull()?.seasonNumber,
                     )
                     is VodDetailResult.Failure -> state.copy(
-                        // 同作品已有有效视图时保留视图并给非阻断提示；否则进入失败态。
-                        view = if (state.detail != null) VodDetailViewState.REFRESH_FAILED else VodDetailViewState.FAILURE,
+                        view = if (state.detail != null) {
+                            VodDetailViewState.REFRESH_FAILED
+                        } else {
+                            VodDetailViewState.FAILURE
+                        },
                     )
                 }
             }
         }
 
-        is VodDetailEvent.SelectSource -> state.copy(
-            activeSourceId = event.sourceId,
-            selectedRef = state.selectedRef?.takeIf { event.sourceId == null || it.sourceId == event.sourceId },
+        is VodDetailEvent.SelectSeason -> state.copy(
+            activeSeasonNumber = event.seasonNumber,
+            selectedRef = null,
         )
+
+        is VodDetailEvent.SeasonLoaded -> {
+            val currentDetail = state.detail
+            if (currentDetail == null || event.workId != state.workId || event.generation != state.detailGeneration) {
+                state
+            } else {
+                val updatedSeasons = currentDetail.seasons.map { existing ->
+                    if (existing.seasonNumber == event.season.seasonNumber) event.season else existing
+                }
+                state.copy(detail = currentDetail.copy(seasons = updatedSeasons))
+            }
+        }
 
         is VodDetailEvent.SelectEpisode -> state.copy(selectedRef = event.ref)
     }
 
-    /** 按当前来源分组返回可展示剧集，保持上游顺序，不重排不补序号。 */
+    /** 按当前选中分季返回统一剧集列表（无分季时兼容消费已加载 sourcesState）。 */
     fun visibleEpisodes(state: VodDetailUiState): List<VodEpisode> {
         val detail = state.detail ?: return emptyList()
-        val source = state.activeSourceId
-        return if (source == null) detail.episodes else detail.episodes.filter { it.ref.sourceId == source }
-    }
-
-    /** L2 现行事实源：只为 `Loaded` 状态产出剧集，其余六态一律不读旧 `episodes`。 */
-    fun visibleSourceEpisodes(state: VodDetailUiState): List<VodEpisode> {
-        val groups = loadedGroups(state.detail) ?: return emptyList()
-        val playable = groups.filter {
-            it.availability == VodSourceAvailability.AVAILABLE ||
-                it.availability == VodSourceAvailability.DEGRADED
+        if (detail.seasons.isNotEmpty()) {
+            val season = state.activeSeasonNumber?.let { num ->
+                detail.seasons.firstOrNull { it.seasonNumber == num }
+            } ?: detail.seasons.first()
+            return season.episodes
         }
-        val selected = state.activeSourceId?.let { id -> playable.firstOrNull { it.sourceId == id } }
-        return (selected ?: playable.firstOrNull())?.episodes.orEmpty()
+        val groups = (detail.sourcesState as? VodAsyncSourcesState.Loaded)?.groups.orEmpty()
+        return groups.firstOrNull { it.availability != VodSourceAvailability.UNAVAILABLE }
+            ?.episodes.orEmpty()
     }
-
-    /** `Loaded` 时返回来源组，其余状态返回 null，避免非 Loaded 态读取旧 `sourceNames`。 */
-    fun loadedGroups(detail: VodWorkDetail?): List<com.livetv.android.domain.vod.VodSourceGroup>? =
-        (detail?.sourcesState as? VodAsyncSourcesState.Loaded)?.groups
 }

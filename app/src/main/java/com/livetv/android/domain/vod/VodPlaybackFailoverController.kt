@@ -1,21 +1,28 @@
 package com.livetv.android.domain.vod
 
 /**
- * Phase 2 UI 消费的播放模式与状态。
+ * VOD 播放模式与只读状态快照（纯 Kotlin，零 Android / Media3 依赖）。
  *
- * `notice` 是非阻塞轻提示文案，UI 展示后可调用 [VodPlaybackFailoverController.clearNotice]
- * 清空；状态本身不含签名 URL、Token、完整 query 或 IP。
+ * 新架构播放调度收口为纯自动模式；`currentSourceDisplayName` 仅透出经脱敏的可读展示名，
+ * 严禁包含裸 `siteKey`、`providerId`、`sourceId`、原始 URL 或鉴权参数。
  */
 enum class VodPlaybackMode {
     AUTO,
-    MANUAL,
 }
 
 data class VodPlaybackStatus(
-    val mode: VodPlaybackMode,
-    val manualProviderId: String?,
-    val qualityLabel: String?,
-    val notice: String?,
+    val mode: VodPlaybackMode = VodPlaybackMode.AUTO,
+    val qualityLabel: String? = null,
+    val currentSourceDisplayName: String? = null,
+    val notice: String? = null,
+)
+
+/** 跨集自动连播的按集选源结果（纯 Kotlin）。 */
+data class VodNextEpisodeResolution(
+    val targetEpisode: VodEpisodeKey,
+    val selected: VodPlayCandidate?,
+    val orderedCandidates: List<VodPlayCandidate>,
+    val switchedProvider: Boolean,
 )
 
 /**
@@ -75,6 +82,11 @@ sealed interface VodFailoverDecision {
 
     data class RefetchedSameSource(val generation: Long) : VodFailoverDecision
 
+    data class RetryWithBackoff(
+        val delayMs: Long,
+        val attempt: Int,
+    ) : VodFailoverDecision
+
     data class Switched(
         val targetProviderId: String,
         val action: VodTimelineContinuityAction,
@@ -89,15 +101,16 @@ sealed interface VodFailoverDecision {
 }
 
 /**
- * 跨域 VOD 播放故障转移编排器。
+ * 跨域 VOD 播放故障转移编排器（纯自动调度）。
  *
  * 顺序固定：
- * 1. 签名源 401/403/410 先在 `reResolveBudget=1` 内同源重取一次，耗尽后写入短期负缓存；
- *    404 / TLS / 主机名失败不重取；
- * 2. 稳定播放期只在不可恢复 HTTP/网络错误、连续加载超时、持续严重重缓冲或播放器持续故障时切换；
- *    `QUALITY_ONLY` 永不切源（不追纸面 4K）；
- * 3. 三级回退链：同源换线 → 跨源换命中（按 [sitePriority]，如 `ikanbot → ncat22`）→ 兜底回退
- *    [fallbackSiteKey]（`xingfan`），且所有切换均受活跃世代隔离与 [VodTimelineContinuityPolicy] 约束。
+ * 1. 明确无权限/地区限制（非签名 401/403 或 `GeoOrRoleBlocked`）立即停止，不重试、不跨站规避；
+ * 2. 签名源 401/403/410 先在 `reResolveBudget=1` 内同源重取一次，耗尽后写入短期负缓存再切换；
+ * 3. 429 记录提供者级冷却（不写永久负缓存），顺延尝试其他独立提供者，全部冷却时进入终态；
+ * 4. 5xx 服务端错误执行有限退避后触发跨源切换；
+ * 5. 运行期故障（首帧失败 / 持续缓冲 / 播中失效）统一走三级回退链：
+ *    同源换线 → 跨源换命中（第一优先组 `ikanbot → ncat22` 结合历史质量）→ 兜底 `xingfan`；
+ * 6. `skipCurrentCandidate()`（「换一条」）仅记入当前会话临时跳过集，绝不写入全局负缓存。
  */
 class VodPlaybackFailoverController(
     private val selector: VodAutoSourceSelector,
@@ -107,11 +120,13 @@ class VodPlaybackFailoverController(
     private val negativeCache: VodLineNegativeCache = VodLineNegativeCache(clockMs = clockMs),
     private val sitePriority: List<String> = DEFAULT_SITE_PRIORITY,
     private val fallbackSiteKey: String = FALLBACK_SITE_KEY,
+    private val rateLimitCooldownMs: Long = DEFAULT_RATE_LIMIT_COOLDOWN_MS,
+    private val maxServerErrorRetries: Int = DEFAULT_SERVER_ERROR_RETRIES,
+    private val serverErrorBackoffMs: Long = DEFAULT_SERVER_ERROR_BACKOFF_MS,
 ) {
-    private var mode: VodPlaybackMode = VodPlaybackMode.AUTO
-    private var manualProviderId: String? = null
     private var notice: String? = null
     private var qualityLabel: String? = null
+    private var currentSourceDisplayName: String? = null
     private var statusListener: ((VodPlaybackStatus) -> Unit)? = null
 
     private var active: VodAutoSourceCandidate? = null
@@ -119,8 +134,12 @@ class VodPlaybackFailoverController(
     private var pool: List<VodAutoSourceCandidate> = emptyList()
     private var reResolveBudget: Int = DEFAULT_RE_RESOLVE_BUDGET
     private var alreadyRefetched: Boolean = false
+    private var serverErrorRetryBudget: Int = maxServerErrorRetries.coerceAtLeast(0)
+    private var serverErrorRetryAttempt: Int = 0
     private var activeGeneration: Long = 0L
     private val attemptedKeys = HashSet<VodLineNegativeKey>()
+    private val sessionSkippedKeys = HashSet<VodLineNegativeKey>()
+    private val providerCooldownUntilMs = HashMap<String, Long>()
 
     private var observation = Observation()
 
@@ -128,7 +147,20 @@ class VodPlaybackFailoverController(
     @Synchronized
     fun currentGeneration(): Long = activeGeneration
 
-    /** 开始一次新播放；推进世代并重置同源重取预算、本集已尝试记录与观测累加器。 */
+    /** 指定站点提供者是否正处于 429 提供者级冷却期。 */
+    @Synchronized
+    fun isProviderInCooldown(siteKey: String, nowMs: Long = clockMs()): Boolean {
+        val key = siteKey.trim()
+        if (key.isEmpty()) return false
+        val until = providerCooldownUntilMs[key] ?: return false
+        if (nowMs >= until) {
+            providerCooldownUntilMs.remove(key)
+            return false
+        }
+        return true
+    }
+
+    /** 开始一次新播放；推进世代并重置同源重取预算、5xx 退避、本集已尝试与临时跳过集。 */
     @Synchronized
     fun beginPlayback(
         candidate: VodAutoSourceCandidate,
@@ -141,12 +173,128 @@ class VodPlaybackFailoverController(
         this.activeDurationMs = activeDurationMs
         reResolveBudget = DEFAULT_RE_RESOLVE_BUDGET
         alreadyRefetched = false
+        serverErrorRetryBudget = maxServerErrorRetries.coerceAtLeast(0)
+        serverErrorRetryAttempt = 0
         attemptedKeys.clear()
+        sessionSkippedKeys.clear()
         attemptedKeys.add(candidate.negativeKey())
         observation = Observation()
-        refreshQualityLabel()
+        refreshStatusMetadata()
         emitStatus()
     }
+
+    /**
+     * 用户主动触发「换一条」：
+     * - 将当前候选记入当前会话临时跳过集（[sessionSkippedKeys]），**严禁**写入全局负缓存；
+     * - 按第一优先组 `ikanbot → ncat22`（结合历史质量）→ 兜底 `xingfan` 顺延切换；
+     * - 全部候选用尽时返回 [VodFailoverDecision.Failed]（`暂无其他可用线路`）。
+     */
+    @Synchronized
+    fun skipCurrentCandidate(
+        positionMs: Long = surface.currentPositionMs(),
+        newDurationMs: Long? = activeDurationMs,
+        timelineEvidenceVerified: Boolean = true,
+        nowMs: Long = clockMs(),
+    ): VodFailoverDecision {
+        val current = active ?: return fatal(NO_OTHER_AVAILABLE_LINE_REASON)
+        sessionSkippedKeys.add(current.negativeKey())
+
+        val target = nextExactMatchCandidate(current, nowMs)
+            ?: return fatal(NO_OTHER_AVAILABLE_LINE_REASON)
+
+        val continuity = VodTimelineContinuityPolicy.decide(
+            VodTimelineContinuityInput(
+                identityExactMatch = target.matchStatus == VodMatchStatus.EXACT_MATCH,
+                sameSourceRefetch = false,
+                oldDurationMs = activeDurationMs,
+                newDurationMs = newDurationMs,
+                positionMs = positionMs,
+                durationToleranceMs = VodTimelineContinuityPolicy.DEFAULT_DURATION_TOLERANCE_MS,
+                timelineEvidenceVerified = timelineEvidenceVerified,
+            ),
+        )
+        val effectiveAction = when (continuity) {
+            VodTimelineContinuityAction.RESUME_AT_POSITION_WITH_NOTICE ->
+                VodTimelineContinuityAction.RESUME_AT_POSITION_WITH_NOTICE
+            VodTimelineContinuityAction.RESTART_FROM_START_WITH_NOTICE,
+            VodTimelineContinuityAction.REQUIRE_USER_CONFIRM,
+            -> VodTimelineContinuityAction.RESTART_FROM_START_WITH_NOTICE
+        }
+        val startPos = if (effectiveAction == VodTimelineContinuityAction.RESUME_AT_POSITION_WITH_NOTICE) {
+            positionMs.coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        return switchToCandidate(
+            target = target,
+            action = effectiveAction,
+            startPositionMs = startPos,
+            newDurationMs = newDurationMs,
+            noticeText = "已切换至其他可用线路",
+        )
+    }
+
+    /** 运行期故障入口：解析成功但首帧失败。 */
+    @Synchronized
+    fun onFirstFrameFailed(
+        generation: Long? = null,
+        nowMs: Long = clockMs(),
+        newDurationMs: Long? = activeDurationMs,
+        timelineEvidenceVerified: Boolean = true,
+    ): VodFailoverDecision = onPlaybackError(
+        VodPlaybackErrorContext(
+            error = VodSiteError.Timeout(VodRequestStage.MEDIA),
+            trigger = VodPlaybackSwitchTrigger.FIRST_FRAME_FAILED,
+            positionMs = 0L,
+            newDurationMs = newDurationMs,
+            timelineEvidenceVerified = timelineEvidenceVerified,
+            nowMs = nowMs,
+            generation = generation,
+        ),
+    )
+
+    /** 运行期故障入口：首帧成功但持续缓冲超时。 */
+    @Synchronized
+    fun onSustainedRebuffering(
+        positionMs: Long = surface.currentPositionMs(),
+        generation: Long? = null,
+        nowMs: Long = clockMs(),
+        newDurationMs: Long? = activeDurationMs,
+        timelineEvidenceVerified: Boolean = true,
+    ): VodFailoverDecision = onPlaybackError(
+        VodPlaybackErrorContext(
+            error = VodSiteError.Timeout(VodRequestStage.MEDIA),
+            trigger = VodPlaybackSwitchTrigger.SUSTAINED_REBUFFERING,
+            positionMs = positionMs,
+            newDurationMs = newDurationMs,
+            timelineEvidenceVerified = timelineEvidenceVerified,
+            nowMs = nowMs,
+            generation = generation,
+        ),
+    )
+
+    /** 运行期故障入口：播放中途来源失效。 */
+    @Synchronized
+    fun onMidPlaybackSourceLost(
+        error: VodSiteError = VodSiteError.HttpStatus(410, VodRequestStage.MEDIA),
+        isSignedUrl: Boolean = false,
+        positionMs: Long = surface.currentPositionMs(),
+        generation: Long? = null,
+        nowMs: Long = clockMs(),
+        newDurationMs: Long? = activeDurationMs,
+        timelineEvidenceVerified: Boolean = true,
+    ): VodFailoverDecision = onPlaybackError(
+        VodPlaybackErrorContext(
+            error = error,
+            trigger = VodPlaybackSwitchTrigger.MID_PLAYBACK_SOURCE_LOST,
+            isSignedUrl = isSignedUrl,
+            positionMs = positionMs,
+            newDurationMs = newDurationMs,
+            timelineEvidenceVerified = timelineEvidenceVerified,
+            nowMs = nowMs,
+            generation = generation,
+        ),
+    )
 
     /**
      * 处理一次播放错误。[VodPlaybackErrorContext.nowMs] 为 0 时使用注入的时钟。
@@ -159,27 +307,8 @@ class VodPlaybackFailoverController(
                 activeGeneration = activeGeneration,
             )
         }
-        if (mode == VodPlaybackMode.MANUAL) {
-            emitNotice("人工锁定线路，自动故障转移已暂停")
-            return VodFailoverDecision.AwaitingUserConfirm("人工锁定线路")
-        }
         val current = active ?: return VodFailoverDecision.Failed("无正在播放的线路")
-
-        // 阶段一：签名源 401/403/410 的同源单次重取，严格先于任何换线或跨源切换。
-        val classified = classify(context.error, context)
-        if (classified is VodSiteError.SignedUrlExpired && reResolveBudget > 0 && !alreadyRefetched) {
-            reResolveBudget -= 1
-            alreadyRefetched = true
-            surface.cancelPendingPreparations()
-            val generation = surface.refetchCurrentSource()
-            if (generation < 0L) {
-                surface.reportFatal("同源重取不可用")
-                return VodFailoverDecision.Failed("同源重取不可用")
-            }
-            activeGeneration += 1
-            emitNotice("签名地址已过期，正在重新解析当前线路")
-            return VodFailoverDecision.RefetchedSameSource(generation)
-        }
+        val nowMs = if (context.nowMs > 0L) context.nowMs else clockMs()
 
         // 稳定播放期不因"纸面更高画质"切换。
         if (selector.stablePlaybackSwitchDecision(context.trigger) ==
@@ -188,69 +317,129 @@ class VodPlaybackFailoverController(
             return VodFailoverDecision.KeepCurrent
         }
 
-        // 当前线路确定性失效时记入短期负缓存；无网/DNS/瞬时超时/用户取消由负缓存自动忽略。
+        // 1. 明确无权限 / 地区限制（非签名 401/403 或显式 GeoOrRoleBlocked）：
+        //    立即停止当前提供者，不重试、不试图通过跨站切换规避。
+        if (isExplicitPermissionOrGeoBlock(context)) {
+            val currentKey = current.negativeKey()
+            attemptedKeys.add(currentKey)
+            negativeCache.recordFailure(
+                currentKey,
+                VodSiteError.GeoOrRoleBlocked,
+                userCancelled = context.userCancelled,
+            )
+            surface.cancelPendingPreparations()
+            return fatal(GEO_OR_PERMISSION_BLOCKED_REASON)
+        }
+
+        // 2. 签名源 401/403/410 的同源单次重取，严格先于任何换线或跨源切换。
+        val classified = classify(context.error, context)
+        if (classified is VodSiteError.SignedUrlExpired && reResolveBudget > 0 && !alreadyRefetched) {
+            reResolveBudget -= 1
+            alreadyRefetched = true
+            surface.cancelPendingPreparations()
+            val generation = surface.refetchCurrentSource()
+            if (generation < 0L) {
+                return fatal("同源重取不可用")
+            }
+            activeGeneration += 1
+            emitNotice("签名地址已过期，正在重新解析当前线路")
+            return VodFailoverDecision.RefetchedSameSource(generation)
+        }
+
+        // 3. 429 限流：记录提供者级冷却（绝不写入永久负缓存），顺延其他独立提供者；
+        //    仅当所有独立提供者均不可用或处于冷却期时进入终态。
+        if (classified is VodSiteError.HttpStatus && classified.code == 429) {
+            providerCooldownUntilMs[current.siteKey] = nowMs + rateLimitCooldownMs.coerceAtLeast(1L)
+            val target = nextExactMatchCandidate(current, nowMs)
+                ?: return fatal(ALL_PROVIDERS_RATE_LIMITED_REASON)
+            return applyContinuityDecision(target, context)
+        }
+
+        // 4. 5xx 服务端错误：先执行有限退避，退避预算耗尽后再跨源切换。
+        if (classified is VodSiteError.HttpStatus && classified.code in 500..599 && !context.userCancelled) {
+            if (serverErrorRetryBudget > 0) {
+                serverErrorRetryBudget -= 1
+                serverErrorRetryAttempt += 1
+                val delayMs = serverErrorBackoffMs * serverErrorRetryAttempt
+                emitNotice("当前线路服务暂时异常，正在重试")
+                return VodFailoverDecision.RetryWithBackoff(
+                    delayMs = delayMs,
+                    attempt = serverErrorRetryAttempt,
+                )
+            }
+        }
+
+        // 5. 当前线路确定性失效时记入短期负缓存；无网/DNS/瞬时超时/用户取消由负缓存自动忽略。
         val currentKey = current.negativeKey()
         attemptedKeys.add(currentKey)
         negativeCache.recordFailure(currentKey, classified, userCancelled = context.userCancelled)
 
-        // 阶段二 & 三：同源换线 → 跨源换命中（按优先级）→ 兜底回退 xingfan。
-        val target = nextExactMatchCandidate(current)
+        // 6. 三级回退链：同源换线 → 跨源换命中（ikanbot → ncat22）→ 兜底回退 xingfan。
+        val target = nextExactMatchCandidate(current, nowMs)
             ?: return blocked("无可用 EXACT_MATCH 备选源")
 
-        val action = VodTimelineContinuityPolicy.decide(
-            VodTimelineContinuityInput(
-                identityExactMatch = target.matchStatus == VodMatchStatus.EXACT_MATCH,
-                sameSourceRefetch = false,
-                oldDurationMs = activeDurationMs,
-                newDurationMs = context.newDurationMs,
-                positionMs = context.positionMs,
-                durationToleranceMs = VodTimelineContinuityPolicy.DEFAULT_DURATION_TOLERANCE_MS,
-                timelineEvidenceVerified = context.timelineEvidenceVerified,
-            ),
-        )
-        when (action) {
-            VodTimelineContinuityAction.REQUIRE_USER_CONFIRM ->
-                return blocked("跨源续播证据不足或目标非精确匹配")
-            VodTimelineContinuityAction.RESUME_AT_POSITION_WITH_NOTICE -> {
-                surface.cancelPendingPreparations()
-                surface.applyContinuity(action, target, context.positionMs.coerceAtLeast(0L))
-                activeGeneration += 1
-                active = target
-                activeDurationMs = context.newDurationMs
-                reResolveBudget = DEFAULT_RE_RESOLVE_BUDGET
-                alreadyRefetched = false
-                attemptedKeys.add(target.negativeKey())
-                observation = Observation()
-                emitNotice("已自动切换线路并续播")
-                return VodFailoverDecision.Switched(
-                    targetProviderId = target.providerId,
-                    action = action,
-                    startPositionMs = context.positionMs.coerceAtLeast(0L),
-                    targetSiteKey = target.siteKey,
-                    generation = activeGeneration,
-                )
-            }
-            VodTimelineContinuityAction.RESTART_FROM_START_WITH_NOTICE -> {
-                surface.cancelPendingPreparations()
-                // 禁止静默 seek：从头起播。
-                surface.applyContinuity(action, target, 0L)
-                activeGeneration += 1
-                active = target
-                activeDurationMs = context.newDurationMs
-                reResolveBudget = DEFAULT_RE_RESOLVE_BUDGET
-                alreadyRefetched = false
-                attemptedKeys.add(target.negativeKey())
-                observation = Observation()
-                emitNotice("已自动切换线路，从头播放")
-                return VodFailoverDecision.Switched(
-                    targetProviderId = target.providerId,
-                    action = action,
-                    startPositionMs = 0L,
-                    targetSiteKey = target.siteKey,
-                    generation = activeGeneration,
-                )
-            }
+        return applyContinuityDecision(target, context)
+    }
+
+    /**
+     * 跨集自动连播的按集选源入口：
+     * 第 N 集播完进入第 N+1 集时，若当前提供者缺失第 N+1 集，自动从拥有第 N+1 集的可用提供者无缝选源。
+     */
+    @Synchronized
+    fun selectNextEpisodeCandidates(
+        currentEpisode: VodEpisodeKey,
+        playableIndex: VodEpisodePlayableIndex,
+        preferredSiteKey: String? = active?.siteKey,
+        nowMs: Long = clockMs(),
+    ): VodNextEpisodeResolution = selectEpisodeCandidates(
+        targetEpisode = VodEpisodeKey(
+            seasonNumber = currentEpisode.seasonNumber,
+            episodeNumber = currentEpisode.episodeNumber + 1,
+        ),
+        playableIndex = playableIndex,
+        preferredSiteKey = preferredSiteKey,
+        nowMs = nowMs,
+    )
+
+    /** 按目标 `(seasonNumber, episodeNumber)` 从按集可播索引中筛选并排序可用候选。 */
+    @Synchronized
+    fun selectEpisodeCandidates(
+        targetEpisode: VodEpisodeKey,
+        playableIndex: VodEpisodePlayableIndex,
+        preferredSiteKey: String? = active?.siteKey,
+        nowMs: Long = clockMs(),
+    ): VodNextEpisodeResolution {
+        val rawCandidates = playableIndex.candidatesFor(targetEpisode)
+        val eligible = rawCandidates.filter { candidate ->
+            if (isProviderInCooldown(candidate.siteKey, nowMs)) return@filter false
+            val key = VodLineNegativeKey.fromStableIdentity(
+                siteKey = candidate.siteKey,
+                providerId = candidate.providerId,
+                sourceId = sanitizeLogicalIdPart(candidate.sourceId, "src"),
+                episodeId = sanitizeLogicalIdPart(candidate.episodeRef.episodeId, DEFAULT_EPISODE_ID),
+            )
+            !negativeCache.isNegative(key)
         }
+        val priorityIndex = sitePriority.withIndex().associate { it.value to it.index }
+        val normalizedPreferred = preferredSiteKey?.trim().orEmpty()
+        val ordered = eligible.sortedWith(
+            compareBy<VodPlayCandidate> {
+                if (normalizedPreferred.isNotEmpty() && it.siteKey == normalizedPreferred) 0 else 1
+            }
+                .thenBy { if (it.siteKey == fallbackSiteKey) 1 else 0 }
+                .thenBy { priorityIndex[it.siteKey] ?: Int.MAX_VALUE }
+                .thenByDescending { it.priority },
+        )
+        val selected = ordered.firstOrNull()
+        val switchedProvider = selected != null &&
+            normalizedPreferred.isNotEmpty() &&
+            selected.siteKey != normalizedPreferred
+        return VodNextEpisodeResolution(
+            targetEpisode = targetEpisode,
+            selected = selected,
+            orderedCandidates = ordered,
+            switchedProvider = switchedProvider,
+        )
     }
 
     // ---- Media3 真实播放观测（与 Player.Listener / AnalyticsListener 对接） ----
@@ -272,6 +461,10 @@ class VodPlaybackFailoverController(
     fun observeVideoSize(widthPx: Int, heightPx: Int) {
         observation.widthPx = widthPx.coerceAtLeast(0)
         observation.heightPx = heightPx.coerceAtLeast(0)
+        if (heightPx > 0) {
+            qualityLabel = "${heightPx}p"
+            emitStatus()
+        }
     }
 
     /** `AnalyticsListener.onVideoInputFormatChanged()`：记录实际 MIME 与码率。 */
@@ -282,7 +475,7 @@ class VodPlaybackFailoverController(
     }
 
     /**
-     * 真实重缓冲。`#EXT-X-DISCONTINUITY` 边界上的buffer refill不是广告重缓冲，
+     * 真实重缓冲。`#EXT-X-DISCONTINUITY` 边界上的 buffer refill 不是广告重缓冲，
      * 只记不扣分。
      */
     @Synchronized
@@ -322,17 +515,17 @@ class VodPlaybackFailoverController(
             )
         }
         observation = Observation()
-        refreshQualityLabel()
+        refreshStatusMetadata()
         emitStatus()
     }
 
-    // ---- Phase 2 UI 固定 API ----
+    // ---- UI 只读状态 API ----
 
     @Synchronized
     fun currentStatus(): VodPlaybackStatus = VodPlaybackStatus(
-        mode = mode,
-        manualProviderId = manualProviderId,
+        mode = VodPlaybackMode.AUTO,
         qualityLabel = qualityLabel,
+        currentSourceDisplayName = currentSourceDisplayName,
         notice = notice,
     )
 
@@ -342,56 +535,26 @@ class VodPlaybackFailoverController(
         listener?.invoke(currentStatus())
     }
 
-    /** 人工锁定指定线路；清除该线路的短期负缓存并推进世代，不做静默 seek。 */
-    @Synchronized
-    fun switchToManual(providerId: String) {
-        mode = VodPlaybackMode.MANUAL
-        manualProviderId = providerId
-        val target = pool.firstOrNull { it.providerId == providerId }
-        if (target != null && target.matchStatus == VodMatchStatus.EXACT_MATCH) {
-            val key = target.negativeKey()
-            negativeCache.invalidate(key.siteKey, key.lineId)
-            surface.cancelPendingPreparations()
-            surface.applyContinuity(
-                VodTimelineContinuityAction.RESTART_FROM_START_WITH_NOTICE,
-                target,
-                0L,
-            )
-            activeGeneration += 1
-            active = target
-            reResolveBudget = DEFAULT_RE_RESOLVE_BUDGET
-            alreadyRefetched = false
-            attemptedKeys.remove(key)
-            observation = Observation()
-            refreshQualityLabel()
-        }
-        emitNotice("已锁定线路 $providerId，自动故障转移已暂停")
-    }
-
-    /** 主动清除指定站点的负缓存（对应 `invalidateSite(siteKey)`）。 */
+    /** 主动清除指定站点的负缓存与冷却（对应 `invalidateSite(siteKey)`）。 */
     @Synchronized
     fun invalidateSite(siteKey: String) {
         negativeCache.invalidateSite(siteKey)
         attemptedKeys.removeAll { it.siteKey == siteKey }
+        sessionSkippedKeys.removeAll { it.siteKey == siteKey }
+        providerCooldownUntilMs.remove(siteKey.trim())
     }
 
-    /** 用户手动点重试时清除当前线路负缓存。 */
+    /** 用户手动点重试时清除当前线路负缓存与临时跳过标记。 */
     @Synchronized
     fun clearCurrentLineNegativeCache() {
         val current = active ?: return
         val key = current.negativeKey()
         negativeCache.invalidate(key.siteKey, key.lineId)
         attemptedKeys.remove(key)
+        sessionSkippedKeys.remove(key)
     }
 
-    @Synchronized
-    fun restoreAuto() {
-        mode = VodPlaybackMode.AUTO
-        manualProviderId = null
-        emitNotice("已恢复自动选源")
-    }
-
-    /** UI 消费提示后清空，不改变模式或线路。 */
+    /** UI 消费提示后清空，不改变当前线路。 */
     @Synchronized
     fun clearNotice() {
         if (notice == null) return
@@ -399,14 +562,95 @@ class VodPlaybackFailoverController(
         emitStatus()
     }
 
+    private fun applyContinuityDecision(
+        target: VodAutoSourceCandidate,
+        context: VodPlaybackErrorContext,
+    ): VodFailoverDecision {
+        val action = VodTimelineContinuityPolicy.decide(
+            VodTimelineContinuityInput(
+                identityExactMatch = target.matchStatus == VodMatchStatus.EXACT_MATCH,
+                sameSourceRefetch = false,
+                oldDurationMs = activeDurationMs,
+                newDurationMs = context.newDurationMs,
+                positionMs = context.positionMs,
+                durationToleranceMs = VodTimelineContinuityPolicy.DEFAULT_DURATION_TOLERANCE_MS,
+                timelineEvidenceVerified = context.timelineEvidenceVerified,
+            ),
+        )
+        return when (action) {
+            VodTimelineContinuityAction.REQUIRE_USER_CONFIRM ->
+                blocked("跨源续播证据不足或目标非精确匹配")
+            VodTimelineContinuityAction.RESUME_AT_POSITION_WITH_NOTICE ->
+                switchToCandidate(
+                    target = target,
+                    action = action,
+                    startPositionMs = context.positionMs.coerceAtLeast(0L),
+                    newDurationMs = context.newDurationMs,
+                    noticeText = "已自动切换线路并续播",
+                )
+            VodTimelineContinuityAction.RESTART_FROM_START_WITH_NOTICE ->
+                switchToCandidate(
+                    target = target,
+                    action = action,
+                    startPositionMs = 0L,
+                    newDurationMs = context.newDurationMs,
+                    noticeText = "已自动切换线路，从头播放",
+                )
+        }
+    }
+
+    private fun switchToCandidate(
+        target: VodAutoSourceCandidate,
+        action: VodTimelineContinuityAction,
+        startPositionMs: Long,
+        newDurationMs: Long?,
+        noticeText: String,
+    ): VodFailoverDecision.Switched {
+        surface.cancelPendingPreparations()
+        surface.applyContinuity(action, target, startPositionMs)
+        activeGeneration += 1
+        active = target
+        activeDurationMs = newDurationMs
+        reResolveBudget = DEFAULT_RE_RESOLVE_BUDGET
+        alreadyRefetched = false
+        serverErrorRetryBudget = maxServerErrorRetries.coerceAtLeast(0)
+        serverErrorRetryAttempt = 0
+        attemptedKeys.add(target.negativeKey())
+        observation = Observation()
+        refreshStatusMetadata()
+        emitNotice(noticeText)
+        return VodFailoverDecision.Switched(
+            targetProviderId = target.providerId,
+            action = action,
+            startPositionMs = startPositionMs,
+            targetSiteKey = target.siteKey,
+            generation = activeGeneration,
+        )
+    }
+
+    private fun isExplicitPermissionOrGeoBlock(context: VodPlaybackErrorContext): Boolean {
+        if (context.error is VodSiteError.GeoOrRoleBlocked) return true
+        if (context.error is VodSiteError.HttpStatus &&
+            (context.error.code == 401 || context.error.code == 403) &&
+            !context.isSignedUrl
+        ) {
+            return true
+        }
+        return false
+    }
+
     private fun classify(error: VodSiteError, context: VodPlaybackErrorContext): VodSiteError {
         if (error is VodSiteError.HttpStatus) {
-            val classified = when (error.code) {
-                403 -> classifyHttp403(
-                    stage = error.stage,
-                    isSignedUrl = context.isSignedUrl,
-                    alreadyRefetched = context.alreadyRefetched || alreadyRefetched,
-                )
+            return when (error.code) {
+                403 -> if (error.stage == VodRequestStage.MEDIA &&
+                    context.isSignedUrl &&
+                    !context.alreadyRefetched &&
+                    !alreadyRefetched
+                ) {
+                    VodSiteError.SignedUrlExpired
+                } else {
+                    error
+                }
                 401, 410 -> if (error.stage == VodRequestStage.MEDIA &&
                     context.isSignedUrl &&
                     !context.alreadyRefetched &&
@@ -418,24 +662,28 @@ class VodPlaybackFailoverController(
                 }
                 else -> error
             }
-            return classified
         }
         return error
     }
 
     /**
      * 三级候选选择：
-     * 1. 同源换线（与当前同 `siteKey` 的其他未失效线路）；
-     * 2. 跨源换命中（非当前站、非兜底站，按 [sitePriority] 顺序择优）；
+     * 1. 同源换线（与当前同 `siteKey` 的其他未失效、未跳过线路）；
+     * 2. 跨源换命中（非当前站、非兜底站，按 [sitePriority] 顺序结合历史质量择优）；
      * 3. 兜底回退 [fallbackSiteKey]（默认 `xingfan`）。
      */
-    private fun nextExactMatchCandidate(current: VodAutoSourceCandidate): VodAutoSourceCandidate? {
+    private fun nextExactMatchCandidate(
+        current: VodAutoSourceCandidate,
+        nowMs: Long,
+    ): VodAutoSourceCandidate? {
         val ranked = selector.rankCandidates(pool).filter { candidate ->
             val key = candidate.negativeKey()
             candidate.matchStatus == VodMatchStatus.EXACT_MATCH &&
                 key != current.negativeKey() &&
                 key !in attemptedKeys &&
-                !negativeCache.isNegative(key)
+                key !in sessionSkippedKeys &&
+                !negativeCache.isNegative(key) &&
+                !isProviderInCooldown(candidate.siteKey, nowMs)
         }
         if (ranked.isEmpty()) return null
 
@@ -459,7 +707,30 @@ class VodPlaybackFailoverController(
     }
 
     private fun VodAutoSourceCandidate.negativeKey(): VodLineNegativeKey =
-        VodLineNegativeKey(siteKey = siteKey, lineId = "$providerId:$sourceId")
+        VodLineNegativeKey.fromStableIdentity(
+            siteKey = siteKey,
+            providerId = providerId,
+            sourceId = sanitizeLogicalIdPart(sourceId, "src"),
+            episodeId = sanitizeLogicalIdPart(episodeId, DEFAULT_EPISODE_ID),
+        )
+
+    /**
+     * 部分站点适配器（如 ikanbot）的内部 `episodeId` 含去参 URL 路径；在构建负缓存逻辑键前
+     * 转为确定性 FNV-1a 逻辑哈希，既避免 URL/query 字符进入负缓存，又防止主线程抛异常。
+     */
+    private fun sanitizeLogicalIdPart(raw: String, fallback: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return fallback
+        if (!trimmed.contains("://") && !trimmed.contains('?') && !trimmed.contains('&')) {
+            return trimmed
+        }
+        var hash = -0x340d631b7bdddcdbL
+        for (ch in trimmed) {
+            hash = hash xor ch.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        return "id_${java.lang.Long.toUnsignedString(hash, 16)}"
+    }
 
     private fun blocked(reason: String): VodFailoverDecision {
         surface.requireUserConfirm(reason)
@@ -467,9 +738,32 @@ class VodPlaybackFailoverController(
         return VodFailoverDecision.AwaitingUserConfirm(reason)
     }
 
-    private fun refreshQualityLabel() {
-        val height = active?.qualityKey?.let { qualityStore.get(it)?.videoHeight }
+    private fun fatal(reason: String): VodFailoverDecision {
+        surface.reportFatal(reason)
+        emitNotice(reason)
+        return VodFailoverDecision.Failed(reason)
+    }
+
+    private fun refreshStatusMetadata() {
+        val current = active
+        val height = current?.qualityKey?.let { qualityStore.get(it)?.videoHeight }
         qualityLabel = if (height != null && height > 0) "${height}p" else QUALITY_LABEL_AUTO
+        currentSourceDisplayName = current?.let(::sanitizeDisplayName)
+    }
+
+    private fun sanitizeDisplayName(candidate: VodAutoSourceCandidate): String? {
+        val raw = candidate.displayName.trim()
+        if (raw.isEmpty()) return null
+        if (raw.contains("://") || raw.contains('?') || raw.contains('&') || raw.contains('=')) {
+            return null
+        }
+        val forbiddenTokens = listOf(candidate.siteKey, candidate.providerId, candidate.sourceId)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (forbiddenTokens.any { token -> raw.equals(token, ignoreCase = true) || raw.contains(token, ignoreCase = true) }) {
+            return null
+        }
+        return raw
     }
 
     private fun emitNotice(text: String) {
@@ -496,8 +790,15 @@ class VodPlaybackFailoverController(
 
     companion object {
         const val DEFAULT_RE_RESOLVE_BUDGET: Int = 1
+        const val DEFAULT_SERVER_ERROR_RETRIES: Int = 1
+        const val DEFAULT_SERVER_ERROR_BACKOFF_MS: Long = 1_000L
+        const val DEFAULT_RATE_LIMIT_COOLDOWN_MS: Long = 60_000L
+        const val DEFAULT_EPISODE_ID: String = "ep"
         const val QUALITY_LABEL_AUTO: String = "自动"
         const val FALLBACK_SITE_KEY: String = "xingfan"
+        const val NO_OTHER_AVAILABLE_LINE_REASON: String = "暂无其他可用线路"
+        const val GEO_OR_PERMISSION_BLOCKED_REASON: String = "当前来源受地区或权限限制，已停止播放"
+        const val ALL_PROVIDERS_RATE_LIMITED_REASON: String = "当前所有来源均处于限流冷却期，请稍后重试"
         val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", FALLBACK_SITE_KEY)
     }
 }

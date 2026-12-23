@@ -128,104 +128,106 @@ object VodMultiSiteUiPolicy {
         val episodes: List<VodEpisode>,
     )
 
-    /** L2 严格消费 `sourcesState`；非 Loaded 态不读取旧 episodes / sourceNames。 */
-    fun sourcesView(detail: VodWorkDetail?, activeSourceId: String?): SourcesView = when (
-        val state = detail?.sourcesState ?: VodAsyncSourcesState.Idle
-    ) {
-        VodAsyncSourcesState.Idle -> SourcesView(
-            state = SourcesViewState.IDLE,
-            canPlayImmediately = false,
-            groups = emptyList(),
-            candidates = emptyList(),
-            message = "正在准备播放来源",
-            episodes = emptyList(),
-        )
-
-        VodAsyncSourcesState.Loading -> SourcesView(
-            state = SourcesViewState.LOADING,
-            canPlayImmediately = false,
-            groups = emptyList(),
-            candidates = emptyList(),
-            message = "正在加载播放来源",
-            episodes = emptyList(),
-        )
-
-        is VodAsyncSourcesState.Loaded -> {
-            val playable = state.groups.filter {
-                it.availability == VodSourceAvailability.AVAILABLE ||
-                    it.availability == VodSourceAvailability.DEGRADED
-            }
-            val visible = if (activeSourceId == null) {
-                state.groups
-            } else {
-                state.groups.filter { it.sourceId == activeSourceId }.ifEmpty { state.groups }
-            }
-            val episodes = (playable.firstOrNull { it.sourceId == activeSourceId } ?: playable.firstOrNull())
-                ?.episodes.orEmpty()
-            SourcesView(
-                state = SourcesViewState.LOADED,
-                canPlayImmediately = state.canPlayImmediately,
-                groups = visible,
+    /**
+     * L2 乐观可点剧集视图：优先从 `seasons` 产出当前季剧集，不展示「来源待验证」或静态未验证标签；
+     * 无 `seasons` 时兼容消费 `sourcesState` 的已加载剧集。
+     */
+    fun sourcesView(detail: VodWorkDetail?, activeSeasonNumber: Int?): SourcesView {
+        if (detail == null) {
+            return SourcesView(
+                state = SourcesViewState.LOADING,
+                canPlayImmediately = false,
+                groups = emptyList(),
                 candidates = emptyList(),
-                message = when {
-                    playable.isEmpty() && state.groups.any {
-                        it.availability == VodSourceAvailability.UNAVAILABLE
-                    } -> "该来源已下线"
-                    playable.isEmpty() -> "暂无可用线路"
-                    else -> unavailableHint(visible)
-                },
+                message = null,
+                episodes = emptyList(),
+            )
+        }
+        if (detail.seasons.isNotEmpty()) {
+            val selectedSeason = activeSeasonNumber?.let { num ->
+                detail.seasons.firstOrNull { it.seasonNumber == num }
+            } ?: detail.seasons.first()
+            val episodes = selectedSeason.episodes
+            return SourcesView(
+                state = SourcesViewState.LOADED,
+                canPlayImmediately = episodes.isNotEmpty(),
+                groups = emptyList(),
+                candidates = emptyList(),
+                message = if (episodes.isEmpty()) "暂无剧集信息" else null,
                 episodes = episodes,
             )
         }
+        return when (val state = detail.sourcesState) {
+            VodAsyncSourcesState.Idle -> SourcesView(
+                state = SourcesViewState.IDLE,
+                canPlayImmediately = false,
+                groups = emptyList(),
+                candidates = emptyList(),
+                message = null,
+                episodes = emptyList(),
+            )
 
-        is VodAsyncSourcesState.Ambiguous -> SourcesView(
-            state = SourcesViewState.AMBIGUOUS,
-            canPlayImmediately = false,
-            groups = emptyList(),
-            candidates = state.candidates,
-            message = "存在多个匹配结果，请选择",
-            episodes = emptyList(),
-        )
+            VodAsyncSourcesState.Loading -> SourcesView(
+                state = SourcesViewState.LOADING,
+                canPlayImmediately = false,
+                groups = emptyList(),
+                candidates = emptyList(),
+                message = null,
+                episodes = emptyList(),
+            )
 
-        VodAsyncSourcesState.NoMatch -> SourcesView(
-            state = SourcesViewState.NO_MATCH,
-            canPlayImmediately = false,
-            groups = emptyList(),
-            candidates = emptyList(),
-            message = "未找到匹配作品",
-            episodes = emptyList(),
-        )
+            is VodAsyncSourcesState.Loaded -> {
+                val playable = state.groups.filter {
+                    it.availability != VodSourceAvailability.UNAVAILABLE
+                }
+                val episodes = playable.firstOrNull()?.episodes.orEmpty()
+                SourcesView(
+                    state = SourcesViewState.LOADED,
+                    canPlayImmediately = episodes.isNotEmpty(),
+                    groups = emptyList(),
+                    candidates = emptyList(),
+                    message = if (episodes.isEmpty()) "暂无可用剧集" else null,
+                    episodes = episodes,
+                )
+            }
 
-        is VodAsyncSourcesState.Failed -> SourcesView(
-            state = SourcesViewState.FAILED,
-            canPlayImmediately = false,
-            groups = emptyList(),
-            candidates = emptyList(),
-            message = "播放来源加载失败",
-            episodes = emptyList(),
-        )
-    }
+            is VodAsyncSourcesState.Ambiguous -> SourcesView(
+                state = SourcesViewState.AMBIGUOUS,
+                canPlayImmediately = false,
+                groups = emptyList(),
+                candidates = state.candidates,
+                message = "存在多个匹配结果，请选择",
+                episodes = emptyList(),
+            )
 
-    /** 人工接管菜单文案；真实画质标签缺失时只显示“自动”。 */
-    fun playbackMenuLabel(isManual: Boolean, qualityLabel: String?): String {
-        val label = qualityLabel?.takeIf { it.isNotBlank() }
-        return if (isManual) {
-            label?.let { "人工（当前：$it）" } ?: "人工"
-        } else {
-            label?.let { "自动（当前：$it）" } ?: "自动"
+            VodAsyncSourcesState.NoMatch -> SourcesView(
+                state = SourcesViewState.NO_MATCH,
+                canPlayImmediately = false,
+                groups = emptyList(),
+                candidates = emptyList(),
+                message = "未找到匹配作品",
+                episodes = emptyList(),
+            )
+
+            is VodAsyncSourcesState.Failed -> SourcesView(
+                state = SourcesViewState.FAILED,
+                canPlayImmediately = false,
+                groups = emptyList(),
+                candidates = emptyList(),
+                message = "详情加载失败，请重试",
+                episodes = emptyList(),
+            )
         }
     }
 
-    /** 常驻线路墙在简化版 L3 默认关闭，只在“更多”菜单的人工兜底列表出现。 */
-    const val SHOW_PERSISTENT_LINE_WALL: Boolean = false
+    /** L3「更多」菜单中的换线操作文案。 */
+    const val SKIP_CURRENT_LINE_LABEL: String = "换一条"
+
+    /** L3 只读当前来源与真实轨道画质文案；严禁输出裸 siteKey / providerId / sourceId / URL。 */
+    fun readonlySourceSummary(sourceDisplayName: String?, qualityLabel: String?): String? =
+        VodDrawerChunkPolicy.formatReadonlySourceInfo(sourceDisplayName, qualityLabel)
 
     private const val XINGFAN_SITE_KEY: String = "xingfan"
-
-    private fun unavailableHint(groups: List<VodSourceGroup>): String? = when {
-        groups.any { it.availability == VodSourceAvailability.UNAVAILABLE } -> "该来源已下线"
-        groups.any { it.availability == VodSourceAvailability.UNVERIFIED } -> "来源待验证"
-        else -> null
-    }
 
     private fun ambiguityKey(candidate: VodMatchCandidate): String = listOf(
         candidate.title,

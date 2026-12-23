@@ -11,6 +11,7 @@ import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSiteRequestPolicies
+import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodWorkDetail
 import java.net.URLEncoder
 
@@ -131,6 +132,13 @@ class Ncat22CatalogLoader(
         is Ncat22DetailResult.Failure -> VodDetailResult.Failure(result.error.toLoadError())
         is Ncat22DetailResult.Success -> {
             val detail = result.detail
+            val groups = detail.toSourceGroups()
+            val primaryEpisodes = groups.firstOrNull()?.episodes.orEmpty()
+            val seasons = if (primaryEpisodes.isEmpty()) {
+                emptyList()
+            } else {
+                listOf(VodSeason(seasonNumber = 1, title = "第 1 季", episodes = primaryEpisodes))
+            }
             VodDetailResult.Success(
                 VodWorkDetail(
                     siteKey = Ncat22SiteProfile.SITE_KEY,
@@ -138,13 +146,8 @@ class Ncat22CatalogLoader(
                     title = detail.title,
                     posterUrl = detail.posterUrl,
                     synopsis = detail.synopsis,
-                    episodes = detail.sources.flatMap { source ->
-                        source.episodes.map { episode ->
-                            VodEpisode(title = episode.title, ref = episode.ref)
-                        }
-                    },
-                    sourceNames = detail.sources.associate { it.sourceId to it.displayName },
-                    sourcesState = VodAsyncSourcesState.Loaded(detail.toSourceGroups()),
+                    seasons = seasons,
+                    sourcesState = VodAsyncSourcesState.Loaded(groups),
                 ),
             )
         }

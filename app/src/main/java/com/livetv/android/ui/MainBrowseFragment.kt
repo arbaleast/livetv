@@ -41,10 +41,10 @@ import com.livetv.android.R
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.domain.model.Channel
-import com.livetv.android.domain.vod.ui.VodEntryVisibility
-import com.livetv.android.domain.vod.ui.VodEntryVisibilityPolicy
+import com.livetv.android.data.vod.VodDiscoveryEntryState
 import com.livetv.android.ui.vod.VodCatalogActivity
 import com.livetv.android.ui.vod.VodHostWiring
+import com.livetv.android.ui.vod.VodMetadataSettingsDialog
 import com.livetv.android.ui.mobile.MobileChannelList
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.ui.player.NativePlayerHostActivity
@@ -213,6 +213,13 @@ class MainBrowseFragment : BrowseSupportFragment() {
                         subtitle = getString(R.string.tv_action_check_update_desc, BuildConfig.VERSION_NAME),
                     ),
                 )
+                add(
+                    TvActionItem(
+                        action = TvAction.VOD_SETTINGS,
+                        title = getString(R.string.vod_settings_title),
+                        subtitle = getString(R.string.vod_settings_desc),
+                    ),
+                )
                 if (vodEntryVisible()) {
                     add(
                         TvActionItem(
@@ -245,19 +252,11 @@ class MainBrowseFragment : BrowseSupportFragment() {
     )
 
     /**
-     * TV 影视点播入口门控：仅 Debug 构建且站点配置校验通过并显式开启时显示。
-     *
-     * 与 [VodCatalogActivity] 的入口二次校验同口径：同为
-     * `VodEntryVisibilityPolicy.resolve(VodHostWiring.enabledSiteKeys().isNotEmpty(), optIn = true)`。
-     * 入口一旦展示，点击后必能通过二次校验进入目录页，不产生闪退/秒关的死按钮；
-     * 生产构建（非 Debug）恒不显示，零占位、零焦点。
+     * TV 影视点播入口门控：由元数据配置三态驱动（未配置隐藏，断网有缓存展示，无缓存可重试）。
      */
     private fun vodEntryVisible(): Boolean =
-        BuildConfig.DEBUG &&
-            VodEntryVisibilityPolicy.resolve(
-                VodHostWiring.enabledSiteKeys().isNotEmpty(),
-                VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN,
-            ) == VodEntryVisibility.VISIBLE
+        VodHostWiring.resolveEntryState(requireContext(), isOnline = true) !=
+            VodDiscoveryEntryState.HIDDEN_UNCONFIGURED
 
     /**
      * 上次播放频道变化时只更新受影响卡片，不重建整棵 rowsAdapter。
@@ -419,8 +418,11 @@ class MainBrowseFragment : BrowseSupportFragment() {
             TvAction.REFRESH -> reloadCatalogs(preserveFocus = true)
             TvAction.CHECK_UPDATE -> triggerUpdateCheck(manual = true)
             TvAction.VOD -> startActivity(
-                VodCatalogActivity.createIntent(requireContext(), VodEntryVisibilityPolicy.DEBUG_ENTRY_OPT_IN),
+                VodCatalogActivity.createIntent(requireContext()),
             )
+            TvAction.VOD_SETTINGS -> VodMetadataSettingsDialog.show(requireActivity()) {
+                loadRows(preserveFocus = true)
+            }
         }
     }
 
@@ -540,6 +542,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         REFRESH,
         CHECK_UPDATE,
         VOD,
+        VOD_SETTINGS,
     }
 
     private data class TvActionItem(
@@ -652,7 +655,15 @@ class MainBrowseFragment : BrowseSupportFragment() {
                 TvAction.REFRESH -> drawRefreshIcon(canvas, cx, cy)
                 TvAction.CHECK_UPDATE -> drawUpdateIcon(canvas, cx, cy)
                 TvAction.VOD -> drawVodIcon(canvas, cx, cy)
+                TvAction.VOD_SETTINGS -> drawSettingsIcon(canvas, cx, cy)
             }
+        }
+
+        private fun drawSettingsIcon(canvas: Canvas, cx: Float, cy: Float) {
+            val outerR = 11f * density
+            val innerR = 5f * density
+            canvas.drawCircle(cx, cy, outerR, iconStrokePaint)
+            canvas.drawCircle(cx, cy, innerR, iconStrokePaint)
         }
 
         private fun drawVodIcon(canvas: Canvas, cx: Float, cy: Float) {

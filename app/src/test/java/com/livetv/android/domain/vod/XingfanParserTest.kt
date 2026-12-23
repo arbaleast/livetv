@@ -71,15 +71,16 @@ class XingfanParserTest {
         val detail = (result as VodDetailResult.Success).detail
         assertEquals("gongfu2026", detail.workId)
         assertTrue(detail.synopsis.length >= 8)
-        assertEquals(2, detail.episodes.size)
-        val first = detail.episodes.first { it.ref.episodeId == "1-1" }
+        val loaded = detail.sourcesState as VodAsyncSourcesState.Loaded
+        assertTrue(loaded.canPlayImmediately)
+        val allEpisodes = loaded.groups.flatMap { it.episodes }
+        assertEquals(2, allEpisodes.size)
+        val first = allEpisodes.first { it.ref.episodeId == "1-1" }
         assertEquals("第1集", first.title)
         assertEquals("xingfan", first.ref.siteKey)
         assertEquals("gongfu2026", first.ref.workId)
         assertEquals("1", first.ref.sourceId)
         assertEquals("https://www.xingfan.cc/xijupian/gongfu2026/1-1.html", first.ref.playPageUrl)
-        val loaded = detail.sourcesState as VodAsyncSourcesState.Loaded
-        assertTrue(loaded.canPlayImmediately)
         assertEquals(2, loaded.groups.sumOf { it.episodes.size })
         assertTrue(loaded.groups.all { it.providerId == "xingfan" })
     }
@@ -95,7 +96,7 @@ class XingfanParserTest {
         val result = XingfanParser.parseDetailPage(
             noEpisodes, "xingfan", "x", "https://www.xingfan.cc/x/",
         ) as VodDetailResult.Success
-        assertTrue(result.detail.episodes.isEmpty())
+        assertTrue(result.detail.seasons.isEmpty())
         assertTrue(result.detail.sourcesState is VodAsyncSourcesState.Failed)
     }
 
@@ -172,8 +173,9 @@ class XingfanParserTest {
         assertTrue(detail.synopsis.contains("终成"))
         assertTrue(detail.synopsis.contains("一代宗师"))
         assertFalse(detail.synopsis.contains("<span>"))
-        assertEquals(1, detail.episodes.size)
-        assertEquals("1-1", detail.episodes.first().ref.episodeId)
+        val episodes = detail.seasons.first().episodes
+        assertEquals(1, episodes.size)
+        assertEquals("1-1", episodes.first().ref.episodeId)
     }
 
     @Test
@@ -355,16 +357,19 @@ class XingfanParserTest {
         val detail = (XingfanParser.parseDetailPage(
             html, "xingfan", "dual2026", "https://www.xingfan.cc/guocanju/dual2026/",
         ) as VodDetailResult.Success).detail
-        assertEquals(listOf("1", "2"), detail.sourceNames.keys.toList())
-        assertEquals("云播", detail.sourceNames["1"])
-        assertEquals("备用线", detail.sourceNames["2"])
-        assertEquals(3, detail.episodes.size)
-        assertEquals("第01集", detail.episodes[0].title)
-        assertEquals("1", detail.episodes[0].ref.sourceId)
-        assertEquals("第02集", detail.episodes[1].title)
-        assertEquals("第01集", detail.episodes[2].title)
-        assertEquals("2", detail.episodes[2].ref.sourceId)
-        assertFalse(detail.episodes.any { it.title == "立即播放" || it.title == "进入播放页" })
+        val loaded = detail.sourcesState as VodAsyncSourcesState.Loaded
+        val sourceNames = loaded.groups.associate { it.sourceId to it.displayName }
+        val allEpisodes = loaded.groups.flatMap { it.episodes }
+        assertEquals(listOf("1", "2"), sourceNames.keys.toList())
+        assertEquals("云播", sourceNames["1"])
+        assertEquals("备用线", sourceNames["2"])
+        assertEquals(3, allEpisodes.size)
+        assertEquals("第01集", allEpisodes[0].title)
+        assertEquals("1", allEpisodes[0].ref.sourceId)
+        assertEquals("第02集", allEpisodes[1].title)
+        assertEquals("第01集", allEpisodes[2].title)
+        assertEquals("2", allEpisodes[2].ref.sourceId)
+        assertFalse(allEpisodes.any { it.title == "立即播放" || it.title == "进入播放页" })
     }
 
     @Test

@@ -139,9 +139,8 @@ class IkanbotCatalogLoaderAndAdapterTest {
         assertEquals("示例电影一", detail.detail.title)
         assertEquals("movie-1001", detail.detail.workId)
         assertEquals("ikanbot", detail.detail.siteKey)
-        assertEquals(6, detail.detail.episodes.size)
-        assertEquals(3, detail.detail.sourceNames.size)
         val state = detail.detail.sourcesState as com.livetv.android.domain.vod.VodAsyncSourcesState.Loaded
+        assertEquals(6, state.groups.sumOf { it.episodes.size })
         assertEquals(3, state.groups.size)
         assertTrue(state.canPlayImmediately)
         assertEquals("/play/movie-1001", state.groups.first().episodes.first().ref.playPageUrl)
@@ -159,7 +158,7 @@ class IkanbotCatalogLoaderAndAdapterTest {
 
         val detail = loader.loadDetail("movie-1001", "/play/movie-1001") as VodDetailResult.Success
         assertEquals("示例电影一", detail.detail.title)
-        assertTrue(detail.detail.episodes.isEmpty())
+        assertTrue(detail.detail.seasons.isEmpty())
         val state = detail.detail.sourcesState as com.livetv.android.domain.vod.VodAsyncSourcesState.Failed
         assertEquals(
             VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "state"),

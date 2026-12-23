@@ -1,0 +1,99 @@
+package com.livetv.android.ui.vod
+
+import android.app.AlertDialog
+import android.content.Context
+import android.text.InputType
+import android.text.method.PasswordTransformationMethod
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import com.livetv.android.R
+import com.livetv.android.data.vod.VodMetadataConfigStore
+import kotlin.math.roundToInt
+
+/**
+ * 双端共用的轻量点播元数据配置弹窗（Mobile 顶栏设置钮 & TV 工具行共用）。
+ *
+ * - Token 与自定义反代默认均为空，不预置任何个人域名或凭据；
+ * - 自定义反代经 [VodMetadataConfigStore.sanitizeBaseUrl]（`VodUrlSafetyPolicy`）校验，
+ *   仅允许合法公网 HTTPS，非法时阻止保存并给出明确提示；
+ * - 保存或清除后立即回调 [onConfigChanged] 刷新首页点播入口显隐，无需冷启 App。
+ */
+object VodMetadataSettingsDialog {
+
+    fun show(context: Context, onConfigChanged: () -> Unit) {
+        val store = VodHostWiring.metadataConfigStore(context)
+        val density = context.resources.displayMetrics.density
+        val padH = (20 * density).roundToInt()
+        val padV = (12 * density).roundToInt()
+        val gap = (10 * density).roundToInt()
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, padV, padH, padV)
+        }
+
+        val tokenLabel = TextView(context).apply {
+            text = context.getString(R.string.vod_settings_token_label)
+        }
+        val tokenInput = EditText(context).apply {
+            hint = context.getString(R.string.vod_settings_token_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+            transformationMethod = PasswordTransformationMethod.getInstance()
+            setText(store.getTmdbReadAccessToken().orEmpty())
+        }
+
+        val proxyLabel = TextView(context).apply {
+            text = context.getString(R.string.vod_settings_proxy_label)
+            setPadding(0, gap, 0, 0)
+        }
+        val proxyInput = EditText(context).apply {
+            hint = context.getString(R.string.vod_settings_proxy_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            isSingleLine = true
+            setText(store.getCustomApiBaseUrl().orEmpty())
+        }
+
+        container.addView(tokenLabel)
+        container.addView(tokenInput)
+        container.addView(proxyLabel)
+        container.addView(proxyInput)
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(R.string.vod_settings_title)
+            .setView(container)
+            .setPositiveButton(R.string.vod_settings_save, null)
+            .setNeutralButton(R.string.vod_settings_clear) { _, _ ->
+                store.clear()
+                Toast.makeText(context, R.string.vod_settings_cleared, Toast.LENGTH_SHORT).show()
+                onConfigChanged()
+            }
+            .setNegativeButton(R.string.vod_settings_cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val rawToken = tokenInput.text?.toString()?.trim().orEmpty()
+                val rawProxy = proxyInput.text?.toString()?.trim().orEmpty()
+
+                if (rawProxy.isNotEmpty() && VodMetadataConfigStore.sanitizeBaseUrl(rawProxy) == null) {
+                    val err = context.getString(R.string.vod_settings_invalid_proxy)
+                    proxyInput.error = err
+                    Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+
+                store.setTmdbReadAccessToken(rawToken.ifEmpty { null })
+                store.setCustomApiBaseUrl(rawProxy.ifEmpty { null })
+                // 清空独立图片基址覆盖，使图片 URL 始终随反代基址或官方基址一致路由。
+                store.setCustomImageBaseUrl(null)
+                Toast.makeText(context, R.string.vod_settings_saved, Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                onConfigChanged()
+            }
+        }
+        dialog.show()
+    }
+}

@@ -105,11 +105,15 @@ class VodStabilitySessionTest {
             (third as VodSessionController.Decision.Fatal).error,
         )
 
-        // 非签名 403 直接归类为 GeoOrRoleBlocked，不消耗重解析预算。
+        // 非签名 403 直接归类为明确无权限/地区限制，立即停止，不重解析也不切线规避。
         val unsigned = VodSessionController(listOf(c1, c2))
         unsigned.initial()
         val unsignedDecision = unsigned.onForbidden(c1.url, isSignedUrl = false)
-        assertFalse(unsignedDecision is VodSessionController.Decision.ReResolve)
+        assertTrue(unsignedDecision is VodSessionController.Decision.Fatal)
+        assertEquals(
+            StreamResolveError.HTTP_FORBIDDEN,
+            (unsignedDecision as VodSessionController.Decision.Fatal).error,
+        )
     }
 
     @Test
@@ -153,26 +157,41 @@ class VodStabilitySessionTest {
         assertTrue(failed.contains(c1.url))
     }
 
-    // ---------- 矩阵 #10：429 立即 Fatal，不重解析、不切线、不消耗预算 ----------
+    // ---------- 矩阵 #10：429 提供者级冷却并顺延独立提供者；全部冷却或单提供者才 Fatal ----------
     @Test
-    fun `matrix 10 rate limit is fatal without re resolve or cursor move`() {
-        val c1 = candidate("https://a.example.test/1.m3u8", 30)
-        val c2 = candidate("https://b.example.test/2.m3u8", 20)
-        val controller = VodSessionController(listOf(c1, c2), sessionGeneration = 3L)
+    fun `matrix 10 rate limit cools down provider and advances to other independent providers`() {
+        var nowMs = 1_000L
+        val ik1 = candidate("https://ik1.example.test/1.m3u8", 30).copy(providerKey = "ikanbot")
+        val ik2 = candidate("https://ik2.example.test/2.m3u8", 25).copy(providerKey = "ikanbot")
+        val nc1 = candidate("https://nc1.example.test/1.m3u8", 20).copy(providerKey = "ncat22")
+        val controller = VodSessionController(
+            candidates = listOf(ik1, ik2, nc1),
+            sessionGeneration = 3L,
+            clockMs = { nowMs },
+            rateLimitCooldownMs = 30_000L,
+        )
         controller.initial()
-        val genBefore = controller.loadGeneration
-        val failedBefore = controller.failedUrlsSnapshot()
 
+        // ikanbot 触发 429：进入提供者级冷却（不写永久 failedUrls），跳过同站 ik2，顺延独立提供者 ncat22
+        val moved = controller.onRateLimited() as VodSessionController.Decision.PlayLine
+        assertEquals(nc1.url, moved.candidate.url)
+        assertTrue(controller.isProviderInCooldown("ikanbot", nowMs))
+        assertTrue("429 不写入永久失败集", controller.failedUrlsSnapshot().isEmpty())
+
+        // ncat22 也触发 429：全部独立提供者冷却 -> Fatal(HTTP_RATE_LIMITED)
         val fatal = controller.onRateLimited() as VodSessionController.Decision.Fatal
         assertEquals(StreamResolveError.HTTP_RATE_LIMITED, fatal.error)
-        assertEquals(genBefore, controller.loadGeneration)
-        assertEquals(failedBefore, controller.failedUrlsSnapshot())
+        assertTrue(controller.isProviderInCooldown("ncat22", nowMs))
 
-        // 新会话同一候选可正常起播
-        val fresh = VodSessionController(listOf(c1, c2), sessionGeneration = 4L)
-        val restarted = fresh.initial() as VodSessionController.Decision.PlayLine
-        assertEquals(c1.url, restarted.candidate.url)
-        assertEquals(4L, restarted.sessionGeneration)
+        // 冷却到期后自动恢复
+        nowMs += 31_000L
+        assertFalse(controller.isProviderInCooldown("ikanbot", nowMs))
+
+        // 单提供者/未标注 providerKey 仍立即 Fatal
+        val single = VodSessionController(listOf(candidate("https://a.example.test/1.m3u8", 30)), sessionGeneration = 4L)
+        single.initial()
+        val singleFatal = single.onRateLimited() as VodSessionController.Decision.Fatal
+        assertEquals(StreamResolveError.HTTP_RATE_LIMITED, singleFatal.error)
     }
 
     // ---------- 矩阵 #11：两级世代隔离 + 正常播完不改游标 ----------

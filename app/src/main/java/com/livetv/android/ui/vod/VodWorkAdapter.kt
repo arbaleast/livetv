@@ -46,10 +46,12 @@ class VodWorkAdapter(
     inner class WorkHolder(val binding: ItemVodWorkBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(work: VodWorkSummary) {
             binding.vodWorkTitle.text = work.title
-            val hasBadge = work.badgeText.isNotBlank()
+            // 卡片仅展示单一主评分（TMDB 优先，缺失回退豆瓣，均缺失则隐藏占位）。
+            val ratingBadge = work.primaryRatingText() ?: work.badgeText.takeIf { it.isNotBlank() }
+            val hasBadge = !ratingBadge.isNullOrBlank()
             binding.vodWorkBadge.visibility = if (hasBadge) View.VISIBLE else View.GONE
             binding.vodWorkPosterScrim.visibility = if (hasBadge) View.VISIBLE else View.GONE
-            binding.vodWorkBadge.text = work.badgeText
+            binding.vodWorkBadge.text = ratingBadge.orEmpty()
 
             val hasSubtitle = work.subtitle.isNotBlank()
             binding.vodWorkSubtitle.visibility = if (hasSubtitle) View.VISIBLE else View.GONE

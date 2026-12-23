@@ -144,7 +144,7 @@ class PomoCatalogLoaderAndAdapterTest {
         val base = loader.loadDetail("1001") as VodDetailResult.Success
         assertEquals("合成多来源剧集", base.detail.title)
         assertEquals(2024, base.detail.year)
-        assertEquals(emptyList<VodEpisode>(), base.detail.episodes)
+        assertTrue(base.detail.seasons.isEmpty())
         assertEquals(VodAsyncSourcesState.Idle, base.detail.sourcesState)
         assertEquals(1, server.requests.size)
         assertTrue(server.requests.none { it.contains("auto_search") })

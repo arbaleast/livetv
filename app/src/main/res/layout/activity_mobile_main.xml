@@ -271,6 +271,19 @@
                 android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_home_refresh" />
+
+            <ImageView
+                android:id="@+id/mobile_settings"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="4dp"
+                android:background="@drawable/bg_home_icon_button"
+                android:clickable="true"
+                android:contentDescription="@string/vod_settings_title"
+                android:focusable="true"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_home_settings" />
         </LinearLayout>
 
         <LinearLayout

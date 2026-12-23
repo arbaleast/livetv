@@ -11,9 +11,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.livetv.android.R
+import com.livetv.android.data.vod.VodDiscoveryEntryState
 import com.livetv.android.databinding.ActivityVodCatalogBinding
-import com.livetv.android.domain.vod.ui.VodEntryVisibility
-import com.livetv.android.domain.vod.ui.VodEntryVisibilityPolicy
 
 /**
  * L1 独立分类浏览页（保留作 TV 主浏览页与深度链接兼容入口）。
@@ -28,10 +27,7 @@ class VodCatalogActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val optIn = intent.getBooleanExtra(EXTRA_VOD_OPT_IN, false)
-        if (VodEntryVisibilityPolicy.resolve(VodHostWiring.enabledSiteKeys().isNotEmpty(), optIn)
-            == VodEntryVisibility.HIDDEN
-        ) {
+        if (VodHostWiring.resolveEntryState(this, isOnline = true) == VodDiscoveryEntryState.HIDDEN_UNCONFIGURED) {
             finish()
             return
         }
@@ -121,11 +117,9 @@ class VodCatalogActivity : AppCompatActivity() {
     }
 
     companion object {
-        /** 受控显式开关：默认关闭，真机实播验收时由调试启动器显式打开。 */
-        const val EXTRA_VOD_OPT_IN = "com.livetv.android.ui.vod.OPT_IN"
         private const val STATE_CATEGORY_ID = "state_category_id"
 
-        fun createIntent(context: Context, optIn: Boolean): Intent =
-            Intent(context, VodCatalogActivity::class.java).putExtra(EXTRA_VOD_OPT_IN, optIn)
+        fun createIntent(context: Context): Intent =
+            Intent(context, VodCatalogActivity::class.java)
     }
 }

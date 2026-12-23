@@ -41,11 +41,19 @@ data class VodWorkSummary(
     val year: Int? = null,
     val area: String? = null,
     val genres: List<String> = emptyList(),
-)
+    val tmdbRating: Double? = null,
+    val doubanRating: Double? = null,
+) {
+    /** 卡片单一主评分：TMDB 优先，缺失回退豆瓣，均缺失返回 null（隐藏占位）。 */
+    fun primaryRatingText(): String? {
+        val value = tmdbRating?.takeIf { it > 0.0 } ?: doubanRating?.takeIf { it > 0.0 } ?: return null
+        return "%.1f".format(value)
+    }
+}
 
 /**
- * 详情容器视图。A0-2b 起 [sourcesState] 是来源与选集的单事实源；[episodes] 与
- * [sourceNames] 只为既有单站路径最小改动暂留，Stage B-2 界面收口后移除。
+ * 详情容器视图。以 [seasons]（分季与统一剧集）与 [sourcesState] 为事实源，
+ * 独立保存 [tmdbRating] 与 [doubanRating]（不混算）。
  */
 data class VodWorkDetail(
     val siteKey: String,
@@ -53,12 +61,13 @@ data class VodWorkDetail(
     val title: String,
     val posterUrl: String,
     val synopsis: String,
-    val episodes: List<VodEpisode>,
+    val seasons: List<VodSeason> = emptyList(),
     val metaTags: List<String> = emptyList(),
-    val sourceNames: Map<String, String> = emptyMap(),
     val year: Int? = null,
     val area: String? = null,
     val genres: List<String> = emptyList(),
+    val tmdbRating: Double? = null,
+    val doubanRating: Double? = null,
     val sourcesState: VodAsyncSourcesState = VodAsyncSourcesState.Idle,
 )
 

@@ -1255,9 +1255,13 @@ class PlayerManager(
         } else {
             httpFactory
         }
+        // Media3 DefaultMediaSourceFactory 仅把 "application/x-mpegURL" 识别为 HLS；
+        // 点播适配器传入的 "application/vnd.apple.mpegurl" 须经 StreamTypeDetector 归一，
+        // 避免误走 ProgressiveMediaSource 导致 UnrecognizedInputFormatException。
+        val normalizedMimeType = StreamTypeDetector.inferMimeType(url, mimeType) ?: mimeType
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.parse(url))
-            .apply { mimeType?.let { setMimeType(it) } }
+            .apply { normalizedMimeType?.let { setMimeType(it) } }
             .build()
         val fastFailStatuses = if (isVod) VOD_FAST_FAIL_HTTP_STATUSES else RetryPolicy.FAST_FAIL_HTTP_STATUSES
         return ProgressiveMediaSourceFactoryHolder.create(dataSourceFactory, mediaItem, fastFailStatuses)
