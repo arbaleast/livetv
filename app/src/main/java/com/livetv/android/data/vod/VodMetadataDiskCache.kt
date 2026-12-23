@@ -21,6 +21,7 @@ data class VodMetadataCacheEntry(
  * 元数据持久化磁盘缓存（`filesDir/vod_metadata/`，纯 JVM 可测）。
  *
  * - 采用临时文件 + `renameTo` 原子写入防损坏；
+ * - 条目数超过 [maxEntries] 时按最近访问时间淘汰最旧条目；
  * - 支持 fresh / stale / expired 三态（SWR）：未过 fresh 窗口返回 [VodMetadataCacheFreshness.FRESH]，
  *   超过 fresh 窗口但仍在保留窗口内返回 [VodMetadataCacheFreshness.STALE] 且保留原文件不删除，
  *   超过最大保留期或损坏时清理并返回 null；
@@ -30,11 +31,13 @@ class VodMetadataDiskCache(
     private val dir: File,
     private val ttlMs: Long = CATALOG_FRESH_TTL_MS,
     private val maxRetentionMs: Long = DEFAULT_MAX_RETENTION_MS,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     init {
         require(ttlMs > 0L) { "ttlMs must be positive" }
         require(maxRetentionMs >= ttlMs) { "maxRetentionMs must be >= ttlMs" }
+        require(maxEntries > 0) { "maxEntries must be positive" }
     }
 
     private val lock = Any()
@@ -48,7 +51,12 @@ class VodMetadataDiskCache(
         val content = "$HEADER_V1\n${clockMs()}\n$payload"
         return try {
             tmp.writeText(content, Charsets.UTF_8)
-            if (tmp.renameTo(target)) true else {
+            tmp.setLastModified(clockMs())
+            if (tmp.renameTo(target)) {
+                target.setLastModified(clockMs())
+                trimLocked()
+                true
+            } else {
                 tmp.delete()
                 false
             }
@@ -97,6 +105,7 @@ class VodMetadataDiskCache(
             target.delete()
             return null
         }
+        target.setLastModified(now)
         val freshness = if (ageMs < freshTtlMs) {
             VodMetadataCacheFreshness.FRESH
         } else {
@@ -150,6 +159,14 @@ class VodMetadataDiskCache(
         return File(dir, "meta_$digest.cache")
     }
 
+    private fun trimLocked() {
+        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".cache") } ?: return
+        if (files.size <= maxEntries) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - maxEntries)
+            .forEach { it.delete() }
+    }
+
     companion object {
         const val CACHE_DIR_NAME: String = "vod_metadata"
 
@@ -161,6 +178,9 @@ class VodMetadataDiskCache(
 
         /** stale 最大保留窗口：30 天（超限按 expired 清理）。 */
         const val DEFAULT_MAX_RETENTION_MS: Long = 30L * 24L * 60L * 60L * 1000L
+
+        /** 元数据磁盘缓存条目数上限，超出时按最近访问时间淘汰最旧条目。 */
+        const val DEFAULT_MAX_ENTRIES: Int = 128
 
         const val DEFAULT_TTL_MS: Long = CATALOG_FRESH_TTL_MS
         private const val HEADER_V1: String = "VODMETA1"

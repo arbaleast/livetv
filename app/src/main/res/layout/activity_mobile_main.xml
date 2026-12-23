@@ -70,16 +70,17 @@
             android:focusable="false" />
     </FrameLayout>
 
-    <com.livetv.android.ui.shared.HomeModeViewPager
+    <androidx.viewpager2.widget.ViewPager2
         android:id="@+id/home_pager"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:overScrollMode="never">
+        android:overScrollMode="never" />
 
-        <FrameLayout
-            android:id="@+id/layout_content"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent">
+    <FrameLayout
+        android:id="@+id/layout_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/rv_channels"
@@ -152,8 +153,7 @@
                 android:textColor="@color/cb_inverse_text"
                 android:visibility="gone" />
         </LinearLayout>
-        </FrameLayout>
-    </com.livetv.android.ui.shared.HomeModeViewPager>
+    </FrameLayout>
 
     <LinearLayout
         android:id="@+id/layout_top_header_container"
@@ -235,6 +235,25 @@
 
                 <LinearLayout
                     android:id="@+id/layout_home_vod_subtabs"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
+            <HorizontalScrollView
+                android:id="@+id/hsv_home_live_subtabs"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/layout_home_live_subtabs"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"

@@ -76,17 +76,14 @@ class HomeHeaderScrollPolicyTest {
 
     @Test
     fun `outer home pager disables user swipe while inner vod category pager enables swipe and landscape merged header`() {
-        val homePager = File("src/main/java/com/livetv/android/ui/shared/HomeModeViewPager.kt").readText(Charsets.UTF_8)
-        assertTrue(homePager.contains("var isUserInputEnabled: Boolean = false"))
-        assertTrue(homePager.contains("isUserInputEnabled && super.onInterceptTouchEvent"))
-
         val mainActivity = File("src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt").readText(Charsets.UTF_8)
         assertTrue(mainActivity.contains("binding.homePager.isUserInputEnabled = false"))
-        assertTrue(mainActivity.contains("syncLandscapeVodHeader()"))
+        assertTrue(mainActivity.contains("syncLandscapeHeaderCategories()"))
         assertTrue(mainActivity.contains("HomeHeaderScrollPolicy.onScroll"))
 
         val paneController = File("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt").readText(Charsets.UTF_8)
         assertTrue(paneController.contains("binding.vodCategoryPager"))
+        assertTrue(paneController.contains("androidx.viewpager2.widget.ViewPager2"))
         assertTrue(paneController.contains("fun setInlineCategoryBarVisible("))
 
         listOf(
@@ -97,6 +94,9 @@ class HomeHeaderScrollPolicyTest {
             assertTrue("$path 必须包含横屏合并分类槽位", xml.contains("@+id/hsv_home_vod_subtabs"))
             val block = xml.substringAfter("@+id/hsv_home_vod_subtabs").substringBefore(">")
             assertTrue("$path 横屏合并分类槽位默认必须 gone", block.contains("android:visibility=\"gone\""))
+            assertTrue("$path 必须包含横屏直播分类槽位", xml.contains("@+id/hsv_home_live_subtabs"))
+            val liveBlock = xml.substringAfter("@+id/hsv_home_live_subtabs").substringBefore(">")
+            assertTrue("$path 横屏直播分类槽位默认必须 gone", liveBlock.contains("android:visibility=\"gone\""))
         }
     }
 }

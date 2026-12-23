@@ -37,7 +37,7 @@ internal class PlayerTouchGestureController(
         fun onVolumeChanged(percent: Int)
         fun onVolumeDragStarted() {}
         fun onDragEnded()
-        fun onSeekPreview(label: String) {}
+        fun onSeekPreview(targetPositionMs: Long, durationMs: Long, deltaMs: Long, formattedLabel: String) {}
         fun onSeekCommitted(targetPositionMs: Long) {}
         fun onSeekCancelled() {}
         fun onSpeedStarted(speed: Float) {}
@@ -129,6 +129,7 @@ internal class PlayerTouchGestureController(
                     overlayBlocking = callbacks.isOverlayBlocking(),
                     currentPositionMs = callbacks.currentPositionMs(),
                     durationMs = callbacks.durationMs(),
+                    eventTimeMs = event.eventTime,
                 )
                 if (shouldScheduleLongPress) {
                     handler.postDelayed(longPressRunnable, longPressTimeoutMs)
@@ -143,6 +144,7 @@ internal class PlayerTouchGestureController(
                     viewHeightPx = view.height,
                     isLocked = callbacks.isLocked(),
                     overlayBlocking = callbacks.isOverlayBlocking(),
+                    eventTimeMs = event.eventTime,
                 )
                 if (!stateMachine.longPressPending) {
                     handler.removeCallbacks(longPressRunnable)
@@ -195,7 +197,12 @@ internal class PlayerTouchGestureController(
                 }
             }
 
-            is PlayerGestureAction.SeekPreview -> callbacks.onSeekPreview(action.formattedLabel)
+            is PlayerGestureAction.SeekPreview -> callbacks.onSeekPreview(
+                targetPositionMs = action.targetPositionMs,
+                durationMs = action.durationMs,
+                deltaMs = action.deltaMs,
+                formattedLabel = action.formattedLabel,
+            )
             is PlayerGestureAction.SeekCommitted -> callbacks.onSeekCommitted(action.targetPositionMs)
             PlayerGestureAction.SeekCancelled -> callbacks.onSeekCancelled()
             is PlayerGestureAction.SpeedStarted -> callbacks.onSpeedStarted(action.speed)

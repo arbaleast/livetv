@@ -247,6 +247,46 @@ class VodMetadataSwrTest {
     }
 
     @Test
+    fun `disk cache evicts least recently used entry beyond max entries`() {
+        val dir = Files.createTempDirectory("vod-meta-lru").toFile()
+        try {
+            var now = 1_000L
+            val cache = VodMetadataDiskCache(
+                dir = dir,
+                maxEntries = 2,
+                clockMs = { now },
+            )
+            cache.put("a", """{"id":1}""")
+            now += 1_000L
+            cache.put("b", """{"id":2}""")
+            now += 1_000L
+            assertNotNull(cache.getEntry("a"))
+            now += 1_000L
+            cache.put("c", """{"id":3}""")
+
+            assertNotNull("最近访问的条目应保留", cache.getEntry("a"))
+            assertTrue("最久未访问的条目应被淘汰", cache.getEntry("b") == null)
+            assertNotNull("新条目应保留", cache.getEntry("c"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `disk cache expires entries after thirty day retention window`() {
+        val dir = Files.createTempDirectory("vod-meta-retention").toFile()
+        try {
+            var now = 1_000L
+            val cache = VodMetadataDiskCache(dir = dir, clockMs = { now })
+            cache.put("k", """{"id":1}""")
+            now += VodMetadataDiskCache.DEFAULT_MAX_RETENTION_MS
+            assertTrue(cache.getEntry("k") == null)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `variety category uses percent-encoded pipe for valid java URI and parses results`() {
         val dir = Files.createTempDirectory("vod-swr-variety").toFile()
         try {

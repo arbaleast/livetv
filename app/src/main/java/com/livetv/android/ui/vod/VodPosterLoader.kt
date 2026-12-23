@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.widget.ImageView
 import com.livetv.android.R
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
@@ -81,7 +82,11 @@ class VodPosterLoader(
         }
         view.setImageResource(placeholderRes)
         io.execute {
-            val bitmap = runCatching { resolve(caches, url, key, targetWidthPx, targetHeightPx) }.getOrNull()
+            val outcome = runCatching { resolve(caches, url, key, targetWidthPx, targetHeightPx) }
+            outcome.exceptionOrNull()?.let { error ->
+                Log.w(TAG, "poster resolve failed: ${error.javaClass.simpleName}")
+            }
+            val bitmap = outcome.getOrNull()
             main.post {
                 // tag 仍是本次 token 才回写；已被取消或复用给别的作品则丢弃本次结果。
                 if (view.tag === token) {
@@ -115,7 +120,7 @@ class VodPosterLoader(
             if (bitmap == null) caches.disk.remove(key)
         }
         if (bitmap == null && !caches.cooldown.isCoolingDown(key)) {
-            val fetched = fetchChecked(url)
+            val fetched = fetchWithRetry(url)
             val bytes = fetched.bytes
             when {
                 bytes != null -> {
@@ -156,13 +161,41 @@ class VodPosterLoader(
                     current = URL(URL(current), location).toString()
                     return@repeat
                 }
-                if (status !in 200..299) return Fetched(null, status)
+                if (status !in 200..299) {
+                    Log.w(TAG, "poster fetch status=$status")
+                    return Fetched(null, status)
+                }
                 return Fetched(readCapped(connection.inputStream), status)
             } finally {
                 connection.disconnect()
             }
         }
         return Fetched(null, -1)
+    }
+
+    /** 对瞬时 HTTP 状态与网络异常做有限重试，避免首屏因偶发失败永久停在占位图。 */
+    private fun fetchWithRetry(url: String): Fetched {
+        var last = Fetched(null, -1)
+        repeat(MAX_FETCH_ATTEMPTS) { attempt ->
+            last = try {
+                fetchChecked(url)
+            } catch (error: Exception) {
+                Log.w(TAG, "poster fetch failed: ${error.javaClass.simpleName}")
+                Fetched(null, -1)
+            }
+            if (last.bytes != null || (last.status != -1 && last.status !in TRANSIENT_STATUSES)) {
+                return last
+            }
+            if (attempt < MAX_FETCH_ATTEMPTS - 1) {
+                try {
+                    Thread.sleep(RETRY_BACKOFF_MS * (attempt + 1))
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return last
+                }
+            }
+        }
+        return last
     }
 
     /** 按字节上限读取，超限直接放弃，避免超大图造成 OOM。 */
@@ -205,6 +238,10 @@ class VodPosterLoader(
     }
 
     private companion object {
+        const val TAG = "VodPosterLoader"
+        const val MAX_FETCH_ATTEMPTS: Int = 2
+        const val RETRY_BACKOFF_MS: Long = 250L
+        val TRANSIENT_STATUSES: Set<Int> = setOf(408, 425, 429, 500, 502, 503, 504)
         const val CONNECT_TIMEOUT_MS: Int = 10_000
         const val READ_TIMEOUT_MS: Int = 10_000
         /** 旧入口的占位站点分区；仅用于尚未传入 siteKey 的遗留调用。 */

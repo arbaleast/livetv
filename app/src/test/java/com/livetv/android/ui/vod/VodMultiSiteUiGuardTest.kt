@@ -104,10 +104,10 @@ class VodMultiSiteUiGuardTest {
     }
 
     @Test
-    fun `tv vod player shares mobile chrome and has no viewpager2 or parse endpoint`() {
+    fun `tv vod player shares mobile chrome and has no parse endpoint`() {
         val tvLayout = read("src/main/res/layout/activity_vod_player.xml")
         assertTrue("TV VOD 布局复用手机 chrome", tvLayout.contains("view_mobile_player_chrome"))
-        assertFalse(read("build.gradle.kts").contains("ViewPager2"))
+        assertTrue("首页分页迁移到 ViewPager2", read("build.gradle.kts").contains("androidx.viewpager2:viewpager2"))
         val vodSources = File("src/main/java/com/livetv/android")
             .walkTopDown()
             .filter { it.extension == "kt" }

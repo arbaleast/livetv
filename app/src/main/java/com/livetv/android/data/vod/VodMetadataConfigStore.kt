@@ -102,7 +102,7 @@ class VodMetadataConfigStore(
             return if (customImage.endsWith("/t/p")) customImage else "$customImage/t/p"
         }
         val customApi = getCustomApiBaseUrl() ?: return DEFAULT_TMDB_IMAGE_BASE_URL
-        val root = customApi.removeSuffix("/3").trimEnd('/')
+        val root = customApi.removeSuffix("/3").removeSuffix("/t/p").trimEnd('/')
         return "$root/t/p"
     }
 

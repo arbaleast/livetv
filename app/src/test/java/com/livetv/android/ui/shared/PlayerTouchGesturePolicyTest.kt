@@ -96,7 +96,7 @@ class PlayerTouchGesturePolicyTest {
             ),
         )
 
-        // 右滑 1/6 屏宽 → +15s（90s * 1/6）
+        // 右滑 1/6 屏宽（慢速 G(v)=1.0）→ +20s（120s * 1/6）
         val preview = sm.onMove(
             xPx = 500f + (1000f / 6f),
             yPx = 302f,
@@ -104,20 +104,87 @@ class PlayerTouchGesturePolicyTest {
             viewHeightPx = 600,
             isLocked = false,
             overlayBlocking = false,
+            eventTimeMs = 1_000L,
         ) as PlayerGestureAction.SeekPreview
-        assertEquals(startMs + 15_000L, preview.targetPositionMs)
-        assertEquals(15_000L, preview.deltaMs)
-        assertEquals("00:24:25 (+15s)", preview.formattedLabel)
+        assertEquals(startMs + 20_000L, preview.targetPositionMs)
+        assertEquals(durationMs, preview.durationMs)
+        assertEquals(20_000L, preview.deltaMs)
+        assertEquals("00:24:30 (+20s)", preview.formattedLabel)
 
         // 松手才执行一次精确 seek
         val committed = sm.onUpOrCancel(isCancel = false) as PlayerGestureAction.SeekCommitted
-        assertEquals(startMs + 15_000L, committed.targetPositionMs)
+        assertEquals(startMs + 20_000L, committed.targetPositionMs)
         assertEquals(PlayerGestureKind.NONE, sm.activeGesture)
 
         // Cancel 时不提交 seek
         sm.onDown(500f, 300f, 1000, isLocked = false, overlayBlocking = false, startMs, durationMs)
         sm.onMove(300f, 300f, 1000, 600, isLocked = false, overlayBlocking = false)
         assertEquals(PlayerGestureAction.SeekCancelled, sm.onUpOrCancel(isCancel = true))
+    }
+
+    @Test
+    fun `speed gain G(v) is continuous within 1_0 to 3_0 without step jumps`() {
+        assertEquals(1.0f, PlayerTouchGestureStateMachine.computeSpeedGain(0f), 0.0001f)
+        assertEquals(1.0f, PlayerTouchGestureStateMachine.computeSpeedGain(300f), 0.0001f)
+        assertEquals(3.0f, PlayerTouchGestureStateMachine.computeSpeedGain(2400f), 0.0001f)
+        assertEquals(3.0f, PlayerTouchGestureStateMachine.computeSpeedGain(5000f), 0.0001f)
+
+        var prev = PlayerTouchGestureStateMachine.computeSpeedGain(300f)
+        for (v in 350..2400 step 50) {
+            val cur = PlayerTouchGestureStateMachine.computeSpeedGain(v.toFloat())
+            assertTrue("G(v) 必须单调不减且连续: v=$v, prev=$prev, cur=$cur", cur >= prev && (cur - prev) < 0.2f)
+            prev = cur
+        }
+    }
+
+    @Test
+    fun `seek ignores deltas below 1000ms unknown duration and clamps to 0_D`() {
+        val sm = PlayerTouchGestureStateMachine(
+            capabilities = PlayerGestureCapabilities.VOD,
+            touchSlopPx = 16f,
+            edgeExclusionPx = 48f,
+        )
+
+        // 1) |deltaMs| < 1_000ms 不提交 seekTo
+        sm.onDown(500f, 300f, 1000, isLocked = false, overlayBlocking = false, 5_000L, 10_000L)
+        sm.onMove(520f, 300f, 1000, 600, isLocked = false, overlayBlocking = false)
+        assertEquals(PlayerGestureAction.SeekCancelled, sm.onUpOrCancel(isCancel = false))
+
+        // 2) 时长未知 (<= 0 / null) 忽略横向寻址
+        sm.onDown(500f, 300f, 1000, isLocked = false, overlayBlocking = false, 30_000L, null)
+        assertEquals(
+            PlayerGestureAction.None,
+            sm.onMove(800f, 300f, 1000, 600, isLocked = false, overlayBlocking = false),
+        )
+
+        // 3) 目标时间严格钳制在 [0, D]
+        sm.onDown(500f, 300f, 1000, isLocked = false, overlayBlocking = false, 5_000L, 60_000L)
+        val clampedMin = sm.onMove(100f, 300f, 1000, 600, isLocked = false, overlayBlocking = false)
+            as PlayerGestureAction.SeekPreview
+        assertEquals(0L, clampedMin.targetPositionMs)
+        assertEquals(PlayerGestureAction.SeekCommitted(0L), sm.onUpOrCancel(isCancel = false))
+
+        sm.onDown(500f, 300f, 1000, isLocked = false, overlayBlocking = false, 55_000L, 60_000L)
+        val clampedMax = sm.onMove(950f, 300f, 1000, 600, isLocked = false, overlayBlocking = false)
+            as PlayerGestureAction.SeekPreview
+        assertEquals(60_000L, clampedMax.targetPositionMs)
+    }
+
+    @Test
+    fun `feedback layer is non-intercepting and haptics only use performHapticFeedback`() {
+        val layout = File("src/main/res/layout/view_mobile_player_chrome.xml").readText(Charsets.UTF_8)
+        val layerBlock = layout.substringAfter("@+id/chrome_gesture_feedback_layer").substringBefore(">")
+        assertTrue(layerBlock.contains("android:clickable=\"false\""))
+        assertTrue(layerBlock.contains("android:focusable=\"false\""))
+
+        val vodPlayer = File("src/main/java/com/livetv/android/ui/vod/VodPlayerActivity.kt").readText(Charsets.UTF_8)
+        val livePlayer = File("src/main/java/com/livetv/android/ui/mobile/MobileNativePlayerActivity.kt").readText(Charsets.UTF_8)
+        val chrome = File("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromeController.kt").readText(Charsets.UTF_8)
+        assertTrue("VodPlayerActivity 失焦必须释放手势", vodPlayer.contains("gestureController.release()"))
+        assertTrue("MobileNativePlayerActivity 失焦必须释放手势", livePlayer.contains("gestureController?.release()"))
+        assertTrue(vodPlayer.contains("performHapticFeedback("))
+        assertTrue(chrome.contains("performHapticFeedback("))
+        assertFalse("严禁直接调用 Vibrator", vodPlayer.contains("Vibrator") || livePlayer.contains("Vibrator") || chrome.contains("Vibrator"))
     }
 
     @Test

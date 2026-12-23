@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.TouchDelegate
@@ -1626,6 +1627,7 @@ internal class MobilePlayerChromeController(
         handler.removeCallbacks(autoHideControlsRunnable)
         handler.removeCallbacks(autoHideLockRunnable)
         val next = stateMachine.toggleScreenLock()
+        binding.chromeLock.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
         updateLockIcon(next.isScreenLocked)
         callbacks.onLockStateChanged(next.isScreenLocked)
 
@@ -1708,6 +1710,7 @@ internal class MobilePlayerChromeController(
         if (isInPictureInPicture) return
         val clamped = percent.coerceIn(0, 100)
         binding.chromeHudText.visibility = View.GONE
+        binding.chromeHudSeek.visibility = View.GONE
         binding.chromeHudMeter.visibility = View.VISIBLE
         binding.chromeHudIcon.setImageResource(
             when (icon) {
@@ -1724,27 +1727,41 @@ internal class MobilePlayerChromeController(
         handler.removeCallbacks(autoHideHudRunnable)
     }
 
-    fun hideHudDelayed() {
+    fun hideHudDelayed(delayMs: Long = HUD_METER_FADE_DELAY_MS) {
         handler.removeCallbacks(autoHideHudRunnable)
-        handler.postDelayed(autoHideHudRunnable, MobilePlayerChromePolicy.HUD_AUTO_HIDE_DELAY_MS)
+        handler.postDelayed(autoHideHudRunnable, delayMs.coerceAtLeast(0L))
     }
 
     fun showHudText(text: String) {
         if (isInPictureInPicture) return
         binding.chromeHudMeter.visibility = View.GONE
+        binding.chromeHudSeek.visibility = View.GONE
         binding.chromeHudText.visibility = View.VISIBLE
         binding.chromeHudText.text = text
 
         fadeInView(binding.chromeHud, MobilePlayerChromePolicy.CHROME_FADE_MS)
-        hideHudDelayed()
+        hideHudDelayed(MobilePlayerChromePolicy.HUD_AUTO_HIDE_DELAY_MS)
     }
 
-    /** 滑屏寻址等持续拖拽期间的居中文字预览（不触发自动延迟隐藏，松手时由宿主调用 [hideHudDelayed]）。 */
-    fun showHudPreviewText(text: String) {
+    /** 滑屏寻址持续拖拽期间的居中预览（目标时间 / 总时长 + 偏移量 + 紧凑进度条）。 */
+    fun showSeekPreviewHud(targetPositionMs: Long, durationMs: Long, deltaMs: Long) {
         if (isInPictureInPicture) return
         binding.chromeHudMeter.visibility = View.GONE
-        binding.chromeHudText.visibility = View.VISIBLE
-        binding.chromeHudText.text = text
+        binding.chromeHudText.visibility = View.GONE
+        binding.chromeHudSeek.visibility = View.VISIBLE
+
+        binding.chromeHudSeekTime.text =
+            "${formatVodTime(targetPositionMs)} / ${formatVodTime(durationMs)}"
+        val deltaSec = deltaMs / 1_000L
+        val sign = if (deltaSec >= 0L) "+" else "-"
+        binding.chromeHudSeekDelta.text = "$sign${kotlin.math.abs(deltaSec)}s"
+        val progress = if (durationMs > 0L) {
+            ((targetPositionMs.coerceIn(0L, durationMs) * 1_000L) / durationMs).toInt()
+        } else {
+            0
+        }
+        binding.chromeHudSeekProgress.progress = progress
+
         binding.chromeHud.animate().cancel()
         binding.chromeHud.alpha = 1f
         binding.chromeHud.visibility = View.VISIBLE
@@ -2355,5 +2372,7 @@ internal class MobilePlayerChromeController(
         private const val VIDEO_INFO_TOP_MARGIN_DP = 64
         private const val VIDEO_INFO_TITLE_GAP_DP = 10
         private const val SPEED_CAPSULE_TOP_MARGIN_DP = 24
+        const val HUD_SEEK_FADE_DELAY_MS = 300L
+        const val HUD_METER_FADE_DELAY_MS = 400L
     }
 }

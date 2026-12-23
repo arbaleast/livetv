@@ -200,14 +200,17 @@ flowchart TD
 
 ### 5.1 移动端首页与影视 L1 导航
 
-- **手势归属**：首页外层的“直播 / 影视”模式切换容器 `HomeModeViewPager` 禁用横向滑动手势（`isUserInputEnabled = false`），仅通过点击顶栏切换胶囊切页，避免在海报墙左滑误切回直播；影视内部的“电影 / 电视剧 / 动漫 / 综艺”子 Tab 由 `vodCategoryPager` 接管横向滑动，支持左右滑动切换分类并保持各分类独立滚动位置。
-- **横屏单行顶栏**：横屏影视态下将原双行顶栏合并为单行紧凑顶栏。左侧为单胶囊融合切换：常态仅展示当前模式与轻量 `⇄` 图标，点击通过平滑宽度伸缩、文字交叉淡入淡出与图标 180° 旋转融合切换为目标模式；未配置元数据时隐藏 `⇄` 并退化为静态直播态。中间为影视 4 分类胶囊（`hsv_home_vod_subtabs`），右侧为搜索、刷新与设置；竖屏及直播态隐藏该行内分类槽位并保留原有结构。
+- **手势归属**：首页外层的“直播 / 影视”模式切换容器使用 `ViewPager2`（`home_pager`）并禁用横向滑动手势（`isUserInputEnabled = false`），仅通过点击顶栏切换胶囊切页，避免在海报墙左滑误切回直播；影视内部分类同样使用 `ViewPager2`（`vodCategoryPager`）接管横向滑动，支持左右滑动切换“电影 / 电视剧 / 动漫 / 综艺”并保持各分类独立滚动位置。
+- **横屏单行顶栏**：横屏影视态下将原双行顶栏合并为单行紧凑顶栏。左侧为单胶囊融合切换：常态仅展示当前模式与轻量 `⇄` 图标，点击后播放按压弹簧回弹（约 `0.94 → 1.0`）、图标 180° 旋转与文字交叉淡入淡出，并以 220 ms 宽度伸缩切换到目标模式；动画缩放为 0 或系统低动画模式时瞬切降级；未配置元数据时保留静态直播胶囊，隐藏 `⇄` 并禁用点击。中间为当前模式的分类胶囊：影视态展示 4 分类（`hsv_home_vod_subtabs`），直播态展示直播分类（`hsv_home_live_subtabs`），横屏下不再保留底部分类行；右侧为搜索、刷新与设置。
 - **滚动收起**：内容列表向下滚动超过阈值时，顶栏通过 `HomeHeaderScrollPolicy` 平滑上移隐藏以释放展示空间；轻向上滑立即恢复。空态、加载中、加载异常、内容不足一屏无法滚动或切换分类时强制展开并锁定顶栏常驻，确保用户随时可切回直播或操作搜索、刷新、设置。
 
 ### 5.2 全局播放器外壳与共享手势层
 
-- **能力位边界**：`MobilePlayerChromeController` 保持零 `domain/vod/` 依赖，按 `ChromeMode.LIVE` / `ChromeMode.VOD` 与 `PlayerChromeCapabilities` 的 `supportsSeek`、`supportsSpeed`、`showVodSkipLine` 决定控件与手势显隐。直播模式保持现有按钮与行为，不因共享外壳改变切台、节目单与网页控件。
-- **顶栏**：由返回、主标题、通用只读次级信息槽（`setSecondaryInfoLabel`）与右上角“更多”组成。直播次级信息保持现有状态展示；点播显示当前实际播放来源的可读名称与 Media3 实际画质，不显示裸 `siteKey`、`providerId`、`sourceId`、播放 URL 或鉴权参数。该槽位只读，不提供候选来源列表。
-- **更多面板**：统一收纳低频操作。直播保留画面比例、缩放与既有设置项；点播收纳“换一条”逃生阀与画面比例，仍作为单一 `SkipCurrentCandidate` 动作，不进入主控制栏，也不扩展为多提供者管理。
+- **能力位边界**：`MobilePlayerChromeController` 保持零 `domain/vod/` 依赖，按 `ChromeMode.LIVE` / `ChromeMode.VOD` 与 `PlayerChromeCapabilities` 的 `supportsSeek`、`supportsSpeed`、`showVodSkipLine` 决定控件与手势显隐。直播模式保持既有切台、节目单与网页控件行为。
+- **顶栏与更多面板**：顶栏由返回、主标题、通用只读次级信息槽（`setSecondaryInfoLabel`）与右上角“更多”组成。直播次级信息保持既有状态展示；点播显示当前实际播放来源的可读名称与 Media3 实际画质，不显示裸 `siteKey`、`providerId`、`sourceId`、播放 URL 或鉴权参数。更多面板统一收纳低频操作，点播收纳“换一条”与画面比例。
 - **底栏**：保留播放 / 暂停、旋转、按 `supportsSeek` 显示的进度条、点播多集时的底栏“选集”胶囊（单集电影自动隐藏）与直播切台 / EPG 入口。
-- **共享手势矩阵**：由 `ui/shared/PlayerTouchGestureController` 与纯策略 `PlayerTouchGestureStateMachine` 统一仲裁。单击显隐播放控制栏，双击播放 / 暂停，左半屏纵向调节亮度，右半屏纵向调节音量；这些手势在直播与点播共用。横向拖动寻址仅在 `supportsSeek=true` 且时长已知时启用（松手执行一次精确 seek），长按临时 `2.0x` 倍速仅在 `supportsSpeed=true` 时启用（抬手/取消立即恢复原倍速）；直播、未知时长或不支持倍速时禁用对应手势且不显示错误提示。边缘 `24dp` 避让系统返回手势，横向滑动与长按严格互斥，锁屏或浮层展开时屏蔽底层手势。
+- **横向滑屏寻址算法（仅 `supportsSeek == true` 生效）**：采用基于起滑点位移与低通平滑水平速度的连续公式 `Δt = (Δx / W) × min(120, D) × G(v)`（以起滑点累计位移 `Δx` 为基准计算目标时间，严禁按 `MotionEvent` 增量反复累加倍率；`G(v)` 经 smoothstep 连续映射至 `[1.0, 3.0]` 无阶跃突跳）；目标时间严格钳制在 `[0, D]`；`MOVE` 阶段仅更新预览，松手 `UP` 仅当 `|targetMs - startMs| >= 1000 ms` 时执行一次 `seekTo`，`CANCEL` 或时长未知（`D <= 0`）不提交；超大跨度跳转由底栏进度条直接拖拽承担。
+- **独立手势反馈层**：`view_mobile_player_chrome.xml` 通过 `chrome_root` 下的独立非拦截 `FrameLayout`（`chrome_gesture_feedback_layer`，显式 `clickable="false"`、`focusable="false"`）承载 `chrome_hud` 与 `chrome_speed_capsule`，与控栏显隐容器完全解耦，由 `MobilePlayerChromeController` 统一管理生命周期。寻址浮层居中展示“目标时间 / 总时长”、偏移量及紧凑进度条，松手后 `300 ms` 淡出；亮度 / 音量浮层松手后 `400 ms` 淡出；长按倍速胶囊抬手 / 取消 / 失焦立即消失。
+- **双引擎手势入口**：原生 Media3（`VodPlayerActivity` / `MobileNativePlayerActivity`）由共享 `PlayerTouchGestureController` 承接；Web 播放器（`CctvWebPlayerActivity`）通过 `CctvTouchContainer` 保持与网页原控态的触摸分流边界，控栏隐藏态下复用同一 `MobilePlayerChromeController` 反馈层展示亮度 / 音量 HUD，不引入寻址与倍速手势。
+- **冲突裁决与生命周期清理**：单次手势识别锁定后中途不得切换类型；长按 `2.0x` 倍速识别后锁定，后续 `MOVE` 不得误判为寻址；双击播停与单击控栏互斥；锁屏拦截全部播放手势；发生 `UP`、`CANCEL`、窗口失焦（`onWindowFocusChanged(false)`）、`onPause` 或销毁时立即清理临时手势并恢复长按前的原倍速。
+- **标准触觉反馈**：统一使用 `View.performHapticFeedback()`（严禁调用 `Vibrator`），仅在长按进入 `2.0x` 倍速、锁屏状态切换、双击播停切换三次状态成功转换时各触发一次。

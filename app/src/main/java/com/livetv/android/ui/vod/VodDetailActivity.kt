@@ -6,12 +6,15 @@ import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
+import android.view.Window
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import com.google.android.material.transition.platform.MaterialContainerTransform
+import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryDetail
 import com.livetv.android.data.vod.VodDiscoveryResult
 import com.livetv.android.databinding.ActivityVodDetailBinding
@@ -29,6 +32,7 @@ import com.livetv.android.domain.vod.ui.VodDetailEvent
 import com.livetv.android.domain.vod.ui.VodDetailUiReducer
 import com.livetv.android.domain.vod.ui.VodDetailUiState
 import com.livetv.android.domain.vod.ui.VodDetailViewState
+import com.livetv.android.ui.shared.SpringMotionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -60,6 +64,7 @@ class VodDetailActivity : AppCompatActivity() {
     private var renderedPosterUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        window.requestFeature(Window.FEATURE_ACTIVITY_TRANSITIONS)
         super.onCreate(savedInstanceState)
         work = VodNavigationHolder.takeDetail(
             intent.getLongExtra(EXTRA_NAV_TOKEN, -1L),
@@ -69,6 +74,7 @@ class VodDetailActivity : AppCompatActivity() {
         }
         binding = ActivityVodDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        setupSharedElementTransition()
         applyEdgeToEdgeInsets()
 
         val spanCount = resolveEpisodeSpanCount()
@@ -89,6 +95,22 @@ class VodDetailActivity : AppCompatActivity() {
         bindPoster(work.siteKey, work.posterUrl)
         render()
         loadDetail(generation)
+    }
+
+    private fun setupSharedElementTransition() {
+        if (!SpringMotionHelper.animationsEnabled(this)) return
+        val posterName = intent.getStringExtra(EXTRA_SHARED_POSTER_NAME) ?: return
+        binding.vodDetailPoster.transitionName = posterName
+        val transform = MaterialContainerTransform().apply {
+            setDrawingViewId(android.R.id.content)
+            setDuration(280L)
+            // Restrict the transform to the shared poster; otherwise the framework
+            // also creates a container animator for the DecorView, whose ancestor
+            // chain has no android:id/content.
+            addTarget(binding.vodDetailPoster)
+        }
+        window.sharedElementEnterTransition = transform
+        window.sharedElementReturnTransition = transform
     }
 
     private fun applyEdgeToEdgeInsets() {
@@ -444,6 +466,7 @@ class VodDetailActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "VodDetailActivity"
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
+        const val EXTRA_SHARED_POSTER_NAME = "com.livetv.android.ui.vod.SHARED_POSTER_NAME"
         private const val WIDE_BREAKPOINT_DP = 600
         private const val EPISODE_SPAN_COMPACT = 4
         private const val EPISODE_SPAN_WIDE = 6

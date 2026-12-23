@@ -221,7 +221,7 @@ class TvThemeGuardTest {
                 assertTrue("$path 顶栏或首页既有控件缺失：$id", layout.contains(id))
             }
             assertFalse("$path 不应保留旧单图标 btn_vod_entry", layout.contains("@+id/btn_vod_entry"))
-            assertTrue("$path 缺少单宿主水平分页容器 home_pager", layout.contains("@+id/home_pager") && layout.contains("HomeModeViewPager"))
+            assertTrue("$path 缺少单宿主水平分页容器 home_pager", layout.contains("@+id/home_pager") && layout.contains("androidx.viewpager2.widget.ViewPager2"))
             assertTrue("$path 缺少单胶囊模式切换容器", layout.contains("@+id/mobile_mode_switch_pill"))
             assertTrue("$path 缺少模式文案", layout.contains("@+id/mobile_mode_switch_label"))
             assertTrue("$path 缺少模式切换图标", layout.contains("@+id/mobile_mode_switch_icon") && layout.contains("@drawable/ic_mode_switch"))
@@ -254,6 +254,7 @@ class TvThemeGuardTest {
         val mobileRoot = "app/src/main/java/com/livetv/android/ui/mobile/"
         val allowedMobile = setOf(
             "${mobileRoot}MobileUpdateDialog.kt",
+            "${mobileRoot}MobileChannelList.kt",
             "${mobileRoot}MobileMainActivity.kt",
             "${mobileRoot}MobileNativePlayerActivity.kt",
             "${mobileRoot}MobilePlayerChromeController.kt",
@@ -290,18 +291,17 @@ class TvThemeGuardTest {
             assertTrue("移动端既有逻辑缺失：$token", activity.contains(token))
         }
         // VOD 一级并列入口门控与 TV 同源：门控关闭退化纯 LiveTV 且分页仅挂直播单页（零实例化 VOD）；
-        // 门控开启采用单宿主 ViewPager 跟手滑动 + 真实懒加载 VodCatalogPaneController + 右上角搜索/刷新按页分发。
+        // 门控开启采用单宿主 ViewPager2 + 真实懒加载 VodCatalogPaneController + 右上角搜索/刷新按页分发。
         assertTrue("VOD 入口未接入", activity.contains("setupVodEntry()"))
         assertTrue("缺少单宿主水平分页装配", activity.contains("setupHomePager(") && activity.contains("binding.homePager"))
         assertTrue("缺少元数据三态入口门控", activity.contains("VodHostWiring.resolveEntryState("))
         assertTrue("缺少三态隐藏判定", activity.contains("VodDiscoveryEntryState.HIDDEN_UNCONFIGURED"))
-        assertTrue("门控关闭须退化显示 topTitle", activity.contains("binding.topTitle.visibility = if (visible) View.GONE else View.VISIBLE"))
-        assertTrue("门控开启才显示单胶囊模式入口", activity.contains("binding.mobileModeSwitchPill.visibility = if (visible) View.VISIBLE else View.GONE"))
-        assertTrue("门控关闭时分页数必须固定为 1（零实例化 VOD）", activity.contains("override fun getCount(): Int = if (allowVod) 2 else 1"))
+        assertTrue("单胶囊模式入口在顶栏常驻显示", activity.contains("binding.topTitle.visibility = View.GONE") && activity.contains("binding.mobileModeSwitchPill.visibility = View.VISIBLE"))
+        assertTrue("门控关闭时分页数必须固定为 1（零实例化 VOD）", activity.contains("override fun getItemCount(): Int = if (allowVodPages) 2 else 1"))
         assertTrue("缺少真实懒加载入口 ensureVodPaneAttached", activity.contains("ensureVodPaneAttached()") && activity.contains("VodCatalogPaneController("))
         assertTrue("缺少模式胶囊状态策略", activity.contains("HomeModeSwitchPolicy.resolveState("))
         assertTrue("缺少单胶囊融合过渡", activity.contains("TransitionManager.beginDelayedTransition(") && activity.contains("ChangeBounds()"))
-        assertTrue("缺少无动画降级判断", activity.contains("ValueAnimator.areAnimatorsEnabled()"))
+        assertTrue("缺少无动画降级判断", activity.contains("SpringMotionHelper.animationsEnabled("))
         assertTrue("缺少长按模式胶囊进入 Debug 菜单", activity.contains("binding.mobileModeSwitchPill.setOnLongClickListener"))
         assertTrue("缺少影视页搜索分发", activity.contains("VodSearchActivity.createIntent("))
         assertTrue("缺少影视页刷新分发", activity.contains("vodPaneController?.refreshCurrentCategory("))

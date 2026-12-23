@@ -3,6 +3,7 @@ package com.livetv.android.ui.vod
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
@@ -16,11 +17,13 @@ import com.livetv.android.domain.vod.VodWorkSummary
  */
 class VodWorkAdapter(
     private val posterLoader: VodPosterLoader,
-    private val onClick: (VodWorkSummary) -> Unit,
+    private val onClick: (VodWorkSummary, ImageView) -> Unit,
 ) : ListAdapter<VodWorkSummary, VodWorkAdapter.WorkHolder>(Diff) {
 
     /** 卡片海报目标宽度（像素），由宿主按 3 列 / 5 列网格设置；高度按 2:3 推导，0 表示未设置。 */
     var posterTargetWidthPx: Int = 0
+    /** 仅当前可见栏目允许发起海报请求，避免离屏栏目抢占低温取图队列。 */
+    var postersEnabled: Boolean = true
 
     private object Diff : DiffUtil.ItemCallback<VodWorkSummary>() {
         override fun areItemsTheSame(oldItem: VodWorkSummary, newItem: VodWorkSummary): Boolean =
@@ -58,10 +61,17 @@ class VodWorkAdapter(
             binding.vodWorkSubtitle.text = work.subtitle
 
             val targetW = posterTargetWidthPx
-            posterLoader.load(work.siteKey, work.posterUrl, binding.vodWorkPoster, targetW, targetW * 3 / 2)
+            if (postersEnabled) {
+                posterLoader.load(work.siteKey, work.posterUrl, binding.vodWorkPoster, targetW, targetW * 3 / 2)
+            } else {
+                posterLoader.cancel(binding.vodWorkPoster)
+                binding.vodWorkPoster.setImageResource(R.drawable.vod_poster_placeholder)
+            }
             binding.root.setOnClickListener {
                 val pos = bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION) onClick(getItem(pos))
+                if (pos != RecyclerView.NO_POSITION) {
+                    onClick(getItem(pos), binding.vodWorkPoster)
+                }
             }
         }
     }

@@ -54,7 +54,7 @@ class VodSearchActivity : AppCompatActivity() {
     private lateinit var historyStore: VodSearchHistoryStore
     private val posterLoader = VodPosterLoader()
     private val workAdapter: VodWorkAdapter by lazy {
-        VodWorkAdapter(posterLoader) { openDetail(it) }.also {
+        VodWorkAdapter(posterLoader) { work, _ -> openDetail(work) }.also {
             it.posterTargetWidthPx = resources.displayMetrics.widthPixels /
                 if (resources.configuration.screenWidthDp >= 600) 5 else 3
         }

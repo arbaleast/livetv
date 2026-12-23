@@ -88,7 +88,7 @@ object VodHostWiring {
     const val SESSION_MAX_ENTRIES: Int = 24
 
     /** 海报加载独立并发通道的线程数，不复用直播 / 播放器线程池。 */
-    const val POSTER_IO_THREADS: Int = 2
+    const val POSTER_IO_THREADS: Int = 4
 
     /** 单张海报解码前的响应体上限，防止超大图拖垮低端机。 */
     const val POSTER_MAX_BYTES: Int = 2 * 1024 * 1024

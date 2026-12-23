@@ -3,6 +3,7 @@ package com.livetv.android.ui.shared
 import com.livetv.android.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,13 +43,36 @@ class HomeModeSwitchPolicyTest {
         assertEquals(HomeModeSwitchState.HIDDEN_UNCONFIGURED, state)
         assertEquals(R.string.mobile_home_tab_live, visual.labelRes)
         assertFalse(visual.showSwitchIcon)
-        assertEquals(null, visual.clickTarget)
-        assertEquals(null, HomeModeSwitchPolicy.toggle(state))
+        assertNull(visual.clickTarget)
+        assertNull(HomeModeSwitchPolicy.toggle(state))
+    }
+
+    @Test
+    fun `single pill click directly toggles live and vod`() {
+        assertEquals(
+            HomeModeSwitchAction.TOGGLE_TO_VOD,
+            HomeModeSwitchPolicy.onPillClick(HomeModeSwitchState.LIVE),
+        )
+        assertEquals(
+            HomeModeSwitchAction.TOGGLE_TO_LIVE,
+            HomeModeSwitchPolicy.onPillClick(HomeModeSwitchState.VOD),
+        )
+        assertEquals(
+            HomeModeSwitchAction.NONE,
+            HomeModeSwitchPolicy.onPillClick(HomeModeSwitchState.HIDDEN_UNCONFIGURED),
+        )
     }
 
     @Test
     fun `animation duration degrades to zero when animations are disabled`() {
         assertEquals(HomeModeSwitchPolicy.ANIMATION_DURATION_MS, HomeModeSwitchPolicy.animationDurationMs(true))
         assertEquals(0L, HomeModeSwitchPolicy.animationDurationMs(false))
+    }
+
+    @Test
+    fun `pill minimum widths stay single-row for summary states`() {
+        assertEquals(88, HomeModeSwitchPolicy.visual(HomeModeSwitchState.LIVE).pillMinWidthDp)
+        assertEquals(96, HomeModeSwitchPolicy.visual(HomeModeSwitchState.VOD).pillMinWidthDp)
+        assertEquals(88, HomeModeSwitchPolicy.visual(HomeModeSwitchState.HIDDEN_UNCONFIGURED).pillMinWidthDp)
     }
 }

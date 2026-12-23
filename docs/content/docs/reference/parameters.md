@@ -127,6 +127,10 @@ aliases: ["/docs/develop/parameters"]
 | 手机首页频道砖比例 | `16:10` | `ui/mobile/MobileChannelBrickLayout` | 手机双色渐变频道砖容器比例 |
 | `ChannelCardPresenter.FOCUS_ANIM_MS` | `120 ms` | `ui/ChannelCardPresenter` | TV 频道砖焦点缩放与回位时长 |
 | `MobilePlayerChromePolicy.DRAWER_ANIM_MS` / `EPG_PANEL_ANIM_MS` | `220 ms` | `ui/mobile/MobilePlayerChromePolicy` | 手机选台抽屉与节目单面板显隐时长 |
+| `PlayerTouchGestureStateMachine.MIN_SEEK_COMMIT_DELTA_MS` | `1_000 ms` | `ui/shared/PlayerTouchGesturePolicy` | 手机端横向滑屏寻址最小有效变化阈值，低于该值松手不触发 `seekTo` |
+| `PlayerTouchGestureStateMachine.MAX_FULL_WIDTH_SEEK_SPAN_MS` | `120_000 ms`（`120 s`） | `ui/shared/PlayerTouchGesturePolicy` | 横向滑屏寻址基准满屏跨度上限（再乘 `G(v)`） |
+| `PlayerTouchGestureStateMachine` 速度倍率 `G(v)` | `[1.0, 3.0]`（smoothstep，`300`–`2400 px/s`，EMA `α = 0.35`） | `ui/shared/PlayerTouchGesturePolicy` | 低通平滑水平速度连续倍率，无阶跃突跳 |
+| `MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS` / `HUD_METER_FADE_DELAY_MS` | `300 ms` / `400 ms` | `ui/mobile/MobilePlayerChromeController` | 独立手势反馈层寻址浮层 / 亮度音量浮层松手淡出延迟 |
 | `cb_canvas` / `cb_focus_outline` / `cb_live_red` / `cb_progress_fill` | 纯黑 / 纯白 / `#FF453A` / 纯白 | `res/values/colors.xml` | Cinematic Broadcast 画布、焦点、直播红与进度填充语义色 |
 | `tv_accent` | 解析为 `cb_focus_outline`（纯白） | `res/values/colors.xml` | TV 语义强调名，不承担蓝色语义 |
 {#ui-visual-token-table .wide}

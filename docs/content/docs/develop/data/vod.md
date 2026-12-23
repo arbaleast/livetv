@@ -88,7 +88,7 @@ flowchart TD
 
 `VodMetadataDiskCache` 与 `TmdbMetadataClient` 已落地持久化 stale-while-revalidate（SWR）机制，存储目录位于 `filesDir/vod_metadata/`（初始化时静默清理旧 `cacheDir/vod_metadata/`）：
 
-- **fresh / stale / expired 三态**：缓存条目保留写入时间与最近一次有效载荷；发现页分类列表 fresh 窗口为 6 小时，作品详情与分季剧集 fresh 窗口为 7 天，超过 fresh 窗口但未超过最大保留期的条目为 stale（不因过期立即删除），超期或损坏条目按 expired 清理。
+- **fresh / stale / expired 三态**：缓存条目保留写入时间与最近一次有效载荷；发现页分类列表 fresh 窗口为 6 小时，作品详情与分季剧集 fresh 窗口为 7 天，最大保留期为 30 天；超过 fresh 窗口但未超过最大保留期的条目为 stale（不因过期立即删除），超期或损坏条目按 expired 清理。条目数超过上限时按最近访问时间淘汰最旧条目，避免无界增长。
 - **先读本地与后台静默刷新**：fresh 命中直接返回且零网络请求；stale 命中立即返回本地数据供首屏渲染，同时在后台 IO 线程发起静默刷新。用户主动点击刷新时以 `forceRefresh = true` 绕过 fresh 窗口强制拉取。
 - **并发合并与失败保旧**：同一缓存键的并发后台刷新合并为一次在途请求（Single-flight）；刷新成功则原子替换本地快照并通知界面无感更新；网络或反代失败时保留本地旧值不覆写，不把已有内容的页面刷成整页错误，仅回传非阻断提示状态；仅当无本地快照且网络失败时展示错误页与重试。
 - **世代与落盘边界**：后台刷新回包按分类/作品详情世代校验，旧世代结果不覆盖当前视图。写入前强拦截 Token、Cookie、`Authorization` 头与签名 URL 查询参数；容量与有效期见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，存储归属见[数据架构存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})。

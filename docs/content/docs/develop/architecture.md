@@ -61,7 +61,7 @@ app/src/main/java/com/livetv/android/
     ├── MainBrowseFragment.kt     # Android TV 首页（Leanback 焦点记忆与卡片绑定）
     ├── player/                   # 原生播放页共享宿主 NativePlayerHostActivity（只管生命周期与切台，不判设备形态）
     ├── tv/                       # 电视端原生播放页 TvPlayerActivity 与更新弹窗
-    ├── mobile/                   # 手机端首页 MobileMainActivity、原生播放页、触控浮层控制器与加载文案遮罩
+    ├── mobile/                   # 手机端首页（ViewPager2 单宿主分页）、原生播放页、触控浮层控制器与加载文案遮罩
     ├── vod/                      # 点播独立三级宿主：发现、详情、播放页与海报加载、导航持有者
     └── shared/                   # 跨端偏好与画中画策略 + 手机端跨引擎转场辅助件
 ```

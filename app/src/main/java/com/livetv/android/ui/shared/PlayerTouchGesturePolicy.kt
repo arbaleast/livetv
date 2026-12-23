@@ -38,6 +38,7 @@ sealed interface PlayerGestureAction {
     data class AdjustVolume(val deltaY: Float, val viewHeightPx: Int) : PlayerGestureAction
     data class SeekPreview(
         val targetPositionMs: Long,
+        val durationMs: Long,
         val deltaMs: Long,
         val formattedLabel: String,
     ) : PlayerGestureAction
@@ -73,6 +74,9 @@ class PlayerTouchGestureStateMachine(
 
     private var downX: Float = 0f
     private var downY: Float = 0f
+    private var lastMoveX: Float = 0f
+    private var lastMoveTimeMs: Long = 0L
+    private var smoothedVelocityPxPerSec: Float = 0f
     private var dragEligible: Boolean = false
     private var seekStartPositionMs: Long = 0L
     private var seekDurationMs: Long = 0L
@@ -87,10 +91,14 @@ class PlayerTouchGestureStateMachine(
         overlayBlocking: Boolean,
         currentPositionMs: Long = 0L,
         durationMs: Long? = null,
+        eventTimeMs: Long = 0L,
     ): Boolean {
         activeGesture = PlayerGestureKind.NONE
         downX = xPx
         downY = yPx
+        lastMoveX = xPx
+        lastMoveTimeMs = eventTimeMs
+        smoothedVelocityPxPerSec = 0f
         seekStartPositionMs = currentPositionMs.coerceAtLeast(0L)
         seekDurationMs = durationMs?.takeIf { it > 0L } ?: 0L
         currentSeekTargetMs = seekStartPositionMs
@@ -134,6 +142,7 @@ class PlayerTouchGestureStateMachine(
         viewHeightPx: Int,
         isLocked: Boolean,
         overlayBlocking: Boolean,
+        eventTimeMs: Long = 0L,
     ): PlayerGestureAction {
         if (isLocked || overlayBlocking) {
             return cancelActiveGesture()
@@ -148,6 +157,15 @@ class PlayerTouchGestureStateMachine(
         val dy = yPx - downY
         val absDx = abs(dx)
         val absDy = abs(dy)
+
+        if (eventTimeMs > lastMoveTimeMs && lastMoveTimeMs > 0L) {
+            val dtSec = (eventTimeMs - lastMoveTimeMs) / 1_000f
+            val instVelocity = abs(xPx - lastMoveX) / dtSec
+            smoothedVelocityPxPerSec =
+                VELOCITY_EMA_ALPHA * instVelocity + (1f - VELOCITY_EMA_ALPHA) * smoothedVelocityPxPerSec
+        }
+        lastMoveX = xPx
+        lastMoveTimeMs = eventTimeMs
 
         if (activeGesture == PlayerGestureKind.NONE) {
             if (absDx > touchSlopPx || absDy > touchSlopPx) {
@@ -175,13 +193,15 @@ class PlayerTouchGestureStateMachine(
             PlayerGestureKind.VOLUME -> PlayerGestureAction.AdjustVolume(dy, viewHeightPx)
             PlayerGestureKind.SEEK -> {
                 if (viewWidthPx <= 0 || seekDurationMs <= 0L) return PlayerGestureAction.None
-                val spanMs = minOf(seekDurationMs, MAX_FULL_WIDTH_SEEK_SPAN_MS)
-                val rawDeltaMs = ((dx / viewWidthPx.toFloat()) * spanMs.toFloat()).roundToLong()
+                val baseSpanMs = minOf(seekDurationMs, MAX_FULL_WIDTH_SEEK_SPAN_MS)
+                val gain = computeSpeedGain(smoothedVelocityPxPerSec)
+                val rawDeltaMs = ((dx / viewWidthPx.toFloat()) * baseSpanMs.toFloat() * gain).roundToLong()
                 val targetMs = (seekStartPositionMs + rawDeltaMs).coerceIn(0L, seekDurationMs)
                 currentSeekTargetMs = targetMs
                 val appliedDeltaMs = targetMs - seekStartPositionMs
                 PlayerGestureAction.SeekPreview(
                     targetPositionMs = targetMs,
+                    durationMs = seekDurationMs,
                     deltaMs = appliedDeltaMs,
                     formattedLabel = formatSeekPreview(targetMs, appliedDeltaMs),
                 )
@@ -193,11 +213,12 @@ class PlayerTouchGestureStateMachine(
     fun onUpOrCancel(isCancel: Boolean): PlayerGestureAction {
         val current = activeGesture
         val target = currentSeekTargetMs
+        val delta = abs(target - seekStartPositionMs)
         val restore = savedSpeed
         reset()
         return when (current) {
             PlayerGestureKind.LONG_PRESS_SPEED -> PlayerGestureAction.SpeedEnded(restore)
-            PlayerGestureKind.SEEK -> if (isCancel) {
+            PlayerGestureKind.SEEK -> if (isCancel || delta < MIN_SEEK_COMMIT_DELTA_MS) {
                 PlayerGestureAction.SeekCancelled
             } else {
                 PlayerGestureAction.SeekCommitted(target)
@@ -236,7 +257,25 @@ class PlayerTouchGestureStateMachine(
         const val EDGE_EXCLUSION_DP: Float = 24f
         const val DEFAULT_LONG_PRESS_SPEED: Float = 2.0f
         const val DEFAULT_NORMAL_SPEED: Float = 1.0f
-        const val MAX_FULL_WIDTH_SEEK_SPAN_MS: Long = 90_000L
+        const val MAX_FULL_WIDTH_SEEK_SPAN_MS: Long = 120_000L
+        const val MIN_SEEK_COMMIT_DELTA_MS: Long = 1_000L
+        const val VELOCITY_EMA_ALPHA: Float = 0.35f
+        const val MIN_SPEED_GAIN: Float = 1.0f
+        const val MAX_SPEED_GAIN: Float = 3.0f
+        const val GAIN_LOW_VELOCITY_PX_PER_SEC: Float = 300f
+        const val GAIN_HIGH_VELOCITY_PX_PER_SEC: Float = 2_400f
+
+        /**
+         * 低通平滑水平速度映射至 `[1.0, 3.0]` 连续倍率（smoothstep 无阶跃突跳）。
+         */
+        fun computeSpeedGain(velocityPxPerSec: Float): Float {
+            if (velocityPxPerSec <= GAIN_LOW_VELOCITY_PX_PER_SEC) return MIN_SPEED_GAIN
+            if (velocityPxPerSec >= GAIN_HIGH_VELOCITY_PX_PER_SEC) return MAX_SPEED_GAIN
+            val t = ((velocityPxPerSec - GAIN_LOW_VELOCITY_PX_PER_SEC) /
+                (GAIN_HIGH_VELOCITY_PX_PER_SEC - GAIN_LOW_VELOCITY_PX_PER_SEC)).coerceIn(0f, 1f)
+            val smooth = t * t * (3f - 2f * t)
+            return MIN_SPEED_GAIN + (MAX_SPEED_GAIN - MIN_SPEED_GAIN) * smooth
+        }
 
         /** 格式化滑屏寻址浮层文案，例如 `00:24:10 (+15s)` / `00:23:55 (-15s)`。 */
         fun formatSeekPreview(targetPositionMs: Long, deltaMs: Long): String {

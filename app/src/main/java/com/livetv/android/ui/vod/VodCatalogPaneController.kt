@@ -4,15 +4,16 @@ import android.os.Parcelable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import androidx.viewpager.widget.PagerAdapter
-import androidx.viewpager.widget.ViewPager
+import androidx.viewpager2.widget.ViewPager2
 import com.livetv.android.data.vod.VodDiscoveryItem
 import com.livetv.android.data.vod.VodDiscoveryResult
 import com.livetv.android.databinding.ItemVodCatalogPageBinding
@@ -29,6 +30,7 @@ import com.livetv.android.domain.vod.ui.VodCatalogUiInput
 import com.livetv.android.domain.vod.ui.VodCatalogUiReducer
 import com.livetv.android.domain.vod.ui.VodCatalogUiState
 import com.livetv.android.domain.vod.ui.VodCatalogViewState
+import com.livetv.android.ui.shared.SpringMotionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -39,7 +41,7 @@ import kotlin.math.roundToInt
  * L1 影视发现分页控制器（ui/vod，Cinematic Broadcast 视觉规格）。
  *
  * 目录与分类（电影/电视剧/动漫/综艺）由 `VodHostWiring.discoveryProvider`（SWR 持久化缓存）驱动，
- * 内层采用 4 分类横向可滑动 `ViewPager`（每分类独立列表与滚动状态），支持横屏单行合并顶栏与滚动收起联动。
+ * 内层采用 4 分类横向可滑动 `ViewPager2`（每分类独立列表与滚动状态），支持横屏单行合并顶栏与滚动收起联动。
  */
 class VodCatalogPaneController(
     private val hostActivity: AppCompatActivity,
@@ -54,6 +56,7 @@ class VodCatalogPaneController(
         val category: VodCategory,
         val binding: ItemVodCatalogPageBinding,
         val adapter: VodWorkAdapter,
+        val baseTopPx: Int,
         val baseBottomPx: Int,
         var activeGeneration: Long = 0L,
         var loadJob: Job? = null,
@@ -75,6 +78,7 @@ class VodCatalogPaneController(
     private var lastFocusedWorkId: String? = null
     private var attached: Boolean = false
     private var inlineCategoryBarVisible: Boolean = true
+    private var lastTopInsetPx: Int = 0
     private var lastSafeBottomPx: Int = 0
 
     private val generationOps = object : VodCatalogGenerationPolicy.GenerationOps {
@@ -136,11 +140,18 @@ class VodCatalogPaneController(
     ) {
         lastSafeBottomPx = safeBottomPx
         val topPadding = if (headerTotalHeightPx > 0) headerTotalHeightPx else safeTopPx
-        binding.vodPaneContent.setPadding(safeLeftPx, topPadding, safeRightPx, 0)
+        lastTopInsetPx = topPadding
+        binding.vodPaneContent.setPadding(safeLeftPx, 0, safeRightPx, 0)
+        binding.vodCategoryScroll.setPadding(
+            binding.vodCategoryScroll.paddingLeft,
+            topPadding,
+            binding.vodCategoryScroll.paddingRight,
+            binding.vodCategoryScroll.paddingBottom,
+        )
         pageHolders.values.forEach { holder ->
             holder.binding.vodWorkRecycler.setPadding(
                 holder.binding.vodWorkRecycler.paddingLeft,
-                holder.binding.vodWorkRecycler.paddingTop,
+                holder.baseTopPx + topPadding,
                 holder.binding.vodWorkRecycler.paddingRight,
                 holder.baseBottomPx + safeBottomPx,
             )
@@ -201,33 +212,38 @@ class VodCatalogPaneController(
 
     private fun setupCategoryPager() {
         binding.vodCategoryPager.offscreenPageLimit = 1
-        binding.vodCategoryPager.adapter = object : PagerAdapter() {
-            override fun getCount(): Int = categories.size
+        binding.vodCategoryPager.adapter = object : RecyclerView.Adapter<CategoryPageViewHolder>() {
+            override fun getItemCount(): Int = categories.size
 
-            override fun isViewFromObject(view: View, obj: Any): Boolean = view === obj
+            override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CategoryPageViewHolder {
+                val container = FrameLayout(parent.context)
+                container.layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+                return CategoryPageViewHolder(container)
+            }
 
-            override fun instantiateItem(container: ViewGroup, position: Int): Any {
-                val category = categories[position]
-                val holder = getOrCreateHolder(category)
-                val root = holder.binding.root
-                if (root.parent !== container) {
+            override fun onBindViewHolder(holder: CategoryPageViewHolder, position: Int) {
+                val pageHolder = getOrCreateHolder(categories[position])
+                val root = pageHolder.binding.root
+                if (root.parent !== holder.container) {
                     (root.parent as? ViewGroup)?.removeView(root)
-                    container.addView(
+                    holder.container.addView(
                         root,
-                        ViewGroup.LayoutParams(
+                        FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         ),
                     )
                 }
-                return root
             }
 
-            override fun destroyItem(container: ViewGroup, position: Int, obj: Any) {
-                (obj as? View)?.let { container.removeView(it) }
+            override fun onViewRecycled(holder: CategoryPageViewHolder) {
+                holder.container.removeAllViews()
             }
         }
-        binding.vodCategoryPager.addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
+        binding.vodCategoryPager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) {
                 if (position in categories.indices) {
                     activateCategory(position)
@@ -236,28 +252,33 @@ class VodCatalogPaneController(
         })
     }
 
+    private class CategoryPageViewHolder(val container: FrameLayout) : RecyclerView.ViewHolder(container)
+
     private fun getOrCreateHolder(category: VodCategory): CategoryPageHolder {
         pageHolders[category.categoryId]?.let { return it }
         val pageBinding = ItemVodCatalogPageBinding.inflate(LayoutInflater.from(hostActivity))
         val spanCount = resolveSpanCount()
-        val adapter = VodWorkAdapter(posterLoader) { work ->
+        val adapter = VodWorkAdapter(posterLoader) { work, poster ->
             lastFocusedWorkId = work.workId
-            openDetail(work)
+            openDetail(work, poster)
         }.apply {
             posterTargetWidthPx = hostActivity.resources.displayMetrics.widthPixels / spanCount
+            postersEnabled = category.categoryId == currentCategory.categoryId
         }
+        val baseTopPx = pageBinding.vodWorkRecycler.paddingTop
         val baseBottomPx = pageBinding.vodWorkRecycler.paddingBottom
         val holder = CategoryPageHolder(
             category = category,
             binding = pageBinding,
             adapter = adapter,
+            baseTopPx = baseTopPx,
             baseBottomPx = baseBottomPx,
         )
         pageBinding.vodWorkRecycler.layoutManager = GridLayoutManager(hostActivity, spanCount)
         pageBinding.vodWorkRecycler.adapter = adapter
         pageBinding.vodWorkRecycler.setPadding(
             pageBinding.vodWorkRecycler.paddingLeft,
-            pageBinding.vodWorkRecycler.paddingTop,
+            baseTopPx + lastTopInsetPx,
             pageBinding.vodWorkRecycler.paddingRight,
             baseBottomPx + lastSafeBottomPx,
         )
@@ -323,6 +344,7 @@ class VodCatalogPaneController(
         currentIndex = index
         val category = currentCategory
         val holder = getOrCreateHolder(category)
+        updatePosterLoadingForHolders(category.categoryId)
         buildCategoryTabs()
         notifyCategoryState(holder)
 
@@ -345,6 +367,15 @@ class VodCatalogPaneController(
         val saved = scrollStates[holder.category.categoryId] ?: return
         holder.binding.vodWorkRecycler.post {
             holder.binding.vodWorkRecycler.layoutManager?.onRestoreInstanceState(saved)
+        }
+    }
+
+    private fun updatePosterLoadingForHolders(activeCategoryId: String) {
+        pageHolders.forEach { (categoryId, holder) ->
+            val shouldLoad = categoryId == activeCategoryId
+            if (holder.adapter.postersEnabled == shouldLoad) return@forEach
+            holder.adapter.postersEnabled = shouldLoad
+            holder.adapter.notifyItemRangeChanged(0, holder.adapter.itemCount)
         }
     }
 
@@ -576,8 +607,21 @@ class VodCatalogPaneController(
         null -> "加载失败，请稍后重试"
     }
 
-    private fun openDetail(work: VodWorkSummary) {
-        hostActivity.startActivity(VodDetailActivity.createIntent(hostActivity, work))
+    private fun openDetail(work: VodWorkSummary, poster: View) {
+        val intent = VodDetailActivity.createIntent(hostActivity, work)
+        if (!SpringMotionHelper.animationsEnabled(hostActivity) || !poster.isAttachedToWindow) {
+            hostActivity.startActivity(intent)
+            return
+        }
+        val posterName = "vod_poster_${work.siteKey}_${work.workId}"
+        poster.transitionName = posterName
+        intent.putExtra(VodDetailActivity.EXTRA_SHARED_POSTER_NAME, posterName)
+        val options = ActivityOptionsCompat.makeSceneTransitionAnimation(
+            hostActivity,
+            poster,
+            posterName,
+        ).toBundle()
+        hostActivity.startActivity(intent, options)
     }
 
     companion object {

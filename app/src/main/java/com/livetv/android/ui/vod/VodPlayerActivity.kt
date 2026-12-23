@@ -8,6 +8,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -349,7 +350,11 @@ class VodPlayerActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applySystemBars(fullscreen)
+        if (hasFocus) {
+            applySystemBars(fullscreen)
+        } else if (::gestureController.isInitialized) {
+            gestureController.release()
+        }
     }
 
     private fun applySystemBars(landscapeFullscreen: Boolean) {
@@ -413,6 +418,7 @@ class VodPlayerActivity : AppCompatActivity() {
 
                 override fun onTogglePlayPause() {
                     playerManager.togglePlayPause()
+                    binding.vodPlayerView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 }
 
                 override fun onBrightnessChanged(percent: Int) {
@@ -423,9 +429,14 @@ class VodPlayerActivity : AppCompatActivity() {
                     chrome.showHudMeter(MobilePlayerChromeController.HudIcon.VOLUME, percent)
                 }
 
-                override fun onDragEnded() = chrome.hideHudDelayed()
+                override fun onDragEnded() = chrome.hideHudDelayed(MobilePlayerChromeController.HUD_METER_FADE_DELAY_MS)
 
-                override fun onSeekPreview(label: String) = chrome.showHudPreviewText(label)
+                override fun onSeekPreview(
+                    targetPositionMs: Long,
+                    durationMs: Long,
+                    deltaMs: Long,
+                    formattedLabel: String,
+                ) = chrome.showSeekPreviewHud(targetPositionMs, durationMs, deltaMs)
 
                 override fun onSeekCommitted(targetPositionMs: Long) {
                     val clamped = VodPlaybackUiReducer.clampSeek(targetPositionMs, durationMs())
@@ -433,14 +444,15 @@ class VodPlayerActivity : AppCompatActivity() {
                         coordinator.onSeekStarted()
                         (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                     }
-                    chrome.hideHudDelayed()
+                    chrome.hideHudDelayed(MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS)
                 }
 
-                override fun onSeekCancelled() = chrome.hideHudDelayed()
+                override fun onSeekCancelled() = chrome.hideHudDelayed(MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS)
 
                 override fun onSpeedStarted(speed: Float) {
                     (binding.vodPlayerView.player as? ExoPlayer)?.setPlaybackSpeed(speed)
                     chrome.showSpeedCapsule(getString(R.string.player_gesture_speed_active))
+                    binding.vodPlayerView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 }
 
                 override fun onSpeedEnded(restoreSpeed: Float) {
@@ -715,6 +727,11 @@ class VodPlayerActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    override fun onPause() {
+        if (::gestureController.isInitialized) gestureController.release()
+        super.onPause()
     }
 
     override fun onStop() {

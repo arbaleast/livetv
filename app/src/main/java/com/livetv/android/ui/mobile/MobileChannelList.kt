@@ -533,6 +533,7 @@ object MobileChannelList {
         lastPlayedChannelId: String?,
         wide: Boolean = false,
         currentProgramOf: (Channel) -> String? = { null },
+        includeCategoryRail: Boolean = true,
     ): List<MobileRow> {
         val hero = resolveHomeHero(
             categories = categories,
@@ -544,7 +545,7 @@ object MobileChannelList {
         val railItems = buildHomeCategoryCapsules(categories, favoriteIds, selectedCategoryId)
         return buildList {
             add(MobileRow.HomeHeroRow(hero))
-            add(MobileRow.CategoryRailRow(railItems))
+            if (includeCategoryRail) add(MobileRow.CategoryRailRow(railItems))
             addAll(buildWallRows(categories, favoriteIds, selectedCategoryId))
         }
     }

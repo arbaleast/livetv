@@ -143,7 +143,7 @@ class MobileHomeLayoutGuardTest {
         assertTrue("宽屏 Hero 应横向并排文案与按钮", wide.contains("android:orientation=\"horizontal\""))
         assertTrue("宽屏 Hero 不得允许内容溢出", wide.contains("android:clipChildren=\"true\""))
         val activity = source("MobileMainActivity.kt")
-        assertTrue("顶栏安全区与测量高度只传一次", activity.contains("safeTopPx + headerHeightPx"))
+        assertTrue("顶栏安全区与测量高度由列表 paddingTop 统一注入", activity.contains("headerInsetPx()"))
         val adapter = source("MobileChannelAdapter.kt")
         assertTrue("宽屏主体须低于顶栏 12dp", adapter.contains("top + dp(context, 12)"))
         assertTrue("宽屏主体不得拉高 Hero", adapter.contains("coerceAtMost(heightPx - dp(context, 48))"))

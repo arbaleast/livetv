@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceView
@@ -180,8 +181,14 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     override fun onPause() {
         // 退场前只发起异步 PixelCopy，不等待回调或落盘，finish() 零阻塞。
+        gestureController?.release()
         captureHeroFrameBeforeExit()
         super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) gestureController?.release()
     }
 
     override fun onReleaseChrome() {
@@ -792,6 +799,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 override fun onTogglePlayPause() {
                     if (playerManager.playbackState is PlaybackState.Error) return
                     onPlayPauseRequested()
+                    binding.viewTapCatcher.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 }
 
                 override fun onBrightnessChanged(percent: Int) {
@@ -816,7 +824,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                 }
 
                 override fun onDragEnded() {
-                    mobileChrome?.hideHudDelayed()
+                    mobileChrome?.hideHudDelayed(MobilePlayerChromeController.HUD_METER_FADE_DELAY_MS)
                 }
             },
         ).also { it.attachTo(binding.viewTapCatcher) }

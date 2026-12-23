@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   VOD L1 影视目录复用分页视图（Cinematic Broadcast 视觉规格）。
-  承载竖屏胶囊分类栏 + 4 分类横向可滑动 ViewPager（每页独立 vodWorkRecycler 网格与状态占位），
+  承载竖屏胶囊分类栏 + 4 分类横向可滑动 ViewPager2（每页独立 vodWorkRecycler 网格与状态占位），
   横屏时由 MobileMainActivity 顶栏合并分类胶囊并隐藏本视图内的第二行分类栏。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -42,7 +42,7 @@
                 android:orientation="horizontal" />
         </HorizontalScrollView>
 
-        <androidx.viewpager.widget.ViewPager
+        <androidx.viewpager2.widget.ViewPager2
             android:id="@+id/vodCategoryPager"
             android:layout_width="match_parent"
             android:layout_height="0dp"
