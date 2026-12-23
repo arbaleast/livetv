@@ -8,7 +8,7 @@ aliases: ["/docs/develop/mgtv-player", "/docs/media-pipeline", "/docs/dev/media-
 
 拿到合规的 `.m3u8` 流地址后（签名选源与会话刷新见[MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}})），本页顺着一次点击的时间顺序，讲清应用如何在 Media3 ExoPlayer 上安全跟随 CDN 跳转，并挂载实时超分与离线广告静音。
 
-## 一条流从点击到出画的全过程
+## 1. 一条流从点击到出画的全过程
 
 ```mermaid
 flowchart TD
@@ -24,22 +24,22 @@ flowchart TD
     Post --> Audio["音频流：旁路采样 → 离线检出 → AdMuteStateMachine 静音"]
 ```
 
-## 302 逐跳清头与明文回源（`media/ScopedHeaderDataSourceFactory`）
+## 2. 302 逐跳清头与明文回源（`media/ScopedHeaderDataSourceFactory`）
 
 这是 MGTV 能否真实出画最容易踩坑的一环，涉及两项安全与兼容性机制：
 
 1. **[Host 白名单与逐跳清头]({{< relref "/docs/appendix/glossary#term-host-allowlist" >}})**：请求上游流地址时需要携带 `Referer` 等源站专用请求头。一旦遇到 HTTP `301/302` 重定向（最多跟随 5 跳），数据源工厂会在每一跳**先清空旧 DataSpec 上的全部请求头**，再调用 `HeaderHostPolicy.isHostAllowed` 检查新目标域名是否仍在允许后缀白名单内——只有命中白名单才重新附上请求头，防止专有请求头在跨域跳转时泄漏给第三方节点。
 2. **[302 明文回源例外]({{< relref "/docs/appendix/glossary#term-cleartext-origin" >}})**：芒果 CDN 边缘节点会把 `https://` 的 `.m3u8` 请求 `302` 重定向到**明文 `http://*.qing.mgtv.com/...`** 节点，且该回源节点强制校验原始协议（若客户端强行改成 `https://` 访问会直接吃 `403`）。因此 `ScopedHeaderDataSourceFactory` 允许白名单内的 `http://` 跳转目标，同时在 `app/src/main/res/xml/network_security_config.xml` 中**仅对 `*.qing.mgtv.com` 放行明文 HTTP**，其余所有域名依旧全局禁止明文流量。
 
-## Anime4K 实时超分与端侧广告静音
+## 3. Anime4K 实时超分与端侧广告静音
 
 原生 ExoPlayer 解码出的音视频帧在送往屏幕和扬声器前，可挂载两条端侧增强管线：
 
-### 视频后处理：Anime4K 实时超分
+### 3.1 视频后处理：Anime4K 实时超分
 
 `PlayerManager` 通过 `androidx.media3:media3-effect` 将 `Anime4kCnnGlEffect` 接入 OpenGL 帧处理管线。着色器脚本位于 `assets/shaders/`（包含标准与强力两套 `2x` / `4x` `.passes` 通道），由纯策略类 `VideoEnhancePolicy` 管理“超分关 / AI 超分 / AI 强力”三档切换。手机播放页的视频信息面板会实时采集帧率与着色器耗时供真机调优。
 
-### 音频旁路：端侧 KWS 广告自动静音
+### 3.2 音频旁路：端侧 KWS 广告自动静音
 
 广告静音全程在设备本地离线推理，不上传任何音频数据：
 
@@ -59,11 +59,11 @@ stateDiagram-v2
     USER_OVERRIDDEN_COOLDOWN --> MONITORING: 冷却 30 秒结束 / 切台重置
 ```
 
-## 退避重试与切备用源（`player/RetryPolicy`）
+## 4. 退避重试与切备用源（`player/RetryPolicy`）
 
 对于常规网络超时或 `500` / `503` 服务端抖动，状态机在当前源上按 `1500 ms`、`3000 ms` 退避重试两次；耗尽后若有备用源则自动切换，全部耗尽才进入错误态提示用户按确认键重置。
 
-## VOD 会话复用同一播放内核的差异点
+## 5. VOD 会话复用同一播放内核的差异点
 
 影视点播复用 `PlayerManager` 与 Media3 硬解管线，但走独立的 VOD 会话入口 `playVod`，不进入直播的频道选源与切台序列。与上文 MGTV 链路的关键差异有三处：
 
@@ -71,7 +71,7 @@ stateDiagram-v2
 - **客户端错误快速失败**：`NoRetryOnClientErrorPolicy` 在 `401` / `403` / `429` / `404` / `410` 上不按常规退避重试，交由 VOD 会话控制器做一次重解析或切换候选线路；该集合的单一权威见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 - **世代与播完态隔离**：VOD 会话带独立世代，切集与重解析的过期回包不提交；播完事件只驱动 VOD 的下一集 / 重播 / 返回动作，不触发直播切台。入口门控与三级宿主见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})。
 
-## 改代码前须知与必跑测试
+## 6. 改代码前须知与必跑测试
 
 改动签名、选源、跳转过滤、重试或广告静音状态机后，先跑对应纯 JVM 单测套件：
 

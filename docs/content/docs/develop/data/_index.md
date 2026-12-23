@@ -21,7 +21,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 | 日志与标识 | `LogTag`、`LogSink`、`LogSanitizer` | 端侧采集与脱敏 | 无状态输出 | 匿名设备标识持久化 |
 
 > [!IMPORTANT]
-> 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#分层单向依赖红线" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
+> 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#3-分层单向依赖红线" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
 
 ## VOD 影视内容数据
 

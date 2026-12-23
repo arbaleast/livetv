@@ -10,7 +10,7 @@ LiveTV 用同一个安装包同时服务两套截然不同的交互方式：电�
 
 本页讲清代码里怎样用**一个入口分流点 + 一个纯净播放宿主**把两端隔离开，互不干扰。
 
-## 页面分流拓扑
+## 1. 页面分流拓扑
 
 ```mermaid
 flowchart TD
@@ -40,11 +40,11 @@ flowchart TD
 
 影视入口是独立于直播切台序列的另一条路径：仅在 Debug 构建且 `VodEntryVisibilityPolicy` 放行时可见，进入后由 `ui/vod/` 的目录、详情、播放三级宿主承接，播放页复用 `PlayerManager` 的 VOD 会话入口而不走直播的选源与切台逻辑，返回逐级退出、不回落直播频道墙。三级界面的交互设计、门控与双端验收条件见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
-### 设备形态判定（`util/DeviceUtils`）
+### 1.1 设备形态判定（`util/DeviceUtils`）
 
 `DeviceUtils.isTvDevice` 检查两个系统信号：`UiModeManager` 当前是否为电视模式（`UI_MODE_TYPE_TELEVISION`），或者系统是否声明了 `FEATURE_LEANBACK` 特性——满足任意一条即判定为电视设备。为了在无模拟器的纯 JVM 单测中覆盖所有组合，代码将判定拆成读取系统服务的薄门面与接收布尔、整型原始值的纯函数重载。
 
-### 原生播放页共享底层与隔离交互（`NativePlayerHostActivity`）
+### 1.2 原生播放页共享底层与隔离交互（`NativePlayerHostActivity`）
 
 电视端的 `TvPlayerActivity` 与手机端的 `MobileNativePlayerActivity` 都继承自 `ui/player/NativePlayerHostActivity`：
 
@@ -52,9 +52,9 @@ flowchart TD
 - **宿主严禁判设备形态**：遥控器按键、选台抽屉焦点或触控亮度手势全部下沉到两个子类各自实现，保证改手机浮层不会把电视遥控器焦点改坏。
 - **双端共用播放布局**：宿主通过 `ActivityPlayerBinding` 加载 `activity_player.xml`；布局中的 `mobile_chrome` 与 `view_tap_catcher` 由子类按端显隐。TV 端保持默认 `GONE`，手机端 `MobileNativePlayerActivity` 在触控初始化时将 `viewTapCatcher` 与 `mobileChrome.chromeRoot` 置为 `VISIBLE`，避免 TV 遥控器焦点落入触控外框。
 
-## 电视端（Android TV）的三个关键机制
+## 2. 电视端（Android TV）的三个关键机制
 
-### 浏览页焦点记忆与 Presenter 生命周期（`MainBrowseFragment`）
+### 2.1 浏览页焦点记忆与 Presenter 生命周期（`MainBrowseFragment`）
 
 在基于 [Leanback]({{< relref "/docs/appendix/glossary#term-leanback" >}}) 的电视首页中，最破坏体验的问题是“刷新完目录或从播放页退回来，高亮框突然跳回第一行第一张卡片”。
 
@@ -63,7 +63,7 @@ flowchart TD
 - **升级弹窗关闭后的焦点归还**：`MainBrowseFragment.restoreFocusAfterUpdateDialog` 先经 `FocusRestorePolicy.shouldRestoreFocusAfterDialogDismiss(hostAlive, drawerOpen, errorPanelVisible)` 守卫，仅在宿主存活、抽屉未打开且错误卡不可见时，于 `view.post` 中把焦点归还主浏览列表；`TvUpdateDialog` 的 `onDismiss` 回调触发该归还。
 - **卡片解绑防泄漏（`ChannelCardPresenter`）**：每个 `ListRow` 持有独立的 Presenter 实例；`onCreateViewHolder` 只从 `parent.context` 取上下文、不缓存 Activity 引用；`onUnbindViewHolder` 清空图片引用，防止已滑出屏幕的视图长期滞留内存。
 
-### 按键拦截必须写在 `dispatchKeyEvent` 而非 `onKeyDown` 的原因
+### 2.2 按键拦截必须写在 `dispatchKeyEvent` 而非 `onKeyDown` 的原因
 
 这是开发 Media3 电视播放页最典型的易错点：
 
@@ -121,7 +121,7 @@ flowchart TD
     end
 ```
 
-### 遥控器连按 300 ms 防抖与跳过不可播台（`TvZapDebouncePolicy`）
+### 2.3 遥控器连按 300 ms 防抖与跳过不可播台（`TvZapDebouncePolicy`）
 
 每次真正切台都要重新请求签名、建立网络连接并初始化解码器。如果用户连按五下 <kbd>下</kbd> 键想跨五个台，每按一下都立刻拉流会导致一串请求堆积卡顿。
 
@@ -130,9 +130,9 @@ flowchart TD
 1. 每次按下方向键，本地立刻在频道环上向前推演一格（`isPlayable` 回调过滤掉当前不可播的频道），并立即刷新左下角切台 OSD（`tv_zap_osd`，含台名、位次/分类与节目位）的台名与位次预告；
 2. 同时重置 **300 ms**（`DEBOUNCE_MS`）计时器；只有用户停手满 300 ms 后，才真正调用 `switchToChannel` 发起一次拉流，同时清空旧频道残留的重试队列。
 
-## 手机与平板端的触控、旋转与画中画
+## 3. 手机与平板端的触控、旋转与画中画
 
-### 触控外框控制器（`MobilePlayerChromeController`）
+### 3.1 触控外框控制器（`MobilePlayerChromeController`）
 
 手机原生播放页与网页兜底页将顶栏、融合底栏（播控按钮 + 节目进度时间轴）、选台抽屉、右侧节目单抽屉、亮度 / 音量滑动提示（HUD）与防误触锁屏按钮统一交由 `MobilePlayerChromeController` 和纯策略 `MobilePlayerChromePolicy` 托管：
 
@@ -144,7 +144,7 @@ flowchart TD
 - **点击即派发与同台收起**：非触控端按确认键或触控端点击其他频道后立即收起抽屉并派发 `SelectChannel`，不等待播放首帧；跨引擎切台先关抽屉再做页面切换。非错误态点击当前频道直接收起抽屉且不重复派发切台；错误态或点击其他频道继续派发 `SelectChannel`。
 - **返回键层级与焦点归还**：返回键依次判定锁屏、更多面板、选台抽屉、节目单抽屉，最后才交还上层导航。关闭选台抽屉后焦点归还频道入口，关闭节目单抽屉后焦点归还“节目单 ›”入口，关闭更多面板后焦点归还打开它的按钮，不落到播放器根节点。
 
-### 按端屏幕方向与旋转处理（`PlayerOrientationPolicy` / `PlayerTransitionHelper` / `PlayerTransitionAndPipPolicy`）
+### 3.2 按端屏幕方向与旋转处理（`PlayerOrientationPolicy` / `PlayerTransitionHelper` / `PlayerTransitionAndPipPolicy`）
 
 三个播放页在 `AndroidManifest.xml` 中均声明自行处理 `orientation|screenSize|screenLayout|smallestScreenSize` 配置变更，旋转屏幕时只重算安全区与挖孔屏内边距（`WindowInsets`），**不重建 Activity、不销毁 ExoPlayer 或 WebView**：
 
@@ -159,13 +159,13 @@ flowchart TD
 
 旋转角到精确方向的纯映射与兜底判定留在 `PlayerTransitionAndPipPolicy`（可纯 JVM 单测；`ORIENTATION_REVERSE_LANDSCAPE` / `ORIENTATION_REVERSE_PORTRAIT` 常量对齐 `ActivityInfo`），`PlayerTransitionHelper` 只保留读取 Intent / 窗口旋转角、投递稳定后恢复任务与调用 `requestedOrientation` 的薄层；`PlayerOrientationPolicy` 负责默认方向与频道恢复兜底。
 
-### 画中画（PiP）六项准入门禁与比例钳制（`PlayerTransitionAndPipPolicy`）
+### 3.3 画中画（PiP）六项准入门禁与比例钳制（`PlayerTransitionAndPipPolicy`）
 
 调用系统进入画中画 API 之前，必须先通过 `PlayerTransitionAndPipPolicy.canEnterPip` 的六项检查：**非电视设备、系统具备 PiP 硬件特性、当前未处于跨引擎切换途中、非播放错误态、播放器已就绪出画、Activity 未处于退出销毁过程**。
 
 同时 Android 系统要求小窗宽高比严格落在 `1:2.39` 至 `2.39:1` 之间（越界会直接抛异常崩溃），`resolvePipAspectRatio` 会将异常或未知视频尺寸兜底为 `16:9`，并将极端宽高比安全钳制在 `[101/240, 238/100]` 闭区间内。
 
-## 改代码前须知与必跑测试
+## 4. 改代码前须知与必跑测试
 
 修改设备判定、按键路由、焦点恢复、旋转或画中画逻辑后，先执行策略层单测：
 

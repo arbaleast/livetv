@@ -8,7 +8,7 @@ aliases: ["/docs/setup", "/docs/dev/setup", "/docs/development"]
 
 本页覆盖从克隆代码、安装工具到编译首个 Debug 安装包并在真机验证首页启动的完整流程。日常增量编译与日志抓取速查见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
-## 前置准备
+## 1. 前置准备
 
 开始前只需要准备两样工具：**JDK 17** 与 **Android SDK（Platform 34 + Build-Tools 34.0.0）**；Gradle 无需手动安装，一律使用仓库自带的 `./gradlew`（自动拉取 Gradle 8.7）。这些版本是本项目的唯一基线，数值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，日常命令见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
@@ -59,9 +59,9 @@ echo $ANDROID_HOME     # 应指向有效的 Android SDK 目录（Windows 用 ech
 > [!WARNING] 不要提交本地配置文件
 > `local.properties` 与签名配置 `keystore.properties` 均已被 `.gitignore` 忽略，包含本机路径与私钥口令，严禁提交入库。
 
-## 三步编译并装到真机
+## 2. 三步编译并装到真机
 
-### 克隆仓库并执行首次编译
+### 2.1 克隆仓库并执行首次编译
 
 在仓库根目录执行（Windows 将 `./gradlew` 换为 `gradlew.bat`）：
 
@@ -76,7 +76,7 @@ cd livetv
 
 **如何确认成功**：终端末尾输出 `BUILD SUCCESSFUL`，且 `ls -lh app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` 能看到约数十 MB 的安装包。首次运行需要下载 Gradle 8.7 与 Media3 依赖，耗时几分钟属正常现象（本地默认优先走国内镜像源加速）。
 
-### 跑一次离线单元测试
+### 2.2 跑一次离线单元测试
 
 无需插手机、也无需启动模拟器，验证本地代码与架构守卫全部通过：
 
@@ -86,7 +86,7 @@ cd livetv
 
 **如何确认成功**：数秒内输出 `BUILD SUCCESSFUL`，600 余个纯 JVM 单元测试全部通过。
 
-### 安装到 64 位设备并拉起首页
+### 2.3 安装到 64 位设备并拉起首页
 
 在手机或电视上开启“开发者选项 → USB 调试”（或无线调试），连接电脑后执行：
 
@@ -98,7 +98,7 @@ adb shell am start -n com.livetv.android/.MainActivity
 
 **如何确认成功**：`adb devices` 状态列为 `device`，`adb install` 返回 `Success`，设备屏幕自动打开 LiveTV 首页（手机呈现频道卡片网格，Android TV 呈现横向焦点行）。
 
-## 首次搭建常见卡点排查
+## 3. 首次搭建常见卡点排查
 
 | 报错关键词 | 根因 | 解决方式 |
 |---|---|---|

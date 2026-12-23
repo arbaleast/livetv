@@ -414,6 +414,80 @@ function mermaidStaticFindings(relPath, text) {
   return out;
 }
 
+const HEADING_NUMBER_EXEMPT = new Set(['相关文档', '参考']);
+
+/**
+ * 检查 develop/ 文档的 H2/H3 编号连续性。
+ * H2 使用 "## N. 标题"，H3 使用 "### N.M 标题"；#### 不编号；
+ * 文末 "## 相关文档" / "## 参考" 豁免。
+ */
+function headingNumberFindings(text) {
+  const out = [];
+  let expectedH2 = 1;
+  let currentH2 = null;
+  let expectedH3 = 1;
+  let inExempt = false;
+  for (const [ln, line] of bodyLines(text)) {
+    const h2 = line.match(/^##\s+(.+?)\s*$/);
+    if (h2) {
+      const title = h2[1];
+      if (HEADING_NUMBER_EXEMPT.has(title)) {
+        inExempt = true;
+        currentH2 = null;
+        expectedH3 = 1;
+        continue;
+      }
+      if (inExempt) {
+        out.push({ line: ln, message: 'HEADING_NUMBER_SEQUENCE: 豁免章节应位于文末，其后不应再有一级章节' });
+      }
+      inExempt = false;
+      const m = title.match(/^(\d+)\.\s+(.+)$/);
+      if (!m) {
+        out.push({ line: ln, message: 'HEADING_NUMBER_FORMAT: 一级章节必须写成 "## N. 标题"' });
+        currentH2 = null;
+        expectedH3 = 1;
+        continue;
+      }
+      const n = Number(m[1]);
+      if (n !== expectedH2) {
+        out.push({ line: ln, message: `HEADING_NUMBER_SEQUENCE: 一级章节编号应为 ${expectedH2}，实际为 ${n}` });
+      }
+      expectedH2 = n + 1;
+      currentH2 = n;
+      expectedH3 = 1;
+      continue;
+    }
+    const h3 = line.match(/^###\s+(.+?)\s*$/);
+    if (!h3 || inExempt) continue;
+    const title = h3[1];
+    const m = title.match(/^(\d+)\.(\d+)\s+(.+)$/);
+    if (!m) {
+      out.push({ line: ln, message: 'HEADING_NUMBER_FORMAT: 二级章节必须写成 "### N.M 标题"' });
+      continue;
+    }
+    if (currentH2 === null) {
+      out.push({ line: ln, message: 'HEADING_NUMBER_SEQUENCE: 二级章节缺少有效的一级章节编号' });
+      continue;
+    }
+    const major = Number(m[1]);
+    const minor = Number(m[2]);
+    if (major !== currentH2 || minor !== expectedH3) {
+      out.push({ line: ln, message: `HEADING_NUMBER_SEQUENCE: 二级章节编号应为 ${currentH2}.${expectedH3}，实际为 ${major}.${minor}` });
+    }
+    expectedH3 = minor + 1;
+  }
+  return out;
+}
+
+function checkDevelopHeadingNumbers(errors, errorsPush, developRoot = path.join(DOCROOT, 'develop')) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const p of walkMd(developRoot).sort()) {
+    if (path.basename(p) === '_index.md') continue;
+    const r = rel(p);
+    for (const f of headingNumberFindings(readText(p))) push(r, f.line, f.message);
+  }
+}
+
 function checkStaticRules(errors, errorsPush) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
   for (const p of walkMd(CONTENT)) {
@@ -466,6 +540,7 @@ function runStatic() {
   checkSymlinks(errors);
   checkDirWhitelist(errors);
   checkDevelopDirWhitelist(errors);
+  checkDevelopHeadingNumbers(errors);
   checkStaticRules(errors);
   if (errors.length) {
     console.log(`文档检查失败，共 ${errors.length} 处问题：`);
@@ -485,6 +560,7 @@ function runStatic() {
   console.log(`  - ${nRelref} 处 relref 目标全部存在；README 相对链接/图片全部存在`);
   console.log('  - 逐级 symlink 拦截：无符号链接');
   console.log('  - 目录白名单：docs/content/docs/ 分区目录、develop/ 子目录全部合法');
+  console.log('  - develop/ 标题编号（## N. / ### N.M）：连续编号，文末相关文档/参考豁免');
   console.log('  - 三层互斥符号：0（archive 豁免）');
   console.log('  - Mermaid 围栏：放行（静态识别器仅作信息用途，OINK 原生渲染）');
   console.log('  - 词法职责边界与源码行号坐标：0（archive 豁免）');
@@ -507,6 +583,7 @@ module.exports = {
   scanSymbols, codePoint, fmBlock, walkMd, walkAll, bodyLines, hugoPath, collectResolvable, isUnder, stripInlineCode,
   checkFrontMatter, checkDuplicateH1, checkDeprecatedPaths, checkRequiredKeyDocs, checkRelrefs, checkReadmeLinks,
   checkSymlinks, findUnexpectedDocsSubdirs, checkDirWhitelist, findUnexpectedDevelopSubdirs, checkDevelopDirWhitelist,
+  headingNumberFindings, checkDevelopHeadingNumbers,
   isArchive, symbolTarget, USER_LIKE, boundaryLeaks, sourceCoordLeaks, internalIdLeaks,
   relrefTarget, inlineCodeSpans, bareOrCodeRelrefFindings,
   archiveBannerPresent, mermaidStaticFindings, checkStaticRules, hasHugo
@@ -1049,6 +1126,14 @@ function runSelfTest() {
       assert.equal(bareOrCodeRelrefFindings('README.md', '{{< relref "/docs/install" >}}').length, 0, 'README 不在门禁范围');
       // 注释短代码 {{</* ... */>}} 不被识别为 relref。
       assert.equal(bareOrCodeRelrefFindings(rp, '{{</* relref "/docs/install" */>}}').length, 0, '注释短代码被误报');
+      // develop/ 标题编号：H2/H3 连续编号，文末相关文档/参考豁免。
+      const goodHeadings = '## 1. 总览\n### 1.1 细节\n### 1.2 细节\n## 2. 收尾\n## 相关文档\n';
+      assert.equal(headingNumberFindings(goodHeadings).length, 0, '合法标题编号被误报');
+      const badHeadings = '## 1. 总览\n### 1.2 跳号\n## 3. 跨号\n';
+      const badHeadingHits = headingNumberFindings(badHeadings);
+      assert.ok(badHeadingHits.some(f => /HEADING_NUMBER_SEQUENCE/.test(f.message)), '标题编号跳号未拦截');
+      assert.ok(headingNumberFindings('## 1. 总览\n### 1.1.1 细节\n').some(f => /HEADING_NUMBER_FORMAT/.test(f.message)), 'H3 编号格式错误未拦截');
+      assert.ok(headingNumberFindings('## 1. 总览\n### 1.1 细节\n## 参考\n## 2. 多余章节\n').some(f => /豁免章节应位于文末/.test(f.message)), '豁免章节后仍有章节未拦截');
     });
 
     group('C5 check-public 合成产物（Mermaid 放行/PrettyURL/环/嵌套 div/严格JSON/archive/_print/同源绝对重定向）', () => {

@@ -8,7 +8,7 @@ aliases: ["/docs/architecture", "/docs/dev/architecture"]
 
 LiveTV 刻意保持**极简工程形态**：整个仓库只有一个 `app` 模块，没有引入 Hilt / Dagger 依赖注入，没有引入 Room 数据库，也没有引入 Retrofit / OkHttp 或协程框架。所有全局对象的创建与组装都在 `LiveTvApplication.kt` 里手写完成，依赖关系集中在这一处。
 
-## 启动到出画链路
+## 1. 启动到出画链路
 
 从桌面图标点开到选定频道出画，启动链路分三步接力：
 
@@ -37,7 +37,7 @@ flowchart TD
 
 除此之外，首页启动后还有一条独立的后台支线：`AppUpdateCoordinator` 按候选源拉取更新清单，做版本号比对和下载校验。清单走自有主源与 GitHub Release 镜像，安装包优先走加速源，裸 GitHub 直连垫底；有新版本时在电视端弹出 `TvUpdateDialog`、在手机端弹出 `MobileUpdateDialog`。
 
-## 源码包结构地图
+## 2. 源码包结构地图
 
 所有业务源码位于 `app/src/main/java/com/livetv/android/` 下，按职责划分为七个顶层包：
 
@@ -68,7 +68,7 @@ app/src/main/java/com/livetv/android/
 
 随包静态资源位于 `app/src/main/assets/`，只存放四类只读资产：央视 18 路频道名录 `cctv_channels.json`、央视 4K 轮播专辑池 `cctv_4k_vod_pool.json`、Anime4K 超分着色器 `shaders/*.passes`，以及端侧广告关键词检测模型 `ad_kws/`。
 
-## 分层单向依赖红线
+## 3. 分层单向依赖红线
 
 分层让状态流转、重试、选源、VOD 内容归约与按键策略脱离 Android 框架，因此这些逻辑可在本地 JVM 上快速跑完大量单元测试，不必等模拟器启动；测试规模与基线的唯一权威见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。
 
@@ -88,13 +88,13 @@ app/src/main/java/com/livetv/android/
 > [!TIP] `ui/shared/` 里并非所有类都两端通用
 > `PlayerUiPreferences`、`PlayerTransitionAndPipPolicy`、`ChannelDrawerModel`、`ChannelDrawerAdapter` 是电视与手机两端共用的；而 `PlayerTransitionHelper`（跨引擎尾帧暂存与防双音轨）和 `ChannelCategoryPolicy` 仅服务于手机触控端与 `webplayer/`。
 
-## 内存与磁盘边界
+## 4. 内存与磁盘边界
 
 业务数据默认只活在进程内存，冷启动重拉；落盘的仅少量偏好与私有文件。逐类的内存态、磁盘落点、归属类与“进程重启后是否保留”见[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，纯数值阈值与版本见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 CCTV-4K 轮播的选集状态是一个进程级例外：它由 `CctvWebEngine` companion object 的持有者 `vodShuffleState`（`AtomicReference<VodShuffleState>`）保管，同样只驻留进程内存，不落盘、不进 DataStore、不写偏好，进程结束即丢失，冷启动从新袋开始。所有入口经主线程的 `mainHandler` 进入，选集经 `pickNextVodWithBag` 以 CAS 原子发布新快照；`AtomicReference` 只为跨入口并发与生命周期回调交错提供兜底，不引入锁竞争或协程切换。切台世代仍由 `CctvWebSwitchGeneration` 把关，选集状态不参与世代判定。选集算法与五入口生命周期契约见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})。
 
-## 改动架构层时的必跑检查
+## 5. 改动架构层时的必跑检查
 
 - 新增或移动了 `player/` 下的文件：运行 `./gradlew testDebugUnitTest --tests "*PlayerLayerPurityTest" --console=plain --no-daemon`，确认未违反零 Android 依赖契约。
 - 修改了包结构或全局装配：运行交付前全量命令 `./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon`。

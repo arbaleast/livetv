@@ -14,7 +14,7 @@ weight: 60
 结论 → 对播放架构的判断
 ```
 
-## 机制定位与目标
+## 1. 机制定位与目标
 
 CCTV 鉴权按频道、按时间签发一次性播放凭证，防止直链被长期固定分发。
 
@@ -25,9 +25,9 @@ CCTV 鉴权按频道、按时间签发一次性播放凭证，防止直链被长
 > [!WARNING]+ 鉴权成功不等于直接出画
 > 鉴权拿到的分片是明文 MPEG-TS 容器，但视频 NAL 载荷另有加密层，原生直连未解密会得到灰屏与花屏。这一加密层的取证结论见[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})，已落地的本地解密链路见 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。本篇下述鉴权机制本身保持不变。
 
-## 鉴权协议与签名构成
+## 2. 鉴权协议与签名构成
 
-### 一次鉴权请求
+### 2.1 一次鉴权请求
 
 ```text
 GET https://vdnx.live.cntv.cn/api/v3/vdn/live
@@ -39,7 +39,7 @@ Header: auth-key = 1797157423596-149-d8b5517c58e19338a5a00515712471ef
 - `auth-key` 是签名头，由三段拼成：`{hbss}-{3 位随机数}-{32 位 md5}`。
 - 缺少签名头返回 `status:20`，签名参数不匹配返回 `status:25`，都不给流地址。
 
-### 签名算法
+### 2.2 签名算法
 
 签名明文是四段字符串直接拼接，取标准 MD5 后转小写：
 
@@ -56,7 +56,7 @@ auth-key = hbss + "-" + rand + "-" + md5(channel + hbss + rand + 固定指纹盐
 
 官方脚本里那个同名的 `setH5Str` 函数经实测就是标准 MD5（`setH5Str('abc')` 与标准 MD5 逐字符一致），不是 HMAC，也不是自研哈希。
 
-### 固定指纹盐而非设备指纹
+### 2.3 固定指纹盐而非设备指纹
 
 签名里的 `fp` 容易误认为设备指纹，但三项事实证明它是官方下发的固定常量：
 
@@ -66,13 +66,13 @@ auth-key = hbss + "-" + rand + "-" + md5(channel + hbss + rand + 固定指纹盐
 
 因此它是一道公开的固定盐，不是绑定用户设备的凭据。这一点决定了应用可以完全离线复现签名，无需模拟设备指纹运行时。
 
-### 签发出的流格式特征
+### 2.4 签发出的流格式特征
 
 鉴权响应的 `manifest.hls_cdrm` 给出 HLS master 地址，下面挂多档清晰度（高清到标清）。沿 master → media playlist → 分片一路拉取，分片的**容器**是标准 MPEG-TS（每 188 字节一个 `0x47` 同步字节，`Content-Type: video/MP2T`）。
 
 容器可拉取只是必要条件：分片内的视频载荷另有加密层，直接喂给 Media3 会解出灰屏与花屏。这层加密的取证与本地解密实现不在本篇职责内，见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})与[逆向研究档案]({{< relref "/docs/archive/cctv-stream-decrypt-reverse" >}})。
 
-## 验证事实
+## 3. 验证事实
 
 | 维度 | 结果 |
 |---|---|
@@ -85,7 +85,7 @@ auth-key = hbss + "-" + rand + "-" + md5(channel + hbss + rand + 固定指纹盐
 
 个别频道（如 CCTV-3 / CCTV-8 部分时段）会返回 `ack=yes / status=2 / play=0` 并附带面向移动端网页的时段软提示，但 `manifest.hls_cdrm` 依然完整下发含音视频轨的 HLS 流，同样按有效鉴权放行；若真遇空流则由起播失败回退机制接管。
 
-## 架构结论
+## 4. 架构结论
 
 鉴权可由本地复现签名算法完成，不依赖 WebView 运行官方脚本；鉴权链路收敛为：
 
