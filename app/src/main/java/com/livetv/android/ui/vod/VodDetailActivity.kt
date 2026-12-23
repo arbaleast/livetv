@@ -184,15 +184,58 @@ class VodDetailActivity : AppCompatActivity() {
                     is VodDiscoveryResult.Failure -> VodDetailResult.Failure(mapError(discovery.error))
                 }
             }
+            val isFallbackDegraded = result is VodDetailResult.Failure && state.detail == null
+            val effectiveResult = if (isFallbackDegraded) {
+                VodDetailResult.Success(buildFallbackDetail(work))
+            } else {
+                result
+            }
             state = VodDetailUiReducer.reduce(
                 state,
-                VodDetailEvent.DetailResult(work.workId, generation, result),
+                VodDetailEvent.DetailResult(work.workId, generation, effectiveResult),
             )
             render()
+            if (isFallbackDegraded) {
+                showHint("详情暂未获取 · 点击重试", retry = {
+                    val gen = VodHostWiring.catalogCoordinator.nextDetailGeneration(work.siteKey, work.workId)
+                    state = VodDetailUiReducer.reduce(state, VodDetailEvent.SwitchWork(work.workId, gen))
+                    render()
+                    loadDetail(gen)
+                })
+            }
             state.activeSeasonNumber?.let { seasonNumber ->
                 ensureSeasonEpisodesLoaded(seasonNumber)
             }
         }
+    }
+
+    private fun buildFallbackDetail(summary: VodWorkSummary): VodWorkDetail {
+        val isMovie = resolveMediaType(summary.categoryId) == "movie"
+        val defaultEpisode = VodEpisode(
+            title = if (isMovie) "正片" else "第 1 集",
+            ref = VodEpisodeRef(
+                siteKey = summary.siteKey,
+                workId = summary.workId,
+                sourceId = "s1",
+                episodeId = "s1e1",
+                playPageUrl = null,
+                providerId = summary.siteKey,
+            ),
+        )
+        val fallbackSeason = VodSeason(
+            seasonNumber = 1,
+            title = if (isMovie) "正片" else "第 1 季",
+            episodes = listOf(defaultEpisode),
+        )
+        return VodWorkDetail(
+            siteKey = summary.siteKey,
+            workId = summary.workId,
+            title = summary.title,
+            posterUrl = summary.posterUrl,
+            synopsis = summary.subtitle.orEmpty(),
+            year = summary.year,
+            seasons = listOf(fallbackSeason),
+        )
     }
 
     /**
