@@ -260,7 +260,23 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:paddingStart="10dp"
+                        android:paddingEnd="8dp"
                         android:textColor="@color/cb_drawer_text_tertiary"
+                        android:textSize="@dimen/stage_text_caption"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/vodSourceCheckRetry"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:paddingStart="8dp"
+                        android:paddingTop="4dp"
+                        android:paddingEnd="2dp"
+                        android:paddingBottom="4dp"
+                        android:text="重新检查"
+                        android:textColor="@color/cb_on_dark_text"
                         android:textSize="@dimen/stage_text_caption"
                         android:visibility="gone" />
                 </LinearLayout>

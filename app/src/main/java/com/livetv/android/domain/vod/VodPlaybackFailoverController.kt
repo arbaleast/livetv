@@ -184,6 +184,25 @@ class VodPlaybackFailoverController(
     }
 
     /**
+     * 后台增量追加备用候选：按线路稳定标识去重合并进候选池。
+     *
+     * 绝不推进世代、不覆盖当前活跃候选、不重置 `attemptedKeys` / `sessionSkippedKeys` /
+     * 负缓存等已失败源记录，也不触发任何状态回调；供三源并发首候选即播后的慢源补充使用。
+     */
+    @Synchronized
+    fun appendCandidates(candidates: List<VodAutoSourceCandidate>): List<VodAutoSourceCandidate> {
+        if (candidates.isEmpty()) return emptyList()
+        val existing = pool.mapTo(HashSet()) { it.negativeKey() }
+        val added = ArrayList<VodAutoSourceCandidate>()
+        for (candidate in candidates) {
+            val key = candidate.negativeKey()
+            if (existing.add(key)) added += candidate
+        }
+        if (added.isNotEmpty()) pool = pool + added
+        return added
+    }
+
+    /**
      * 用户主动触发「换一条」：
      * - 将当前候选记入当前会话临时跳过集（[sessionSkippedKeys]），**严禁**写入全局负缓存；
      * - 按第一优先组 `ikanbot → ncat22`（结合历史质量）→ 兜底 `xingfan` 顺延切换；

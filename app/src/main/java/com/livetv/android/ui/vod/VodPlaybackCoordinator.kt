@@ -7,11 +7,13 @@ import android.os.SystemClock
 import com.livetv.android.data.vod.VodLocalLibraryStore
 import com.livetv.android.data.vod.VodPreparationOutcome
 import com.livetv.android.data.vod.VodWorkLookupRequest
-import com.livetv.android.data.vod.VodWorkLookupResult
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.vod.VodAutoSourceCandidate
 import com.livetv.android.domain.vod.VodAutoSourceSelector
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodEpisodeKey
+import com.livetv.android.domain.vod.VodEpisodeNumberMatcher
 import com.livetv.android.domain.vod.VodEpisodePlayableIndex
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodFailoverDecision
@@ -24,16 +26,20 @@ import com.livetv.android.domain.vod.VodPlaybackFailoverController
 import com.livetv.android.domain.vod.VodPlaybackStatus
 import com.livetv.android.domain.vod.VodPlaybackSurface
 import com.livetv.android.domain.vod.VodPlaybackSwitchTrigger
+import com.livetv.android.domain.vod.VodProgressiveDecision
+import com.livetv.android.domain.vod.VodProgressivePlaybackPlanner
 import com.livetv.android.domain.vod.VodQualityOutcome
 import com.livetv.android.domain.vod.VodRequestStage
+import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSourceResolver
 import com.livetv.android.domain.vod.VodTimelineContinuityAction
+import com.livetv.android.domain.vod.VodTtffRecorder
+import com.livetv.android.domain.vod.VodWorkLookupSummary
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlayerManager
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 播放页本地统计口径：有效播放只累计 `isPlaying == true` 的连续区间；重缓冲只在
@@ -163,6 +169,8 @@ internal class VodPlaybackCoordinator(
     private val offlineProvider: () -> Boolean,
     private val callbacks: Callbacks,
     private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val logSink: LogSink = NoOpLogSink,
+    private val clickAtMs: Long? = null,
 ) {
 
     interface Callbacks {
@@ -177,12 +185,22 @@ internal class VodPlaybackCoordinator(
     private val statsTracker = VodPlaybackStatsTracker(clockMs)
     private val lookupExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val lookupSeq = AtomicLong(0L)
+    private val sessionPlanner = VodProgressivePlaybackPlanner()
+    private val ttffRecorder = VodTtffRecorder(
+        logSink = logSink,
+        clockMs = clockMs,
+        clickAtMs = clickAtMs,
+    )
 
     private var resolvedPlayableIndex: VodEpisodePlayableIndex? = playableIndex
     private var resolvedEpisodeCandidates: List<VodPlayCandidate> = emptyList()
     private var activeEpisodeRef: VodEpisodeRef? = null
     private var currentIndex: Int = 0
+    private var currentEpisodeNumber: Int = 1
+    private var activeSession: Long = 0L
+    private var activeResumeMs: Long? = null
+    private var progressiveSessionActive: Boolean = false
+    private var hasRenderedFirstFrame: Boolean = false
     private var lineCandidates: List<VodLineCandidate> = emptyList()
     private var activeLineIndex: Int = -1
     private var refetchGeneration: Long = 0L
@@ -278,95 +296,203 @@ internal class VodPlaybackCoordinator(
         flushPlayedDuration()
         statsTracker.resetForNewPlayback(resetTotal = true)
         currentIndex = index
+        resolvedEpisodeCandidates = emptyList()
+        progressiveSessionActive = false
+        hasRenderedFirstFrame = false
         lineCandidates = emptyList()
         activeLineIndex = -1
         refetchGeneration = 0L
         playStartedAtMs = clockMs()
 
         val episode = ordered[index]
+        val episodeNumber = VodEpisodeNumberMatcher.resolveEpisodeNumber(
+            rawTitle = episode.title,
+            expectedSeasonNumber = seasonNumber,
+        ) ?: (index + 1)
+        currentEpisodeNumber = episodeNumber
+        val session = sessionPlanner.beginSession(VodEpisodeKey(seasonNumber, episodeNumber))
+        activeSession = session
         val resumeMs = startPositionMs ?: localLibraryStore.findProgress(work.workId)
-            ?.takeIf { it.seasonNumber == seasonNumber && it.episodeNumber == index + 1 }
+            ?.takeIf { it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber }
             ?.positionMs
             ?.takeIf { it > 0L }
+        activeResumeMs = resumeMs
 
-        val resolvedRef = resolveEpisodeRefForIndex(index, episode.ref)
+        val resolvedRef = resolveEpisodeRefForIndex(episodeNumber, episode.ref)
         if (resolvedRef.siteKey.equals("tmdb", ignoreCase = true)) {
+            progressiveSessionActive = true
             callbacks.onEpisodeStarted(index, episode)
-            resolveMetadataCandidatesInBackground(index, resumeMs)
+            resolveMetadataCandidatesInBackground(index, episodeNumber, resumeMs, session)
             return
         }
 
         activeEpisodeRef = resolvedRef
         scheduleFirstFrameWatchdog(index)
-        playerManager.playVod(resolvedRef, VodHostWiring.resolverFor(resolvedRef.siteKey), resumeMs)
+        playerManager.playVod(resolvedRef, timedResolver(resolvedRef.siteKey, session), resumeMs)
         callbacks.onEpisodeStarted(index, episode)
     }
 
-    /** 后台 IO 线程按作品元数据反查三站（ikanbot → ncat22 → xingfan），严禁阻塞主线程。 */
+    /**
+     * 后台 IO 线程按作品元数据三源并发渐进式反查（ikanbot / ncat22 / xingfan 并发上限 3）。
+     *
+     * 首个有效候选到达即起播，慢源后续返回仅增量补充备用池；所有回调均校验当前会话世代。
+     */
     private fun resolveMetadataCandidatesInBackground(
         index: Int,
+        episodeNumber: Int,
         resumeMs: Long?,
+        session: Long,
     ) {
-        val token = lookupSeq.incrementAndGet()
         val request = VodWorkLookupRequest(
             titleZh = work.title,
             originalTitle = null,
             year = work.year,
             mediaType = work.categoryId.ifBlank { if (ordered.size > 1) "tv" else "movie" },
             seasonNumber = seasonNumber,
-            episodeNumber = index + 1,
+            episodeNumber = episodeNumber,
+            workId = work.workId,
         )
         lookupExecutor.execute {
-            val result = runCatching {
-                VodHostWiring.workCandidateResolver().resolve(request)
-            }.getOrElse {
-                VodWorkLookupResult.NotFound("片源解析失败，请稍后重试")
-            }
-            mainHandler.post {
-                if (lookupSeq.get() != token || currentIndex != index) return@post
-                runCatching {
-                    when (result) {
-                        is VodWorkLookupResult.NotFound -> callbacks.onFatalError(result.reason)
-                        is VodWorkLookupResult.Success -> {
-                            resolvedPlayableIndex = result.playableIndex
-                            resolvedEpisodeCandidates = result.candidates
-                            val logicalEpisodeKey = "s${seasonNumber}e${index + 1}"
-                            val autoCandidates = result.candidates.map { candidate ->
-                                VodAutoSourceCandidate(
-                                    siteKey = candidate.siteKey,
-                                    providerId = candidate.providerId,
-                                    sourceId = candidate.sourceId,
-                                    mediaUrl = "https://resolved.invalid/${candidate.siteKey}/${candidate.sourceId}/$logicalEpisodeKey",
-                                    matchStatus = VodMatchStatus.EXACT_MATCH,
-                                    displayName = candidate.displayName,
-                                    episodeId = logicalEpisodeKey,
-                                )
+            val outcome = runCatching {
+                VodHostWiring.workCandidateResolver().resolveProgressive(
+                    request = request,
+                    onCandidateReady = { candidate, _ ->
+                        mainHandler.post { handleProgressiveCandidate(session, index, resumeMs, candidate) }
+                    },
+                    onAllCompleted = { summary ->
+                        mainHandler.post { handleProgressiveCompleted(session, index, resumeMs, summary) }
+                    },
+                    onFirstCandidateMeta = { candidate, fromCache ->
+                        mainHandler.post {
+                            if (sessionPlanner.isCurrent(session) && currentIndex == index) {
+                                val label = candidate.displayName.trim()
+                                    .ifBlank { readableSourceDisplayName(candidate.siteKey) }
+                                ttffRecorder.onFirstCandidate(label, fromCache)
                             }
-                            val first = result.candidates.first()
-                            activeEpisodeRef = first.episodeRef
-                            failoverController.beginPlayback(
-                                autoCandidates.first(),
-                                autoCandidates,
-                                durationProvider(),
-                            )
-                            scheduleFirstFrameWatchdog(index)
-                            playerManager.playVod(
-                                first.episodeRef,
-                                VodHostWiring.resolverFor(first.siteKey),
-                                resumeMs,
-                            )
                         }
+                    },
+                )
+            }
+            outcome.onFailure {
+                mainHandler.post {
+                    if (sessionPlanner.isCurrent(session) && currentIndex == index) {
+                        callbacks.onFatalError("片源解析异常，请稍后重试")
                     }
-                }.onFailure {
-                    callbacks.onFatalError("片源解析异常，请稍后重试")
                 }
+            }
+        }
+    }
+
+    private fun handleProgressiveCandidate(
+        session: Long,
+        index: Int,
+        resumeMs: Long?,
+        candidate: VodPlayCandidate,
+    ) {
+        if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
+        val decision = sessionPlanner.onCandidateReady(session, candidate)
+        when (decision) {
+            is VodProgressiveDecision.StartPlayback -> {
+                addResolvedCandidate(candidate)
+                playProgressiveCandidate(decision.candidate, index, resumeMs, session)
+            }
+            is VodProgressiveDecision.AppendBackup -> {
+                addResolvedCandidate(candidate)
+                failoverController.appendCandidates(listOf(toAutoCandidate(decision.candidate)))
+            }
+            else -> Unit
+        }
+    }
+
+    private fun handleProgressiveCompleted(
+        session: Long,
+        index: Int,
+        resumeMs: Long?,
+        summary: VodWorkLookupSummary,
+    ) {
+        if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
+        if (summary.candidates.isNotEmpty()) {
+            resolvedPlayableIndex = summary.playableIndex
+        }
+        when (val decision = sessionPlanner.onSourcesCompleted(session, summary)) {
+            is VodProgressiveDecision.StartPlayback -> {
+                addResolvedCandidate(decision.candidate)
+                playProgressiveCandidate(decision.candidate, index, resumeMs, session)
+            }
+            is VodProgressiveDecision.NoPlayableSource -> callbacks.onFatalError(decision.reason)
+            else -> Unit
+        }
+    }
+
+    private fun addResolvedCandidate(candidate: VodPlayCandidate) {
+        val key = candidateSessionKey(candidate)
+        if (resolvedEpisodeCandidates.none { candidateSessionKey(it) == key }) {
+            resolvedEpisodeCandidates = resolvedEpisodeCandidates + candidate
+        }
+    }
+
+    private fun playProgressiveCandidate(
+        candidate: VodPlayCandidate,
+        index: Int,
+        resumeMs: Long?,
+        session: Long,
+    ) {
+        if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
+        hasRenderedFirstFrame = false
+        activeEpisodeRef = candidate.episodeRef
+        val failedKeys = sessionPlanner.failedCandidateKeys()
+        val autoCandidates = resolvedEpisodeCandidates
+            .filter { candidateSessionKey(it) !in failedKeys }
+            .map { toAutoCandidate(it) }
+        val firstAuto = toAutoCandidate(candidate)
+        failoverController.beginPlayback(firstAuto, autoCandidates, durationProvider())
+        scheduleFirstFrameWatchdog(index)
+        playerManager.playVod(
+            candidate.episodeRef,
+            timedResolver(candidate.siteKey, session),
+            resumeMs,
+        )
+    }
+
+    private fun toAutoCandidate(candidate: VodPlayCandidate): VodAutoSourceCandidate {
+        val logicalEpisodeKey = "s${seasonNumber}e${currentEpisodeNumber}"
+        return VodAutoSourceCandidate(
+            siteKey = candidate.siteKey,
+            providerId = candidate.providerId,
+            sourceId = candidate.sourceId,
+            mediaUrl = "https://resolved.invalid/${candidate.siteKey}/${candidate.sourceId}/$logicalEpisodeKey",
+            matchStatus = VodMatchStatus.EXACT_MATCH,
+            displayName = candidate.displayName,
+            episodeId = logicalEpisodeKey,
+        )
+    }
+
+    private fun candidateSessionKey(candidate: VodPlayCandidate): String = listOf(
+        candidate.siteKey,
+        candidate.providerId,
+        candidate.sourceId,
+        candidate.episodeRef.episodeId,
+    ).joinToString("|")
+
+    /** 包装解析委托：媒体地址解析成功时记录阶段 C；仅透传结果，不缓存媒体地址。 */
+    private fun timedResolver(siteKey: String, session: Long): VodSourceResolver {
+        val delegate = VodHostWiring.resolverFor(siteKey)
+        return object : VodSourceResolver {
+            override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult {
+                val result = delegate.resolve(ref, forceRefresh)
+                if (result is VodResolveResult.Success) {
+                    mainHandler.post {
+                        if (sessionPlanner.isCurrent(session)) ttffRecorder.onMediaUrlResolved()
+                    }
+                }
+                return result
             }
         }
     }
 
     fun release() {
         cancelFirstFrameWatchdog()
-        lookupSeq.incrementAndGet()
+        sessionPlanner.cancelSession()
         lookupExecutor.shutdownNow()
     }
 
@@ -403,13 +529,18 @@ internal class VodPlaybackCoordinator(
 
     fun clearNotice() = failoverController.clearNotice()
 
+    /** 播放页已显示（阶段 A 起点）；由宿主在首帧布局完成、发起起播前调用。 */
+    fun onPlayerPageShown() {
+        ttffRecorder.onPlayerPageShown()
+    }
+
     fun saveProgress(positionMs: Long) {
         if (positionMs < 0L || work.workId.isBlank()) return
         runCatching {
             localLibraryStore.recordWatchProgress(
                 workId = work.workId,
                 seasonNumber = seasonNumber,
-                episodeNumber = currentIndex + 1,
+                episodeNumber = currentEpisodeNumber,
                 positionMs = positionMs,
             )
         }
@@ -426,8 +557,30 @@ internal class VodPlaybackCoordinator(
         }
     }
 
-    fun handlePlaybackError(error: PlaybackError) {
+    /**
+     * 处理播放错误；返回 true 表示已由渐进式候选池接管（等待慢源接力或已上报终态），
+     * 宿主不得再派发 Fatal 覆盖加载/切源等待态。
+     */
+    fun handlePlaybackError(error: PlaybackError, fatal: Boolean = false): Boolean {
         statsTracker.onPlaybackError()
+        if (fatal && progressiveSessionActive && !hasRenderedFirstFrame) {
+            val session = activeSession
+            val activeCandidate = sessionPlanner.activeCandidate()
+            if (sessionPlanner.isCurrent(session) && activeCandidate != null) {
+                when (val decision = sessionPlanner.onPlaybackAttemptFailed(session, activeCandidate)) {
+                    is VodProgressiveDecision.StartPlayback -> {
+                        playProgressiveCandidate(decision.candidate, currentIndex, activeResumeMs, session)
+                        return true
+                    }
+                    VodProgressiveDecision.AwaitMoreSources -> return true
+                    is VodProgressiveDecision.NoPlayableSource -> {
+                        callbacks.onFatalError(decision.reason)
+                        return true
+                    }
+                    else -> Unit
+                }
+            }
+        }
         val siteError: VodSiteError = when (error) {
             is PlaybackError.HttpStatus -> VodSiteError.HttpStatus(error.code, VodRequestStage.MEDIA)
             PlaybackError.Network -> VodSiteError.NetworkUnavailable
@@ -458,6 +611,7 @@ internal class VodPlaybackCoordinator(
         if (decision is VodFailoverDecision.RefetchedSameSource) {
             callbacks.onRefetchGeneration(decision.generation)
         }
+        return false
     }
 
     fun onVideoSizeChanged(width: Int, height: Int) {
@@ -471,6 +625,8 @@ internal class VodPlaybackCoordinator(
     fun onFirstFrameRendered() {
         cancelFirstFrameWatchdog()
         statsTracker.onFirstFrame()
+        hasRenderedFirstFrame = true
+        ttffRecorder.onFirstFrameRendered()
         failoverController.observeTimeToFirstFrame((clockMs() - playStartedAtMs).coerceAtLeast(0L))
         syncLinesFromManager()
     }
@@ -515,10 +671,10 @@ internal class VodPlaybackCoordinator(
         failoverController.observePlayedDuration(total)
     }
 
-    private fun resolveEpisodeRefForIndex(index: Int, fallback: VodEpisodeRef): VodEpisodeRef {
+    private fun resolveEpisodeRefForIndex(episodeNumber: Int, fallback: VodEpisodeRef): VodEpisodeRef {
         val idx = resolvedPlayableIndex ?: return fallback
         val resolution = failoverController.selectEpisodeCandidates(
-            targetEpisode = VodEpisodeKey(seasonNumber, index + 1),
+            targetEpisode = VodEpisodeKey(seasonNumber, episodeNumber),
             playableIndex = idx,
         )
         if (resolution.orderedCandidates.isNotEmpty()) {
@@ -530,12 +686,12 @@ internal class VodPlaybackCoordinator(
     private fun syncFailoverPool() {
         val ref = activeEpisodeRef ?: currentEpisode()?.ref ?: return
         if (ref.siteKey.equals("tmdb", ignoreCase = true)) return
-        // 多站反查候选已在 resolveMetadataCandidatesInBackground 中初始化进 failoverController，
-        // 切源/换一条期间不得再次调用 beginPlayback 覆盖 sessionSkippedKeys。
-        if (resolvedEpisodeCandidates.size > 1) return
+        // 渐进式反查候选已在候选回调中初始化进 failoverController，
+        // 切源/换一条/后台增量补充期间不得再次调用 beginPlayback 覆盖 sessionSkippedKeys 与已失败源记录。
+        if (resolvedEpisodeCandidates.isNotEmpty()) return
         val stableProviderId = ref.providerId.trim().ifBlank { ref.siteKey }
         val stableSourceId = ref.sourceId.trim().ifBlank { "default" }
-        val stableEpisodeId = ref.episodeId.trim().ifBlank { "s${seasonNumber}e${currentIndex + 1}" }
+        val stableEpisodeId = ref.episodeId.trim().ifBlank { "s${seasonNumber}e${currentEpisodeNumber}" }
         val displayName = resolvedEpisodeCandidates
             .firstOrNull { it.siteKey == ref.siteKey && it.sourceId == ref.sourceId }
             ?.displayName

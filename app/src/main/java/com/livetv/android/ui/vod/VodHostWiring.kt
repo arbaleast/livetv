@@ -472,11 +472,17 @@ object VodHostWiring {
         }
     }
 
-    /** L3 后台按需反查三站映射桥接（ikanbot → ncat22 → xingfan）。 */
-    fun workCandidateResolver(): VodWorkCandidateResolver = VodWorkCandidateResolver(
-        sitePriority = VodWorkCandidateResolver.DEFAULT_SITE_PRIORITY,
-        catalogLoaderProvider = ::catalogLoader,
-    )
+    @Volatile
+    private var cachedWorkCandidateResolver: VodWorkCandidateResolver? = null
+
+    /** L2/L3 共享后台反查三站映射桥接（ikanbot → ncat22 → xingfan），单例保活按季内存缓存。 */
+    fun workCandidateResolver(): VodWorkCandidateResolver =
+        cachedWorkCandidateResolver ?: synchronized(this) {
+            cachedWorkCandidateResolver ?: VodWorkCandidateResolver(
+                sitePriority = VodWorkCandidateResolver.DEFAULT_SITE_PRIORITY,
+                catalogLoaderProvider = ::catalogLoader,
+            ).also { cachedWorkCandidateResolver = it }
+        }
 
     /** 解析点播入口三态：未配置隐藏、断网读缓存、无缓存可重试。 */
     fun resolveEntryState(context: Context, isOnline: Boolean): VodDiscoveryEntryState {

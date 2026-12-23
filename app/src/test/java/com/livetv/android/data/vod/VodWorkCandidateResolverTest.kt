@@ -20,6 +20,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** L2 按季拉集缓存与 L3 后台三站反查桥接纯 JVM 单测（零网络、零个人域名）。 */
 class VodWorkCandidateResolverTest {
@@ -37,6 +42,29 @@ class VodWorkCandidateResolverTest {
 
         override fun searchPage(query: String, page: Int): VodSearchPageResult =
             VodSearchPageResult.Success(page, searchResults, hasMore = false, totalCount = searchResults.size)
+    }
+
+    private class GatedCatalogLoader(
+        private val searchResults: List<VodWorkSummary>,
+        private val detailByWorkId: Map<String, VodWorkDetail>,
+        private val searchStarted: CountDownLatch? = null,
+        private val searchRelease: CountDownLatch? = null,
+    ) : VodCatalogLoader {
+        val searchCalls = AtomicInteger(0)
+
+        override fun loadPage(categoryId: String, page: Int): VodPageResult =
+            VodPageResult.PageError(page, VodLoadError.UPSTREAM)
+
+        override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+            detailByWorkId[workId]?.let { VodDetailResult.Success(it) }
+                ?: VodDetailResult.Failure(VodLoadError.UPSTREAM)
+
+        override fun searchPage(query: String, page: Int): VodSearchPageResult {
+            searchCalls.incrementAndGet()
+            searchStarted?.countDown()
+            searchRelease?.await(3, TimeUnit.SECONDS)
+            return VodSearchPageResult.Success(page, searchResults, hasMore = false, totalCount = searchResults.size)
+        }
     }
 
     private fun work(site: String, id: String, title: String, year: Int?) = VodWorkSummary(
@@ -312,5 +340,238 @@ class VodWorkCandidateResolverTest {
         val secondTimeout = controller.onFirstFrameFailed()
         assertTrue(secondTimeout is com.livetv.android.domain.vod.VodFailoverDecision.AwaitingUserConfirm)
         assertTrue("全部候选首帧超时耗尽必须通知终态关闭 Loading", fatalCalled)
+    }
+
+    @Test
+    fun `resolve uses unified episode number matcher and never shifts missing or special episodes by index`() {
+        val specialAndSparseDetail = VodWorkDetail(
+            siteKey = "ikanbot",
+            workId = "ik-sparse",
+            title = "稀疏剧集",
+            posterUrl = "",
+            synopsis = "",
+            sourcesState = VodAsyncSourcesState.Loaded(
+                listOf(
+                    VodSourceGroup(
+                        sourceId = "s1",
+                        providerId = "ik-prov",
+                        displayName = "高速云",
+                        availability = VodSourceAvailability.AVAILABLE,
+                        episodes = listOf(
+                            VodEpisode(
+                                title = "特别篇 花絮",
+                                ref = VodEpisodeRef("ikanbot", "ik-sparse", "s1", "ep-sp", null, "ik-prov"),
+                            ),
+                            VodEpisode(
+                                title = "第03集",
+                                ref = VodEpisodeRef("ikanbot", "ik-sparse", "s1", "ep-3", null, "ik-prov"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val loader = FakeCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-sparse", "稀疏剧集", 2024)),
+            detailByWorkId = mapOf("ik-sparse" to specialAndSparseDetail),
+        )
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot"),
+            catalogLoaderProvider = { if (it == "ikanbot") loader else null },
+        )
+
+        // 第 2 集在来源中缺失，不得把「第03集」按数组下标错配到第 2 集
+        val ep2 = resolver.resolve(
+            VodWorkLookupRequest(
+                workId = "tmdb-sparse",
+                titleZh = "稀疏剧集",
+                year = 2024,
+                mediaType = "tv",
+                seasonNumber = 1,
+                episodeNumber = 2,
+            ),
+        )
+        assertTrue(ep2 is VodWorkLookupResult.NotFound)
+
+        // 第 3 集精确命中 ep-3
+        val ep3 = resolver.resolve(
+            VodWorkLookupRequest(
+                workId = "tmdb-sparse",
+                titleZh = "稀疏剧集",
+                year = 2024,
+                mediaType = "tv",
+                seasonNumber = 1,
+                episodeNumber = 3,
+            ),
+        )
+        assertTrue(ep3 is VodWorkLookupResult.Success)
+        assertEquals("ep-3", (ep3 as VodWorkLookupResult.Success).candidates.first().episodeRef.episodeId)
+    }
+
+    @Test
+    fun `progressive resolve starts on fast site before slow sites and appends them only as backup`() {
+        val slowStarted = CountDownLatch(2)
+        val slowRelease = CountDownLatch(2)
+        val fastLoader = FakeCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-fast", "竞速剧", 2024)),
+            detailByWorkId = mapOf("ik-fast" to detailWithGroup("ikanbot", "ik-fast", "s1", "优选线路", 12)),
+        )
+        val ncatLoader = GatedCatalogLoader(
+            searchResults = listOf(work("ncat22", "nc-slow", "竞速剧", 2024)),
+            detailByWorkId = mapOf("nc-slow" to detailWithGroup("ncat22", "nc-slow", "s2", "高速线路", 12)),
+            searchStarted = slowStarted,
+            searchRelease = slowRelease,
+        )
+        val xingfanLoader = GatedCatalogLoader(
+            searchResults = listOf(work("xingfan", "xf-slow", "竞速剧", 2024)),
+            detailByWorkId = mapOf("xf-slow" to detailWithGroup("xingfan", "xf-slow", "s3", "云播线路", 12)),
+            searchStarted = slowStarted,
+            searchRelease = slowRelease,
+        )
+        val loaders = mapOf("ikanbot" to fastLoader, "ncat22" to ncatLoader, "xingfan" to xingfanLoader)
+        val resolver = VodWorkCandidateResolver(catalogLoaderProvider = { loaders[it] })
+
+        val ready = CopyOnWriteArrayList<Pair<String, Boolean>>()
+        val firstMeta = AtomicReference<Pair<String, Boolean>>()
+        val firstReady = CountDownLatch(1)
+        val allDone = CountDownLatch(1)
+        val summary = AtomicReference<com.livetv.android.domain.vod.VodWorkLookupSummary>()
+
+        resolver.resolveProgressive(
+            request = VodWorkLookupRequest(
+                titleZh = "竞速剧",
+                year = 2024,
+                mediaType = "tv",
+                seasonNumber = 1,
+                episodeNumber = 3,
+            ),
+            onCandidateReady = { candidate, isFirst ->
+                ready += candidate.siteKey to isFirst
+                if (isFirst) firstReady.countDown()
+            },
+            onAllCompleted = { completed -> summary.set(completed); allDone.countDown() },
+            onFirstCandidateMeta = { candidate, fromCache -> firstMeta.set(candidate.siteKey to fromCache) },
+        )
+
+        // 快源立即回调，此时两个慢源已并发启动但尚未返回
+        assertTrue("快源必须立即回调首候选", firstReady.await(2, TimeUnit.SECONDS))
+        assertTrue("三源必须并发执行", slowStarted.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf("ikanbot" to true), ready.toList())
+        assertEquals(1, allDone.count)
+        assertEquals("ikanbot" to false, firstMeta.get())
+
+        // 慢源释放后只追加备用候选，不重复触发首候选回调
+        slowRelease.countDown()
+        slowRelease.countDown()
+        assertTrue("全部站点结束后才回调完成摘要", allDone.await(2, TimeUnit.SECONDS))
+        val allReady = ready.toList()
+        assertEquals(3, allReady.size)
+        assertEquals(1, allReady.count { it.second })
+        assertEquals(setOf("ikanbot", "ncat22", "xingfan"), allReady.map { it.first }.toSet())
+        assertEquals(setOf("ikanbot", "ncat22", "xingfan"), summary.get().completedSites)
+        assertTrue(summary.get().isComplete)
+    }
+
+    @Test
+    fun `progressive resolve cache hit callbacks immediately and SWR refresh does not block playback`() {
+        val ikLoader = FakeCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-cache", "缓存剧", 2024)),
+            detailByWorkId = mapOf("ik-cache" to detailWithGroup("ikanbot", "ik-cache", "s1", "优选线路", 12)),
+        )
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot"),
+            catalogLoaderProvider = { if (it == "ikanbot") ikLoader else null },
+        )
+        val request = VodWorkLookupRequest(
+            titleZh = "缓存剧",
+            year = 2024,
+            mediaType = "tv",
+            seasonNumber = 1,
+            episodeNumber = 2,
+            workId = "tmdb-cache",
+        )
+        // 预热缓存：只缓存候选引用，不落任何媒体地址
+        assertTrue(resolver.resolve(request) is VodWorkLookupResult.Success)
+
+        val ready = CopyOnWriteArrayList<Pair<String, Boolean>>()
+        val meta = CopyOnWriteArrayList<Boolean>()
+        val summary = AtomicReference<com.livetv.android.domain.vod.VodWorkLookupSummary>()
+        resolver.resolveProgressive(
+            request = request,
+            onCandidateReady = { candidate, isFirst -> ready += candidate.episodeRef.episodeId to isFirst },
+            onAllCompleted = { summary.set(it) },
+            onFirstCandidateMeta = { _, fromCache -> meta += fromCache },
+        )
+        // 命中缓存时同步立即回调既有候选，不等待后台刷新
+        assertEquals(listOf(true), meta)
+        assertEquals(listOf("ep-2" to true), ready.toList())
+        assertTrue(summary.get().cacheHit)
+        assertTrue(summary.get().isComplete)
+        // 缓存内容仅为集引用，不含任何签名媒体地址
+        assertTrue(summary.get().candidates.all { it.episodeRef.playPageUrl == null })
+    }
+
+    @Test
+    fun `L2 and L3 share single-flight query for same work season and gate version`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gated = GatedCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-sf", "单飞剧", 2024)),
+            detailByWorkId = mapOf("ik-sf" to detailWithGroup("ikanbot", "ik-sf", "s1", "优选线路", 12)),
+            searchStarted = started,
+            searchRelease = release,
+        )
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot"),
+            catalogLoaderProvider = { if (it == "ikanbot") gated else null },
+        )
+        val l2Result = AtomicReference<com.livetv.android.domain.vod.VodSeasonAvailabilityResult>()
+        val l2Thread = Thread {
+            l2Result.set(
+                resolver.inspectSeasonAvailability(
+                    VodSeasonAvailabilityRequest(
+                        workId = "tmdb-sf",
+                        titleZh = "单飞剧",
+                        year = 2024,
+                        mediaType = "tv",
+                        seasonNumber = 1,
+                        expectedEpisodeNumbers = listOf(3),
+                    ),
+                ),
+            )
+        }
+        l2Thread.start()
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+
+        val ready = CountDownLatch(1)
+        val allDone = CountDownLatch(1)
+        val siteSeen = AtomicReference<String>()
+        resolver.resolveProgressive(
+            request = VodWorkLookupRequest(
+                titleZh = "单飞剧",
+                year = 2024,
+                mediaType = "tv",
+                seasonNumber = 1,
+                episodeNumber = 3,
+                workId = "tmdb-sf",
+            ),
+            onCandidateReady = { candidate, isFirst ->
+                if (isFirst) { siteSeen.set(candidate.siteKey); ready.countDown() }
+            },
+            onAllCompleted = { allDone.countDown() },
+        )
+        // L3 命中 L2 在途查询：不得重复发起第二次放网
+        assertEquals(1, gated.searchCalls.get())
+        release.countDown()
+        l2Thread.join(3_000)
+        assertTrue(ready.await(2, TimeUnit.SECONDS))
+        assertTrue(allDone.await(2, TimeUnit.SECONDS))
+        assertEquals("ikanbot", siteSeen.get())
+        assertEquals(1, gated.searchCalls.get())
+        assertEquals(setOf("ikanbot"), l2Result.get().completedSites)
+        assertEquals(
+            com.livetv.android.domain.vod.VodEpisodeSourceStatus.AVAILABLE,
+            l2Result.get().episodeStatuses[3],
+        )
     }
 }

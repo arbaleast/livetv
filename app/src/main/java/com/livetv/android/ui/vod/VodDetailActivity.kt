@@ -3,6 +3,7 @@ package com.livetv.android.ui.vod
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
@@ -17,6 +18,7 @@ import com.google.android.material.transition.platform.MaterialContainerTransfor
 import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryDetail
 import com.livetv.android.data.vod.VodDiscoveryResult
+import com.livetv.android.data.vod.VodSeasonAvailabilityRequest
 import com.livetv.android.databinding.ActivityVodDetailBinding
 import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.databinding.ItemVodMetaChipBinding
@@ -32,9 +34,11 @@ import com.livetv.android.domain.vod.ui.VodDetailEvent
 import com.livetv.android.domain.vod.ui.VodDetailUiReducer
 import com.livetv.android.domain.vod.ui.VodDetailUiState
 import com.livetv.android.domain.vod.ui.VodDetailViewState
+import com.livetv.android.domain.vod.ui.VodSeasonAvailabilityCoordinator
 import com.livetv.android.ui.shared.SpringMotionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -58,6 +62,9 @@ class VodDetailActivity : AppCompatActivity() {
     private var state: VodDetailUiState = VodDetailUiReducer.initial()
     private var loadJob: Job? = null
     private var seasonJob: Job? = null
+    private var availabilityJob: Job? = null
+    private val availabilityCoordinator = VodSeasonAvailabilityCoordinator()
+    private var lastCheckedSeasonKey: String? = null
     private var loadingSeasonNumber: Int? = null
     private var failedSeasonNumber: Int? = null
     private val loadedSeasons = HashMap<Int, VodSeason>()
@@ -325,6 +332,16 @@ class VodDetailActivity : AppCompatActivity() {
         episodeAdapter.submitList(episodes)
         episodeAdapter.setSelected(state.selectedRef)
 
+        val activeSeason = state.activeSeasonNumber ?: 1
+        if (episodes.isNotEmpty() && state.view == VodDetailViewState.CONTENT && loadingSeasonNumber != activeSeason) {
+            val checkKey = "${work.workId}:$activeSeason:${episodes.size}"
+            if (lastCheckedSeasonKey != checkKey) {
+                lastCheckedSeasonKey = checkKey
+                startSeasonAvailabilityCheck(activeSeason, episodes, forceRefresh = false)
+            }
+        }
+        episodeAdapter.updateSourceStatuses(availabilityCoordinator.episodeStatuses)
+
         val primaryEpisode = resolvePrimaryEpisode(episodes)
         binding.vodDetailPlayPrimary.visibility = if (primaryEpisode != null) View.VISIBLE else View.GONE
         binding.vodDetailPlayPrimary.setOnClickListener {
@@ -412,6 +429,8 @@ class VodDetailActivity : AppCompatActivity() {
                 chipBinding.vodChipText.text = season.title
                 chipBinding.vodChipRoot.isSelected = season.seasonNumber == state.activeSeasonNumber
                 chipBinding.vodChipRoot.setOnClickListener {
+                    cancelSeasonAvailabilityCheck()
+                    lastCheckedSeasonKey = null
                     state = VodDetailUiReducer.reduce(state, VodDetailEvent.SelectSeason(season.seasonNumber))
                     render()
                     ensureSeasonEpisodesLoaded(season.seasonNumber)
@@ -419,9 +438,81 @@ class VodDetailActivity : AppCompatActivity() {
                 binding.vodSeasonTabs.addView(chipBinding.root)
             }
         }
-        val summary = if (visibleEpisodeCount > 0) "共 $visibleEpisodeCount 集" else ""
+        val summary = if (visibleEpisodeCount <= 0) {
+            ""
+        } else {
+            "共 $visibleEpisodeCount 集 · 未标记的剧集仍可直接播放，系统会自动查找播放来源。"
+        }
         binding.vodEpisodeSummary.visibility = if (summary.isBlank()) View.GONE else View.VISIBLE
         binding.vodEpisodeSummary.text = summary
+        val showRetryCheck = visibleEpisodeCount > 0 && !availabilityCoordinator.isChecking
+        binding.vodSourceCheckRetry.visibility = if (showRetryCheck) View.VISIBLE else View.GONE
+        binding.vodSourceCheckRetry.setOnClickListener {
+            val activeSeason = state.activeSeasonNumber ?: 1
+            val currentEpisodes = VodDetailUiReducer.sourcesView(state.detail, state.activeSeasonNumber).episodes
+            if (currentEpisodes.isNotEmpty()) {
+                startSeasonAvailabilityCheck(activeSeason, currentEpisodes, forceRefresh = true)
+            }
+        }
+    }
+
+    private fun startSeasonAvailabilityCheck(
+        seasonNumber: Int,
+        episodes: List<VodEpisode>,
+        forceRefresh: Boolean,
+    ) {
+        cancelSeasonAvailabilityCheck()
+        val expectedNumbers = episodes.indices.map { it + 1 }
+        val expectedTitles = episodes.mapIndexed { idx, ep -> (idx + 1) to ep.title }.toMap()
+        val generation = availabilityCoordinator.beginSeason(seasonNumber, expectedNumbers)
+        episodeAdapter.updateSourceStatuses(availabilityCoordinator.episodeStatuses)
+        updateEpisodeSummaryLine(episodes.size)
+
+        val detail = state.detail
+        val req = VodSeasonAvailabilityRequest(
+            workId = work.workId,
+            titleZh = detail?.title?.ifBlank { work.title } ?: work.title,
+            year = detail?.year ?: work.year,
+            mediaType = resolveMediaType(work.categoryId),
+            seasonNumber = seasonNumber,
+            expectedEpisodeNumbers = expectedNumbers,
+            expectedTitleByNumber = expectedTitles,
+            forceRefresh = forceRefresh,
+        )
+        availabilityJob = lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                VodHostWiring.workCandidateResolver().inspectSeasonAvailability(
+                    request = req,
+                    isCancelled = { !isActive || generation != availabilityCoordinator.activeGeneration },
+                    onProgress = { progress ->
+                        runOnUiThread {
+                            if (availabilityCoordinator.applyProgress(generation, seasonNumber, progress)) {
+                                episodeAdapter.updateSourceStatuses(availabilityCoordinator.episodeStatuses)
+                                updateEpisodeSummaryLine(episodes.size)
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun cancelSeasonAvailabilityCheck() {
+        availabilityJob?.cancel()
+        availabilityJob = null
+        availabilityCoordinator.cancelActive()
+    }
+
+    private fun updateEpisodeSummaryLine(visibleEpisodeCount: Int) {
+        val summary = if (visibleEpisodeCount <= 0) {
+            ""
+        } else {
+            "共 $visibleEpisodeCount 集 · 未标记的剧集仍可直接播放，系统会自动查找播放来源。"
+        }
+        binding.vodEpisodeSummary.visibility = if (summary.isBlank()) View.GONE else View.VISIBLE
+        binding.vodEpisodeSummary.text = summary
+        binding.vodSourceCheckRetry.visibility =
+            if (visibleEpisodeCount > 0 && !availabilityCoordinator.isChecking) View.VISIBLE else View.GONE
     }
 
     private fun showHint(text: String?, loading: Boolean = false, retry: (() -> Unit)? = null) {
@@ -433,6 +524,8 @@ class VodDetailActivity : AppCompatActivity() {
     }
 
     private fun openPlayer(episode: VodEpisode) {
+        // 进入 L3 播放前仅解绑 L2 UI 回调，不中止共享在途查询，供 L3 直接复用
+        availabilityCoordinator.cancelActive()
         state = VodDetailUiReducer.reduce(state, VodDetailEvent.SelectEpisode(episode.ref))
         val ordered = VodDetailUiReducer.visibleEpisodes(state)
         val effectiveWork = state.detail?.let { d ->
@@ -442,7 +535,13 @@ class VodDetailActivity : AppCompatActivity() {
             )
         } ?: work
         val activeSeason = state.activeSeasonNumber ?: 1
-        val token = VodNavigationHolder.storePlayer(effectiveWork, ordered, episode.ref, activeSeason)
+        val token = VodNavigationHolder.storePlayer(
+            effectiveWork,
+            ordered,
+            episode.ref,
+            activeSeason,
+            clickAtMs = SystemClock.elapsedRealtime(),
+        )
         startActivity(VodPlayerActivity.createIntent(this, token))
     }
 
@@ -459,6 +558,7 @@ class VodDetailActivity : AppCompatActivity() {
     override fun onDestroy() {
         loadJob?.cancel()
         seasonJob?.cancel()
+        cancelSeasonAvailabilityCheck()
         posterLoader.shutdown()
         super.onDestroy()
     }

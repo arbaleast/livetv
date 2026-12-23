@@ -171,8 +171,8 @@ class VodPlayerActivity : AppCompatActivity() {
                     chrome.setPlaying(state.isPlaying)
                 }
                 is PlaybackState.Error -> {
-                    coordinator.handlePlaybackError(playback.error)
-                    if (playback.fatal) {
+                    val handled = coordinator.handlePlaybackError(playback.error, playback.fatal)
+                    if (playback.fatal && !handled) {
                         dispatch(
                             VodPlaybackEvent.Fatal(
                                 sessionGeneration,
@@ -317,6 +317,8 @@ class VodPlayerActivity : AppCompatActivity() {
                     sessionGeneration = generation
                 }
             },
+            logSink = logSink,
+            clickAtMs = navContext.clickAtMs.takeIf { it > 0L },
         )
 
         binding.vodPlayerView.player = null
@@ -336,6 +338,7 @@ class VodPlayerActivity : AppCompatActivity() {
 
         bindEndedActions()
         bindGestures()
+        coordinator.onPlayerPageShown()
         playCurrent()
         startProgressLoop()
     }

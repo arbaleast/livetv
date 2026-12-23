@@ -9,12 +9,22 @@ import com.livetv.android.domain.vod.VodCrossSiteRequest
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodEpisodeKey
+import com.livetv.android.domain.vod.VodEpisodeNumberMatcher
 import com.livetv.android.domain.vod.VodEpisodePlayableIndex
+import com.livetv.android.domain.vod.VodEpisodeSourceStatus
 import com.livetv.android.domain.vod.VodMatchStatus
 import com.livetv.android.domain.vod.VodPlayCandidate
 import com.livetv.android.domain.vod.VodSearchPageResult
+import com.livetv.android.domain.vod.VodSeasonAvailabilityResult
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodWorkSummary
+import com.livetv.android.domain.vod.VodWorkLookupSummary
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.atomic.AtomicInteger
 
 /** L3 后台按需反查三站的输入请求（纯逻辑元数据，不含流地址或凭据）。 */
 data class VodWorkLookupRequest(
@@ -24,6 +34,23 @@ data class VodWorkLookupRequest(
     val mediaType: String = "movie",
     val seasonNumber: Int = 1,
     val episodeNumber: Int = 1,
+    val workId: String = "",
+    val siteGateVersion: String = "default",
+    val forceRefresh: Boolean = false,
+)
+
+/** L2 后台按季播放源存在性检查请求（复用按作品反查，禁止逐集独立发网）。 */
+data class VodSeasonAvailabilityRequest(
+    val workId: String,
+    val titleZh: String,
+    val originalTitle: String? = null,
+    val year: Int? = null,
+    val mediaType: String = "tv",
+    val seasonNumber: Int = 1,
+    val expectedEpisodeNumbers: List<Int>,
+    val expectedTitleByNumber: Map<Int, String> = emptyMap(),
+    val siteGateVersion: String = "default",
+    val forceRefresh: Boolean = false,
 )
 
 /** L3 后台反查三站结果。 */
@@ -47,108 +74,485 @@ sealed interface VodWorkLookupResult {
 class VodWorkCandidateResolver(
     private val sitePriority: List<String> = DEFAULT_SITE_PRIORITY,
     private val catalogLoaderProvider: (String) -> VodCatalogLoader?,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val seasonCacheTtlMs: Long = DEFAULT_SEASON_CACHE_TTL_MS,
 ) {
+    private data class SeasonCacheKey(
+        val workKey: String,
+        val seasonNumber: Int,
+        val siteGateVersion: String,
+    )
 
-    fun resolve(request: VodWorkLookupRequest): VodWorkLookupResult {
+    private data class SeasonProgressSnapshot(
+        val availableEpisodes: Set<Int>,
+        val completedSites: Set<String>,
+        val failedSites: Set<String>,
+        val hasUnmappedSourceEntries: Boolean,
+        val isComplete: Boolean,
+    )
+
+    private data class SeasonQueryOutcome(
+        val playableIndex: VodEpisodePlayableIndex,
+        val snapshot: SeasonProgressSnapshot,
+    )
+
+    private data class SeasonCacheEntry(
+        val outcome: SeasonQueryOutcome,
+        val savedAtMs: Long,
+    )
+
+    private class InFlightSeasonQuery {
+        val lock = Any()
+        val future: CompletableFuture<SeasonQueryOutcome> = CompletableFuture()
+        val listeners = CopyOnWriteArrayList<(SeasonProgressSnapshot) -> Unit>()
+        val subscribers = CopyOnWriteArrayList<CandidateSubscriber>()
+        val siteResults = ArrayList<SiteQueryResult>()
+        @Volatile
+        var latestSnapshot: SeasonProgressSnapshot? = null
+    }
+
+    private class CandidateSubscriber(
+        val targetKey: VodEpisodeKey,
+        val fallbackKey: VodEpisodeKey?,
+        val onCandidate: (VodPlayCandidate, Boolean) -> Unit,
+    ) {
+        val seenKeys = HashSet<String>()
+        var deliveredAny: Boolean = false
+    }
+
+    private sealed interface ExactWorkLookup {
+        data class Found(val work: VodWorkSummary) : ExactWorkLookup
+        data object NoMatch : ExactWorkLookup
+        data object Failed : ExactWorkLookup
+    }
+
+    private data class SiteQueryResult(
+        val siteKey: String,
+        val succeeded: Boolean,
+        val availableEpisodes: Set<Int> = emptySet(),
+        val entries: List<Pair<VodEpisodeKey, VodPlayCandidate>> = emptyList(),
+        val hasUnmappedSourceEntries: Boolean = false,
+    )
+
+    private val seasonCache = ConcurrentHashMap<SeasonCacheKey, SeasonCacheEntry>()
+    private val inFlightQueries = ConcurrentHashMap<SeasonCacheKey, InFlightSeasonQuery>()
+    private val siteExecutor = Executors.newFixedThreadPool(
+        3,
+        ThreadFactory { runnable ->
+            Thread(runnable, "vod-site-resolver-${THREAD_SEQ.incrementAndGet()}").apply {
+                isDaemon = true
+            }
+        },
+    )
+
+    private fun effectiveWorkKey(workId: String, titleZh: String, year: Int?): String {
+        val trimmed = workId.trim()
+        if (trimmed.isNotEmpty()) return trimmed
+        return "title:${titleZh.trim().lowercase()}:${year ?: 0}"
+    }
+
+    private fun parseMediaType(raw: String): VodCrossSiteMediaType = when (raw.trim().lowercase()) {
+        "movie" -> VodCrossSiteMediaType.MOVIE
+        "tv", "anime", "variety" -> VodCrossSiteMediaType.SERIES
+        else -> VodCrossSiteMediaType.UNKNOWN
+    }
+
+    private fun getCachedOutcome(key: SeasonCacheKey): SeasonQueryOutcome? {
+        val cached = seasonCache[key] ?: return null
+        return if ((clockMs() - cached.savedAtMs) in 0L until seasonCacheTtlMs) {
+            cached.outcome
+        } else {
+            null
+        }
+    }
+
+    private fun buildAvailabilityResult(
+        snapshot: SeasonProgressSnapshot,
+        seasonNumber: Int,
+        expectedEps: List<Int>,
+        isFinal: Boolean,
+    ): VodSeasonAvailabilityResult {
+        val statuses = expectedEps.associateWith { ep ->
+            when {
+                ep in snapshot.availableEpisodes -> VodEpisodeSourceStatus.AVAILABLE
+                !isFinal -> VodEpisodeSourceStatus.CHECKING
+                snapshot.isComplete && !snapshot.hasUnmappedSourceEntries -> VodEpisodeSourceStatus.NO_MATCH
+                else -> VodEpisodeSourceStatus.UNKNOWN
+            }
+        }
+        return VodSeasonAvailabilityResult(
+            seasonNumber = seasonNumber,
+            episodeStatuses = statuses,
+            completedSites = snapshot.completedSites,
+            failedSites = snapshot.failedSites,
+            isComplete = snapshot.isComplete,
+        )
+    }
+
+    private fun candidateKey(candidate: VodPlayCandidate): String =
+        listOf(
+            candidate.siteKey,
+            candidate.providerId,
+            candidate.sourceId,
+            candidate.episodeRef.episodeId,
+        ).joinToString("|")
+
+    private fun candidatesForEntries(
+        entries: List<Pair<VodEpisodeKey, VodPlayCandidate>>,
+        targetKey: VodEpisodeKey,
+        fallbackKey: VodEpisodeKey?,
+    ): List<VodPlayCandidate> {
+        val direct = entries.filter { it.first == targetKey }.map { it.second }
+        if (direct.isNotEmpty() || fallbackKey == null || fallbackKey == targetKey) return direct
+        return entries.filter { it.first == fallbackKey }.map { it.second }
+    }
+
+    private fun candidatesForIndex(
+        index: VodEpisodePlayableIndex,
+        targetKey: VodEpisodeKey,
+        fallbackKey: VodEpisodeKey?,
+    ): List<VodPlayCandidate> {
+        val direct = index.candidatesFor(targetKey)
+        if (direct.isNotEmpty() || fallbackKey == null || fallbackKey == targetKey) return direct
+        return index.candidatesFor(fallbackKey)
+    }
+
+    /** 必须在持 [InFlightSeasonQuery.lock] 时调用，保证候选回调顺序与先去重。 */
+    private fun collectDeliveries(
+        query: InFlightSeasonQuery,
+        siteResult: SiteQueryResult,
+    ) {
+        for (subscriber in query.subscribers) {
+            val candidates = candidatesForEntries(siteResult.entries, subscriber.targetKey, subscriber.fallbackKey)
+            for (candidate in candidates) {
+                if (subscriber.seenKeys.add(candidateKey(candidate))) {
+                    val isFirst = !subscriber.deliveredAny
+                    subscriber.deliveredAny = true
+                    runCatching { subscriber.onCandidate(candidate, isFirst) }
+                }
+            }
+        }
+    }
+
+    private fun attachSubscriber(query: InFlightSeasonQuery, subscriber: CandidateSubscriber) {
+        synchronized(query.lock) {
+            for (result in query.siteResults) {
+                val candidates = candidatesForEntries(result.entries, subscriber.targetKey, subscriber.fallbackKey)
+                for (candidate in candidates) {
+                    if (subscriber.seenKeys.add(candidateKey(candidate))) {
+                        val isFirst = !subscriber.deliveredAny
+                        subscriber.deliveredAny = true
+                        runCatching { subscriber.onCandidate(candidate, isFirst) }
+                    }
+                }
+            }
+            query.subscribers += subscriber
+        }
+    }
+
+    /**
+     * L2 独立整季播放源存在性检查入口（三源并行 + 部分成功优先 + 与 L3 共享在途查询与缓存）。
+     *
+     * - 复用按作品反查，禁止逐集独立发网；
+     * - 任一源精确匹配某集即标 `AVAILABLE`，其他源失败/超时不得抹掉已有 `AVAILABLE`；
+     * - 仅当全部适用站点成功完成且集数映射可靠、仍无匹配时标 `NO_MATCH`，否则标 `UNKNOWN`；
+     * - 按 `(workId, seasonNumber, siteGateVersion)` 共享在途查询与缓存，严禁缓存失败/不完整结果。
+     */
+    fun inspectSeasonAvailability(
+        request: VodSeasonAvailabilityRequest,
+        isCancelled: () -> Boolean = { false },
+        onProgress: ((VodSeasonAvailabilityResult) -> Unit)? = null,
+    ): VodSeasonAvailabilityResult {
+        val seasonNum = request.seasonNumber.coerceAtLeast(1)
+        val expectedEps = request.expectedEpisodeNumbers.filter { it > 0 }.distinct()
+        val cacheKey = SeasonCacheKey(
+            workKey = effectiveWorkKey(request.workId, request.titleZh, request.year),
+            seasonNumber = seasonNum,
+            siteGateVersion = request.siteGateVersion,
+        )
+        if (!request.forceRefresh) {
+            getCachedOutcome(cacheKey)?.let { cached ->
+                val result = buildAvailabilityResult(cached.snapshot, seasonNum, expectedEps, isFinal = true)
+                if (!isCancelled()) onProgress?.invoke(result)
+                return result
+            }
+        }
+
         val queries = listOfNotNull(
             request.titleZh.trim().takeIf { it.isNotEmpty() },
             request.originalTitle?.trim()?.takeIf { it.isNotEmpty() },
         ).distinct()
-        if (queries.isEmpty()) {
-            return VodWorkLookupResult.NotFound(NO_PLAYABLE_SOURCE_REASON)
+        if (queries.isEmpty() || expectedEps.isEmpty()) {
+            val emptyResult = VodSeasonAvailabilityResult(
+                seasonNumber = seasonNum,
+                episodeStatuses = expectedEps.associateWith { VodEpisodeSourceStatus.UNKNOWN },
+                completedSites = emptySet(),
+                failedSites = emptySet(),
+                isComplete = false,
+            )
+            if (!isCancelled()) onProgress?.invoke(emptyResult)
+            return emptyResult
         }
 
-        val mediaType = when (request.mediaType.trim().lowercase()) {
-            "movie" -> VodCrossSiteMediaType.MOVIE
-            "tv", "anime", "variety" -> VodCrossSiteMediaType.SERIES
-            else -> VodCrossSiteMediaType.UNKNOWN
+        val mediaType = parseMediaType(request.mediaType)
+        val inFlight = getOrStartSeasonQuery(
+            cacheKey = cacheKey,
+            queries = queries,
+            year = request.year,
+            mediaType = mediaType,
+            seasonNumber = seasonNum,
+            expectedTitleByNumber = request.expectedTitleByNumber,
+            forceRefresh = request.forceRefresh,
+        )
+
+        val listener: (SeasonProgressSnapshot) -> Unit = { snap ->
+            if (!isCancelled() && onProgress != null) {
+                onProgress(buildAvailabilityResult(snap, seasonNum, expectedEps, isFinal = false))
+            }
         }
-        val entries = ArrayList<Pair<VodEpisodeKey, VodPlayCandidate>>()
+        if (onProgress != null) {
+            inFlight.listeners += listener
+            inFlight.latestSnapshot?.let(listener)
+        }
 
-        for ((siteIdx, siteKey) in sitePriority.withIndex()) {
-            val loader = catalogLoaderProvider(siteKey) ?: continue
-            val matchedWork = findExactWork(loader, queries, request, mediaType) ?: continue
-            val detailResult = runCatching {
-                loader.loadDetail(matchedWork.workId, matchedWork.detailPageUrl)
-            }.getOrNull() as? VodDetailResult.Success ?: continue
+        val outcome = try {
+            inFlight.future.get()
+        } finally {
+            if (onProgress != null) {
+                inFlight.listeners -= listener
+            }
+        }
 
-            val detail = detailResult.detail
-            val groups = (detail.sourcesState as? VodAsyncSourcesState.Loaded)
-                ?.groups
-                ?.filter { it.availability != VodSourceAvailability.UNAVAILABLE }
-                .orEmpty()
+        val finalResult = buildAvailabilityResult(outcome.snapshot, seasonNum, expectedEps, isFinal = true)
+        if (!isCancelled()) {
+            onProgress?.invoke(finalResult)
+        }
+        return finalResult
+    }
 
-            if (groups.isNotEmpty()) {
-                groups.forEachIndexed { groupIdx, group ->
-                    val displayName = readableSourceDisplayName(siteKey, group.displayName)
-                    val priority = (sitePriority.size - siteIdx) * 100 - groupIdx
-                    group.episodes.forEachIndexed { epIdx, episode ->
-                        val key = VodEpisodeKey(request.seasonNumber.coerceAtLeast(1), epIdx + 1)
-                        entries += key to VodPlayCandidate(
-                            siteKey = siteKey,
-                            providerId = group.providerId.trim().ifBlank { siteKey },
-                            sourceId = group.sourceId.trim().ifBlank { "src-${groupIdx + 1}" },
-                            episodeRef = episode.ref,
-                            displayName = displayName,
-                            priority = priority,
-                        )
+    private fun getOrStartSeasonQuery(
+        cacheKey: SeasonCacheKey,
+        queries: List<String>,
+        year: Int?,
+        mediaType: VodCrossSiteMediaType,
+        seasonNumber: Int,
+        expectedTitleByNumber: Map<Int, String>,
+        forceRefresh: Boolean,
+    ): InFlightSeasonQuery {
+        if (!forceRefresh) {
+            inFlightQueries[cacheKey]?.let { return it }
+        }
+        val created = InFlightSeasonQuery()
+        val existing = if (forceRefresh) {
+            inFlightQueries[cacheKey] = created
+            null
+        } else {
+            inFlightQueries.putIfAbsent(cacheKey, created)
+        }
+        if (existing != null) return existing
+
+        val applicableSites = sitePriority.mapIndexedNotNull { idx, key ->
+            catalogLoaderProvider(key)?.let { loader -> Triple(idx, key, loader) }
+        }
+        if (applicableSites.isEmpty()) {
+            val emptyOutcome = SeasonQueryOutcome(
+                playableIndex = VodEpisodePlayableIndex.build(emptyList(), sitePriority),
+                snapshot = SeasonProgressSnapshot(
+                    availableEpisodes = emptySet(),
+                    completedSites = emptySet(),
+                    failedSites = emptySet(),
+                    hasUnmappedSourceEntries = false,
+                    isComplete = false,
+                ),
+            )
+            inFlightQueries.remove(cacheKey, created)
+            created.future.complete(emptyOutcome)
+            return created
+        }
+
+        val lock = created.lock
+        val availableEpisodes = LinkedHashSet<Int>()
+        val completedSites = LinkedHashSet<String>()
+        val failedSites = LinkedHashSet<String>()
+        val allEntries = ArrayList<Pair<VodEpisodeKey, VodPlayCandidate>>()
+        var hasUnmapped = false
+        var remaining = applicableSites.size
+
+        for ((siteIdx, siteKey, loader) in applicableSites) {
+            siteExecutor.execute {
+                val siteResult = querySingleSite(
+                    siteIdx = siteIdx,
+                    siteKey = siteKey,
+                    loader = loader,
+                    queries = queries,
+                    year = year,
+                    mediaType = mediaType,
+                    seasonNumber = seasonNumber,
+                    expectedTitleByNumber = expectedTitleByNumber,
+                )
+                var progressToEmit: SeasonProgressSnapshot? = null
+                var finalOutcome: SeasonQueryOutcome? = null
+
+                synchronized(lock) {
+                    if (siteResult.succeeded) {
+                        completedSites += siteResult.siteKey
+                        availableEpisodes.addAll(siteResult.availableEpisodes)
+                        allEntries.addAll(siteResult.entries)
+                        if (siteResult.hasUnmappedSourceEntries) {
+                            hasUnmapped = true
+                        }
+                    } else {
+                        failedSites += siteResult.siteKey
+                    }
+                    created.siteResults.add(siteResult)
+                    collectDeliveries(created, siteResult)
+                    remaining -= 1
+                    val isComplete = remaining == 0 && failedSites.isEmpty()
+                    val snapshot = SeasonProgressSnapshot(
+                        availableEpisodes = availableEpisodes.toSet(),
+                        completedSites = completedSites.toSet(),
+                        failedSites = failedSites.toSet(),
+                        hasUnmappedSourceEntries = hasUnmapped,
+                        isComplete = isComplete,
+                    )
+                    created.latestSnapshot = snapshot
+                    if (remaining > 0) {
+                        progressToEmit = snapshot
+                    } else {
+                        val index = VodEpisodePlayableIndex.build(allEntries, sitePriority)
+                        finalOutcome = SeasonQueryOutcome(playableIndex = index, snapshot = snapshot)
                     }
                 }
-            } else {
-                val seasonEpisodes: List<VodEpisode> =
-                    detail.seasons.firstOrNull { it.seasonNumber == request.seasonNumber }?.episodes
-                        ?: detail.seasons.firstOrNull()?.episodes
-                        ?: emptyList()
-                val displayName = readableSourceDisplayName(siteKey, null)
-                val priority = (sitePriority.size - siteIdx) * 100
-                seasonEpisodes.forEachIndexed { epIdx, episode ->
-                    val key = VodEpisodeKey(request.seasonNumber.coerceAtLeast(1), epIdx + 1)
-                    entries += key to VodPlayCandidate(
-                        siteKey = siteKey,
-                        providerId = episode.ref.providerId.trim().ifBlank { siteKey },
-                        sourceId = episode.ref.sourceId.trim().ifBlank { "default" },
-                        episodeRef = episode.ref,
-                        displayName = displayName,
-                        priority = priority,
-                    )
+
+                progressToEmit?.let { snap ->
+                    for (listener in created.listeners) {
+                        runCatching { listener(snap) }
+                    }
+                }
+                finalOutcome?.let { outcome ->
+                    if (outcome.snapshot.isComplete) {
+                        seasonCache[cacheKey] = SeasonCacheEntry(outcome, clockMs())
+                    }
+                    inFlightQueries.remove(cacheKey, created)
+                    created.future.complete(outcome)
                 }
             }
         }
+        return created
+    }
 
-        if (entries.isEmpty()) {
-            return VodWorkLookupResult.NotFound(NO_PLAYABLE_SOURCE_REASON)
-        }
+    private fun querySingleSite(
+        siteIdx: Int,
+        siteKey: String,
+        loader: VodCatalogLoader,
+        queries: List<String>,
+        year: Int?,
+        mediaType: VodCrossSiteMediaType,
+        seasonNumber: Int,
+        expectedTitleByNumber: Map<Int, String>,
+    ): SiteQueryResult {
+        return when (val lookup = findExactWorkDetailed(loader, queries, year, mediaType)) {
+            is ExactWorkLookup.Failed -> SiteQueryResult(siteKey = siteKey, succeeded = false)
+            is ExactWorkLookup.NoMatch -> SiteQueryResult(siteKey = siteKey, succeeded = true)
+            is ExactWorkLookup.Found -> {
+                val detailResult = runCatching {
+                    loader.loadDetail(lookup.work.workId, lookup.work.detailPageUrl)
+                }.getOrNull()
+                if (detailResult !is VodDetailResult.Success) {
+                    return SiteQueryResult(siteKey = siteKey, succeeded = false)
+                }
+                val detail = detailResult.detail
+                val groups = (detail.sourcesState as? VodAsyncSourcesState.Loaded)
+                    ?.groups
+                    ?.filter { it.availability != VodSourceAvailability.UNAVAILABLE }
+                    .orEmpty()
 
-        val index = VodEpisodePlayableIndex.build(entries, sitePriority)
-        val targetKey = VodEpisodeKey(
-            seasonNumber = request.seasonNumber.coerceAtLeast(1),
-            episodeNumber = request.episodeNumber.coerceAtLeast(1),
-        )
-        val candidates = index.candidatesFor(targetKey).ifEmpty {
-            if (mediaType == VodCrossSiteMediaType.MOVIE) {
-                index.candidatesFor(VodEpisodeKey(1, 1))
-            } else {
-                emptyList()
+                val available = LinkedHashSet<Int>()
+                val entries = ArrayList<Pair<VodEpisodeKey, VodPlayCandidate>>()
+                var hasUnmapped = false
+
+                if (groups.isNotEmpty()) {
+                    groups.forEachIndexed { groupIdx, group ->
+                        val displayName = readableSourceDisplayName(siteKey, group.displayName)
+                        val priority = (sitePriority.size - siteIdx) * 100 - groupIdx
+                        val singleMovieFallback = mediaType == VodCrossSiteMediaType.MOVIE && group.episodes.size == 1
+                        for (episode in group.episodes) {
+                            val resolvedNum = VodEpisodeNumberMatcher.resolveEpisodeNumber(
+                                rawTitle = episode.title,
+                                expectedSeasonNumber = seasonNumber,
+                                expectedTitleByNumber = expectedTitleByNumber,
+                            ) ?: if (singleMovieFallback) 1 else null
+                            if (resolvedNum != null) {
+                                available += resolvedNum
+                                entries += VodEpisodeKey(seasonNumber, resolvedNum) to VodPlayCandidate(
+                                    siteKey = siteKey,
+                                    providerId = group.providerId.trim().ifBlank { siteKey },
+                                    sourceId = group.sourceId.trim().ifBlank { "src-${groupIdx + 1}" },
+                                    episodeRef = episode.ref,
+                                    displayName = displayName,
+                                    priority = priority,
+                                )
+                            } else {
+                                hasUnmapped = true
+                            }
+                        }
+                    }
+                } else {
+                    val seasonEpisodes: List<VodEpisode> =
+                        detail.seasons.firstOrNull { it.seasonNumber == seasonNumber }?.episodes
+                            ?: detail.seasons.firstOrNull()?.episodes
+                            ?: emptyList()
+                    val displayName = readableSourceDisplayName(siteKey, null)
+                    val priority = (sitePriority.size - siteIdx) * 100
+                    val singleMovieFallback = mediaType == VodCrossSiteMediaType.MOVIE && seasonEpisodes.size == 1
+                    for (episode in seasonEpisodes) {
+                        val resolvedNum = VodEpisodeNumberMatcher.resolveEpisodeNumber(
+                            rawTitle = episode.title,
+                            expectedSeasonNumber = seasonNumber,
+                            expectedTitleByNumber = expectedTitleByNumber,
+                        ) ?: if (singleMovieFallback) 1 else null
+                        if (resolvedNum != null) {
+                            available += resolvedNum
+                            entries += VodEpisodeKey(seasonNumber, resolvedNum) to VodPlayCandidate(
+                                siteKey = siteKey,
+                                providerId = episode.ref.providerId.trim().ifBlank { siteKey },
+                                sourceId = episode.ref.sourceId.trim().ifBlank { "default" },
+                                episodeRef = episode.ref,
+                                displayName = displayName,
+                                priority = priority,
+                            )
+                        } else {
+                            hasUnmapped = true
+                        }
+                    }
+                }
+
+                SiteQueryResult(
+                    siteKey = siteKey,
+                    succeeded = true,
+                    availableEpisodes = available,
+                    entries = entries,
+                    hasUnmappedSourceEntries = hasUnmapped,
+                )
             }
-        }
-        return if (candidates.isEmpty()) {
-            VodWorkLookupResult.NotFound(NO_PLAYABLE_SOURCE_REASON)
-        } else {
-            VodWorkLookupResult.Success(playableIndex = index, candidates = candidates)
         }
     }
 
-    private fun findExactWork(
+    private fun findExactWorkDetailed(
         loader: VodCatalogLoader,
         queries: List<String>,
-        request: VodWorkLookupRequest,
+        year: Int?,
         mediaType: VodCrossSiteMediaType,
-    ): VodWorkSummary? {
+    ): ExactWorkLookup {
+        var anyFailed = false
         for (query in queries) {
             val searchResult = runCatching { loader.searchPage(query, 1) }.getOrNull()
-            val works = (searchResult as? VodSearchPageResult.Success)?.works.orEmpty()
+            if (searchResult !is VodSearchPageResult.Success) {
+                anyFailed = true
+                continue
+            }
+            val works = searchResult.works
             if (works.isEmpty()) continue
-
             val candidates = works.map { work ->
                 VodCrossSiteCandidate(
                     siteKey = work.siteKey,
@@ -164,21 +568,210 @@ class VodWorkCandidateResolver(
             val decision = VodCrossSiteMatcher.match(
                 request = VodCrossSiteRequest(
                     title = query,
-                    year = request.year,
+                    year = year,
                     mediaType = mediaType,
                 ),
                 candidates = candidates,
             )
             if (decision.status == VodMatchStatus.EXACT_MATCH && decision.selected != null) {
-                return decision.selected.payload
+                return ExactWorkLookup.Found(decision.selected.payload)
             }
         }
-        return null
+        return if (anyFailed) ExactWorkLookup.Failed else ExactWorkLookup.NoMatch
+    }
+
+    fun resolve(request: VodWorkLookupRequest): VodWorkLookupResult {
+        val queries = listOfNotNull(
+            request.titleZh.trim().takeIf { it.isNotEmpty() },
+            request.originalTitle?.trim()?.takeIf { it.isNotEmpty() },
+        ).distinct()
+        if (queries.isEmpty()) {
+            return VodWorkLookupResult.NotFound(NO_PLAYABLE_SOURCE_REASON)
+        }
+
+        val seasonNum = request.seasonNumber.coerceAtLeast(1)
+        val mediaType = parseMediaType(request.mediaType)
+        val cacheKey = SeasonCacheKey(
+            workKey = effectiveWorkKey(request.workId, request.titleZh, request.year),
+            seasonNumber = seasonNum,
+            siteGateVersion = request.siteGateVersion,
+        )
+
+        val outcome = getCachedOutcome(cacheKey) ?: getOrStartSeasonQuery(
+            cacheKey = cacheKey,
+            queries = queries,
+            year = request.year,
+            mediaType = mediaType,
+            seasonNumber = seasonNum,
+            expectedTitleByNumber = emptyMap(),
+            forceRefresh = false,
+        ).future.get()
+
+        val index = outcome.playableIndex
+        val targetKey = VodEpisodeKey(
+            seasonNumber = seasonNum,
+            episodeNumber = request.episodeNumber.coerceAtLeast(1),
+        )
+        val fallbackKey = if (mediaType == VodCrossSiteMediaType.MOVIE) VodEpisodeKey(1, 1) else null
+        val candidates = candidatesForIndex(index, targetKey, fallbackKey)
+        return if (candidates.isEmpty()) {
+            VodWorkLookupResult.NotFound(NO_PLAYABLE_SOURCE_REASON)
+        } else {
+            VodWorkLookupResult.Success(playableIndex = index, candidates = candidates)
+        }
+    }
+
+    /**
+     * 三源并发流式入口（并发上限 3，首个有效候选立即回调，不等待慢源/超时源）。
+     *
+     * - [onCandidateReady]：任意站点产出目标集有效候选即按优先级回调，[isFirst] 仅全局首个候选为 true；
+     * - [onFirstCandidateMeta]：全局首个候选回调前触发，携带来源候选与是否缓存命中；
+     * - [onAllCompleted]：全部适用站点结束（成功/失败）后触发，供调用方判定“全部完成且候选池耗尽”才报错；
+     * - 有效候选缓存命中时先同步回调缓存候选并立即触发后台 SWR 刷新（不阻塞首个候选回调）；
+     * - 未命中时按 `(workId, seasonNumber, siteGateVersion)` 复用 L2/L3 共享在途查询（Single-Flight）。
+     * - 仅缓存剧集候选引用，不缓存任何带签名媒体地址。
+     */
+    fun resolveProgressive(
+        request: VodWorkLookupRequest,
+        onCandidateReady: (candidate: VodPlayCandidate, isFirst: Boolean) -> Unit,
+        onAllCompleted: (summary: VodWorkLookupSummary) -> Unit = {},
+        onFirstCandidateMeta: ((candidate: VodPlayCandidate, fromCache: Boolean) -> Unit)? = null,
+    ) {
+        val queries = listOfNotNull(
+            request.titleZh.trim().takeIf { it.isNotEmpty() },
+            request.originalTitle?.trim()?.takeIf { it.isNotEmpty() },
+        ).distinct()
+
+        val seasonNum = request.seasonNumber.coerceAtLeast(1)
+        val mediaType = parseMediaType(request.mediaType)
+        val targetKey = VodEpisodeKey(
+            seasonNumber = seasonNum,
+            episodeNumber = request.episodeNumber.coerceAtLeast(1),
+        )
+        val fallbackKey = if (mediaType == VodCrossSiteMediaType.MOVIE) VodEpisodeKey(1, 1) else null
+
+        if (queries.isEmpty()) {
+            val emptyIndex = VodEpisodePlayableIndex.build(emptyList(), sitePriority)
+            onAllCompleted(
+                VodWorkLookupSummary(
+                    candidates = emptyList(),
+                    playableIndex = emptyIndex,
+                    completedSites = emptySet(),
+                    failedSites = emptySet(),
+                    isComplete = true,
+                ),
+            )
+            return
+        }
+
+        val cacheKey = SeasonCacheKey(
+            workKey = effectiveWorkKey(request.workId, request.titleZh, request.year),
+            seasonNumber = seasonNum,
+            siteGateVersion = request.siteGateVersion,
+        )
+
+        val deliveryLock = Any()
+        val deliveredKeys = HashSet<String>()
+        var firstDelivered = false
+
+        fun emit(candidate: VodPlayCandidate, fromCache: Boolean) {
+            synchronized(deliveryLock) {
+                if (!deliveredKeys.add(candidateKey(candidate))) return
+                val isFirst = !firstDelivered
+                firstDelivered = true
+                if (isFirst) {
+                    runCatching { onFirstCandidateMeta?.invoke(candidate, fromCache) }
+                }
+                runCatching { onCandidateReady(candidate, isFirst) }
+            }
+        }
+
+        fun summaryFor(
+            outcome: SeasonQueryOutcome,
+            candidates: List<VodPlayCandidate>,
+            cacheHit: Boolean,
+        ): VodWorkLookupSummary = VodWorkLookupSummary(
+            candidates = candidates,
+            playableIndex = outcome.playableIndex,
+            completedSites = outcome.snapshot.completedSites,
+            failedSites = outcome.snapshot.failedSites,
+            isComplete = outcome.snapshot.isComplete,
+            cacheHit = cacheHit,
+        )
+
+        if (!request.forceRefresh) {
+            getCachedOutcome(cacheKey)?.let { cached ->
+                val cachedCandidates = candidatesForIndex(cached.playableIndex, targetKey, fallbackKey)
+                if (cachedCandidates.isNotEmpty()) {
+                    // 命中有效候选缓存：同步回调缓存候选立即起播。
+                    cachedCandidates.forEach { emit(it, fromCache = true) }
+                    val summary = summaryFor(cached, cachedCandidates, cacheHit = true)
+
+                    // 后台 SWR 刷新：不阻塞首个候选回调；复用共享在途查询并补充新候选。
+                    val refreshQuery = getOrStartSeasonQuery(
+                        cacheKey = cacheKey,
+                        queries = queries,
+                        year = request.year,
+                        mediaType = mediaType,
+                        seasonNumber = seasonNum,
+                        expectedTitleByNumber = emptyMap(),
+                        forceRefresh = false,
+                    )
+                    attachSubscriber(
+                        refreshQuery,
+                        CandidateSubscriber(targetKey, fallbackKey) { candidate, _ ->
+                            emit(candidate, fromCache = false)
+                        },
+                    )
+                    onAllCompleted(summary)
+                    return
+                }
+            }
+        }
+
+        val inFlight = getOrStartSeasonQuery(
+            cacheKey = cacheKey,
+            queries = queries,
+            year = request.year,
+            mediaType = mediaType,
+            seasonNumber = seasonNum,
+            expectedTitleByNumber = emptyMap(),
+            forceRefresh = request.forceRefresh,
+        )
+        // 必须先挂候选订阅（含已完成站点回放），再挂完成监听：保证候选回调总在 onAllCompleted 之前。
+        attachSubscriber(
+            inFlight,
+            CandidateSubscriber(targetKey, fallbackKey) { candidate, _ ->
+                emit(candidate, fromCache = false)
+            },
+        )
+        inFlight.future.whenComplete { outcome, error ->
+            if (outcome != null) {
+                val candidates = candidatesForIndex(outcome.playableIndex, targetKey, fallbackKey)
+                runCatching { onAllCompleted(summaryFor(outcome, candidates, cacheHit = false)) }
+            } else {
+                val emptyIndex = VodEpisodePlayableIndex.build(emptyList(), sitePriority)
+                runCatching {
+                    onAllCompleted(
+                        VodWorkLookupSummary(
+                            candidates = emptyList(),
+                            playableIndex = emptyIndex,
+                            completedSites = emptySet(),
+                            failedSites = emptySet(),
+                            isComplete = false,
+                        ),
+                    )
+                }
+                error?.let { throw it }
+            }
+        }
     }
 
     companion object {
+        private val THREAD_SEQ = AtomicInteger(0)
         val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", "xingfan")
         const val NO_PLAYABLE_SOURCE_REASON: String = "暂无可用播放源，请稍后重试"
+        const val DEFAULT_SEASON_CACHE_TTL_MS: Long = 300_000L
 
         /** 将底层站点与线路名归一为面向用户的脱敏可读展示名（绝不透出 siteKey/tmdb/URL）。 */
         fun readableSourceDisplayName(siteKey: String, rawGroupName: String?): String {
