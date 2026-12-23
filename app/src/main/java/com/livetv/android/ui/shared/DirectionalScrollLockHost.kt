@@ -42,6 +42,56 @@ object DirectionalScrollLockPolicy {
 }
 
 /**
+ * 单次手势方向锁状态机（纯 Kotlin，可纯 JVM 单测）。
+ *
+ * 状态只允许从 UNDECIDED 单向进入 HORIZONTAL 或 VERTICAL；活动 pointer 切换或手势结束
+ * 时整体复位，避免多指切换/CANCEL 留下旧锁定。
+ */
+class DirectionalScrollLockGesture(
+    private val touchSlopPx: Float,
+) {
+    var lock: ScrollAxisLock = ScrollAxisLock.UNDECIDED
+        private set
+    var activePointerId: Int = NO_POINTER_ID
+        private set
+    private var downX: Float = 0f
+    private var downY: Float = 0f
+
+    fun begin(pointerId: Int, x: Float, y: Float) {
+        activePointerId = pointerId
+        downX = x
+        downY = y
+        lock = ScrollAxisLock.UNDECIDED
+    }
+
+    fun move(x: Float, y: Float): ScrollAxisLock {
+        lock = DirectionalScrollLockPolicy.resolveNextLock(
+            current = lock,
+            dx = x - downX,
+            dy = y - downY,
+            touchSlopPx = touchSlopPx,
+        )
+        return lock
+    }
+
+    /** 多指切换活动 pointer：新 pointer 建立新原点，并清除上一 pointer 未完成的锁定。 */
+    fun reassignPointer(pointerId: Int, x: Float, y: Float) {
+        begin(pointerId, x, y)
+    }
+
+    fun cancel() {
+        activePointerId = NO_POINTER_ID
+        downX = 0f
+        downY = 0f
+        lock = ScrollAxisLock.UNDECIDED
+    }
+
+    companion object {
+        const val NO_POINTER_ID: Int = -1
+    }
+}
+
+/**
  * 包裹可纵向滚动列表的方向锁定容器：在 `ACTION_MOVE` 超过 `touchSlop` 时锁定手势轴向，
  * 防止列表滚到顶/底后继续带轻微斜角滑动误触外层 `ViewPager2` 切换分类 Tab。
  */
@@ -51,38 +101,71 @@ class DirectionalScrollLockHost @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-    private var downX = 0f
-    private var downY = 0f
-    private var lock = ScrollAxisLock.UNDECIDED
+    private val gesture = DirectionalScrollLockGesture(touchSlop)
+    private var parentReleased = false
+    private var parentDisallowRequested = false
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = ev.x
-                downY = ev.y
-                lock = ScrollAxisLock.UNDECIDED
+                gesture.begin(ev.getPointerId(0), ev.x, ev.y)
+                parentReleased = false
+                parentDisallowRequested = true
                 parent?.requestDisallowInterceptTouchEvent(true)
             }
 
             MotionEvent.ACTION_MOVE -> {
-                lock = DirectionalScrollLockPolicy.resolveNextLock(
-                    current = lock,
-                    dx = ev.x - downX,
-                    dy = ev.y - downY,
-                    touchSlopPx = touchSlop,
-                )
+                val pointerIndex = ev.findPointerIndex(gesture.activePointerId)
+                if (pointerIndex < 0) return false
+                val lock = gesture.move(ev.getX(pointerIndex), ev.getY(pointerIndex))
                 when (lock) {
-                    ScrollAxisLock.HORIZONTAL -> parent?.requestDisallowInterceptTouchEvent(false)
+                    ScrollAxisLock.HORIZONTAL -> releaseParentOnce()
                     ScrollAxisLock.VERTICAL, ScrollAxisLock.UNDECIDED ->
-                        parent?.requestDisallowInterceptTouchEvent(true)
+                        if (!parentReleased && !parentDisallowRequested) {
+                            parentDisallowRequested = true
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                val leavingIndex = ev.actionIndex
+                val leavingId = ev.getPointerId(leavingIndex)
+                if (leavingId == gesture.activePointerId) {
+                    val newIndex = if (leavingIndex == 0) 1 else 0
+                    if (newIndex < ev.pointerCount) {
+                        gesture.reassignPointer(
+                            ev.getPointerId(newIndex),
+                            ev.getX(newIndex),
+                            ev.getY(newIndex),
+                        )
+                    } else {
+                        finishGesture()
+                    }
                 }
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                lock = ScrollAxisLock.UNDECIDED
-                parent?.requestDisallowInterceptTouchEvent(false)
+                finishGesture()
             }
         }
         return false
+    }
+
+    /** 横向锁定后只释放一次父级拦截；本次手势剩余周期不再申请父级拦截。 */
+    private fun releaseParentOnce() {
+        if (parentReleased) return
+        parentReleased = true
+        parentDisallowRequested = false
+        parent?.requestDisallowInterceptTouchEvent(false)
+    }
+
+    private fun finishGesture() {
+        gesture.cancel()
+        if (!parentReleased && parentDisallowRequested) {
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        parentReleased = false
+        parentDisallowRequested = false
     }
 }

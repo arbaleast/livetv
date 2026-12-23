@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 列表顶部渐变遮罩：从页面背景色渐变到透明，避免卡片文字被顶栏边缘生硬截断 -->
+<!-- 目录分类栏顶部玻璃底：承接挖孔安全区并向下渐隐，避免顶栏上方露出一截空黑带 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
     <gradient
         android:angle="270"
         android:endColor="#00000000"
-        android:startColor="@color/mobile_background" />
+        android:centerColor="@color/cb_surface_regular"
+        android:centerY="0.35"
+        android:startColor="@color/cb_surface_elevated" />
 </shape>

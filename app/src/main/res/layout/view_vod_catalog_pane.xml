@@ -10,13 +10,13 @@
     android:layout_height="match_parent"
     android:background="@android:color/transparent">
 
-    <!-- 顶部轻量暗幕，确保悬浮固定顶栏在海报滚动经过时始终清晰可读 -->
+    <!-- 顶部玻璃底：承接挖孔安全区并衔接固定顶栏与分类栏，避免顶栏上方出现空黑带 -->
     <View
         android:id="@+id/vodPaneTopScrim"
         android:layout_width="match_parent"
         android:layout_height="@dimen/mobile_home_hero_top_scrim_height"
         android:layout_gravity="top"
-        android:background="@drawable/bg_home_hero_top_scrim"
+        android:background="@drawable/bg_mobile_top_scrim"
         android:clickable="false"
         android:focusable="false" />
 
@@ -30,6 +30,7 @@
             android:id="@+id/vodCategoryScroll"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:background="@drawable/bg_mobile_top_scrim"
             android:clipToPadding="false"
             android:paddingStart="16dp"
             android:paddingEnd="8dp"

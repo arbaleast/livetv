@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VOD L1 分页 Footer：跨满网格 spanCount，只承载第 2 页起的分页状态。 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodCatalogFooterRoot"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:gravity="center"
+    android:minHeight="@dimen/cb_drawer_item_height"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="10dp">
+
+    <ProgressBar
+        android:id="@+id/vodCatalogFooterProgress"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:layout_marginEnd="8dp"
+        android:indeterminate="true"
+        android:indeterminateTint="@color/cb_on_dark_text"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/vodCatalogFooterText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:textColor="@color/cb_drawer_text_secondary"
+        android:textSize="@dimen/stage_text_caption" />
+</LinearLayout>

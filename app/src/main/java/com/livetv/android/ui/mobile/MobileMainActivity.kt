@@ -181,6 +181,9 @@ class MobileMainActivity : AppCompatActivity() {
     /** 顶栏组合容器总高度（像素，用于滚动收起动画）。 */
     private var headerHeightPx = 0
 
+    /** 顶部挖孔水平占用范围，用于影视页分类栏提升到屏幕顶端后的横向避让。 */
+    private var topCutoutSpans: List<VodCatalogPaneController.TopCutoutSpan> = emptyList()
+
     /** 顶栏是否处于收起态。 */
     private var headerHidden = false
 
@@ -309,17 +312,18 @@ class MobileMainActivity : AppCompatActivity() {
             safeRightPx = maxOf(cutout.right, bars.right)
             safeTopPx = maxOf(cutout.top, bars.top)
             safeBottomPx = maxOf(cutout.bottom, bars.bottom)
+            topCutoutSpans = insets.displayCutout?.boundingRects.orEmpty().map { rect ->
+                VodCatalogPaneController.TopCutoutSpan(
+                    left = rect.left,
+                    top = rect.top,
+                    right = rect.right,
+                    bottom = rect.bottom,
+                )
+            }
 
             // 根容器保持零 padding，Hero 背景才能覆盖状态栏与挖孔区。
             binding.mobileRoot.setPadding(0, 0, 0, 0)
-            binding.layoutTopHeaderContainer.setPadding(
-                safeLeftPx,
-                safeTopPx + resources.getDimensionPixelSize(
-                    R.dimen.mobile_home_top_header_breathing,
-                ),
-                safeRightPx,
-                0,
-            )
+            applyTopHeaderPadding()
             syncLiveListPadding()
             syncAdapterContentInsets()
             syncVodPaneInsets()
@@ -328,9 +332,38 @@ class MobileMainActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(binding.mobileRoot)
     }
 
+    /** 竖屏双页（直播 / 影视）统一采用紧凑贴顶顶栏，只保留系统圆角避让呼吸区。 */
+    private fun isPortraitFlushTop(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+    /**
+     * 竖屏贴顶后仍保留少量呼吸区，避免顶栏胶囊与系统圆角（RoundedCorner)相交。
+     */
+    private fun flushTopPaddingPx(): Int =
+        resources.getDimensionPixelSize(R.dimen.mobile_home_top_header_breathing)
+
+    private fun headerTopPaddingPx(): Int =
+        if (isPortraitFlushTop()) {
+            flushTopPaddingPx()
+        } else {
+            safeTopPx + resources.getDimensionPixelSize(R.dimen.mobile_home_top_header_breathing)
+        }
+
+    private fun applyTopHeaderPadding() {
+        binding.layoutTopHeaderContainer.setPadding(
+            safeLeftPx,
+            headerTopPaddingPx(),
+            safeRightPx,
+            0,
+        )
+    }
+
     private fun headerInsetPx(): Int =
         if (headerHeightPx > 0) {
             headerHeightPx
+        } else if (isPortraitFlushTop()) {
+            flushTopPaddingPx() +
+                resources.getDimensionPixelSize(R.dimen.mobile_home_touch_target_min)
         } else {
             safeTopPx +
                 resources.getDimensionPixelSize(R.dimen.mobile_home_top_header_breathing) +
@@ -364,6 +397,7 @@ class MobileMainActivity : AppCompatActivity() {
             safeRightPx = safeRightPx,
             safeBottomPx = safeBottomPx,
             headerTotalHeightPx = headerInsetPx(),
+            topCutoutSpans = topCutoutSpans,
         )
     }
 
@@ -784,6 +818,7 @@ class MobileMainActivity : AppCompatActivity() {
 
             override fun onPageSelected(position: Int) {
                 currentHomePage = position
+                applyTopHeaderPadding()
                 currentPagerProgress = if (position == PAGE_VOD) 1f else 0f
                 vodPageBackCallback.isEnabled = position == PAGE_VOD
                 if (HomeHeaderScrollPolicy.onCategoryOrPageChanged(headerHidden).action ==
@@ -815,6 +850,7 @@ class MobileMainActivity : AppCompatActivity() {
 
         val targetPage = if (restoredHomePage == PAGE_VOD && !isSearchMode) PAGE_VOD else PAGE_LIVE
         currentHomePage = targetPage
+        applyTopHeaderPadding()
         currentPagerProgress = if (targetPage == PAGE_VOD) 1f else 0f
         vodPageBackCallback.isEnabled = targetPage == PAGE_VOD
         if (targetPage == PAGE_VOD) {
@@ -1491,7 +1527,11 @@ class MobileMainActivity : AppCompatActivity() {
         )
         vodPaneController?.setHeaderCollapsed(
             collapsed = true,
-            collapseOffsetPx = (headerHeightPx - safeTopPx).coerceAtLeast(0),
+            collapseOffsetPx = if (isPortraitFlushTop()) {
+                (headerHeightPx - flushTopPaddingPx()).coerceAtLeast(0)
+            } else {
+                (headerHeightPx - safeTopPx).coerceAtLeast(0)
+            },
             animate = true,
         )
     }

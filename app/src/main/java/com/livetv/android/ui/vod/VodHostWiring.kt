@@ -2,6 +2,7 @@ package com.livetv.android.ui.vod
 
 import android.content.Context
 import android.os.SystemClock
+import com.livetv.android.LiveTvApplication
 import com.livetv.android.data.vod.IkanbotCatalogLoader
 import com.livetv.android.data.vod.IkanbotCatalogLoaderAdapter
 import com.livetv.android.data.vod.IkanbotSiteProfile
@@ -191,6 +192,7 @@ object VodHostWiring {
             discoveryProviderInstance ?: TmdbMetadataClient(
                 configStore = metadataConfigStore(context),
                 diskCache = metadataDiskCache(context),
+                logSink = (context.applicationContext as? LiveTvApplication)?.logSink ?: NoOpLogSink,
             ).also { discoveryProviderInstance = it }
         }
 

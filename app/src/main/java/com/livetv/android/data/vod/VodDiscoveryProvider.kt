@@ -11,12 +11,17 @@ import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.LogTag
+import com.livetv.android.domain.logging.NoOpLogSink
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /** 发现层作品摘要（数据层输出，不绑定底层播放源流地址）。 */
 data class VodDiscoveryItem(
@@ -106,10 +111,28 @@ class TmdbMetadataClient(
     private val httpClient: PinnedHttp1ControlClient = PinnedHttp1ControlClient(),
     private val doubanAdapter: DoubanMetadataAdapter = NoOpDoubanMetadataAdapter,
     private val backgroundExecutor: Executor = DEFAULT_REFRESH_EXECUTOR,
+    private val logSink: LogSink = NoOpLogSink,
 ) : VodDiscoveryProvider {
 
     private val inFlightLock = Any()
     private val inFlightCallbacks = HashMap<String, MutableList<(ControlHttpResult) -> Unit>>()
+    /** 同步 cache-miss 的 single-flight：同一 cacheKey 仅一个领航请求真正发网。 */
+    private val syncFlights = HashMap<String, SyncFlight>()
+    private val requestIdSeq = AtomicLong(0L)
+
+    private class SyncFlight {
+        val latch = CountDownLatch(1)
+
+        @Volatile
+        var result: ControlHttpResult? = null
+
+        @Volatile
+        var attempts: Int = 0
+    }
+
+    private data class FlightOutcome(val result: ControlHttpResult, val attempts: Int)
+
+    private data class NetworkFetchResult(val result: ControlHttpResult, val attempts: Int)
 
     override fun isConfigured(): Boolean = configStore.isConfigured()
 
@@ -136,6 +159,8 @@ class TmdbMetadataClient(
             pathAndQuery = "/discover/$endpointType?language=zh-CN&sort_by=popularity.desc&page=$safePage$extraQuery",
             stage = VodRequestStage.CATALOG,
             cacheKey = cacheKey,
+            categoryId = normalized,
+            page = safePage,
             freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
@@ -159,6 +184,8 @@ class TmdbMetadataClient(
             pathAndQuery = "/search/multi?language=zh-CN&query=$encoded&page=$safePage",
             stage = VodRequestStage.CATALOG,
             cacheKey = cacheKey,
+            categoryId = "search",
+            page = safePage,
             freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
@@ -184,6 +211,8 @@ class TmdbMetadataClient(
             pathAndQuery = "/$type/$id?language=zh-CN&append_to_response=external_ids,credits",
             stage = VodRequestStage.DETAIL,
             cacheKey = cacheKey,
+            categoryId = type,
+            page = 1,
             freshTtlMs = VodMetadataDiskCache.DETAIL_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
@@ -207,6 +236,8 @@ class TmdbMetadataClient(
             pathAndQuery = "/tv/$id/season/$seasonNumber?language=zh-CN",
             stage = VodRequestStage.DETAIL,
             cacheKey = cacheKey,
+            categoryId = "tv",
+            page = seasonNumber,
             freshTtlMs = VodMetadataDiskCache.DETAIL_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
@@ -219,13 +250,20 @@ class TmdbMetadataClient(
         pathAndQuery: String,
         stage: VodRequestStage,
         cacheKey: String,
+        categoryId: String,
+        page: Int,
         freshTtlMs: Long,
         forceRefresh: Boolean,
         onBackgroundRefresh: ((VodDiscoveryResult<T>) -> Unit)?,
         parser: (JSONObject) -> T,
     ): VodDiscoveryResult<T> {
+        val startNs = System.nanoTime()
+        val requestId = nextRequestId()
         val token = configStore.getTmdbReadAccessToken()
-            ?: return VodDiscoveryResult.Failure(VodSiteError.GeoOrRoleBlocked)
+        if (token == null) {
+            logRequest(requestId, categoryId, page, "miss", 1, 0, startNs, "failure-no-token")
+            return VodDiscoveryResult.Failure(VodSiteError.GeoOrRoleBlocked)
+        }
 
         val cachedEntry = diskCache?.getEntry(cacheKey, freshTtlMs = freshTtlMs)
         val parsedCache: T? = if (cachedEntry != null) {
@@ -240,6 +278,7 @@ class TmdbMetadataClient(
         if (!forceRefresh && cachedEntry != null && parsedCache != null &&
             cachedEntry.freshness == VodMetadataCacheFreshness.FRESH
         ) {
+            logRequest(requestId, categoryId, page, "fresh", 1, 0, startNs, "success-cache-hit")
             return VodDiscoveryResult.Success(parsedCache, fromCache = true, isStale = false)
         }
 
@@ -255,15 +294,23 @@ class TmdbMetadataClient(
                 staleFallback = parsedCache,
                 parser = parser,
                 onBackgroundRefresh = onBackgroundRefresh,
+                requestId = requestId,
+                categoryId = categoryId,
+                page = page,
             )
+            logRequest(requestId, categoryId, page, "stale", 1, 0, startNs, "success-cache-hit")
             return VodDiscoveryResult.Success(parsedCache, fromCache = true, isStale = true)
         }
 
         // 3. 无缓存或主动强制刷新：同步请求网络；若网络失败且有旧快照，则保留旧值并标 refreshFailed=true。
-        val networkResult = executeNetworkFetch(pathAndQuery, stage, token)
-        return when (networkResult) {
+        val flight = executeCoalescedNetworkFetch(cacheKey, pathAndQuery, stage, token)
+        return when (val networkResult = flight.result) {
             is ControlHttpResult.Failure -> {
                 if (parsedCache != null) {
+                    logRequest(
+                        requestId, categoryId, page, "miss", 1, flight.attempts, startNs,
+                        "failure-stale-fallback",
+                    )
                     VodDiscoveryResult.Success(
                         data = parsedCache,
                         fromCache = true,
@@ -271,12 +318,19 @@ class TmdbMetadataClient(
                         refreshFailed = true,
                     )
                 } else {
+                    logRequest(
+                        requestId, categoryId, page, "miss", 1, flight.attempts, startNs, "failure",
+                    )
                     VodDiscoveryResult.Failure(networkResult.error)
                 }
             }
             is ControlHttpResult.Success -> {
                 val body = networkResult.response.body
                 val parsed = runCatching { parser(JSONObject(body)) }.getOrElse {
+                    logRequest(
+                        requestId, categoryId, page, "miss", 1, flight.attempts, startNs,
+                        "failure-parse",
+                    )
                     return if (parsedCache != null) {
                         VodDiscoveryResult.Success(
                             data = parsedCache,
@@ -289,8 +343,84 @@ class TmdbMetadataClient(
                     }
                 }
                 diskCache?.put(cacheKey, body)
+                logRequest(
+                    requestId, categoryId, page, "miss", 1, flight.attempts, startNs, "success",
+                )
                 VodDiscoveryResult.Success(parsed, fromCache = false, isStale = false)
             }
+        }
+    }
+
+    private fun nextRequestId(): String = "vod-${requestIdSeq.incrementAndGet()}"
+
+    /**
+     * 脱敏请求级日志：只允许固定枚举字段，绝不记录域名、路径、token/Authorization 或请求头。
+     */
+    private fun logRequest(
+        requestId: String,
+        categoryId: String,
+        page: Int,
+        cachePath: String,
+        logicalLoads: Int,
+        attemptCount: Int,
+        startNs: Long,
+        result: String,
+    ) {
+        val durationMs = (System.nanoTime() - startNs) / 1_000_000L
+        val safeCategory = when (categoryId) {
+            "movie", "tv", "anime", "variety", "search" -> categoryId
+            else -> "other"
+        }
+        logSink.i(LogTag.VOD) {
+            "vod.request requestId=$requestId categoryId=$safeCategory page=$page " +
+                "cachePath=$cachePath logicalLoads=$logicalLoads attemptCount=$attemptCount " +
+                "durationMs=$durationMs result=$result"
+        }
+    }
+
+    /**
+     * 同步 cache-miss single-flight：同一 cacheKey 并发调用只有一个领航者真正发网，
+     * 其余调用等待并复用同一结果，因此网络尝试次数不随并发入口数放大。
+     */
+    private fun executeCoalescedNetworkFetch(
+        cacheKey: String,
+        pathAndQuery: String,
+        stage: VodRequestStage,
+        token: String,
+    ): FlightOutcome {
+        val flight: SyncFlight
+        val isLeader: Boolean
+        synchronized(inFlightLock) {
+            val existing = syncFlights[cacheKey]
+            if (existing != null) {
+                flight = existing
+                isLeader = false
+            } else {
+                val created = SyncFlight()
+                syncFlights[cacheKey] = created
+                flight = created
+                isLeader = true
+            }
+        }
+        if (!isLeader) {
+            flight.latch.await()
+            val shared = flight.result
+                ?: ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+            return FlightOutcome(shared, flight.attempts)
+        }
+        try {
+            val fetched = executeNetworkFetch(pathAndQuery, stage, token)
+            flight.result = fetched.result
+            flight.attempts = fetched.attempts
+            return FlightOutcome(fetched.result, fetched.attempts)
+        } catch (t: Throwable) {
+            flight.result = ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+            throw t
+        } finally {
+            synchronized(inFlightLock) {
+                if (syncFlights[cacheKey] === flight) syncFlights.remove(cacheKey)
+            }
+            flight.latch.countDown()
         }
     }
 
@@ -303,6 +433,9 @@ class TmdbMetadataClient(
         staleFallback: T,
         parser: (JSONObject) -> T,
         onBackgroundRefresh: ((VodDiscoveryResult<T>) -> Unit)?,
+        requestId: String,
+        categoryId: String,
+        page: Int,
     ) {
         val waiter: (ControlHttpResult) -> Unit = { httpResult ->
             if (onBackgroundRefresh != null) {
@@ -345,13 +478,20 @@ class TmdbMetadataClient(
         if (!shouldLaunch) return
 
         backgroundExecutor.execute {
-            val httpResult = executeNetworkFetch(pathAndQuery, stage, token)
+            val bgStartNs = System.nanoTime()
+            val bgRequestId = "$requestId-bg"
+            val flight = executeCoalescedNetworkFetch(cacheKey, pathAndQuery, stage, token)
+            val httpResult = flight.result
             if (httpResult is ControlHttpResult.Success) {
                 val validJson = runCatching { JSONObject(httpResult.response.body) }.isSuccess
                 if (validJson) {
                     diskCache?.put(cacheKey, httpResult.response.body)
                 }
             }
+            logRequest(
+                bgRequestId, categoryId, page, "stale", 1, flight.attempts, bgStartNs,
+                if (httpResult is ControlHttpResult.Success) "success-refresh" else "failure-refresh",
+            )
             val waiters = synchronized(inFlightLock) {
                 inFlightCallbacks.remove(cacheKey).orEmpty()
             }
@@ -363,11 +503,15 @@ class TmdbMetadataClient(
         pathAndQuery: String,
         stage: VodRequestStage,
         token: String,
-    ): ControlHttpResult {
+    ): NetworkFetchResult {
+        var attempts = 0
         val baseUrl = configStore.effectiveApiBaseUrl()
         val host = runCatching { URI(baseUrl).host }.getOrNull()
             ?.takeIf { it.isNotBlank() }
-            ?: return ControlHttpResult.Failure(VodSiteError.TlsOrSafetyReject("invalid api base host"))
+            ?: return NetworkFetchResult(
+                ControlHttpResult.Failure(VodSiteError.TlsOrSafetyReject("invalid api base host")),
+                attempts,
+            )
         val endpoint = VodSiteEndpointConfig(
             baseUrl = baseUrl,
             categoryPaths = emptyMap(),
@@ -385,13 +529,15 @@ class TmdbMetadataClient(
             timeoutMs = TMDB_REQUEST_TIMEOUT_MS,
         )
         val url = "$baseUrl$pathAndQuery"
+        attempts += 1
         var result = httpClient.execute(url, policy, endpoint)
         if (result is ControlHttpResult.Failure &&
             (result.error is VodSiteError.Timeout || result.error == VodSiteError.NetworkUnavailable)
         ) {
+            attempts += 1
             result = httpClient.execute(url, policy, endpoint)
         }
-        return result
+        return NetworkFetchResult(result, attempts)
     }
 
     private fun parseListItems(array: JSONArray?, fallbackMediaType: String?): List<VodDiscoveryItem> {

@@ -235,6 +235,9 @@
     <string name="vod_drawer_playing">正在播放</string>
     <string name="vod_line_panel_title">切换线路</string>
     <string name="vod_action_switch_line">切换线路</string>
+    <string name="vod_catalog_footer_loading">加载中…</string>
+    <string name="vod_catalog_footer_error">加载失败，点击重试</string>
+    <string name="vod_catalog_footer_exhausted">已加载全部</string>
 
     <!-- 应用内更新（手机 + TV 双端） -->
     <string name="tv_action_check_update">检查更新</string>

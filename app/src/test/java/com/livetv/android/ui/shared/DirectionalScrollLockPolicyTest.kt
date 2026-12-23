@@ -56,4 +56,64 @@ class DirectionalScrollLockPolicyTest {
         )
         assertEquals(ScrollAxisLock.HORIZONTAL, lockedHorizontal)
     }
+
+    @Test
+    fun `touchSlop boundary stays undecided and cross-axis lock remains monotonic`() {
+        assertEquals(
+            ScrollAxisLock.UNDECIDED,
+            DirectionalScrollLockPolicy.resolveNextLock(
+                current = ScrollAxisLock.UNDECIDED,
+                dx = 16f,
+                dy = 0f,
+                touchSlopPx = 16f,
+            ),
+        )
+        assertEquals(
+            ScrollAxisLock.HORIZONTAL,
+            DirectionalScrollLockPolicy.resolveNextLock(
+                current = ScrollAxisLock.UNDECIDED,
+                dx = 17f,
+                dy = 0f,
+                touchSlopPx = 16f,
+            ),
+        )
+        assertEquals(
+            ScrollAxisLock.UNDECIDED,
+            DirectionalScrollLockPolicy.resolveNextLock(
+                current = ScrollAxisLock.UNDECIDED,
+                dx = 12f,
+                dy = 12f,
+                touchSlopPx = 16f,
+            ),
+        )
+        assertEquals(
+            ScrollAxisLock.VERTICAL,
+            DirectionalScrollLockPolicy.resolveNextLock(
+                current = ScrollAxisLock.VERTICAL,
+                dx = 90f,
+                dy = -20f,
+                touchSlopPx = 16f,
+            ),
+        )
+    }
+
+    @Test
+    fun `active pointer reassignment and cancel reset gesture lock state`() {
+        val gesture = DirectionalScrollLockGesture(16f)
+        gesture.begin(pointerId = 0, x = 0f, y = 0f)
+        assertEquals(ScrollAxisLock.HORIZONTAL, gesture.move(x = 80f, y = 10f))
+
+        gesture.reassignPointer(pointerId = 1, x = 100f, y = 100f)
+        assertEquals(1, gesture.activePointerId)
+        assertEquals(ScrollAxisLock.UNDECIDED, gesture.lock)
+        assertEquals(ScrollAxisLock.VERTICAL, gesture.move(x = 100f, y = 160f))
+
+        gesture.cancel()
+        assertEquals(DirectionalScrollLockGesture.NO_POINTER_ID, gesture.activePointerId)
+        assertEquals(ScrollAxisLock.UNDECIDED, gesture.lock)
+
+        gesture.begin(pointerId = 2, x = 0f, y = 0f)
+        assertEquals(ScrollAxisLock.VERTICAL, gesture.move(x = 8f, y = 48f))
+        assertEquals(2, gesture.activePointerId)
+    }
 }

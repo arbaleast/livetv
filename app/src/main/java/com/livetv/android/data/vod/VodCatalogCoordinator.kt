@@ -40,6 +40,9 @@ class VodCatalogCoordinator(
 
     private data class TimedDetail(val detail: VodWorkDetail, val updatedAt: Long)
 
+    /** 在途分页占用的所有者：请求身份 + 目录世代，只有所有者本人能释放。 */
+    private data class PageLoadOwner(val requestToken: Long, val catalogGeneration: Long)
+
     private val categories = HashMap<String, CategoryState>()
     private val details = HashMap<String, TimedDetail>()
     private val categoryUpdatedAt = HashMap<String, Long>()
@@ -61,8 +64,8 @@ class VodCatalogCoordinator(
     private var activeDetailKey: String? = null
     private var activeDetailGeneration: Long = 0L
 
-    /** 同页在途请求去重，避免重复分页任务重复提交同一页。 */
-    private val inFlightPages = HashSet<String>()
+    /** 同页在途请求去重，避免重复分页任务重复提交同一页；值为占用者身份。 */
+    private val inFlightPages = HashMap<String, PageLoadOwner>()
 
     @Synchronized
     fun currentCatalogGeneration(siteKey: String, categoryId: String): Long =
@@ -95,12 +98,55 @@ class VodCatalogCoordinator(
     /** 尝试占用一次分页请求：站点、分类与不透明游标共同参与键，已在途返回 false。 */
     @Synchronized
     fun beginPageLoad(siteKey: String, categoryId: String, pageCursor: String?): Boolean =
-        inFlightPages.add(inFlightKey(siteKey, categoryId, pageCursor))
+        beginPageLoad(
+            siteKey, categoryId, pageCursor,
+            requestToken = LEGACY_REQUEST_TOKEN,
+            catalogGeneration = LEGACY_GENERATION,
+        )
+
+    /**
+     * 占用一次分页请求并绑定请求身份与目录世代。
+     *
+     * 同一世代（或更旧世代）重复占用返回 false，确保幂等激活不重复启动；
+     * 新世代可接管旧世代仍占用的槽位，旧请求随后结束时因 token 不匹配无法释放新占用。
+     */
+    @Synchronized
+    fun beginPageLoad(
+        siteKey: String,
+        categoryId: String,
+        pageCursor: String?,
+        requestToken: Long,
+        catalogGeneration: Long,
+    ): Boolean {
+        val key = inFlightKey(siteKey, categoryId, pageCursor)
+        val existing = inFlightPages[key]
+        if (existing != null && existing.catalogGeneration >= catalogGeneration) return false
+        inFlightPages[key] = PageLoadOwner(requestToken, catalogGeneration)
+        return true
+    }
 
     /** 分页请求结束（成功或失败）后释放占用。 */
     @Synchronized
     fun endPageLoad(siteKey: String, categoryId: String, pageCursor: String?) {
-        inFlightPages.remove(inFlightKey(siteKey, categoryId, pageCursor))
+        endPageLoad(siteKey, categoryId, pageCursor, LEGACY_REQUEST_TOKEN)
+    }
+
+    /**
+     * 仅当前占用的请求所有者可释放；返回是否真正释放。
+     * 旧请求（世代过期/已被接管）的结束回调不会误删新请求的在途占用。
+     */
+    @Synchronized
+    fun endPageLoad(
+        siteKey: String,
+        categoryId: String,
+        pageCursor: String?,
+        requestToken: Long,
+    ): Boolean {
+        val key = inFlightKey(siteKey, categoryId, pageCursor)
+        val owner = inFlightPages[key] ?: return false
+        if (owner.requestToken != requestToken) return false
+        inFlightPages.remove(key)
+        return true
     }
 
     @Synchronized
@@ -108,12 +154,28 @@ class VodCatalogCoordinator(
         inFlightKey(siteKey, categoryId, pageCursor) in inFlightPages
 
     /** 页码型站点的兼容入口：页码编码为游标串后走同一条不透明游标通道。 */
+    @Synchronized
     fun beginPageLoad(siteKey: String, categoryId: String, page: Int): Boolean =
         beginPageLoad(siteKey, categoryId, page.toString())
 
+    @Synchronized
+    fun beginPageLoad(
+        siteKey: String,
+        categoryId: String,
+        page: Int,
+        requestToken: Long,
+        catalogGeneration: Long,
+    ): Boolean = beginPageLoad(siteKey, categoryId, page.toString(), requestToken, catalogGeneration)
+
+    @Synchronized
     fun endPageLoad(siteKey: String, categoryId: String, page: Int) =
         endPageLoad(siteKey, categoryId, page.toString())
 
+    @Synchronized
+    fun endPageLoad(siteKey: String, categoryId: String, page: Int, requestToken: Long): Boolean =
+        endPageLoad(siteKey, categoryId, page.toString(), requestToken)
+
+    @Synchronized
     fun hasInFlightPage(siteKey: String, categoryId: String, page: Int): Boolean =
         hasInFlightPage(siteKey, categoryId, page.toString())
 
@@ -221,6 +283,23 @@ class VodCatalogCoordinator(
     }
 
     /**
+     * 仅移除指定页的失败标记，保留已加载有效页、顺序与世代。
+     * 供分页 Footer 的精确重试在重新发起原页请求前调用；不存在该失败页返回 false。
+     */
+    @Synchronized
+    fun clearFailedPage(siteKey: String, categoryId: String, page: Int): Boolean {
+        val key = VodKeys.categoryKey(siteKey, categoryId)
+        val state = categories[key] ?: return false
+        if (page !in state.snapshot.failedPages) return false
+        categories[key] = state.copy(
+            snapshot = state.snapshot.copy(
+                failedPages = state.snapshot.failedPages - page,
+            ),
+        )
+        return true
+    }
+
+    /**
      * L2 详情提交：世代过期或与当前活跃作品不符时返回 null（调用方据此区分丢弃与提交）；
      * [VodDetailResult.Failure] 只返回错误，不覆盖有效详情缓存。
      */
@@ -289,7 +368,7 @@ class VodCatalogCoordinator(
         details.keys.removeAll { it.startsWith(prefix) }
         catalogGeneration.keys.removeAll { it.startsWith(prefix) }
         detailGeneration.keys.removeAll { it.startsWith(prefix) }
-        inFlightPages.removeAll { it.startsWith(prefix) }
+        inFlightPages.keys.removeAll { it.startsWith(prefix) }
         if (activeDetailKey?.startsWith(prefix) == true) {
             activeDetailKey = null
             activeDetailGeneration++
@@ -306,6 +385,12 @@ class VodCatalogCoordinator(
         inFlightPages.clear()
         activeDetailKey = null
         activeDetailGeneration++
+    }
+
+    private companion object {
+        /** 兼容旧无身份入口的哨兵值：不带 token/世代时仍按同页去重语义工作。 */
+        const val LEGACY_REQUEST_TOKEN = 0L
+        const val LEGACY_GENERATION = Long.MIN_VALUE
     }
 
     private fun evictExpiredLocked(now: Long) {

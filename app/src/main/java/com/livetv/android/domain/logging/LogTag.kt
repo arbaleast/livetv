@@ -13,4 +13,5 @@ enum class LogTag(val tag: String) {
     AD_KWS("LTV.AdKws"),
     UI_TV("LTV.UiTv"),
     UI_MOBILE("LTV.UiMobile"),
+    VOD("LTV.Vod"),
 }

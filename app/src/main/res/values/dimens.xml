@@ -112,6 +112,7 @@
     <dimen name="mobile_home_category_pill_visual_height">34dp</dimen>
     <dimen name="mobile_home_category_pill_vertical_padding">4dp</dimen>
     <dimen name="mobile_home_top_header_breathing">8dp</dimen>
+    <dimen name="mobile_home_category_cutout_clearance">8dp</dimen>
     <dimen name="mobile_home_hero_badge_dot">5dp</dimen>
     <dimen name="mobile_home_grid_gap_half">6dp</dimen>
     <dimen name="mobile_home_grid_bottom_padding">18dp</dimen>
