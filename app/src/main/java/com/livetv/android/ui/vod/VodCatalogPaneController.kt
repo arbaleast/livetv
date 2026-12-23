@@ -101,13 +101,27 @@ class VodCatalogPaneController(
     private var lastSafeBottomPx: Int = 0
     private val categoryChipViews = mutableListOf<View>()
     private var categoryCutoutSpacer: View? = null
+    private var categoryCutoutSpacerAnchorIndex: Int = -1
+    private var categoryCutoutSpacerWidthPx: Int = 0
     private var topCutoutSpans: List<TopCutoutSpan> = emptyList()
     private var headerCollapsed: Boolean = false
-    private var lastCollapseOffsetPx: Int = 0
+    private val categoryCutoutAvoidanceRunnable = Runnable { applyCategoryCutoutAvoidance() }
 
     private val generationOps = object : VodCatalogGenerationPolicy.GenerationOps {
         override fun nextCatalogGeneration(siteKey: String, categoryId: String): Long =
             VodHostWiring.catalogCoordinator.nextCatalogGeneration(siteKey, categoryId)
+    }
+
+    init {
+        binding.vodCategoryScroll.setOnScrollChangeListener { _, scrollX, _, oldScrollX, _ ->
+            if (scrollX != oldScrollX && headerCollapsed && inlineCategoryBarVisible) {
+                binding.vodCategoryScroll.removeCallbacks(categoryCutoutAvoidanceRunnable)
+                binding.vodCategoryScroll.postDelayed(
+                    categoryCutoutAvoidanceRunnable,
+                    CATEGORY_CUTOUT_SCROLL_SETTLE_DELAY_MS,
+                )
+            }
+        }
     }
 
     val selectedCategoryId: String
@@ -153,7 +167,6 @@ class VodCatalogPaneController(
     /** 竖屏顶栏收起/浮现时，同步平移内容区使分类栏吸顶在状态栏安全区正下方。 */
     fun setHeaderCollapsed(collapsed: Boolean, collapseOffsetPx: Int, animate: Boolean) {
         headerCollapsed = collapsed
-        lastCollapseOffsetPx = collapseOffsetPx
         if (!inlineCategoryBarVisible) {
             binding.vodCategoryScroll.background?.alpha = 0
             binding.vodPaneContent.translationY = 0f
@@ -281,6 +294,7 @@ class VodCatalogPaneController(
     }
 
     fun release() {
+        binding.vodCategoryScroll.removeCallbacks(categoryCutoutAvoidanceRunnable)
         pageHolders.values.forEach { cancelJobs(it) }
         pageHolders.clear()
         posterLoader.shutdown()
@@ -420,6 +434,8 @@ class VodCatalogPaneController(
             (spacer.parent as? ViewGroup)?.removeView(spacer)
         }
         categoryCutoutSpacer = null
+        categoryCutoutSpacerAnchorIndex = -1
+        categoryCutoutSpacerWidthPx = 0
         categoryChipViews.clear()
         binding.vodCategoryTabs.removeAllViews()
         val inflater = LayoutInflater.from(hostActivity)
@@ -442,55 +458,69 @@ class VodCatalogPaneController(
     private fun applyCategoryCutoutAvoidance() {
         val parent = binding.vodCategoryTabs
         val chips = categoryChipViews.filter { it.parent === parent }
-        if (!headerCollapsed || !inlineCategoryBarVisible || chips.isEmpty() ||
-            binding.vodCategoryTabs.height <= 0 || chips.any { it.width <= 0 }
-        ) {
-            categoryCutoutSpacer?.let { if (it.parent === parent) parent.removeView(it) }
+        val placement = computeCategoryCutoutPlacement(parent, chips)
+        val currentSpacer = categoryCutoutSpacer
+        val currentValid = currentSpacer?.parent === parent
+        val currentAnchor = if (currentValid) categoryCutoutSpacerAnchorIndex else -1
+        val currentWidth = if (currentValid) categoryCutoutSpacerWidthPx else 0
+        if (placement != null && placement.anchorIndex == currentAnchor && placement.widthPx == currentWidth) {
             return
         }
-        val chipTop = binding.vodCategoryScroll.paddingTop - lastCollapseOffsetPx
-        val chipBottom = chipTop + binding.vodCategoryTabs.height
-        val spanningBands = topCutoutSpans.filter { it.bottom > chipTop && it.top < chipBottom }
-        if (spanningBands.isEmpty()) {
-            categoryCutoutSpacer?.let { if (it.parent === parent) parent.removeView(it) }
-            return
+        currentSpacer?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        categoryCutoutSpacer = null
+        categoryCutoutSpacerAnchorIndex = -1
+        categoryCutoutSpacerWidthPx = 0
+        if (placement == null || placement.widthPx <= 0) return
+        val anchor = chips.getOrNull(placement.anchorIndex) ?: return
+        val params = LinearLayout.LayoutParams(placement.widthPx, 1)
+        val spacer = Space(hostActivity).apply { layoutParams = params }
+        parent.addView(spacer, parent.indexOfChild(anchor), params)
+        categoryCutoutSpacer = spacer
+        categoryCutoutSpacerAnchorIndex = placement.anchorIndex
+        categoryCutoutSpacerWidthPx = placement.widthPx
+    }
+
+    private fun computeCategoryCutoutPlacement(
+        parent: LinearLayout,
+        chips: List<View>,
+    ): VodCategoryCutoutGeometry.SpacerPlacement? {
+        if (!headerCollapsed || !inlineCategoryBarVisible || chips.isEmpty() ||
+            parent.height <= 0 || chips.any { it.width <= 0 } || topCutoutSpans.isEmpty()
+        ) {
+            return null
         }
         val clearance = hostActivity.resources.getDimensionPixelSize(
             R.dimen.mobile_home_category_cutout_clearance,
         )
-        var cursor = binding.vodPaneContent.paddingLeft + binding.vodCategoryScroll.paddingLeft
-        var insertBefore: View? = null
-        var extraWidth = 0
-        chips.forEach { chip ->
+        val scrollLocation = IntArray(2)
+        binding.vodCategoryScroll.getLocationInWindow(scrollLocation)
+        val tabsOriginXInWindowPx = scrollLocation[0] + parent.left
+        val chipTopInWindowPx = scrollLocation[1] + parent.top
+        val chipMetrics = chips.map { chip ->
             val lp = chip.layoutParams as? ViewGroup.MarginLayoutParams
-            val leftMargin = lp?.leftMargin ?: 0
-            val rightMargin = lp?.rightMargin ?: 0
-            var chipStart = cursor + leftMargin
-            val chipEnd = chipStart + chip.width
-            val conflicting = spanningBands.filter {
-                chipStart < it.right + clearance && chipEnd + clearance > it.left
-            }
-            if (conflicting.isNotEmpty()) {
-                val targetStart = conflicting.maxOf { it.right } + clearance
-                val needed = (targetStart - chipStart).coerceAtLeast(0)
-                if (needed > 0) {
-                    if (insertBefore == null) {
-                        insertBefore = chip
-                        extraWidth = needed
-                    }
-                    chipStart += needed
-                }
-            }
-            cursor = chipStart + chip.width + rightMargin
+            VodCategoryCutoutGeometry.ChipMetrics(
+                widthPx = chip.width,
+                marginStartPx = lp?.marginStart ?: lp?.leftMargin ?: 0,
+                marginEndPx = lp?.marginEnd ?: lp?.rightMargin ?: 0,
+            )
         }
-        categoryCutoutSpacer?.let { if (it.parent === parent) parent.removeView(it) }
-        categoryCutoutSpacer = null
-        val anchor = insertBefore ?: return
-        if (extraWidth <= 0) return
-        val params = LinearLayout.LayoutParams(extraWidth, 1)
-        val spacer = Space(hostActivity).apply { layoutParams = params }
-        parent.addView(spacer, parent.indexOfChild(anchor), params)
-        categoryCutoutSpacer = spacer
+        val bands = topCutoutSpans.map { span ->
+            VodCategoryCutoutGeometry.CutoutBand(
+                left = span.left,
+                top = span.top,
+                right = span.right,
+                bottom = span.bottom,
+            )
+        }
+        return VodCategoryCutoutGeometry.requiredSpacer(
+            chips = chipMetrics,
+            tabsOriginXInWindowPx = tabsOriginXInWindowPx,
+            scrollXPx = binding.vodCategoryScroll.scrollX,
+            chipTopInWindowPx = chipTopInWindowPx,
+            chipBottomInWindowPx = chipTopInWindowPx + parent.height,
+            bands = bands,
+            clearancePx = clearance,
+        )
     }
 
     private fun activateCategory(index: Int) {
@@ -906,6 +936,7 @@ class VodCatalogPaneController(
         private const val SPAN_WIDE = 5
         private const val GRID_H_SPACING_DP = 10
         private const val GRID_V_SPACING_DP = 14
+        private const val CATEGORY_CUTOUT_SCROLL_SETTLE_DELAY_MS = 80L
 
         private val DEFAULT_CATEGORIES: List<VodCategory> = listOf(
             VodCategory(DISCOVERY_SITE_KEY, "movie", "电影"),

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.Editable
@@ -14,9 +15,11 @@ import android.transition.Fade
 import android.transition.TransitionManager
 import android.transition.TransitionSet
 import android.view.MotionEvent
+import android.view.RoundedCorner
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -29,6 +32,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.dynamicanimation.animation.SpringAnimation
 import androidx.lifecycle.lifecycleScope
 import com.livetv.android.ui.shared.SpringMotionHelper
+import com.livetv.android.ui.shared.TopRoundedCornerGeometry
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,6 +51,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import androidx.annotation.RequiresApi
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
@@ -312,6 +317,9 @@ class MobileMainActivity : AppCompatActivity() {
             safeRightPx = maxOf(cutout.right, bars.right)
             safeTopPx = maxOf(cutout.top, bars.top)
             safeBottomPx = maxOf(cutout.bottom, bars.bottom)
+            val cornerInsets = topRoundedCornerHorizontalInsets(insets)
+            safeLeftPx = maxOf(safeLeftPx, cornerInsets.leftPx)
+            safeRightPx = maxOf(safeRightPx, cornerInsets.rightPx)
             topCutoutSpans = insets.displayCutout?.boundingRects.orEmpty().map { rect ->
                 VodCatalogPaneController.TopCutoutSpan(
                     left = rect.left,
@@ -341,6 +349,34 @@ class MobileMainActivity : AppCompatActivity() {
      */
     private fun flushTopPaddingPx(): Int =
         resources.getDimensionPixelSize(R.dimen.mobile_home_top_header_breathing)
+
+    /**
+     * 物理屏幕圆角在顶栏顶部行所需的水平避让。
+     *
+     * API 31+ 直接读取 WindowInsets 的左右上角 RoundedCorner 半径并做圆弧几何计算；
+     * API 28–30 没有该查询接口，竖屏贴顶时使用保守水平安全内边距兜底。
+     */
+    private fun topRoundedCornerHorizontalInsets(insets: WindowInsetsCompat): TopRoundedCornerGeometry.HorizontalInsets {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val platformInsets = insets.toWindowInsets() ?: return TopRoundedCornerGeometry.HorizontalInsets(0, 0)
+            val radii = topRoundedCornerRadiiPx(platformInsets)
+            return TopRoundedCornerGeometry.horizontalInsets(
+                topLeftRadiusPx = radii.first,
+                topRightRadiusPx = radii.second,
+                contentTopPx = headerTopPaddingPx(),
+            )
+        }
+        if (!isPortraitFlushTop()) return TopRoundedCornerGeometry.HorizontalInsets(0, 0)
+        val fallback = resources.getDimensionPixelSize(
+            R.dimen.mobile_home_rounded_corner_fallback_inset,
+        )
+        return TopRoundedCornerGeometry.HorizontalInsets(fallback, fallback)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun topRoundedCornerRadiiPx(insets: WindowInsets): Pair<Int, Int> =
+        (insets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)?.radius ?: 0) to
+            (insets.getRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT)?.radius ?: 0)
 
     private fun headerTopPaddingPx(): Int =
         if (isPortraitFlushTop()) {
@@ -1300,6 +1336,7 @@ class MobileMainActivity : AppCompatActivity() {
             syncLiveListPadding()
             syncAdapterContentInsets()
             syncVodPaneInsets()
+            syncHiddenHeaderPositionIfNeeded()
         }
         binding.layoutTopHeaderContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val measured = maxOf(
@@ -1311,6 +1348,7 @@ class MobileMainActivity : AppCompatActivity() {
                 syncLiveListPadding()
                 syncAdapterContentInsets()
                 syncVodPaneInsets()
+                syncHiddenHeaderPositionIfNeeded()
             }
         }
         applyGridSpanCount()
@@ -1527,12 +1565,27 @@ class MobileMainActivity : AppCompatActivity() {
         )
         vodPaneController?.setHeaderCollapsed(
             collapsed = true,
-            collapseOffsetPx = if (isPortraitFlushTop()) {
-                (headerHeightPx - flushTopPaddingPx()).coerceAtLeast(0)
-            } else {
-                (headerHeightPx - safeTopPx).coerceAtLeast(0)
-            },
+            collapseOffsetPx = collapsedHeaderOffsetPx(),
             animate = true,
+        )
+    }
+
+    private fun collapsedHeaderOffsetPx(): Int =
+        if (isPortraitFlushTop()) {
+            (headerHeightPx - flushTopPaddingPx()).coerceAtLeast(0)
+        } else {
+            (headerHeightPx - safeTopPx).coerceAtLeast(0)
+        }
+
+    /** 顶栏高度动态变化时，已隐藏状态需同步复位位移，避免残留错位。 */
+    private fun syncHiddenHeaderPositionIfNeeded() {
+        if (!headerHidden || headerHeightPx <= 0) return
+        headerSpring?.cancel()
+        binding.layoutTopHeaderContainer.translationY = -headerHeightPx.toFloat()
+        vodPaneController?.setHeaderCollapsed(
+            collapsed = true,
+            collapseOffsetPx = collapsedHeaderOffsetPx(),
+            animate = false,
         )
     }
 
