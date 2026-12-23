@@ -6,11 +6,11 @@ weight: 30
 aliases: ["/docs/develop/catalog", "/docs/catalog"]
 ---
 
-本页是全项目的数据字典，覆盖频道目录、直播流、节目单、应用更新、日志与设备标识、VOD 影视内容六类数据的结构、来源、处理与存储边界，供维护数据链路的开发者在改字段、解析规则或缓存策略前定位所属层。数据来自随包静态文件或联网接口，驻留在进程内存或私有目录；终端用户行为见[产品简介]({{< relref "/docs/introduction" >}})与[使用指南]({{< relref "/docs/guide" >}})。
+本页是全项目的数据字典，覆盖频道目录、直播流、节目单、应用更新、日志与设备标识、点播内容六类数据的结构、来源、处理与存储边界，供维护数据链路的开发者在改字段、解析规则或缓存策略前定位所属层。数据来自随包静态文件或联网接口，驻留在进程内存或私有目录；终端用户行为见[产品简介]({{< relref "/docs/introduction" >}})与[使用指南]({{< relref "/docs/guide" >}})。
 
 ## 数据全景与分层设计
 
-所有领域模型和处理策略集中在 `domain` 包（零 Android 依赖的纯 Kotlin），`data` 包负责抓包、签名、DTO 映射与线程切换；完整包结构、单向依赖红线与装配方式见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。五类数据各走一条独立链路，互不写对方的存储。
+所有领域模型和处理策略集中在 `domain` 包（零 Android 依赖的纯 Kotlin），`data` 包负责抓包、签名、DTO 映射与线程切换；完整包结构、单向依赖红线与装配方式见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。六类数据各走一条独立链路，互不写对方的存储。
 
 | 数据类别 | 领域模型（`domain`） | 来源与解析（`data`） | 处理协调 | 存储归属 |
 |---|---|---|---|---|
@@ -19,19 +19,20 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 | 节目单 | `CctvEpgProgram`、`CctvEpgResolution` | CCTV JSONP 接口 | `CctvEpgRepository` | `CctvEpgStore` 内存缓存 |
 | 应用更新 | `AppUpdateManifest`、决策四态 | 自有清单主源、GitHub Release 清单镜像与 APK 加速源 | `AppUpdateCoordinator`、`AppUpdatePolicy`、`ReleaseMirrorPolicy`、`ReleaseResponsePolicy` | 私有目录文件 + 偏好 |
 | 日志与标识 | `LogTag`、`LogSink`、`LogSanitizer` | 端侧采集与脱敏 | 无状态输出 | 匿名设备标识持久化 |
+| 点播内容 | `VodWork`、`VodExternalId`、`VodMetadata`、`VodSeason`、`VodEpisode`、`VodPlayCandidate` | TMDB / 豆瓣元数据接口 + 后台播放提供者按需反查 | `VodDiscoveryProvider`、`VodMetadataMerger`、`VodSessionController`、`VodCandidatePreparationCoordinator` | 元数据缓存、本地收藏与历史、会话缓存 |
 
 > [!IMPORTANT]
 > 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#3-分层单向依赖红线" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
 
-## VOD 影视内容数据
+## 点播内容数据
 
-VOD 是独立于直播的第六条数据链路，用独立领域对象承载影视分类、作品、剧集与线路，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、站点装配、内容模型、请求安全、跨站匹配、缓存与持久化边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，站点事实与解析规则见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，本节只固定数据结构与存储契约。
+点播是独立于直播的第六条数据链路，使用统一作品、季集与按集候选节点，不复用也不扩展直播的 `Channel` 与 `ResolvedStream`。公共分层、元数据归并与缓存边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，后台提供者与反查规则见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，播放会话与故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，本节只固定数据结构与存储契约。
 
-**结构**。`VodCategory` 是站点下的影视分类；`VodWorkSummary` 是列表条目，`VodWorkDetail` 是含剧集列表的详情，`VodEpisode` 持剧集标题与唯一定位引用 `VodEpisodeRef`（站点、作品、播放源、剧集标识与播放页地址）。播放源与线路是瞬态对象，复用 P1 协议里的 `VodLineCandidate` 与 `VodResolvedSession`，不进内容模型。站点画像与解析器版本由 `VodSiteProfileValidator` 校验，未知版本或策略标识直接拒绝。
+**结构**。`VodWork` 是统一作品身份，持有稳定 `workId`、`mediaType` 与季引用；`VodExternalId` 保存经过验证的 `tmdbId`、`doubanId` 等外部映射；`VodMetadata` 保存归并后的作品资料与独立评分；`VodSeason` 按季组织剧集与排序；`VodEpisode` 是统一剧集身份；`VodPlayCandidate` 挂载到具体剧集，承载后台解析出的播放候选与内部提供者引用。剧集身份不绑定站点或来源，播放候选不作为作品或剧集身份的一部分。
 
-**处理**。目录、详情、线路解析分三级懒加载，各自带世代与在途标记，过期回包不提交给界面或会话；目录按站点与分类分页合并，详情失败不覆盖已缓存详情，线路解析结果交给 `PlayerManager` 的 VOD 会话入口。线路选择、URL 安全校验与请求头隔离是 `domain/vod/` 纯策略，互不混淆；站点启用与紧急停用由 `VodSiteGate` 控制；生产装配放行 `ikanbot`、`ncat22`、`xingfan`，`pomo` 默认关闭，入口仍仅在 Debug 构建显示。
+**处理**。TMDB 负责发现目录、作品基础身份与图片资料，豆瓣补充中文标题、中文简介与独立评分；`ikanbot`、`ncat22`、`xingfan` 三个播放站点只在后台按元数据反查，为具体剧集提供播放候选，`pomo` 处于观察期且默认关闭。点播入口由元数据服务配置与本地缓存状态决定：未配置时隐藏；网络暂不可用但有缓存时优先展示缓存；无缓存且请求失败时显示错误与重试。用户点击剧集后按需解析候选，`VodSessionController` 持有播放会话与候选顺序，界面不保存第二份候选状态。
 
-**存储**。VOD 存储按内存运行态与私有磁盘缓存严格分离：详情快照、线路会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）与短期负缓存（`VodLineNegativeCache`）仅驻留进程内存，进程结束即释放，严禁落盘流地址、签名 URL、Token、Cookie 或原始 HTML；L1 首屏兜底快照（`VodCatalogSnapshotStore`）、海报字节缓存（`VodPosterDiskCache`）、搜索历史（`VodSearchHistoryStore`）与聚合源质量统计（`FileVodSourceQualityStore`）落在应用私有目录，受门控、TTL 与 schema 版本约束，具体明细见下方[存储边界总表](#storage-boundary-table)。
+**存储**。点播存储按内存运行态与私有磁盘缓存分离：`VodMetadataDiskCache` 缓存元数据，`VodMetadataConfigStore` 保存元数据服务配置，`VodLocalLibraryStore` 保存本地收藏与观看历史；`VodPosterDiskCache`、`VodSearchHistoryStore` 与 `FileVodSourceQualityStore` 保存海报字节、搜索历史与聚合质量统计。`VodSessionController`、`VodSessionCacheResolver`、`VodOneShotManifestHandoff` 与 `VodLineNegativeCache` 只驻留进程内存，进程结束即释放。严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 或原始 HTML，具体明细见下方[存储边界总表](#storage-boundary-table)。
 
 ## 频道目录数据
 
@@ -170,7 +171,7 @@ flowchart TD
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
-| VOD 影视内容 | 目录 / 详情快照、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存 LRU | 私有缓存 `cacheDir/vod_snapshots/`（`VodCatalogSnapshotStore`）、`cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立轻量偏好（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘流地址、签名 URL、Token、Cookie 与原始 HTML | `VodCatalogCoordinator` / `VodCatalogSnapshotStore` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodLineNegativeCache` / `VodSessionCacheResolver` / `VodOneShotManifestHandoff` | 仅 L1 快照、海报字节、搜索历史与兼容 schema 的质量统计保留；会话缓存、一次性清单与负缓存不保留 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；磁盘快照与质量统计按 TTL / schema 清理，海报按写入时间 FIFO 与 TTL 淘汰，门控关闭零读写 |
+| 点播内容 | 会话控制、候选准备、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存缓存 | 私有缓存 `cacheDir/vod_metadata/`（`VodMetadataDiskCache`）、`cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立偏好 `vod_metadata_config_prefs`（`VodMetadataConfigStore`）与 `vod_local_library_prefs`（`VodLocalLibraryStore`）、搜索历史（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 与原始 HTML | `VodMetadataDiskCache` / `VodMetadataConfigStore` / `VodLocalLibraryStore` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodSessionController` / `VodSessionCacheResolver` / `VodCandidatePreparationCoordinator` / `VodOneShotManifestHandoff` / `VodLineNegativeCache` | 元数据缓存、配置、本地收藏与历史、海报字节、搜索历史与质量统计保留；会话缓存、一次性清单与负缓存不保留 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；元数据缓存按 TTL 清理，本地收藏与历史按用户清理，海报按写入时间 FIFO 与 TTL 淘汰，质量统计按 schema 清理 |
 {#storage-boundary-table .wide}
 
 ## 改完跑哪些单测
@@ -184,7 +185,7 @@ flowchart TD
 | 节目单 | `CctvEpgRepositoryTest`、`CctvEpgScheduleTest`、`CctvEpgStoreTest`、`CctvEpgParserTest` |
 | 应用更新 | `AppUpdateCoordinatorTest`、`AppUpdatePolicyAndParserTest`、`ReleaseMirrorPolicyTest`、`ReleaseResponsePolicyTest` |
 | 日志与标识 | `LogSanitizerTest` |
-| VOD 影视内容 | `XingfanParserTest`、`XingfanAdapterLoaderTest`、`VodCatalogTest`、`VodStabilitySessionTest`、`VodCatalogGenerationPolicyTest` |
+| 点播内容 | `VodPhase1FoundationTest`、`VodMetadataAndLibraryStoreTest`、`VodStabilitySessionTest`、`VodCandidatePreparationCoordinatorTest`、`VodStabilityConcurrencyTest` |
 
 把要验证的类别对应类名填入 `--tests` 后运行：
 
@@ -196,9 +197,10 @@ flowchart TD
   --tests "*ReleaseMirrorPolicyTest" \
   --tests "*ReleaseResponsePolicyTest" \
   --tests "*LogSanitizerTest" \
-  --tests "*XingfanParserTest" \
-  --tests "*VodCatalogTest" \
+  --tests "*VodPhase1FoundationTest" \
+  --tests "*VodMetadataAndLibraryStoreTest" \
+  --tests "*VodStabilitySessionTest" \
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的 VOD 影视内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，VOD 会话的播控与故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的点播内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，点播播放会话与故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
