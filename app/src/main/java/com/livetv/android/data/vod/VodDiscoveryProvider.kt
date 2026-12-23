@@ -514,7 +514,7 @@ class TmdbMetadataClient(
         return VodMetadataSource(
             titleZh = title,
             originalTitle = originalTitle,
-            posterUrl = posterPath?.let { "$imageBase/w500$it" },
+            posterUrl = posterPath?.let { "$imageBase/w342$it" },
             backdropUrl = backdropPath?.let { "$imageBase/w1280$it" },
             releaseDate = releaseDate,
             region = region,

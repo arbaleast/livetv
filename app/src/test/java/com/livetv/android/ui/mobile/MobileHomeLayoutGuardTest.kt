@@ -57,6 +57,12 @@ class MobileHomeLayoutGuardTest {
         )
         val adapter = source("MobileChannelAdapter.kt")
         assertTrue("频道砖微高光与焦点描边必须使用 drawRoundRect 贴合圆角", adapter.contains("canvas.drawRoundRect("))
+
+        val vodPane = File("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "竖屏分类栏可见时海报列表不得重复叠加 headerInsetPx",
+            vodPane.contains("if (inlineCategoryBarVisible) baseTopPx else baseTopPx + lastTopInsetPx"),
+        )
     }
 
     @Test

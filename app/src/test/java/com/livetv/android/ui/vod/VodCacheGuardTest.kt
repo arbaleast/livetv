@@ -63,6 +63,9 @@ class VodCacheGuardTest {
         assertTrue(loader.contains("disk.remove"))
         assertTrue(loader.contains("url.isBlank()"))
         assertTrue(loader.contains("VodUrlSafetyPolicy.isAllowed(url)"))
+        assertTrue("海报加载器必须关闭自动重定向并复用 Keep-Alive", loader.contains("instanceFollowRedirects = false") && loader.contains("connection.inputStream.use"))
+        val pane = read("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
+        assertFalse("L1 默认分类不得包含综艺 Tab", pane.contains("VodCategory(DISCOVERY_SITE_KEY, \"variety\""))
     }
 
     @Test

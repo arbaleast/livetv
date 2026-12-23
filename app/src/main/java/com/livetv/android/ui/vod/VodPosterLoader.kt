@@ -142,7 +142,7 @@ class VodPosterLoader(
         return bitmap
     }
 
-    /** 逐跳校验的取图：每跳都过 [VodUrlSafetyPolicy]，不跟随自动重定向。 */
+    /** 逐跳校验的取图：关闭输入流以归还 JDK Keep-Alive 连接池（不调用 disconnect），每跳均过 [VodUrlSafetyPolicy]。 */
     private fun fetchChecked(url: String): Fetched {
         var current = url
         repeat(VodHostWiring.POSTER_MAX_REDIRECTS + 1) {
@@ -152,22 +152,22 @@ class VodPosterLoader(
             connection.connectTimeout = CONNECT_TIMEOUT_MS
             connection.readTimeout = READ_TIMEOUT_MS
             connection.requestMethod = "GET"
-            try {
-                val status = connection.responseCode
-                if (status in 300..399) {
-                    val location = connection.getHeaderField("Location")
-                    if (location.isNullOrBlank()) return Fetched(null, status)
-                    // 相对重定向按当前 URL 解析成绝对地址，下一跳重新校验主机。
-                    current = URL(URL(current), location).toString()
-                    return@repeat
-                }
-                if (status !in 200..299) {
-                    Log.w(TAG, "poster fetch status=$status")
-                    return Fetched(null, status)
-                }
-                return Fetched(readCapped(connection.inputStream), status)
-            } finally {
-                connection.disconnect()
+            val status = connection.responseCode
+            if (status in 300..399) {
+                val location = connection.getHeaderField("Location")
+                runCatching { connection.inputStream.close() }
+                if (location.isNullOrBlank()) return Fetched(null, status)
+                // 相对重定向按当前 URL 解析成绝对地址，下一跳重新校验主机。
+                current = URL(URL(current), location).toString()
+                return@repeat
+            }
+            if (status !in 200..299) {
+                runCatching { connection.errorStream?.close() }
+                Log.w(TAG, "poster fetch status=$status")
+                return Fetched(null, status)
+            }
+            return connection.inputStream.use { stream ->
+                Fetched(readCapped(stream), status)
             }
         }
         return Fetched(null, -1)

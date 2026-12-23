@@ -40,8 +40,8 @@ import kotlin.math.roundToInt
 /**
  * L1 影视发现分页控制器（ui/vod，Cinematic Broadcast 视觉规格）。
  *
- * 目录与分类（电影/电视剧/动漫/综艺）由 `VodHostWiring.discoveryProvider`（SWR 持久化缓存）驱动，
- * 内层采用 4 分类横向可滑动 `ViewPager2`（每分类独立列表与滚动状态），支持横屏单行合并顶栏与滚动收起联动。
+ * 目录与分类（电影/电视剧/动漫）由 `VodHostWiring.discoveryProvider`（SWR 持久化缓存）驱动，
+ * 内层采用 3 分类横向可滑动 `ViewPager2`（每分类独立列表与滚动状态），支持横屏单行合并顶栏与滚动收起联动。
  */
 class VodCatalogPaneController(
     private val hostActivity: AppCompatActivity,
@@ -116,6 +116,28 @@ class VodCatalogPaneController(
     fun setInlineCategoryBarVisible(visible: Boolean) {
         inlineCategoryBarVisible = visible
         binding.vodCategoryScroll.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.vodCategoryBottomScrim.visibility = if (visible) View.VISIBLE else View.GONE
+        if (!visible) {
+            binding.vodPaneContent.translationY = 0f
+        }
+        updateRecyclerTopPaddings()
+    }
+
+    /** 竖屏顶栏收起/浮现时，同步平移内容区使分类栏吸顶在状态栏安全区正下方。 */
+    fun setHeaderCollapsed(collapsed: Boolean, collapseOffsetPx: Int, animate: Boolean) {
+        if (!inlineCategoryBarVisible) {
+            binding.vodPaneContent.translationY = 0f
+            return
+        }
+        val targetY = if (collapsed) -collapseOffsetPx.coerceAtLeast(0).toFloat() else 0f
+        if (animate) {
+            com.livetv.android.ui.shared.SpringMotionHelper.springTranslationY(
+                binding.vodPaneContent,
+                targetY,
+            )
+        } else {
+            binding.vodPaneContent.translationY = targetY
+        }
     }
 
     fun selectCategoryAt(index: Int, smoothScroll: Boolean = true) {
@@ -151,9 +173,23 @@ class VodCatalogPaneController(
         pageHolders.values.forEach { holder ->
             holder.binding.vodWorkRecycler.setPadding(
                 holder.binding.vodWorkRecycler.paddingLeft,
-                holder.baseTopPx + topPadding,
+                recyclerTopPadding(holder.baseTopPx),
                 holder.binding.vodWorkRecycler.paddingRight,
                 holder.baseBottomPx + safeBottomPx,
+            )
+        }
+    }
+
+    private fun recyclerTopPadding(baseTopPx: Int): Int =
+        if (inlineCategoryBarVisible) baseTopPx else baseTopPx + lastTopInsetPx
+
+    private fun updateRecyclerTopPaddings() {
+        pageHolders.values.forEach { holder ->
+            holder.binding.vodWorkRecycler.setPadding(
+                holder.binding.vodWorkRecycler.paddingLeft,
+                recyclerTopPadding(holder.baseTopPx),
+                holder.binding.vodWorkRecycler.paddingRight,
+                holder.binding.vodWorkRecycler.paddingBottom,
             )
         }
     }
@@ -278,7 +314,7 @@ class VodCatalogPaneController(
         pageBinding.vodWorkRecycler.adapter = adapter
         pageBinding.vodWorkRecycler.setPadding(
             pageBinding.vodWorkRecycler.paddingLeft,
-            baseTopPx + lastTopInsetPx,
+            recyclerTopPadding(baseTopPx),
             pageBinding.vodWorkRecycler.paddingRight,
             baseBottomPx + lastSafeBottomPx,
         )
@@ -637,7 +673,6 @@ class VodCatalogPaneController(
             VodCategory(DISCOVERY_SITE_KEY, "movie", "电影"),
             VodCategory(DISCOVERY_SITE_KEY, "tv", "电视剧"),
             VodCategory(DISCOVERY_SITE_KEY, "anime", "动漫"),
-            VodCategory(DISCOVERY_SITE_KEY, "variety", "综艺"),
         )
     }
 }

@@ -175,6 +175,7 @@ aliases: ["/docs/develop/parameters"]
 | `POSTER_DISK_TTL_MS` | `7 天` | `ui/vod/VodHostWiring` / `data/vod/VodPosterDiskCache` | 海报磁盘条目有效期（按写入时间计算），过期或时钟回拨自动删除 |
 | `POSTER_CACHE_DIR` | `cacheDir/vod_posters/` | `ui/vod/VodHostWiring` / `data/vod/VodPosterDiskCache` | 海报磁盘缓存私有目录，文件名为规范化 URL 的 `SHA-256` 十六进制，原子写盘 |
 | `POSTER_FAILURE_COOLDOWN_MS` | `60_000 ms`（60 秒） | `ui/vod/VodHostWiring` / `data/vod/VodPosterFailureCooldown` | 海报命中 `403` / `410` 或解码异常清条目后的会话内冷却时长，防止死循环重拉 |
+| `POSTER_IO_THREADS` / 海报尺寸规格 | `6` 线程；网格 `w342` / 详情 `w500` | `ui/vod/VodHostWiring` / `data/vod/VodDiscoveryProvider` | 海报复用连接池并发拉取；L1/L1.5 网格降级 `w342` 减小传输体积，L2 详情保留 `w500` |
 {#vod-cache-param-table .wide}
 
 ### 播放性能监测与 Debug 工具（仅 Debug 包）

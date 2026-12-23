@@ -19,7 +19,7 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 |---|---|---|---|
 | ikanbot | 生产启用 | 电影与电视剧目录页、搜索页用于反查；详情返回 `mtype`，再请求 `/api/getResN` 获取分组、选集与 HTTPS HLS 地址，按 `sourceId` 与 `episodeId` 精确定位候选 | 缺失 `mtype`、`videoId` 等关键字段即判契约不符，不猜测；只接受 HTTPS HLS 直链；外部实测尚未闭环 |
 | ncat22 | 生产启用 | 电影、电视剧与动漫栏目单页，搜索页提取 `t` Token 并随请求携带；`/detail/` 与 `/play/{vodId}-{sourceId}-{episodeId}.html` 提供稳定来源引用，播放页经 302 跟随取 HLS `src` | 不分页，不执行 JS；拒绝非规范 URL、非 HTTPS 媒体地址与不支持的 `#EXT-X-KEY`；外部稳定性尚未闭环 |
-| xingfan | 生产启用 | 电视剧、电影、动漫、综艺四栏目索引页用于反查；播放页提取 `zanpiancms_player` 聚合 id，请求 `https://new.playerla.com/api/hub/resolve` 解包 `lines[]`，按 `priority` 降序取通过 HTTPS 校验的直连地址 | 只登记四个栏目，`/xijupian/` 不在范围；拒绝 `back.playerla.com` 挑战页与 `signed` 线路；不绕过挑战页，不清洗广告片段 |
+| xingfan | 生产启用 | 电视剧、电影、动漫、综艺四栏目索引页用于后台反查（L1 前台默认仅展示 3 分类，不含综艺 Tab）；播放页提取 `zanpiancms_player` 聚合 id，请求 `https://new.playerla.com/api/hub/resolve` 解包 `lines[]`，按 `priority` 降序取通过 HTTPS 校验的直连地址 | 只登记四个栏目，`/xijupian/` 不在范围；拒绝 `back.playerla.com` 挑战页与 `signed` 线路；不绕过挑战页，不清洗广告片段 |
 | pomo | 观察期，生产关闭 | 目录与搜索页用于反查，来源发现先走 `api.php?type=auto_search`，再走 `api.php?type=auto_detail` 获取提供者与剧集；`fengbao`、`xigua`、`tiantang`、`feifan` 按稳定别名归类 | 不调用返回 500 的第三方 `parse` 接口；网盘链接不包装为播放候选；上游协议与真机实测未闭环 |
 
 提供者的目录页与搜索页只按已知作品元数据反查，不能作为独立作品源出现在发现页。各提供者的支持声明只表示代码接口范围，不代表上游长期可用。

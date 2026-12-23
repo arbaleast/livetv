@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   VOD L1 影视目录复用分页视图（Cinematic Broadcast 视觉规格）。
-  承载竖屏胶囊分类栏 + 4 分类横向可滑动 ViewPager2（每页独立 vodWorkRecycler 网格与状态占位），
+  承载竖屏胶囊分类栏 + 3 分类横向可滑动 ViewPager2（每页独立 vodWorkRecycler 网格与状态占位），
   横屏时由 MobileMainActivity 顶栏合并分类胶囊并隐藏本视图内的第二行分类栏。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -33,6 +33,7 @@
             android:clipToPadding="false"
             android:paddingStart="16dp"
             android:paddingEnd="8dp"
+            android:paddingBottom="10dp"
             android:scrollbars="none">
 
             <LinearLayout
@@ -42,11 +43,27 @@
                 android:orientation="horizontal" />
         </HorizontalScrollView>
 
-        <androidx.viewpager2.widget.ViewPager2
-            android:id="@+id/vodCategoryPager"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:overScrollMode="never" />
+            android:layout_weight="1">
+
+            <androidx.viewpager2.widget.ViewPager2
+                android:id="@+id/vodCategoryPager"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:overScrollMode="never" />
+
+            <!-- 分类栏底部 16dp 轻量黑→透明渐变，消除海报上滑 0dp 硬切 -->
+            <View
+                android:id="@+id/vodCategoryBottomScrim"
+                android:layout_width="match_parent"
+                android:layout_height="16dp"
+                android:layout_gravity="top"
+                android:background="@drawable/bg_home_hero_top_scrim"
+                android:clickable="false"
+                android:focusable="false"
+                android:importantForAccessibility="no" />
+        </FrameLayout>
     </LinearLayout>
 </FrameLayout>

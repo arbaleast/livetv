@@ -1489,6 +1489,11 @@ class MobileMainActivity : AppCompatActivity() {
             -headerHeightPx.toFloat(),
             velocityY,
         )
+        vodPaneController?.setHeaderCollapsed(
+            collapsed = true,
+            collapseOffsetPx = (headerHeightPx - safeTopPx).coerceAtLeast(0),
+            animate = true,
+        )
     }
 
     private fun showTopHeader(animate: Boolean, velocityY: Float = 0f) {
@@ -1502,9 +1507,11 @@ class MobileMainActivity : AppCompatActivity() {
                 0f,
                 velocityY,
             )
+            vodPaneController?.setHeaderCollapsed(collapsed = false, collapseOffsetPx = 0, animate = true)
         } else {
             headerSpring = null
             binding.layoutTopHeaderContainer.translationY = 0f
+            vodPaneController?.setHeaderCollapsed(collapsed = false, collapseOffsetPx = 0, animate = false)
         }
     }
 

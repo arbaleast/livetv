@@ -14,8 +14,10 @@ import androidx.dynamicanimation.animation.SpringForce
  * 所有动效在系统动画缩放为 0 时直接落到目标值，不做插值。
  */
 object SpringMotionHelper {
-    const val PRESSED_SCALE = 0.94f
+    const val PRESSED_SCALE = 0.90f
     private const val MAX_START_VELOCITY_PX_PER_SEC = 12_000f
+    private const val STIFFNESS_SOFT = SpringForce.STIFFNESS_LOW
+    private const val STIFFNESS_SNAPPY = 400f
 
     fun animationsEnabled(context: Context): Boolean {
         if (!ValueAnimator.areAnimatorsEnabled()) return false
@@ -65,13 +67,13 @@ object SpringMotionHelper {
             view.scaleY = 1f
             return emptyList()
         }
-        view.scaleX = PRESSED_SCALE
-        view.scaleY = PRESSED_SCALE
         val scaleX = SpringAnimation(view, DynamicAnimation.SCALE_X, 1f).apply {
+            setStartValue(PRESSED_SCALE)
             setSpring(bouncySpring(1f))
             start()
         }
         val scaleY = SpringAnimation(view, DynamicAnimation.SCALE_Y, 1f).apply {
+            setStartValue(PRESSED_SCALE)
             setSpring(bouncySpring(1f))
             start()
         }
@@ -80,11 +82,11 @@ object SpringMotionHelper {
 
     private fun noBouncySpring(target: Float) = SpringForce(target).apply {
         setDampingRatio(SpringForce.DAMPING_RATIO_NO_BOUNCY)
-        setStiffness(SpringForce.STIFFNESS_MEDIUM)
+        setStiffness(STIFFNESS_SOFT)
     }
 
     private fun bouncySpring(target: Float) = SpringForce(target).apply {
         setDampingRatio(SpringForce.DAMPING_RATIO_MEDIUM_BOUNCY)
-        setStiffness(SpringForce.STIFFNESS_MEDIUM)
+        setStiffness(STIFFNESS_SNAPPY)
     }
 }

@@ -109,14 +109,14 @@ class VodMetadataAndLibraryStoreTest {
             assertTrue(success.fromCache)
             assertEquals(1, success.data.size)
             assertEquals("测试剧集", success.data.first().metadata.titleZh)
-            assertEquals("https://image.tmdb.org/t/p/w500/p.jpg", success.data.first().metadata.posterUrl)
+            assertEquals("https://image.tmdb.org/t/p/w342/p.jpg", success.data.first().metadata.posterUrl)
             assertEquals(8.5, success.data.first().metadata.tmdbRating ?: 0.0, 0.0001)
             assertNull(success.data.first().metadata.doubanRating)
 
             // 配置自定义 HTTPS 反代后，海报 URL 自动切换至反代 /t/p 路径且无双斜杠
             assertTrue(store.setCustomApiBaseUrl("https://proxy.example.org/"))
             val proxied = client.discover("tv", 1) as VodDiscoveryResult.Success
-            assertEquals("https://proxy.example.org/t/p/w500/p.jpg", proxied.data.first().metadata.posterUrl)
+            assertEquals("https://proxy.example.org/t/p/w342/p.jpg", proxied.data.first().metadata.posterUrl)
 
             // 老剧季集 JSON 含 null name/poster_path 及 canonical 前缀 tmdb:tv:18835 时空安全兜底
             cache.put(
