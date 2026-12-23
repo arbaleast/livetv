@@ -140,9 +140,216 @@ class DnsPinnedSocketConnectorTest {
             (result as VodPinnedConnectResult.Rejected).error,
         )
     }
+
+    @Test
+    fun `ipv4 preferred preserving relative order and pure ipv6 falls back to v6`() {
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val v6b = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1947")
+        val v4b = InetAddress.getByName("93.184.216.35")
+
+        val attempted = mutableListOf<InetAddress>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v4a, v6b, v4b) },
+            rawSocketFactory = { addr, _, _ ->
+                attempted += addr
+                throw java.io.IOException("fail")
+            },
+        )
+        val res = connector.connect("dual.example.test", 443, 10_000)
+        assertTrue(res is VodPinnedConnectResult.Rejected)
+        assertEquals(listOf(v4a, v4b, v6a, v6b), attempted)
+
+        val v6OnlyAttempted = mutableListOf<InetAddress>()
+        val v6Connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v6b) },
+            rawSocketFactory = { addr, _, _ ->
+                v6OnlyAttempted += addr
+                Socket()
+            },
+            tlsWrapper = { _, _, _ -> FakeSslSocket() },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+        )
+        val v6Res = v6Connector.connect("v6only.example.test", 443, 10_000)
+        assertTrue(v6Res is VodPinnedConnectResult.Connected)
+        assertEquals(listOf(v6a), v6OnlyAttempted)
+        assertEquals(0, (v6Res as VodPinnedConnectResult.Connected).connection.dnsV4Count)
+        assertEquals(2, v6Res.connection.dnsV6Count)
+    }
+
+    @Test
+    fun `mixed list with any unsafe address still rejects whole request`() {
+        val safeV4 = InetAddress.getByName("93.184.216.34")
+        val unsafeLoopback = InetAddress.getByName("127.0.0.1")
+        var rawCalled = false
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(safeV4, unsafeLoopback) },
+            rawSocketFactory = { _, _, _ ->
+                rawCalled = true
+                Socket()
+            },
+        )
+        val res = connector.connect("mixed.example.test", 443, 10_000)
+        assertTrue(res is VodPinnedConnectResult.Rejected)
+        assertFalse(rawCalled)
+        assertEquals(
+            VodSiteError.TlsOrSafetyReject("resolved address rejected by safety policy"),
+            (res as VodPinnedConnectResult.Rejected).error,
+        )
+    }
+
+    @Test
+    fun `multi address caps per attempt timeout and falls through on first tls failure`() {
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val recordedTimeouts = mutableListOf<Int>()
+        var attempts = 0
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v4a) },
+            rawSocketFactory = { _, _, timeout ->
+                recordedTimeouts += timeout
+                Socket()
+            },
+            tlsWrapper = { _, _, _ ->
+                attempts += 1
+                if (attempts == 1) {
+                    object : FakeSslSocket() {
+                        override fun startHandshake() {
+                            throw javax.net.ssl.SSLHandshakeException("timeout")
+                        }
+                    }
+                } else {
+                    FakeSslSocket()
+                }
+            },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+        )
+
+        val res = connector.connect("fallback.example.test", 443, 10_000)
+        assertTrue(res is VodPinnedConnectResult.Connected)
+        assertEquals(v6a, (res as VodPinnedConnectResult.Connected).connection.connectedAddress)
+        assertTrue(recordedTimeouts.first() <= DnsPinnedSocketConnector.MULTI_ADDRESS_PER_ATTEMPT_CAP_MS.toInt())
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `tls handshake failure preserves attempted ipFamily and dns counts`() {
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a) },
+            rawSocketFactory = { _, _, _ -> Socket() },
+            tlsWrapper = { _, _, _ ->
+                object : FakeSslSocket() {
+                    override fun startHandshake() {
+                        throw javax.net.ssl.SSLHandshakeException("handshake failed")
+                    }
+                }
+            },
+        )
+
+        val res = connector.connect("tlsfail.example.test", 443, 10_000)
+        assertTrue(res is VodPinnedConnectResult.Rejected)
+        val rejected = res as VodPinnedConnectResult.Rejected
+        assertEquals(VodSiteError.TlsOrSafetyReject("tls handshake failed"), rejected.error)
+        assertEquals("V6", rejected.attemptedIpFamily)
+        assertEquals(0, rejected.dnsV4Count)
+        assertEquals(1, rejected.dnsV6Count)
+    }
+
+    @Test
+    fun `retry rotateOffset rotates starting address to avoid sticking to failed address`() {
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val firstAttemptOrder = mutableListOf<InetAddress>()
+        val secondAttemptOrder = mutableListOf<InetAddress>()
+
+        val connector1 = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v4a) },
+            rawSocketFactory = { addr, _, _ ->
+                firstAttemptOrder += addr
+                throw java.io.IOException("fail")
+            },
+        )
+        connector1.connect("rotate.example.test", 443, 10_000, rotateOffset = 0)
+
+        val connector2 = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v4a) },
+            rawSocketFactory = { addr, _, _ ->
+                secondAttemptOrder += addr
+                throw java.io.IOException("fail")
+            },
+        )
+        connector2.connect("rotate.example.test", 443, 10_000, rotateOffset = 1)
+
+        assertEquals(listOf(v4a, v6a), firstAttemptOrder)
+        assertEquals(listOf(v6a, v4a), secondAttemptOrder)
+    }
+
+    @Test
+    fun `cooldown buckets order fresh v4 then fresh v6 then cooled v4 then cooled v6`() {
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val v4b = InetAddress.getByName("93.184.216.35")
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val v6b = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1947")
+
+        var now = 1_000L
+        val store = VodEndpointCooldownStore(ttlMs = 90_000L, clockMs = { now })
+        store.markBad("bucket.example.test", 443, v4a.hostAddress!!)
+
+        val attempted = mutableListOf<InetAddress>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v4a, v4b, v6a, v6b) },
+            rawSocketFactory = { addr, _, _ ->
+                attempted += addr
+                throw java.io.IOException("fail")
+            },
+            cooldownStore = store,
+        )
+        connector.connect("bucket.example.test", 443, 10_000)
+        assertEquals(listOf(v4b, v6a, v6b, v4a), attempted)
+    }
+
+    @Test
+    fun `single cooled address is still attempted as fallback`() {
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val store = VodEndpointCooldownStore(ttlMs = 90_000L, clockMs = { 1_000L })
+        store.markBad("single.example.test", 443, v4a.hostAddress!!)
+
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v4a) },
+            rawSocketFactory = { _, _, _ -> Socket() },
+            tlsWrapper = { _, _, _ -> FakeSslSocket() },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+            cooldownStore = store,
+        )
+        val res = connector.connect("single.example.test", 443, 10_000)
+        assertTrue(res is VodPinnedConnectResult.Connected)
+        val conn = (res as VodPinnedConnectResult.Connected).connection
+        assertEquals(v4a, conn.connectedAddress)
+        assertEquals("COOLED", conn.ipTier)
+        assertEquals(1, conn.cooledCount)
+    }
+
+    @Test
+    fun `cooldown expires after ttl, clears on markGood, and isolates by host`() {
+        var now = 1_000L
+        val store = VodEndpointCooldownStore(ttlMs = 90_000L, clockMs = { now })
+        store.markBad("a.example.test", 443, "93.184.216.34")
+
+        assertTrue(store.isCooled("a.example.test", 443, "93.184.216.34"))
+        assertFalse(store.isCooled("b.example.test", 443, "93.184.216.34"))
+
+        now += 90_000L
+        assertFalse(store.isCooled("a.example.test", 443, "93.184.216.34"))
+
+        store.markBad("a.example.test", 443, "93.184.216.34")
+        assertTrue(store.isCooled("a.example.test", 443, "93.184.216.34"))
+        store.markGood("a.example.test", 443, "93.184.216.34")
+        assertFalse(store.isCooled("a.example.test", 443, "93.184.216.34"))
+    }
 }
 
-private class FakeSslSocket : SSLSocket() {
+private open class FakeSslSocket : SSLSocket() {
     var handshakeCount = 0
     var closed = false
     var params: SSLParameters? = null

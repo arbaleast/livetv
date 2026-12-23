@@ -510,6 +510,114 @@ class PinnedHttp1ControlClientTest {
         assertEquals(0, server.openCalls)
     }
 
+    @Test
+    fun idempotentGetRetriesOnceOnTransientTlsHandshakeFailure() {
+        val server = FakePinnedServer()
+        server.enqueueError(VodSiteError.TlsOrSafetyReject("tls handshake failed"))
+        server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8)))
+        val client = PinnedHttp1ControlClient(opener = server, maxTransientRetries = 1)
+
+        val result = client.get(
+            url = "https://www2.ikanbot.com/retry-tls",
+            policy = policy(method = VodHttpMethod.GET, timeoutMs = 6_000),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+        )
+
+        assertTrue(result is ControlHttpResult.Success)
+        assertEquals("ok", (result as ControlHttpResult.Success).response.body)
+        assertEquals(2, server.openCalls)
+    }
+
+    @Test
+    fun idempotentGetDoesNotRetryOnHttp4xxOrSafetyReject() {
+        val server404 = FakePinnedServer()
+        server404.enqueueRaw(httpBytes(statusLine = "404 Not Found", body = "nope".toByteArray(StandardCharsets.UTF_8)))
+        val client404 = PinnedHttp1ControlClient(opener = server404, maxTransientRetries = 1)
+
+        val res404 = client404.get(
+            url = "https://www2.ikanbot.com/missing",
+            policy = policy(method = VodHttpMethod.GET, timeoutMs = 6_000),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+        )
+        assertTrue(res404 is ControlHttpResult.Failure)
+        assertEquals(1, server404.openCalls)
+
+        val serverSafety = FakePinnedServer()
+        serverSafety.enqueueError(VodSiteError.TlsOrSafetyReject("resolved address rejected by safety policy"))
+        val clientSafety = PinnedHttp1ControlClient(opener = serverSafety, maxTransientRetries = 1)
+
+        val resSafety = clientSafety.get(
+            url = "https://www2.ikanbot.com/blocked",
+            policy = policy(method = VodHttpMethod.GET, timeoutMs = 6_000),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+        )
+        assertTrue(resSafety is ControlHttpResult.Failure)
+        assertEquals(1, serverSafety.openCalls)
+    }
+
+    @Test
+    fun postDoesNotRetryOnTransientNetworkFailure() {
+        val server = FakePinnedServer()
+        server.enqueueError(VodSiteError.NetworkUnavailable)
+        val client = PinnedHttp1ControlClient(opener = server, maxTransientRetries = 1)
+
+        val result = client.post(
+            url = "https://www2.ikanbot.com/api",
+            policy = policy(method = VodHttpMethod.POST, timeoutMs = 6_000),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+            body = "{}",
+        )
+
+        assertTrue(result is ControlHttpResult.Failure)
+        assertEquals(1, server.openCalls)
+    }
+
+    @Test
+    fun readTimeoutInvokesTransientFailureCallbackAnd404DoesNot() {
+        var transientFailureCount = 0
+        var successCount = 0
+        val timeoutOpener = PinnedControlConnectionOpener { _, _, _ ->
+            PinnedControlConnectResult.Opened(
+                PinnedControlConnection(
+                    input = object : java.io.InputStream() {
+                        override fun read(): Int = throw java.net.SocketTimeoutException("read timeout")
+                    },
+                    output = ByteArrayOutputStream(),
+                    onResponseSuccess = { successCount += 1 },
+                    onResponseTransientFailure = { transientFailureCount += 1 },
+                ),
+            )
+        }
+        val timeoutClient = PinnedHttp1ControlClient(opener = timeoutOpener, maxTransientRetries = 0)
+        val timeoutRes = timeoutClient.get(
+            url = "https://www2.ikanbot.com/slow-read",
+            policy = policy(method = VodHttpMethod.GET, timeoutMs = 5_000),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+        )
+        assertTrue(timeoutRes is ControlHttpResult.Failure)
+        assertEquals(1, transientFailureCount)
+        assertEquals(0, successCount)
+
+        var failureOn404 = 0
+        val notFoundOpener = PinnedControlConnectionOpener { _, _, _ ->
+            PinnedControlConnectResult.Opened(
+                PinnedControlConnection(
+                    input = httpBytes(statusLine = "404 Not Found", body = "nope".toByteArray(StandardCharsets.UTF_8)).inputStream(),
+                    output = ByteArrayOutputStream(),
+                    onResponseTransientFailure = { failureOn404 += 1 },
+                ),
+            )
+        }
+        val notFoundClient = PinnedHttp1ControlClient(opener = notFoundOpener, maxTransientRetries = 0)
+        val notFoundRes = notFoundClient.get(
+            url = "https://www2.ikanbot.com/missing-no-cooldown",
+            policy = policy(method = VodHttpMethod.GET, timeoutMs = 5_000),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+        )
+        assertTrue(notFoundRes is ControlHttpResult.Failure)
+        assertEquals(0, failureOn404)
+    }
+
     private fun policy(
         stage: VodRequestStage = VodRequestStage.CATALOG,
         method: VodHttpMethod = VodHttpMethod.GET,

@@ -47,11 +47,25 @@ class PinnedControlConnection(
     val output: OutputStream,
     val close: () -> Unit = {},
     val setReadTimeout: (Int) -> Unit = {},
+    val ipFamily: String = "NONE",
+    val dnsV4Count: Int = 0,
+    val dnsV6Count: Int = 0,
+    val ipTier: String = "FRESH",
+    val cooledCount: Int = 0,
+    val onResponseSuccess: () -> Unit = {},
+    val onResponseTransientFailure: () -> Unit = {},
 )
 
 sealed interface PinnedControlConnectResult {
     data class Opened(val connection: PinnedControlConnection) : PinnedControlConnectResult
-    data class Rejected(val error: VodSiteError) : PinnedControlConnectResult
+    data class Rejected(
+        val error: VodSiteError,
+        val attemptedIpFamily: String = "NONE",
+        val dnsV4Count: Int = 0,
+        val dnsV6Count: Int = 0,
+        val ipTier: String = "FRESH",
+        val cooledCount: Int = 0,
+    ) : PinnedControlConnectResult
 }
 
 /** 每请求/每重定向跳调用一次；调用方必须保证每次只建立一个新的 pinned 连接。 */
@@ -68,22 +82,64 @@ fun interface PinnedControlConnectionOpener {
  * fail-closed。响应体按上限边读边校验，gzip 解压同样受限，绝不先全量缓冲再判断。
  */
 class PinnedHttp1ControlClient(
-    private val opener: PinnedControlConnectionOpener = PinnedControlConnectionOpener { host, port, timeoutMs ->
-        openWithConnector(DnsPinnedSocketConnector(), host, port, timeoutMs)
-    },
+    private val opener: PinnedControlConnectionOpener,
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
+    private val maxTransientRetries: Int = 0,
+    private val attemptOpener: ((String, Int, Int, Int) -> PinnedControlConnectResult)? = null,
 ) {
     init {
         require(maxRedirects >= 0) { "maxRedirects must not be negative" }
+        require(maxTransientRetries >= 0) { "maxTransientRetries must not be negative" }
     }
 
-    /** 仅用于测试/特殊调用方复用已有 connector；每次 open 仍会重新解析与建连。 */
-    constructor(connector: DnsPinnedSocketConnector, maxRedirects: Int = DEFAULT_MAX_REDIRECTS) : this(
+    /** 生产默认构造：启用幂等 GET 单次瞬态重试（受总超时预算约束），共享进程内坏节点冷却表。 */
+    constructor() : this(
         opener = PinnedControlConnectionOpener { host, port, timeoutMs ->
-            openWithConnector(connector, host, port, timeoutMs)
+            openWithConnector(
+                connector = DnsPinnedSocketConnector(
+                    cooldownStore = com.livetv.android.domain.vod.VodEndpointCooldownStore.DEFAULT,
+                ),
+                host = host,
+                port = port,
+                timeoutMs = timeoutMs,
+                rotateOffset = 0,
+            )
+        },
+        maxTransientRetries = DEFAULT_MAX_TRANSIENT_RETRIES,
+        attemptOpener = { host, port, timeoutMs, attempt ->
+            openWithConnector(
+                connector = DnsPinnedSocketConnector(
+                    cooldownStore = com.livetv.android.domain.vod.VodEndpointCooldownStore.DEFAULT,
+                ),
+                host = host,
+                port = port,
+                timeoutMs = timeoutMs,
+                rotateOffset = (attempt - 1).coerceAtLeast(0),
+            )
+        },
+    )
+
+    /** 仅用于测试/特殊调用方复用已有 connector；每次 open 仍会重新解析与建连。 */
+    constructor(
+        connector: DnsPinnedSocketConnector,
+        maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
+        maxTransientRetries: Int = 0,
+    ) : this(
+        opener = PinnedControlConnectionOpener { host, port, timeoutMs ->
+            openWithConnector(connector, host, port, timeoutMs, rotateOffset = 0)
         },
         maxRedirects = maxRedirects,
+        maxTransientRetries = maxTransientRetries,
+        attemptOpener = { host, port, timeoutMs, attempt ->
+            openWithConnector(
+                connector = connector,
+                host = host,
+                port = port,
+                timeoutMs = timeoutMs,
+                rotateOffset = (attempt - 1).coerceAtLeast(0),
+            )
+        },
     )
 
     fun get(
@@ -113,6 +169,151 @@ class PinnedHttp1ControlClient(
         body: String? = null,
         contentType: String? = null,
     ): ControlHttpResult {
+        val startedMs = clockMs()
+        val totalBudgetMs = minOf(policy.timeoutMs * 3L / 2L, MAX_RETRY_TOTAL_BUDGET_MS)
+        var attempt = 1
+        var lastIpFamily = "NONE"
+        var lastDnsV4 = 0
+        var lastDnsV6 = 0
+        var lastIpTier = "FRESH"
+        var lastCooledCount = 0
+        var attemptStartMs = startedMs
+        var result = executeInternal(url, policy, endpoint, body, contentType, attempt) { ipFamily, v4, v6, tier, cooled ->
+            lastIpFamily = ipFamily
+            lastDnsV4 = v4
+            lastDnsV6 = v6
+            lastIpTier = tier
+            lastCooledCount = cooled
+        }
+        emitNetDiag(
+            initialUrl = url,
+            stage = policy.stage,
+            result = result,
+            ipFamily = lastIpFamily,
+            dnsV4 = lastDnsV4,
+            dnsV6 = lastDnsV6,
+            ipTier = lastIpTier,
+            cooledCount = lastCooledCount,
+            attempt = attempt,
+            durationMs = (clockMs() - attemptStartMs).coerceAtLeast(0L),
+        )
+
+        if (maxTransientRetries > 0 && policy.method == VodHttpMethod.GET && shouldRetryTransient(result)) {
+            val elapsedMs = (clockMs() - startedMs).coerceAtLeast(0L)
+            val remainingBudgetMs = totalBudgetMs - elapsedMs
+            if (remainingBudgetMs >= MIN_RETRY_BUDGET_MS) {
+                attempt = 2
+                lastIpFamily = "NONE"
+                lastDnsV4 = 0
+                lastDnsV6 = 0
+                lastIpTier = "FRESH"
+                lastCooledCount = 0
+                attemptStartMs = clockMs()
+                val retryPolicy = policy.copy(
+                    timeoutMs = minOf(policy.timeoutMs.toLong(), remainingBudgetMs).toInt(),
+                )
+                result = executeInternal(url, retryPolicy, endpoint, body, contentType, attempt) { ipFamily, v4, v6, tier, cooled ->
+                    lastIpFamily = ipFamily
+                    lastDnsV4 = v4
+                    lastDnsV6 = v6
+                    lastIpTier = tier
+                    lastCooledCount = cooled
+                }
+                emitNetDiag(
+                    initialUrl = url,
+                    stage = policy.stage,
+                    result = result,
+                    ipFamily = lastIpFamily,
+                    dnsV4 = lastDnsV4,
+                    dnsV6 = lastDnsV6,
+                    ipTier = lastIpTier,
+                    cooledCount = lastCooledCount,
+                    attempt = attempt,
+                    durationMs = (clockMs() - attemptStartMs).coerceAtLeast(0L),
+                )
+            }
+        }
+        return result
+    }
+
+    private fun shouldRetryTransient(result: ControlHttpResult): Boolean {
+        val failure = result as? ControlHttpResult.Failure ?: return false
+        return when (val err = failure.error) {
+            is VodSiteError.Timeout -> true
+            is VodSiteError.NetworkUnavailable -> true
+            is VodSiteError.TlsOrSafetyReject -> err.reason == "tls handshake failed"
+            else -> false
+        }
+    }
+
+    private fun emitNetDiag(
+        initialUrl: String,
+        stage: VodRequestStage,
+        result: ControlHttpResult,
+        ipFamily: String,
+        dnsV4: Int,
+        dnsV6: Int,
+        ipTier: String,
+        cooledCount: Int,
+        attempt: Int,
+        durationMs: Long,
+    ) {
+        val origHost = runCatching { URI(initialUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        val hostClass = classifyHost(origHost)
+        val httpCode: String
+        val errorClass: String
+        val redirect: String
+        when (result) {
+            is ControlHttpResult.Success -> {
+                httpCode = result.response.status.toString()
+                errorClass = "none"
+                val finalHost = runCatching { URI(result.response.finalUrl).host?.lowercase(Locale.US) }
+                    .getOrNull().orEmpty()
+                redirect = when {
+                    result.response.redirectCount == 0 -> "none"
+                    finalHost == origHost -> "same"
+                    else -> "cross"
+                }
+            }
+            is ControlHttpResult.Failure -> {
+                val err = result.error
+                httpCode = if (err is VodSiteError.HttpStatus) err.code.toString() else "0"
+                errorClass = when (err) {
+                    is VodSiteError.TlsOrSafetyReject -> "TlsOrSafetyReject(${err.reason})"
+                    is VodSiteError.Timeout -> "Timeout"
+                    is VodSiteError.HttpStatus -> "HttpStatus"
+                    is VodSiteError.ContractMismatch -> "ContractMismatch(${err.missingField})"
+                    else -> err::class.simpleName ?: "Unknown"
+                }
+                redirect = "none"
+            }
+        }
+        val line = "stage=${stage.name} hostClass=$hostClass httpCode=$httpCode " +
+            "errorClass=$errorClass ipFamily=$ipFamily dnsV4=$dnsV4 dnsV6=$dnsV6 " +
+            "ipTier=$ipTier cooledCount=$cooledCount attempt=$attempt durationMs=$durationMs redirect=$redirect"
+        runCatching { android.util.Log.i("LTV.NetDiag", line) }
+    }
+
+    private fun classifyHost(host: String): String = when {
+        host.contains("ikanbot") -> "ikanbot"
+        host.contains("ncat22") -> "ncat22"
+        host.contains("xingfan") -> "xingfan"
+        host.contains("pomo") -> "pomo"
+        host.contains("themoviedb") -> "tmdb_api"
+        host.contains("tmdb") -> "tmdb_proxy"
+        host.isBlank() -> "unknown"
+        else -> "other"
+    }
+
+    private fun executeInternal(
+        url: String,
+        policy: VodRequestPolicy,
+        endpoint: VodSiteEndpointConfig,
+        body: String? = null,
+        contentType: String? = null,
+        attempt: Int = 1,
+        onConnectMeta: (String, Int, Int, String, Int) -> Unit = { _, _, _, _, _ -> },
+    ): ControlHttpResult {
         require(policy.stage != VodRequestStage.MEDIA && policy.stage != VodRequestStage.POSTER) {
             "PinnedHttp1ControlClient only supports control-plane stages"
         }
@@ -140,11 +341,10 @@ class PinnedHttp1ControlClient(
                 return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
             }
             val openResult = try {
-                opener.open(
-                    host.removePrefix("[").removeSuffix("]"),
-                    port,
-                    connectRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
-                )
+                val bareHost = host.removePrefix("[").removeSuffix("]")
+                val timeoutArg = connectRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                attemptOpener?.invoke(bareHost, port, timeoutArg, attempt)
+                    ?: opener.open(bareHost, port, timeoutArg)
             } catch (_: SocketTimeoutException) {
                 return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
             } catch (e: InterruptedIOException) {
@@ -158,9 +358,25 @@ class PinnedHttp1ControlClient(
 
             val connection = when (openResult) {
                 is PinnedControlConnectResult.Rejected -> {
+                    onConnectMeta(
+                        openResult.attemptedIpFamily,
+                        openResult.dnsV4Count,
+                        openResult.dnsV6Count,
+                        openResult.ipTier,
+                        openResult.cooledCount,
+                    )
                     return ControlHttpResult.Failure(mapConnectError(openResult.error, stage, deadline))
                 }
-                is PinnedControlConnectResult.Opened -> openResult.connection
+                is PinnedControlConnectResult.Opened -> {
+                    onConnectMeta(
+                        openResult.connection.ipFamily,
+                        openResult.connection.dnsV4Count,
+                        openResult.connection.dnsV6Count,
+                        openResult.connection.ipTier,
+                        openResult.connection.cooledCount,
+                    )
+                    openResult.connection
+                }
             }
 
             try {
@@ -215,6 +431,7 @@ class PinnedHttp1ControlClient(
                 }
 
                 val bytes = readResponseBody(head, buffered, policy.maxResponseBytes)
+                connection.onResponseSuccess()
                 return ControlHttpResult.Success(
                     ControlHttpResponse(
                         status = head.status,
@@ -225,12 +442,14 @@ class PinnedHttp1ControlClient(
                     ),
                 )
             } catch (e: DeadlineExceededException) {
+                connection.onResponseTransientFailure()
                 return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
             } catch (e: ResponseLimitExceededException) {
                 return ControlHttpResult.Failure(VodSiteError.ContractMismatch(stage, "maxResponseBytes"))
             } catch (e: ControlFramingException) {
                 return ControlHttpResult.Failure(VodSiteError.ContractMismatch(stage, e.field))
             } catch (_: SocketTimeoutException) {
+                connection.onResponseTransientFailure()
                 return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
             } catch (_: InterruptedIOException) {
                 return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
@@ -677,6 +896,9 @@ class PinnedHttp1ControlClient(
 
     companion object {
         const val DEFAULT_MAX_REDIRECTS: Int = 5
+        const val DEFAULT_MAX_TRANSIENT_RETRIES: Int = 1
+        const val MAX_RETRY_TOTAL_BUDGET_MS: Long = 18_000L
+        const val MIN_RETRY_BUDGET_MS: Long = 1_500L
         const val MAX_LINE_BYTES: Int = 8 * 1024
         const val MAX_HEADER_COUNT: Int = 128
         const val MAX_HEADER_TOTAL_BYTES: Int = 64 * 1024
@@ -689,15 +911,40 @@ class PinnedHttp1ControlClient(
             host: String,
             port: Int,
             timeoutMs: Int,
-        ): PinnedControlConnectResult = when (val result = connector.connect(host, port, timeoutMs)) {
+            rotateOffset: Int = 0,
+        ): PinnedControlConnectResult = when (val result = connector.connect(host, port, timeoutMs, rotateOffset)) {
             is VodPinnedConnectResult.Connected -> {
                 try {
+                    val ipFamily = when (result.connection.connectedAddress) {
+                        is java.net.Inet4Address -> "V4"
+                        is java.net.Inet6Address -> "V6"
+                        else -> "NONE"
+                    }
                     PinnedControlConnectResult.Opened(
                         PinnedControlConnection(
                             input = result.connection.socket.inputStream,
                             output = result.connection.socket.outputStream,
                             close = { result.connection.close() },
                             setReadTimeout = { timeout -> result.connection.socket.soTimeout = timeout },
+                            ipFamily = ipFamily,
+                            dnsV4Count = result.connection.dnsV4Count,
+                            dnsV6Count = result.connection.dnsV6Count,
+                            ipTier = result.connection.ipTier,
+                            cooledCount = result.connection.cooledCount,
+                            onResponseSuccess = {
+                                connector.markNodeGood(
+                                    result.connection.originalHost,
+                                    port,
+                                    result.connection.connectedAddress,
+                                )
+                            },
+                            onResponseTransientFailure = {
+                                connector.markNodeBad(
+                                    result.connection.originalHost,
+                                    port,
+                                    result.connection.connectedAddress,
+                                )
+                            },
                         ),
                     )
                 } catch (e: Exception) {
@@ -705,7 +952,14 @@ class PinnedHttp1ControlClient(
                     throw e
                 }
             }
-            is VodPinnedConnectResult.Rejected -> PinnedControlConnectResult.Rejected(result.error)
+            is VodPinnedConnectResult.Rejected -> PinnedControlConnectResult.Rejected(
+                error = result.error,
+                attemptedIpFamily = result.attemptedIpFamily,
+                dnsV4Count = result.dnsV4Count,
+                dnsV6Count = result.dnsV6Count,
+                ipTier = result.ipTier,
+                cooledCount = result.cooledCount,
+            )
         }
 
         /**

@@ -475,7 +475,8 @@ class IkanbotCatalogLoader(
     }
 
     private fun VodSiteError.toLoadError(): VodLoadError = when (this) {
-        VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
+        VodSiteError.NetworkUnavailable,
+        is VodSiteError.TlsOrSafetyReject -> VodLoadError.NETWORK
         is VodSiteError.Timeout -> VodLoadError.TIMEOUT
         is VodSiteError.ContractMismatch -> VodLoadError.PARSE
         else -> VodLoadError.UPSTREAM

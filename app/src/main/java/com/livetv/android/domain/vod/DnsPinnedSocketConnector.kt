@@ -1,6 +1,8 @@
 package com.livetv.android.domain.vod
 
 import java.io.Closeable
+import java.net.Inet4Address
+import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -16,7 +18,14 @@ import javax.net.ssl.SSLSocketFactory
 sealed interface VodPinnedConnectResult {
     data class Connected(val connection: VodPinnedTlsConnection) : VodPinnedConnectResult
 
-    data class Rejected(val error: VodSiteError) : VodPinnedConnectResult
+    data class Rejected(
+        val error: VodSiteError,
+        val attemptedIpFamily: String = "NONE",
+        val dnsV4Count: Int = 0,
+        val dnsV6Count: Int = 0,
+        val ipTier: String = "FRESH",
+        val cooledCount: Int = 0,
+    ) : VodPinnedConnectResult
 }
 
 /** 已建立并通过主机名校验的 TLS 连接；调用方负责关闭。 */
@@ -24,12 +33,84 @@ data class VodPinnedTlsConnection(
     val socket: SSLSocket,
     val connectedAddress: InetAddress,
     val originalHost: String,
+    val dnsV4Count: Int = 0,
+    val dnsV6Count: Int = 0,
+    val ipTier: String = "FRESH",
+    val cooledCount: Int = 0,
 ) : Closeable {
     val resolvedAddress: InetAddress
         get() = connectedAddress
 
     override fun close() {
         runCatching { socket.close() }
+    }
+}
+
+/**
+ * 进程内纯内存坏节点短期冷却表（不落盘、不输出真实 IP）。
+ *
+ * 按 `(normalizedHost, port, canonicalIp)` 隔离，避免多租户 CDN 共用 IP 时误伤其他域名。
+ */
+class VodEndpointCooldownStore(
+    private val ttlMs: Long = DEFAULT_COOLDOWN_TTL_MS,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    private data class CooldownKey(
+        val normalizedHost: String,
+        val port: Int,
+        val canonicalIp: String,
+    )
+
+    private val entries = LinkedHashMap<CooldownKey, Long>()
+
+    fun isCooled(normalizedHost: String, port: Int, canonicalIp: String): Boolean {
+        if (normalizedHost.isBlank() || canonicalIp.isBlank()) return false
+        val key = CooldownKey(normalizedHost, port, canonicalIp)
+        synchronized(entries) {
+            val expiresAt = entries[key] ?: return false
+            if (clockMs() >= expiresAt) {
+                entries.remove(key)
+                return false
+            }
+            return true
+        }
+    }
+
+    fun markBad(normalizedHost: String, port: Int, canonicalIp: String) {
+        if (normalizedHost.isBlank() || canonicalIp.isBlank()) return
+        val now = clockMs()
+        val key = CooldownKey(normalizedHost, port, canonicalIp)
+        synchronized(entries) {
+            entries.remove(key)
+            entries[key] = now + ttlMs
+            if (entries.size > maxEntries) {
+                val it = entries.entries.iterator()
+                while (it.hasNext() && entries.size > maxEntries) {
+                    val entry = it.next()
+                    if (now >= entry.value) it.remove()
+                }
+                val oldest = entries.entries.iterator()
+                while (oldest.hasNext() && entries.size > maxEntries) {
+                    oldest.next()
+                    oldest.remove()
+                }
+            }
+        }
+    }
+
+    fun markGood(normalizedHost: String, port: Int, canonicalIp: String) {
+        if (normalizedHost.isBlank() || canonicalIp.isBlank()) return
+        val key = CooldownKey(normalizedHost, port, canonicalIp)
+        synchronized(entries) {
+            entries.remove(key)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_COOLDOWN_TTL_MS: Long = 90_000L
+        const val DEFAULT_MAX_ENTRIES: Int = 256
+        val DEFAULT: VodEndpointCooldownStore = VodEndpointCooldownStore()
     }
 }
 
@@ -62,14 +143,31 @@ class DnsPinnedSocketConnector(
     },
     private val hostnameVerifier: HostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier(),
     private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
+    private val cooldownStore: VodEndpointCooldownStore = VodEndpointCooldownStore(),
 ) {
     init {
         require(timeoutMs > 0) { "timeoutMs must be positive" }
     }
 
-    fun connect(host: String, port: Int): VodPinnedConnectResult = connect(host, port, timeoutMs)
+    fun markNodeGood(normalizedHost: String, port: Int, address: InetAddress) {
+        cooldownStore.markGood(normalizedHost, port, address.hostAddress.orEmpty())
+    }
 
-    fun connect(host: String, port: Int, timeoutMs: Int): VodPinnedConnectResult {
+    fun markNodeBad(normalizedHost: String, port: Int, address: InetAddress) {
+        cooldownStore.markBad(normalizedHost, port, address.hostAddress.orEmpty())
+    }
+
+    fun connect(host: String, port: Int): VodPinnedConnectResult = connect(host, port, timeoutMs, 0)
+
+    fun connect(host: String, port: Int, timeoutMs: Int): VodPinnedConnectResult =
+        connect(host, port, timeoutMs, 0)
+
+    fun connect(
+        host: String,
+        port: Int,
+        timeoutMs: Int,
+        rotateOffset: Int,
+    ): VodPinnedConnectResult {
         if (port !in 1..65535) return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("invalid port"))
         if (timeoutMs <= 0) return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("invalid timeout"))
 
@@ -104,61 +202,142 @@ class DnsPinnedSocketConnector(
         if (addresses.isEmpty()) {
             return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
         }
+        val dnsV4Count = addresses.count { it is Inet4Address }
+        val dnsV6Count = addresses.count { it is Inet6Address }
         if (addresses.any { !addressSafetyCheck(it) }) {
-            return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("resolved address rejected by safety policy"))
+            return VodPinnedConnectResult.Rejected(
+                error = VodSiteError.TlsOrSafetyReject("resolved address rejected by safety policy"),
+                dnsV4Count = dnsV4Count,
+                dnsV6Count = dnsV6Count,
+            )
         }
 
-        var rawSocket: Socket? = null
-        var connectedAddress: InetAddress? = null
-        for (address in addresses) {
-            try {
-                rawSocket = rawSocketFactory(address, port, timeoutMs)
-                connectedAddress = address
-                break
-            } catch (e: Exception) {
-                // 所有地址均已一次性校验；只尝试列表内地址，不重新解析 DNS。
+        // 仅在全量安全校验通过后按四桶保序排列：健康 V4 → 健康 V6 → 冷却中 V4 → 冷却中 V6；
+        // 重试时可按 rotateOffset 轮转候选起点，避免原地死磕同一个失败地址。
+        val cooledFlags = addresses.map { addr ->
+            cooldownStore.isCooled(normalizedHost, port, addr.hostAddress.orEmpty())
+        }
+        val cooledCount = cooledFlags.count { it }
+        val freshV4 = mutableListOf<Pair<InetAddress, Boolean>>()
+        val freshV6 = mutableListOf<Pair<InetAddress, Boolean>>()
+        val cooledV4 = mutableListOf<Pair<InetAddress, Boolean>>()
+        val cooledV6 = mutableListOf<Pair<InetAddress, Boolean>>()
+        addresses.forEachIndexed { idx, addr ->
+            val isCooled = cooledFlags[idx]
+            val isV4 = addr is Inet4Address
+            when {
+                !isCooled && isV4 -> freshV4 += addr to false
+                !isCooled && !isV4 -> freshV6 += addr to false
+                isCooled && isV4 -> cooledV4 += addr to true
+                else -> cooledV6 += addr to true
             }
         }
-        val connected = rawSocket ?: return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
-        val address = connectedAddress ?: return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
-
-        val ssl = try {
-            tlsWrapper(connected, normalizedHost, port)
-        } catch (e: Exception) {
-            closeQuietly(connected)
-            return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("tls socket creation failed"))
+        val bucketed = freshV4 + freshV6 + cooledV4 + cooledV6
+        val candidateAddresses = if (rotateOffset > 0 && bucketed.size > 1) {
+            val shift = rotateOffset % bucketed.size
+            bucketed.drop(shift) + bucketed.take(shift)
+        } else {
+            bucketed
         }
 
-        try {
-            ssl.soTimeout = timeoutMs
-            val params = ssl.sslParameters
-            params.endpointIdentificationAlgorithm = "HTTPS"
-            ssl.sslParameters = params
-            ssl.startHandshake()
-        } catch (e: Exception) {
-            closeQuietly(ssl)
-            closeQuietly(connected)
-            return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("tls handshake failed"))
+        val deadlineNs = System.nanoTime() + timeoutMs.toLong() * 1_000_000L
+        var lastError: VodSiteError = VodSiteError.NetworkUnavailable
+        var lastAttemptedIpFamily = "NONE"
+        var lastIpTier = "FRESH"
+
+        for ((index, entry) in candidateAddresses.withIndex()) {
+            val (address, wasCooled) = entry
+            val perAttemptTimeoutMs = if (candidateAddresses.size == 1) {
+                timeoutMs
+            } else {
+                val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L)
+                if (index > 0 && remainingMs <= 0L) break
+                if (index < candidateAddresses.lastIndex) {
+                    minOf(remainingMs.coerceAtLeast(1L), MULTI_ADDRESS_PER_ATTEMPT_CAP_MS).toInt()
+                } else {
+                    remainingMs.coerceAtLeast(1L).toInt()
+                }
+            }
+
+            lastAttemptedIpFamily = ipFamilyOf(address)
+            lastIpTier = if (wasCooled) "COOLED" else "FRESH"
+            val canonicalIp = address.hostAddress.orEmpty()
+            val connected = try {
+                rawSocketFactory(address, port, perAttemptTimeoutMs)
+            } catch (_: Exception) {
+                cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                lastError = VodSiteError.NetworkUnavailable
+                continue
+            }
+
+            val ssl = try {
+                tlsWrapper(connected, normalizedHost, port)
+            } catch (_: Exception) {
+                closeQuietly(connected)
+                cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                lastError = VodSiteError.TlsOrSafetyReject("tls socket creation failed")
+                continue
+            }
+
+            try {
+                ssl.soTimeout = perAttemptTimeoutMs
+                val params = ssl.sslParameters
+                params.endpointIdentificationAlgorithm = "HTTPS"
+                ssl.sslParameters = params
+                ssl.startHandshake()
+            } catch (_: Exception) {
+                closeQuietly(ssl)
+                closeQuietly(connected)
+                cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                lastError = VodSiteError.TlsOrSafetyReject("tls handshake failed")
+                continue
+            }
+
+            val verified = try {
+                hostnameVerifier.verify(normalizedHost, ssl.session)
+            } catch (_: Exception) {
+                false
+            }
+            if (!verified) {
+                closeQuietly(ssl)
+                closeQuietly(connected)
+                return VodPinnedConnectResult.Rejected(
+                    error = VodSiteError.TlsOrSafetyReject("hostname verification failed"),
+                    attemptedIpFamily = lastAttemptedIpFamily,
+                    dnsV4Count = dnsV4Count,
+                    dnsV6Count = dnsV6Count,
+                    ipTier = lastIpTier,
+                    cooledCount = cooledCount,
+                )
+            }
+
+            return VodPinnedConnectResult.Connected(
+                VodPinnedTlsConnection(
+                    socket = ssl,
+                    connectedAddress = address,
+                    originalHost = normalizedHost,
+                    dnsV4Count = dnsV4Count,
+                    dnsV6Count = dnsV6Count,
+                    ipTier = lastIpTier,
+                    cooledCount = cooledCount,
+                ),
+            )
         }
 
-        val verified = try {
-            hostnameVerifier.verify(normalizedHost, ssl.session)
-        } catch (e: Exception) {
-            false
-        }
-        if (!verified) {
-            closeQuietly(ssl)
-            closeQuietly(connected)
-            return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("hostname verification failed"))
-        }
-
-        return VodPinnedConnectResult.Connected(
-            VodPinnedTlsConnection(
-                socket = ssl,
-                connectedAddress = address,
-                originalHost = normalizedHost,
-            ),
+        return VodPinnedConnectResult.Rejected(
+            error = lastError,
+            attemptedIpFamily = lastAttemptedIpFamily,
+            dnsV4Count = dnsV4Count,
+            dnsV6Count = dnsV6Count,
+            ipTier = lastIpTier,
+            cooledCount = cooledCount,
         )
+    }
+
+    private fun ipFamilyOf(address: InetAddress): String = when (address) {
+        is Inet4Address -> "V4"
+        is Inet6Address -> "V6"
+        else -> "NONE"
     }
 
     private fun parseIpv4Literal(host: String): InetAddress? {
@@ -196,5 +375,6 @@ class DnsPinnedSocketConnector(
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 10_000
+        const val MULTI_ADDRESS_PER_ATTEMPT_CAP_MS = 4_500L
     }
 }
