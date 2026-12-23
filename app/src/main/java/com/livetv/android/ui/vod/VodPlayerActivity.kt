@@ -1,19 +1,14 @@
 package com.livetv.android.ui.vod
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.GestureDetector
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -26,6 +21,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.ui.AspectRatioFrameLayout
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
 import com.livetv.android.databinding.ActivityVodPlayerBinding
@@ -57,12 +53,13 @@ import com.livetv.android.player.PlayerManagerListener
 import com.livetv.android.ui.mobile.ChromeMode
 import com.livetv.android.ui.mobile.MobilePlayerChromeController
 import com.livetv.android.ui.mobile.PlayerChromeCapabilities
+import com.livetv.android.ui.shared.PlayerGestureCapabilities
+import com.livetv.android.ui.shared.PlayerTouchGestureController
 import com.livetv.android.util.PlayerTouchGestureMath
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 /**
  * L3 VOD 播放页（ui/vod，共享 [MobilePlayerChromeController] 的 [ChromeMode.VOD]）。
@@ -78,11 +75,9 @@ class VodPlayerActivity : AppCompatActivity() {
     private lateinit var ordered: List<VodEpisode>
     private lateinit var playerManager: PlayerManager
     private lateinit var coordinator: VodPlaybackCoordinator
-    private lateinit var gestureDetector: GestureDetector
+    private lateinit var gestureController: PlayerTouchGestureController
+    private var aspectMode = PlayerTouchGestureMath.AspectMode.FIT
 
-    private val audioManager: AudioManager? by lazy {
-        getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
     private val drawerAdapter: VodDrawerEpisodeAdapter by lazy {
         VodDrawerEpisodeAdapter { targetIndex ->
             if (targetIndex == currentIndex && state.view != VodPlaybackViewState.FATAL) {
@@ -236,6 +231,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 override fun onBack() = handleBack()
                 override fun onRotate() = toggleFullscreen()
                 override fun onEnterPip() = Unit
+                override fun onCycleAspect() = cycleAspectMode()
             },
             mode = ChromeMode.VOD,
             vodCallbacks = object : MobilePlayerChromeController.VodCallbacks {
@@ -386,122 +382,92 @@ class VodPlayerActivity : AppCompatActivity() {
         binding.vodBackToDetail.setOnClickListener { finish() }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun bindGestures() {
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
-        val edgeExclusionPx = EDGE_EXCLUSION_DP * resources.displayMetrics.density
+        gestureController = PlayerTouchGestureController(
+            context = this,
+            window = window,
+            capabilities = PlayerGestureCapabilities.VOD,
+            callbacks = object : PlayerTouchGestureController.Callbacks {
+                override fun isLocked(): Boolean = chrome.isScreenLocked
 
-        gestureDetector = GestureDetector(
-            this,
-            object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent): Boolean = true
+                override fun isOverlayBlocking(): Boolean =
+                    chrome.isDrawerOpen || chrome.isMorePanelOpen ||
+                        state.view == VodPlaybackViewState.ENDED ||
+                        state.view == VodPlaybackViewState.FATAL
 
-                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                    if (state.view == VodPlaybackViewState.ENDED || chrome.isDrawerOpen) return true
-                    chrome.toggleControls()
-                    return true
+                override fun currentPositionMs(): Long =
+                    (binding.vodPlayerView.player as? ExoPlayer)?.currentPosition?.coerceAtLeast(0L)
+                        ?: state.positionMs ?: 0L
+
+                override fun durationMs(): Long? =
+                    state.durationMs
+                        ?: (binding.vodPlayerView.player as? ExoPlayer)?.duration
+                            ?.takeIf { it != C.TIME_UNSET && it > 0L }
+
+                override fun currentSpeed(): Float =
+                    (binding.vodPlayerView.player as? ExoPlayer)?.playbackParameters?.speed ?: 1.0f
+
+                override fun onToggleControls() = chrome.toggleControls()
+
+                override fun onToggleLockHint() = chrome.onSingleTapWhileLocked()
+
+                override fun onTogglePlayPause() {
+                    playerManager.togglePlayPause()
                 }
 
-                override fun onDoubleTap(e: MotionEvent): Boolean {
-                    if (chrome.isScreenLocked || chrome.isDrawerOpen || chrome.isMorePanelOpen ||
-                        state.view == VodPlaybackViewState.ENDED
-                    ) {
-                        return true
+                override fun onBrightnessChanged(percent: Int) {
+                    chrome.showHudMeter(MobilePlayerChromeController.HudIcon.BRIGHTNESS, percent)
+                }
+
+                override fun onVolumeChanged(percent: Int) {
+                    chrome.showHudMeter(MobilePlayerChromeController.HudIcon.VOLUME, percent)
+                }
+
+                override fun onDragEnded() = chrome.hideHudDelayed()
+
+                override fun onSeekPreview(label: String) = chrome.showHudPreviewText(label)
+
+                override fun onSeekCommitted(targetPositionMs: Long) {
+                    val clamped = VodPlaybackUiReducer.clampSeek(targetPositionMs, durationMs())
+                    if (clamped != null) {
+                        coordinator.onSeekStarted()
+                        (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                     }
-                    playerManager.togglePlayPause()
-                    return true
+                    chrome.hideHudDelayed()
+                }
+
+                override fun onSeekCancelled() = chrome.hideHudDelayed()
+
+                override fun onSpeedStarted(speed: Float) {
+                    (binding.vodPlayerView.player as? ExoPlayer)?.setPlaybackSpeed(speed)
+                    chrome.showSpeedCapsule(getString(R.string.player_gesture_speed_active))
+                }
+
+                override fun onSpeedEnded(restoreSpeed: Float) {
+                    (binding.vodPlayerView.player as? ExoPlayer)?.setPlaybackSpeed(restoreSpeed)
+                    chrome.hideSpeedCapsule()
                 }
             },
         )
-
-        var downX = 0f
-        var downY = 0f
-        var dragMode = DragMode.NONE
-        var dragEligible = false
-        var startBrightness = PlayerTouchGestureMath.DEFAULT_BRIGHTNESS
-        var startVolume = 0
-        var maxVolume = 1
-
-        binding.vodPlayerView.setOnTouchListener { view, event ->
-            gestureDetector.onTouchEvent(event)
-            if (chrome.isScreenLocked || chrome.isDrawerOpen || chrome.isMorePanelOpen ||
-                state.view == VodPlaybackViewState.ENDED
-            ) {
-                dragMode = DragMode.NONE
-                return@setOnTouchListener true
-            }
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    dragMode = DragMode.NONE
-                    dragEligible = !PlayerTouchGestureMath.isInEdgeExclusionZone(
-                        xPx = downX,
-                        viewWidthPx = view.width,
-                        edgeExclusionPx = edgeExclusionPx,
-                    )
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    if (!dragEligible) return@setOnTouchListener true
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (dragMode == DragMode.NONE && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                        if (downX < view.width / 2f) {
-                            dragMode = DragMode.BRIGHTNESS
-                            startBrightness = window.attributes.screenBrightness
-                        } else {
-                            dragMode = DragMode.VOLUME
-                            maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
-                            startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
-                        }
-                    }
-                    when (dragMode) {
-                        DragMode.BRIGHTNESS -> {
-                            val next = PlayerTouchGestureMath.adjustBrightness(
-                                currentBrightness = startBrightness,
-                                deltaY = dy,
-                                viewHeightPx = view.height,
-                            )
-                            val attrs = window.attributes
-                            attrs.screenBrightness = next
-                            window.attributes = attrs
-                            chrome.showHudMeter(
-                                MobilePlayerChromeController.HudIcon.BRIGHTNESS,
-                                PlayerTouchGestureMath.toPercent(next),
-                            )
-                        }
-
-                        DragMode.VOLUME -> {
-                            val am = audioManager
-                            if (am != null && maxVolume > 0) {
-                                val next = PlayerTouchGestureMath.adjustVolume(
-                                    currentVolume = startVolume,
-                                    maxVolume = maxVolume,
-                                    deltaY = dy,
-                                    viewHeightPx = view.height,
-                                )
-                                am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                val percent = PlayerTouchGestureMath.toPercent(next.toFloat() / maxVolume)
-                                chrome.showHudMeter(MobilePlayerChromeController.HudIcon.VOLUME, percent)
-                            }
-                        }
-
-                        DragMode.NONE -> Unit
-                    }
-                }
-
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragMode != DragMode.NONE) chrome.hideHudDelayed()
-                    dragMode = DragMode.NONE
-                    dragEligible = false
-                }
-            }
-            true
-        }
+        gestureController.attachTo(binding.vodPlayerView)
     }
 
-    private enum class DragMode { NONE, BRIGHTNESS, VOLUME }
+    @UnstableApi
+    private fun cycleAspectMode() {
+        aspectMode = aspectMode.next()
+        val (resizeMode, labelRes) = when (aspectMode) {
+            PlayerTouchGestureMath.AspectMode.FIT ->
+                AspectRatioFrameLayout.RESIZE_MODE_FIT to R.string.player_touch_aspect_fit
+            PlayerTouchGestureMath.AspectMode.FILL ->
+                AspectRatioFrameLayout.RESIZE_MODE_FILL to R.string.player_touch_aspect_fill
+            PlayerTouchGestureMath.AspectMode.ZOOM ->
+                AspectRatioFrameLayout.RESIZE_MODE_ZOOM to R.string.player_touch_aspect_zoom
+        }
+        binding.vodPlayerView.resizeMode = resizeMode
+        val label = getString(labelRes)
+        chrome.updateAspectLabel(label)
+        chrome.showHudText(label)
+    }
 
     private fun isNetworkOffline(): Boolean = runCatching {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
@@ -556,10 +522,8 @@ class VodPlayerActivity : AppCompatActivity() {
                 sourceDisplayName = status.currentSourceDisplayName,
                 qualityLabel = quality,
             )
-            chrome.setVodModeLabel(
-                readonlySummary?.let { "${VodMultiSiteUiPolicy.SKIP_CURRENT_LINE_LABEL} · $it" }
-                    ?: VodMultiSiteUiPolicy.SKIP_CURRENT_LINE_LABEL,
-            )
+            chrome.setSecondaryInfoLabel(readonlySummary)
+            chrome.setVodModeLabel(VodMultiSiteUiPolicy.SKIP_CURRENT_LINE_LABEL)
             status.notice?.let {
                 chrome.showHudText(it)
                 binding.root.post { coordinator.clearNotice() }
@@ -754,11 +718,13 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        if (::gestureController.isInitialized) gestureController.release()
         if (::coordinator.isInitialized) coordinator.onHostStopped()
         super.onStop()
     }
 
     override fun onDestroy() {
+        if (::gestureController.isInitialized) gestureController.release()
         if (::coordinator.isInitialized) {
             coordinator.onHostStopped()
             coordinator.release()
@@ -775,7 +741,6 @@ class VodPlayerActivity : AppCompatActivity() {
 
     companion object {
         private const val PROGRESS_TICK_MS = 250L
-        private const val EDGE_EXCLUSION_DP = 24f
         private const val TAB_EPISODES = 0
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
 

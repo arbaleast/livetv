@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/vodWorkRecycler"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@android:color/transparent"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:paddingStart="16dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="24dp" />
+
+    <ProgressBar
+        android:id="@+id/vodCatalogLoading"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_gravity="center"
+        android:indeterminate="true"
+        android:indeterminateTint="@color/cb_on_dark_text"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/vodCatalogHintContainer"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/vodCatalogHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:textColor="@color/cb_drawer_text_secondary"
+            android:textSize="@dimen/stage_text_subtitle" />
+
+        <TextView
+            android:id="@+id/vodCatalogRetry"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/cb_inverse_button_height"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_cb_inverse_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:minWidth="@dimen/cb_inverse_button_min_width"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="@string/mobile_action_retry"
+            android:textColor="@color/cb_inverse_text"
+            android:textSize="@dimen/stage_text_body"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
+</FrameLayout>

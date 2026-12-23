@@ -270,6 +270,7 @@ internal class MobilePlayerChromeController(
         }
         binding.chromeTopBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateScrimHeights()
+            if (isMorePanelOpen) updateMorePanelBottomMargin()
         }
         binding.chromeBottomStack.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             updateScrimHeights()
@@ -303,7 +304,11 @@ internal class MobilePlayerChromeController(
         binding.chromeMoreBtnContainer.visibility = moreVisibility
         binding.chromeMorePanel.visibility = View.GONE
         binding.chromeMoreScrim.visibility = View.GONE
-        binding.chromeVodMode.visibility = if (mode == ChromeMode.VOD) View.VISIBLE else View.GONE
+        binding.chromeVodMode.visibility =
+            if (capabilities.showVodSkipLine || mode == ChromeMode.VOD) View.VISIBLE else View.GONE
+        binding.chromeVodEpisodes.visibility = View.GONE
+        binding.chromeSecondaryInfo.visibility = View.GONE
+        binding.chromeSpeedCapsule.visibility = View.GONE
         if (mode == ChromeMode.VOD) {
             val ctx = binding.chromeRoot.context
             binding.chromeTitle.maxWidth = Int.MAX_VALUE
@@ -311,6 +316,7 @@ internal class MobilePlayerChromeController(
             binding.chromeLiveBadge.visibility = View.GONE
             binding.chromeFavorite.visibility = View.GONE
             binding.chromePip.visibility = View.GONE
+            binding.chromeChannels.visibility = View.GONE
             binding.chromePrev.visibility = View.GONE
             binding.chromeNext.visibility = View.GONE
             binding.chromeVodNextEpisode.visibility = View.GONE
@@ -433,6 +439,7 @@ internal class MobilePlayerChromeController(
             rescheduleAutoHideIfNeeded()
         }
         binding.chromeChannels.setOnClickListener { openDrawer() }
+        binding.chromeVodEpisodes.setOnClickListener { openDrawer() }
         binding.chromeWebControls.setOnClickListener { callbacks.onToggleWebControls() }
 
         binding.chromePrev.setOnClickListener {
@@ -658,6 +665,13 @@ internal class MobilePlayerChromeController(
                 binding.chromeAdMuteBadge.layoutParams = lp
             }
         }
+        (binding.chromeSpeedCapsule.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            val targetTop = (SPEED_CAPSULE_TOP_MARGIN_DP * density).roundToInt() + safeTop
+            if (lp.topMargin != targetTop) {
+                lp.topMargin = targetTop
+                binding.chromeSpeedCapsule.layoutParams = lp
+            }
+        }
         updateMorePanelBottomMargin()
         applyScrimHeights()
         updateScrimHeights()
@@ -745,7 +759,7 @@ internal class MobilePlayerChromeController(
         }
     }
 
-    /** 按底部组合容器实际顶边把「更多」面板贴在其上方，随 EPG 显隐与视口变化自适应。 */
+    /** 按顶栏右上角「更多」按钮底边将「更多」面板锚定在顶栏正下方，并夹在安全区内。 */
     private fun updateMorePanelBottomMargin() {
         val panelLp = binding.chromeMorePanel.layoutParams as? ViewGroup.MarginLayoutParams ?: return
         val res = binding.chromeRoot.resources
@@ -755,22 +769,12 @@ internal class MobilePlayerChromeController(
         val viewportWidthPx = binding.chromeRoot.width.takeIf { it > 0 }
             ?: res.displayMetrics.widthPixels
         if (viewportWidthPx <= 0) return
-        val bottomStackTopPx = binding.chromeBottomStack.top.takeIf {
-            binding.chromeBottomStack.visibility == View.VISIBLE && it > 0
-        } ?: -1
-        val bottomScrimHeightPx = binding.chromeBottomStack.height.takeIf { it > 0 }
-            ?: bottomScrimBasePx.takeIf { it > 0 }
-            ?: (MobilePlayerChromePolicy.SCRIM_BOTTOM_REFERENCE_DP * density).roundToInt()
-        val bottomBarHeightPx = binding.chromeBottomBar.height.takeIf { it > 0 }
-            ?: (BOTTOM_BAR_FALLBACK_DP * density).roundToInt()
         val gapPx = (MORE_PANEL_GAP_DP * density).roundToInt()
-        val target = MobilePlayerChromeHudPolicy.resolveMorePanelBottomMarginPx(
-            viewportHeightPx = viewportHeightPx,
-            bottomStackTopPx = bottomStackTopPx,
-            epgVisible = isPanelVisible(),
-            bottomScrimHeightPx = bottomScrimHeightPx,
-            bottomBarHeightPx = bottomBarHeightPx,
-            gapPx = gapPx,
+        val topAnchorBottomPx = binding.chromeTopBar.bottom.takeIf {
+            binding.chromeTopBar.visibility == View.VISIBLE && it > 0
+        } ?: (safeTopPx + (BOTTOM_BAR_FALLBACK_DP * density).roundToInt())
+        val topMarginPx = (topAnchorBottomPx + gapPx).coerceAtMost(
+            (viewportHeightPx - safeBottomPx - (BOTTOM_BAR_FALLBACK_DP * density).roundToInt()).coerceAtLeast(safeTopPx),
         )
 
         val panelPaddingH = binding.chromeMorePanel.paddingLeft + binding.chromeMorePanel.paddingRight
@@ -780,8 +784,8 @@ internal class MobilePlayerChromeController(
         val availableWidthPx = (viewportWidthPx - safeLeftPx - safeRightPx - panelPaddingH)
             .coerceAtLeast(1)
         val cellWidthPx = minOf(baseCellWidthPx, (availableWidthPx / 2).coerceAtLeast(1))
-        val panelBottomY = (viewportHeightPx - target).coerceAtLeast(0)
-        val availableHeightPx = (panelBottomY - safeTopPx - panelPaddingV).coerceAtLeast(1)
+        val availableHeightPx = (viewportHeightPx - topMarginPx - safeBottomPx - panelPaddingV)
+            .coerceAtLeast(1)
         val cellHeightPx = minOf(baseCellHeightPx, (availableHeightPx / 2).coerceAtLeast(1))
         val panelWidthPx = cellWidthPx * 2 + panelPaddingH
 
@@ -791,8 +795,7 @@ internal class MobilePlayerChromeController(
             binding.chromeRoot.offsetDescendantRectToMyCoords(binding.chromeMoreBtn, buttonRect)
         }
         val horizontalMarginPx = res.getDimensionPixelSize(R.dimen.cb_hud_horizontal_margin)
-        val fallbackRightX = viewportWidthPx - safeRightPx - horizontalMarginPx -
-            ((HUD_CONTROL_SIZE_DP + MORE_BUTTON_GAP_DP) * density).roundToInt()
+        val fallbackRightX = viewportWidthPx - safeRightPx - horizontalMarginPx
         val anchorRightX = if (hasMeasuredButton) buttonRect.right else fallbackRightX
         val endMarginPx = MobilePlayerChromeHudPolicy.resolveMorePanelEndMarginPx(
             viewportWidthPx = viewportWidthPx,
@@ -815,8 +818,8 @@ internal class MobilePlayerChromeController(
             panelLp.width = panelWidthPx
             changed = true
         }
-        if (panelLp.bottomMargin != target) {
-            panelLp.bottomMargin = target
+        if (panelLp.topMargin != topMarginPx) {
+            panelLp.topMargin = topMarginPx
             changed = true
         }
         if (panelLp.marginEnd != endMarginPx) {
@@ -834,6 +837,18 @@ internal class MobilePlayerChromeController(
         binding.chromeTitle.text = title
     }
 
+    /** 顶栏标题下方的通用只读次级信息槽位（空值自动 GONE，业务无关）。 */
+    fun setSecondaryInfoLabel(text: String?) {
+        val cleaned = text?.trim().orEmpty()
+        if (cleaned.isEmpty()) {
+            binding.chromeSecondaryInfo.text = ""
+            binding.chromeSecondaryInfo.visibility = View.GONE
+        } else {
+            binding.chromeSecondaryInfo.text = cleaned
+            binding.chromeSecondaryInfo.visibility = View.VISIBLE
+        }
+    }
+
     /** VOD 模式多集副标（单集传 null 或空串时隐藏）。 */
     fun setSubtitle(subtitle: String?) {
         if (subtitle.isNullOrBlank()) {
@@ -845,13 +860,14 @@ internal class MobilePlayerChromeController(
         }
     }
 
-    /** VOD 模式右上角抽屉入口显隐与文案（多集显「选集」、单集多线显「线路」、单集单线隐藏）。 */
+    /** VOD 模式底栏「选集」抽屉入口显隐与文案（多集显「选集」、单集电影自动隐藏）。 */
     fun setVodDrawerEntry(visible: Boolean, label: String) {
         if (mode != ChromeMode.VOD) return
-        binding.chromeChannels.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.chromeChannels.visibility = View.GONE
+        binding.chromeVodEpisodes.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible && label.isNotBlank()) {
-            binding.chromeChannelsLabel.text = label
-            binding.chromeChannels.contentDescription = label
+            binding.chromeVodEpisodes.text = label
+            binding.chromeVodEpisodes.contentDescription = label
         }
     }
 
@@ -1255,6 +1271,7 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeVodSeekPanel)
         hideViewImmediately(binding.chromeTopScrim)
         hideViewImmediately(binding.chromeBottomScrim)
+        hideViewImmediately(binding.chromeSpeedCapsule)
         // 切台世代推进后清空面板数据与时钟，避免新台沿用旧台列表被误展开
         clearEpgData()
         hideEpgGuideViews(animate = false)
@@ -1720,6 +1737,33 @@ internal class MobilePlayerChromeController(
 
         fadeInView(binding.chromeHud, MobilePlayerChromePolicy.CHROME_FADE_MS)
         hideHudDelayed()
+    }
+
+    /** 滑屏寻址等持续拖拽期间的居中文字预览（不触发自动延迟隐藏，松手时由宿主调用 [hideHudDelayed]）。 */
+    fun showHudPreviewText(text: String) {
+        if (isInPictureInPicture) return
+        binding.chromeHudMeter.visibility = View.GONE
+        binding.chromeHudText.visibility = View.VISIBLE
+        binding.chromeHudText.text = text
+        binding.chromeHud.animate().cancel()
+        binding.chromeHud.alpha = 1f
+        binding.chromeHud.visibility = View.VISIBLE
+        handler.removeCallbacks(autoHideHudRunnable)
+    }
+
+    /** 顶部轻量倍速胶囊显隐（长按临时 2.0x 倍速期间显示，松手/取消立即隐藏）。 */
+    fun showSpeedCapsule(text: String? = null) {
+        if (isInPictureInPicture) return
+        if (!text.isNullOrBlank()) {
+            binding.chromeSpeedCapsule.text = text
+        } else {
+            binding.chromeSpeedCapsule.setText(R.string.player_gesture_speed_active)
+        }
+        fadeInView(binding.chromeSpeedCapsule, MobilePlayerChromePolicy.CHROME_FADE_MS)
+    }
+
+    fun hideSpeedCapsule() {
+        hideViewImmediately(binding.chromeSpeedCapsule)
     }
 
     // ---------------- 统一错误卡片 ----------------
@@ -2207,6 +2251,7 @@ internal class MobilePlayerChromeController(
         val pillViews = listOf(
             binding.chromeWebControls,
             binding.chromeChannels,
+            binding.chromeVodEpisodes,
             binding.chromeAdMute,
             binding.chromeInfo,
             binding.chromeEnhance,
@@ -2296,6 +2341,7 @@ internal class MobilePlayerChromeController(
         binding.chromeVodSeekPanel.animate().cancel()
         binding.chromeTopScrim.animate().cancel()
         binding.chromeBottomScrim.animate().cancel()
+        binding.chromeSpeedCapsule.animate().cancel()
     }
 
     companion object {
@@ -2308,5 +2354,6 @@ internal class MobilePlayerChromeController(
         private const val MORE_BUTTON_GAP_DP = 6
         private const val VIDEO_INFO_TOP_MARGIN_DP = 64
         private const val VIDEO_INFO_TITLE_GAP_DP = 10
+        private const val SPEED_CAPSULE_TOP_MARGIN_DP = 24
     }
 }

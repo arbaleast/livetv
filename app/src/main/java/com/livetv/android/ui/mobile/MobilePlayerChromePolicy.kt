@@ -34,10 +34,16 @@ data class PlayerChromeCapabilities(
     val showAdMuteToggle: Boolean = false,
     /** 是否挂接底部完整 EPG 面板（原生 Media3 播放页与 CCTV 网页兜底页均启用）。 */
     val showEpgGuide: Boolean = false,
+    /** 是否在「更多」面板中显示点播「换一条」逃生阀。 */
+    val showVodSkipLine: Boolean = false,
+    /** 是否支持横向滑屏寻址与进度条拖动（直播关闭，点播开启）。 */
+    val supportsSeek: Boolean = false,
+    /** 是否支持长按临时 2.0x 倍速（直播关闭，点播开启）。 */
+    val supportsSpeed: Boolean = false,
 ) {
-    /** 右下角「更多」面板是否存在可用条目；全不可用时入口按钮同步隐藏。 */
+    /** 右上角「更多」面板是否存在可用条目；全不可用时入口按钮同步隐藏。 */
     val hasMorePanelItems: Boolean
-        get() = showAdMuteToggle || showVideoEnhance || showAspectRatio
+        get() = showAdMuteToggle || showVideoEnhance || showAspectRatio || showVodSkipLine
 
     companion object {
         val MGTV = PlayerChromeCapabilities(
@@ -62,12 +68,15 @@ data class PlayerChromeCapabilities(
 
         val VOD = PlayerChromeCapabilities(
             showTransportControls = true,
-            showAspectRatio = false,
+            showAspectRatio = true,
             showVideoEnhance = false,
             showWebControlToggle = false,
             showReload = false,
             showAdMuteToggle = false,
             showEpgGuide = false,
+            showVodSkipLine = true,
+            supportsSeek = true,
+            supportsSpeed = true,
         )
     }
 }

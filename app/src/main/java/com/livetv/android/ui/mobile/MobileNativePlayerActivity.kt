@@ -31,6 +31,8 @@ import com.livetv.android.player.PlaybackState
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.shared.CrossEngineCctvPrecheck
+import com.livetv.android.ui.shared.PlayerGestureCapabilities
+import com.livetv.android.ui.shared.PlayerTouchGestureController
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.shared.PlayerTransitionHelper
 import com.livetv.android.ui.shared.PlayerUiPreferences
@@ -41,7 +43,6 @@ import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
 import com.livetv.android.util.VideoEnhanceStatus
 import com.livetv.android.webplayer.CctvWebChannel
-import kotlin.math.abs
 
 /**
  * 手机 / 平板端原生播放页。
@@ -64,6 +65,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     private var mobileChrome: MobilePlayerChromeController? = null
     private var mobileLoadingOverlay: MobilePlayerLoadingOverlay? = null
+    private var gestureController: PlayerTouchGestureController? = null
     private var heroFrameCache: HeroFrameCache? = null
     private var heroFrameCapture: HeroFrameCapture? = null
     private var heroBaselineRunnable: Runnable? = null
@@ -186,6 +188,8 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         PlayerTransitionHelper.cancelOrientationRestore(this)
         PlayerTransitionHelper.unregisterActiveMobilePlayer(this)
         cancelHeroFrameBaseline()
+        gestureController?.release()
+        gestureController = null
         mobileLoadingOverlay?.release()
         mobileLoadingOverlay = null
         mobileChrome?.release()
@@ -765,129 +769,57 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         mobileChrome?.dismissAllImmediately()
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun setupTouchGestures() {
-        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
-        val edgeExclusionPx = EDGE_EXCLUSION_DP * resources.displayMetrics.density
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        gestureController = PlayerTouchGestureController(
+            context = this,
+            window = window,
+            capabilities = PlayerGestureCapabilities.LIVE,
+            callbacks = object : PlayerTouchGestureController.Callbacks {
+                override fun isLocked(): Boolean = isScreenLocked
 
-        val gestureDetector = GestureDetector(
-            this,
-            object : GestureDetector.SimpleOnGestureListener() {
-                override fun onDown(e: MotionEvent): Boolean = true
+                override fun isOverlayBlocking(): Boolean =
+                    isDrawerOpen || (mobileChrome?.isMorePanelOpen == true) ||
+                        (mobileChrome?.isEpgDrawerOpen == true)
 
-                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                override fun onToggleControls() {
                     mobileChrome?.toggleControls()
-                    return true
                 }
 
-                override fun onDoubleTap(e: MotionEvent): Boolean {
-                    if (isScreenLocked || playerManager.playbackState is PlaybackState.Error) {
-                        return true
-                    }
+                override fun onToggleLockHint() {
+                    mobileChrome?.onSingleTapWhileLocked()
+                }
+
+                override fun onTogglePlayPause() {
+                    if (playerManager.playbackState is PlaybackState.Error) return
                     onPlayPauseRequested()
-                    return true
                 }
-            },
-        )
 
-        var downX = 0f
-        var downY = 0f
-        var dragMode = DragMode.NONE
-        var dragEligible = false
-        var startBrightness = PlayerTouchGestureMath.DEFAULT_BRIGHTNESS
-        var startVolume = 0
-        var maxVolume = 1
-
-        binding.viewTapCatcher.setOnTouchListener { view, event ->
-            gestureDetector.onTouchEvent(event)
-            if (isScreenLocked || isDrawerOpen) {
-                dragMode = DragMode.NONE
-                return@setOnTouchListener true
-            }
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    dragMode = DragMode.NONE
-                    dragEligible = !PlayerTouchGestureMath.isInEdgeExclusionZone(
-                        xPx = downX,
-                        viewWidthPx = view.width,
-                        edgeExclusionPx = edgeExclusionPx,
+                override fun onBrightnessChanged(percent: Int) {
+                    mobileChrome?.showHudMeter(
+                        icon = MobilePlayerChromeController.HudIcon.BRIGHTNESS,
+                        percent = percent,
                     )
                 }
 
-                MotionEvent.ACTION_MOVE -> {
-                    if (!dragEligible) return@setOnTouchListener true
-                    val dx = event.x - downX
-                    val dy = event.y - downY
-                    if (dragMode == DragMode.NONE && abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                        if (downX < view.width / 2f) {
-                            dragMode = DragMode.BRIGHTNESS
-                            startBrightness = window.attributes.screenBrightness
-                        } else {
-                            dragMode = DragMode.VOLUME
-                            maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
-                            startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
-                        }
-                    }
-                    when (dragMode) {
-                        DragMode.BRIGHTNESS -> {
-                            val next = PlayerTouchGestureMath.adjustBrightness(
-                                currentBrightness = startBrightness,
-                                deltaY = dy,
-                                viewHeightPx = view.height,
-                            )
-                            val attrs = window.attributes
-                            attrs.screenBrightness = next
-                            window.attributes = attrs
-                            mobileChrome?.showHudMeter(
-                                icon = MobilePlayerChromeController.HudIcon.BRIGHTNESS,
-                                percent = PlayerTouchGestureMath.toPercent(next),
-                            )
-                        }
-
-                        DragMode.VOLUME -> {
-                            if (playerManager.isMutedByAd()) {
-                                handlePlayerAction(PlayerAction.NotifyUserVolumeOverride)
-                                mobileChrome?.showHudText(getString(R.string.player_ad_mute_override_hud))
-                            }
-                            if (audioManager != null && maxVolume > 0) {
-                                val next = PlayerTouchGestureMath.adjustVolume(
-                                    currentVolume = startVolume,
-                                    maxVolume = maxVolume,
-                                    deltaY = dy,
-                                    viewHeightPx = view.height,
-                                )
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                                val percent = PlayerTouchGestureMath.toPercent(next.toFloat() / maxVolume)
-                                mobileChrome?.showHudMeter(
-                                    icon = MobilePlayerChromeController.HudIcon.VOLUME,
-                                    percent = percent,
-                                )
-                            }
-                        }
-
-                        DragMode.NONE -> Unit
+                override fun onVolumeDragStarted() {
+                    if (playerManager.isMutedByAd()) {
+                        handlePlayerAction(PlayerAction.NotifyUserVolumeOverride)
+                        mobileChrome?.showHudText(getString(R.string.player_ad_mute_override_hud))
                     }
                 }
 
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    if (dragMode != DragMode.NONE) {
-                        mobileChrome?.hideHudDelayed()
-                    }
-                    dragMode = DragMode.NONE
-                    dragEligible = false
+                override fun onVolumeChanged(percent: Int) {
+                    mobileChrome?.showHudMeter(
+                        icon = MobilePlayerChromeController.HudIcon.VOLUME,
+                        percent = percent,
+                    )
                 }
-            }
-            true
-        }
-    }
 
-    private enum class DragMode {
-        NONE,
-        BRIGHTNESS,
-        VOLUME,
+                override fun onDragEnded() {
+                    mobileChrome?.hideHudDelayed()
+                }
+            },
+        ).also { it.attachTo(binding.viewTapCatcher) }
     }
 
     private fun toggleCurrentFavorite() {

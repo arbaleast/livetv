@@ -135,6 +135,7 @@
     <string name="player_gesture_volume">音量 %1$d%%</string>
     <string name="player_gesture_paused">已暂停</string>
     <string name="player_gesture_resumed">继续播放</string>
+    <string name="player_gesture_speed_active">2.0x 倍速中</string>
     <string name="player_locked_hint">屏幕已锁定，点击左侧「解锁」恢复操作</string>
     <string name="player_tap_catcher_desc">轻触切换播放控制栏</string>
     <string name="player_drawer_scrim_desc">关闭频道列表</string>
@@ -225,6 +226,8 @@
     <string name="vod_settings_cleared">配置已清除</string>
     <string name="mobile_home_tab_live">直播</string>
     <string name="mobile_home_tab_vod">影视</string>
+    <string name="mobile_mode_switch_to_live">切换到直播模式</string>
+    <string name="mobile_mode_switch_to_vod">切换到影视模式</string>
     <string name="vod_action_search">搜索影视</string>
     <string name="vod_action_episodes">选集</string>
     <string name="vod_action_lines">线路</string>

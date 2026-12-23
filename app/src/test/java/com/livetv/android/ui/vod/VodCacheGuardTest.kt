@@ -49,8 +49,8 @@ class VodCacheGuardTest {
         val pane = read("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
         assertTrue(pane.contains("VodCatalogCachePolicy"))
         assertTrue(pane.contains("snapshotStore"))
-        assertTrue(pane.contains("snapshotGeneration != activeGeneration || categoryId != currentCategory.categoryId"))
-        assertTrue(pane.contains("generation != activeGeneration || categoryId != currentCategory.categoryId"))
+        assertTrue(pane.contains("snapshotGeneration != holder.activeGeneration"))
+        assertTrue(pane.contains("generation != holder.activeGeneration"))
         assertTrue(pane.contains("generation == VodHostWiring.catalogCoordinator.currentCatalogGeneration(siteKey, categoryId)"))
         assertTrue(pane.contains("onResume"))
     }

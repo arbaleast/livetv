@@ -87,10 +87,12 @@ class VodVisualGuardTest {
         assertTrue("L1 独立目录页应复用 view_vod_catalog_pane", catalogLayout.contains("@layout/view_vod_catalog_pane"))
 
         val paneLayout = readFile("src/main/res/layout/view_vod_catalog_pane.xml")
-        assertTrue("L1 分页视图应包含顶部轻量暗幕与分类网格",
+        val pageLayout = readFile("src/main/res/layout/item_vod_catalog_page.xml")
+        assertTrue("L1 分页视图应包含顶部轻量暗幕、分类栏与横向可滑分类分页器",
             paneLayout.contains("@drawable/bg_home_hero_top_scrim") &&
                 paneLayout.contains("vodCategoryTabs") &&
-                paneLayout.contains("vodWorkRecycler"))
+                paneLayout.contains("vodCategoryPager") &&
+                pageLayout.contains("vodWorkRecycler"))
 
         val searchLayout = readFile("src/main/res/layout/activity_vod_search.xml")
         assertTrue("L1.5 根画布应使用 cb_canvas", searchLayout.contains("@color/cb_canvas"))

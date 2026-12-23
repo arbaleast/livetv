@@ -3,6 +3,7 @@ package com.livetv.android.ui.vod
 import android.os.Parcelable
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -10,8 +11,11 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager.widget.PagerAdapter
+import androidx.viewpager.widget.ViewPager
 import com.livetv.android.data.vod.VodDiscoveryItem
 import com.livetv.android.data.vod.VodDiscoveryResult
+import com.livetv.android.databinding.ItemVodCatalogPageBinding
 import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.databinding.ViewVodCatalogPaneBinding
 import com.livetv.android.domain.vod.VodCategory
@@ -34,36 +38,44 @@ import kotlin.math.roundToInt
 /**
  * L1 影视发现分页控制器（ui/vod，Cinematic Broadcast 视觉规格）。
  *
- * 目录与分类（电影/电视剧/动漫/综艺）由 `VodHostWiring.discoveryProvider` 驱动，
- * 不直接耦合底层播放站，列表项绝不触发三站探测；切分类与 L2 返回时保活分类、滚动位与 TV 焦点。
+ * 目录与分类（电影/电视剧/动漫/综艺）由 `VodHostWiring.discoveryProvider`（SWR 持久化缓存）驱动，
+ * 内层采用 4 分类横向可滑动 `ViewPager`（每分类独立列表与滚动状态），支持横屏单行合并顶栏与滚动收起联动。
  */
 class VodCatalogPaneController(
     private val hostActivity: AppCompatActivity,
     private val binding: ViewVodCatalogPaneBinding,
     initialCategoryId: String? = null,
     private val showTopScrim: Boolean = true,
+    private val onVerticalScroll: ((dy: Int, canScrollVertically: Boolean, isLockedState: Boolean) -> Unit)? = null,
+    private val onCategoryStateChanged: ((categories: List<VodCategory>, selectedIndex: Int, isLockedState: Boolean, canScrollVertically: Boolean) -> Unit)? = null,
 ) {
 
-    private val posterLoader = VodPosterLoader()
-    private val workAdapter: VodWorkAdapter by lazy {
-        VodWorkAdapter(posterLoader) { work ->
-            lastFocusedWorkId = work.workId
-            openDetail(work)
-        }
-    }
+    private class CategoryPageHolder(
+        val category: VodCategory,
+        val binding: ItemVodCatalogPageBinding,
+        val adapter: VodWorkAdapter,
+        val baseBottomPx: Int,
+        var activeGeneration: Long = 0L,
+        var loadJob: Job? = null,
+        var snapshotJob: Job? = null,
+        var pullDistance: Int = 0,
+        var lastViewState: VodCatalogViewState = VodCatalogViewState.FIRST_LOADING,
+    )
 
+    private val posterLoader = VodPosterLoader()
     private val siteKey: String = DISCOVERY_SITE_KEY
-    private val categories: List<VodCategory> = DEFAULT_CATEGORIES
-    private var currentCategory: VodCategory =
-        categories.firstOrNull { it.categoryId == initialCategoryId } ?: categories.first()
+    val categories: List<VodCategory> = DEFAULT_CATEGORIES
+    private var currentIndex: Int =
+        categories.indexOfFirst { it.categoryId == initialCategoryId }.coerceAtLeast(0)
+    private val currentCategory: VodCategory
+        get() = categories[currentIndex]
+
+    private val pageHolders = HashMap<String, CategoryPageHolder>()
     private val scrollStates = HashMap<String, Parcelable?>()
     private var lastFocusedWorkId: String? = null
-    private var activeGeneration: Long = 0L
-    private var loadJob: Job? = null
-    private var snapshotJob: Job? = null
-    private var pullDistance: Int = 0
     private var attached: Boolean = false
-    private val baseRecyclerBottomPx: Int = binding.vodWorkRecycler.paddingBottom
+    private var inlineCategoryBarVisible: Boolean = true
+    private var lastSafeBottomPx: Int = 0
 
     private val generationOps = object : VodCatalogGenerationPolicy.GenerationOps {
         override fun nextCatalogGeneration(siteKey: String, categoryId: String): Long =
@@ -73,45 +85,46 @@ class VodCatalogPaneController(
     val selectedCategoryId: String
         get() = currentCategory.categoryId
 
+    val selectedCategoryIndex: Int
+        get() = currentIndex
+
     fun attachAndLoad() {
         if (attached) return
         attached = true
         binding.vodPaneTopScrim.visibility = if (showTopScrim) View.VISIBLE else View.GONE
-        val spanCount = resolveSpanCount()
-        workAdapter.posterTargetWidthPx = hostActivity.resources.displayMetrics.widthPixels / spanCount
+        binding.vodCategoryScroll.visibility = if (inlineCategoryBarVisible) View.VISIBLE else View.GONE
+
         hostActivity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
                 if (attached) {
-                    render()
+                    renderPage(currentCategory.categoryId)
                     restoreFocusIfNeeded()
                 }
             }
         })
-        binding.vodWorkRecycler.layoutManager = GridLayoutManager(hostActivity, spanCount)
-        binding.vodWorkRecycler.adapter = workAdapter
-        binding.vodWorkRecycler.addItemDecoration(
-            VodGridSpacingDecoration(
-                spanCount = spanCount,
-                horizontalSpacingPx = dpToPx(GRID_H_SPACING_DP),
-                verticalSpacingPx = dpToPx(GRID_V_SPACING_DP),
-            ),
-        )
-        binding.vodWorkRecycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                if (dy > 0 && !recyclerView.canScrollVertically(1)) maybeLoadMore()
-                if (dy < 0 && !recyclerView.canScrollVertically(-1)) {
-                    pullDistance += -dy
-                    if (pullDistance >= PULL_REFRESH_THRESHOLD_PX) {
-                        pullDistance = 0
-                        refreshCurrentCategory(userInitiated = false)
-                    }
-                } else if (dy > 0) {
-                    pullDistance = 0
-                }
-            }
-        })
+
+        setupCategoryPager()
         buildCategoryTabs()
-        selectCategory(currentCategory)
+        binding.vodCategoryPager.setCurrentItem(currentIndex, false)
+        activateCategory(currentIndex)
+    }
+
+    fun setInlineCategoryBarVisible(visible: Boolean) {
+        inlineCategoryBarVisible = visible
+        binding.vodCategoryScroll.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    fun selectCategoryAt(index: Int, smoothScroll: Boolean = true) {
+        if (index !in categories.indices) return
+        if (!attached) {
+            currentIndex = index
+            return
+        }
+        if (binding.vodCategoryPager.currentItem != index) {
+            binding.vodCategoryPager.setCurrentItem(index, smoothScroll)
+        } else {
+            activateCategory(index)
+        }
     }
 
     fun applyInsets(
@@ -121,14 +134,17 @@ class VodCatalogPaneController(
         safeBottomPx: Int,
         headerTotalHeightPx: Int,
     ) {
+        lastSafeBottomPx = safeBottomPx
         val topPadding = if (headerTotalHeightPx > 0) headerTotalHeightPx else safeTopPx
         binding.vodPaneContent.setPadding(safeLeftPx, topPadding, safeRightPx, 0)
-        binding.vodWorkRecycler.setPadding(
-            binding.vodWorkRecycler.paddingLeft,
-            binding.vodWorkRecycler.paddingTop,
-            binding.vodWorkRecycler.paddingRight,
-            baseRecyclerBottomPx + safeBottomPx,
-        )
+        pageHolders.values.forEach { holder ->
+            holder.binding.vodWorkRecycler.setPadding(
+                holder.binding.vodWorkRecycler.paddingLeft,
+                holder.binding.vodWorkRecycler.paddingTop,
+                holder.binding.vodWorkRecycler.paddingRight,
+                holder.baseBottomPx + safeBottomPx,
+            )
+        }
     }
 
     fun refreshCurrentCategory(userInitiated: Boolean = true) {
@@ -136,19 +152,21 @@ class VodCatalogPaneController(
             attachAndLoad()
             return
         }
-        activeGeneration = VodCatalogGenerationPolicy.beginReload(
-            generationOps, siteKey, currentCategory.categoryId,
+        val category = currentCategory
+        val holder = getOrCreateHolder(category)
+        holder.activeGeneration = VodCatalogGenerationPolicy.beginReload(
+            generationOps, siteKey, category.categoryId,
         )
         if (userInitiated) {
             Toast.makeText(
                 hostActivity,
-                "正在刷新${currentCategory.name}",
+                "正在刷新${category.name}",
                 Toast.LENGTH_SHORT,
             ).show()
         }
-        cancelJobs()
-        VodHostWiring.catalogCoordinator.endPageLoad(siteKey, currentCategory.categoryId, 1)
-        loadPage(1)
+        cancelJobs(holder)
+        VodHostWiring.catalogCoordinator.endPageLoad(siteKey, category.categoryId, 1)
+        loadPage(holder, 1, forceRefresh = true)
     }
 
     /**
@@ -162,15 +180,116 @@ class VodCatalogPaneController(
 
     fun scrollToTop() {
         if (!attached) return
-        binding.vodWorkRecycler.smoothScrollToPosition(0)
+        pageHolders[currentCategory.categoryId]?.binding?.vodWorkRecycler?.smoothScrollToPosition(0)
+    }
+
+    fun isCurrentCategoryHeaderLocked(): Boolean {
+        val holder = pageHolders[currentCategory.categoryId] ?: return true
+        return isHolderHeaderLocked(holder)
+    }
+
+    fun canCurrentCategoryScrollVertically(): Boolean {
+        val recycler = pageHolders[currentCategory.categoryId]?.binding?.vodWorkRecycler ?: return false
+        return recycler.canScrollVertically(1) || recycler.canScrollVertically(-1)
     }
 
     fun release() {
-        loadJob?.cancel()
-        loadJob = null
-        snapshotJob?.cancel()
-        snapshotJob = null
+        pageHolders.values.forEach { cancelJobs(it) }
+        pageHolders.clear()
         posterLoader.shutdown()
+    }
+
+    private fun setupCategoryPager() {
+        binding.vodCategoryPager.offscreenPageLimit = 1
+        binding.vodCategoryPager.adapter = object : PagerAdapter() {
+            override fun getCount(): Int = categories.size
+
+            override fun isViewFromObject(view: View, obj: Any): Boolean = view === obj
+
+            override fun instantiateItem(container: ViewGroup, position: Int): Any {
+                val category = categories[position]
+                val holder = getOrCreateHolder(category)
+                val root = holder.binding.root
+                if (root.parent !== container) {
+                    (root.parent as? ViewGroup)?.removeView(root)
+                    container.addView(
+                        root,
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        ),
+                    )
+                }
+                return root
+            }
+
+            override fun destroyItem(container: ViewGroup, position: Int, obj: Any) {
+                (obj as? View)?.let { container.removeView(it) }
+            }
+        }
+        binding.vodCategoryPager.addOnPageChangeListener(object : ViewPager.SimpleOnPageChangeListener() {
+            override fun onPageSelected(position: Int) {
+                if (position in categories.indices) {
+                    activateCategory(position)
+                }
+            }
+        })
+    }
+
+    private fun getOrCreateHolder(category: VodCategory): CategoryPageHolder {
+        pageHolders[category.categoryId]?.let { return it }
+        val pageBinding = ItemVodCatalogPageBinding.inflate(LayoutInflater.from(hostActivity))
+        val spanCount = resolveSpanCount()
+        val adapter = VodWorkAdapter(posterLoader) { work ->
+            lastFocusedWorkId = work.workId
+            openDetail(work)
+        }.apply {
+            posterTargetWidthPx = hostActivity.resources.displayMetrics.widthPixels / spanCount
+        }
+        val baseBottomPx = pageBinding.vodWorkRecycler.paddingBottom
+        val holder = CategoryPageHolder(
+            category = category,
+            binding = pageBinding,
+            adapter = adapter,
+            baseBottomPx = baseBottomPx,
+        )
+        pageBinding.vodWorkRecycler.layoutManager = GridLayoutManager(hostActivity, spanCount)
+        pageBinding.vodWorkRecycler.adapter = adapter
+        pageBinding.vodWorkRecycler.setPadding(
+            pageBinding.vodWorkRecycler.paddingLeft,
+            pageBinding.vodWorkRecycler.paddingTop,
+            pageBinding.vodWorkRecycler.paddingRight,
+            baseBottomPx + lastSafeBottomPx,
+        )
+        pageBinding.vodWorkRecycler.addItemDecoration(
+            VodGridSpacingDecoration(
+                spanCount = spanCount,
+                horizontalSpacingPx = dpToPx(GRID_H_SPACING_DP),
+                verticalSpacingPx = dpToPx(GRID_V_SPACING_DP),
+            ),
+        )
+        pageBinding.vodWorkRecycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                if (category.categoryId == currentCategory.categoryId) {
+                    val canScroll = recyclerView.canScrollVertically(1) || recyclerView.canScrollVertically(-1)
+                    onVerticalScroll?.invoke(dy, canScroll, isHolderHeaderLocked(holder))
+                }
+                if (dy > 0 && !recyclerView.canScrollVertically(1)) maybeLoadMore(holder)
+                if (dy < 0 && !recyclerView.canScrollVertically(-1)) {
+                    holder.pullDistance += -dy
+                    if (holder.pullDistance >= PULL_REFRESH_THRESHOLD_PX) {
+                        holder.pullDistance = 0
+                        if (category.categoryId == currentCategory.categoryId) {
+                            refreshCurrentCategory(userInitiated = false)
+                        }
+                    }
+                } else if (dy > 0) {
+                    holder.pullDistance = 0
+                }
+            }
+        })
+        pageHolders[category.categoryId] = holder
+        return holder
     }
 
     private fun resolveSpanCount(): Int =
@@ -186,69 +305,75 @@ class VodCatalogPaneController(
     private fun buildCategoryTabs() {
         binding.vodCategoryTabs.removeAllViews()
         val inflater = LayoutInflater.from(hostActivity)
-        categories.forEach { category ->
-            val selected = category.categoryId == currentCategory.categoryId
+        categories.forEachIndexed { idx, category ->
+            val selected = idx == currentIndex
             val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodCategoryTabs, false)
             chipBinding.vodChipText.text = category.name
             chipBinding.vodChipRoot.isSelected = selected
-            chipBinding.vodChipRoot.setOnClickListener { selectCategory(category) }
+            chipBinding.vodChipRoot.setOnClickListener { selectCategoryAt(idx) }
             binding.vodCategoryTabs.addView(chipBinding.root)
         }
     }
 
-    private fun selectCategory(category: VodCategory) {
-        binding.vodWorkRecycler.layoutManager?.onSaveInstanceState()?.let { saved ->
-            scrollStates[currentCategory.categoryId] = saved
-        }
-        currentCategory = category
+    private fun activateCategory(index: Int) {
+        pageHolders[currentCategory.categoryId]?.binding?.vodWorkRecycler?.layoutManager
+            ?.onSaveInstanceState()
+            ?.let { saved -> scrollStates[currentCategory.categoryId] = saved }
+
+        currentIndex = index
+        val category = currentCategory
+        val holder = getOrCreateHolder(category)
         buildCategoryTabs()
+        notifyCategoryState(holder)
+
         val memoryFresh = VodCatalogCachePolicy.isMemoryFresh(
             VodHostWiring.catalogCoordinator.snapshotOf(siteKey, category.categoryId)?.loadedPages,
         )
         when (VodCatalogCachePolicy.entryPlan(memoryFresh, forceRefresh = false)) {
             VodCatalogCachePolicy.EntryPlan.USE_MEMORY -> {
-                cancelJobs()
-                activeGeneration = VodHostWiring.catalogCoordinator
+                cancelJobs(holder)
+                holder.activeGeneration = VodHostWiring.catalogCoordinator
                     .currentCatalogGeneration(siteKey, category.categoryId)
-                render()
-                restoreScrollState(category.categoryId)
+                renderPage(category.categoryId)
+                restoreScrollState(holder)
             }
-            else -> loadFromSnapshotThenRefresh(category)
+            else -> loadFromSnapshotThenRefresh(holder)
         }
     }
 
-    private fun restoreScrollState(categoryId: String) {
-        val saved = scrollStates[categoryId] ?: return
-        binding.vodWorkRecycler.post {
-            binding.vodWorkRecycler.layoutManager?.onRestoreInstanceState(saved)
+    private fun restoreScrollState(holder: CategoryPageHolder) {
+        val saved = scrollStates[holder.category.categoryId] ?: return
+        holder.binding.vodWorkRecycler.post {
+            holder.binding.vodWorkRecycler.layoutManager?.onRestoreInstanceState(saved)
         }
     }
 
     private fun restoreFocusIfNeeded() {
         val targetId = lastFocusedWorkId ?: return
-        val index = workAdapter.currentList.indexOfFirst { it.workId == targetId }
+        val holder = pageHolders[currentCategory.categoryId] ?: return
+        val index = holder.adapter.currentList.indexOfFirst { it.workId == targetId }
         if (index < 0) return
-        binding.vodWorkRecycler.post {
-            binding.vodWorkRecycler.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
+        holder.binding.vodWorkRecycler.post {
+            holder.binding.vodWorkRecycler.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
         }
     }
 
-    private fun cancelJobs() {
-        loadJob?.cancel()
-        loadJob = null
-        snapshotJob?.cancel()
-        snapshotJob = null
+    private fun cancelJobs(holder: CategoryPageHolder) {
+        holder.loadJob?.cancel()
+        holder.loadJob = null
+        holder.snapshotJob?.cancel()
+        holder.snapshotJob = null
     }
 
-    private fun loadFromSnapshotThenRefresh(category: VodCategory) {
-        cancelJobs()
-        val categoryId = category.categoryId
+    private fun loadFromSnapshotThenRefresh(holder: CategoryPageHolder) {
+        cancelJobs(holder)
+        val categoryId = holder.category.categoryId
         val snapshotGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
-        activeGeneration = snapshotGeneration
+        holder.activeGeneration = snapshotGeneration
         VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, 1)
         if (!VodHostWiring.catalogCoordinator.beginPageLoad(siteKey, categoryId, 1)) return
-        render()
-        snapshotJob = hostActivity.lifecycleScope.launch {
+        renderPage(categoryId)
+        holder.snapshotJob = hostActivity.lifecycleScope.launch {
             val snap = try {
                 withContext(Dispatchers.IO) {
                     runCatching { VodHostWiring.snapshotStore(hostActivity).load(siteKey, categoryId) }.getOrNull()
@@ -258,38 +383,61 @@ class VodCatalogPaneController(
                     VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, 1)
                 }
             }
-            if (snapshotGeneration != activeGeneration || categoryId != currentCategory.categoryId) return@launch
+            if (snapshotGeneration != holder.activeGeneration) return@launch
             if (snap != null) {
                 VodHostWiring.catalogCoordinator.applyPageResult(
                     siteKey, categoryId,
                     VodPageResult.Success(snap.page, snap.works, snap.hasMore),
                     snapshotGeneration,
                 )
-                activeGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
+                holder.activeGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
             }
-            loadPage(1)
+            loadPage(holder, 1)
         }
     }
 
-    private fun loadPage(page: Int) {
-        val categoryId = currentCategory.categoryId
+    private fun loadPage(holder: CategoryPageHolder, page: Int, forceRefresh: Boolean = false) {
+        val categoryId = holder.category.categoryId
         if (!VodHostWiring.catalogCoordinator.beginPageLoad(siteKey, categoryId, page)) return
-        val generation = activeGeneration
-        render()
-        loadJob?.cancel()
-        loadJob = hostActivity.lifecycleScope.launch {
+        val generation = holder.activeGeneration
+        renderPage(categoryId)
+        holder.loadJob?.cancel()
+        holder.loadJob = hostActivity.lifecycleScope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    val discovery = VodHostWiring.discoveryProvider(hostActivity).discover(categoryId, page)
-                    toPageResult(categoryId, page, discovery)
+                val discovery = withContext(Dispatchers.IO) {
+                    VodHostWiring.discoveryProvider(hostActivity).discover(
+                        mediaType = categoryId,
+                        page = page,
+                        forceRefresh = forceRefresh,
+                        onBackgroundRefresh = { bgResult ->
+                            hostActivity.runOnUiThread {
+                                if (generation != holder.activeGeneration) return@runOnUiThread
+                                if (bgResult is VodDiscoveryResult.Success) {
+                                    if (!bgResult.refreshFailed) {
+                                        val refreshed = toPageResult(categoryId, page, bgResult)
+                                        VodHostWiring.catalogCoordinator.applyPageResult(
+                                            siteKey, categoryId, refreshed, generation,
+                                        )
+                                        renderPage(categoryId)
+                                    } else {
+                                        showHint(holder, "刷新失败，显示上次内容")
+                                    }
+                                }
+                            }
+                        },
+                    )
                 }
-                if (generation != activeGeneration || categoryId != currentCategory.categoryId) return@launch
+                if (generation != holder.activeGeneration) return@launch
+                val result = toPageResult(categoryId, page, discovery)
                 val applied = VodHostWiring.catalogCoordinator.applyPageResult(siteKey, categoryId, result, generation)
                 if (generation == VodHostWiring.catalogCoordinator.currentCatalogGeneration(siteKey, categoryId)) {
                     VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page)
                 }
-                render()
-                if (page == 1) restoreScrollState(categoryId)
+                renderPage(categoryId)
+                if (discovery is VodDiscoveryResult.Success && discovery.refreshFailed) {
+                    showHint(holder, "刷新失败，显示上次内容")
+                }
+                if (page == 1) restoreScrollState(holder)
                 if (applied != null && page == 1 && result is VodPageResult.Success) {
                     withContext(Dispatchers.IO) {
                         runCatching {
@@ -346,56 +494,78 @@ class VodCatalogPaneController(
         )
     }
 
-    private fun maybeLoadMore() {
-        val state = currentState() ?: return
+    private fun maybeLoadMore(holder: CategoryPageHolder) {
+        val categoryId = holder.category.categoryId
+        val state = currentState(categoryId) ?: return
         if (state.view != VodCatalogViewState.LIST || !state.hasMore) return
-        val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, currentCategory.categoryId)
+        val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, categoryId)
             ?: return
         val nextPage = (snapshot.loadedPages.maxOrNull() ?: 0) + 1
         if (nextPage in snapshot.loadedPages || nextPage in snapshot.failedPages) return
-        if (VodHostWiring.catalogCoordinator.hasInFlightPage(siteKey, currentCategory.categoryId, nextPage)) return
-        loadPage(nextPage)
+        if (VodHostWiring.catalogCoordinator.hasInFlightPage(siteKey, categoryId, nextPage)) return
+        loadPage(holder, nextPage)
     }
 
-    private fun currentState(): VodCatalogUiState? {
-        val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, currentCategory.categoryId)
+    private fun currentState(categoryId: String): VodCatalogUiState? {
+        val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, categoryId)
             ?: return null
         val inFlight = (1..(snapshot.loadedPages.maxOrNull() ?: 1)).filter {
-            VodHostWiring.catalogCoordinator.hasInFlightPage(siteKey, currentCategory.categoryId, it)
+            VodHostWiring.catalogCoordinator.hasInFlightPage(siteKey, categoryId, it)
         }.toSet()
         return VodCatalogUiReducer.reduce(VodCatalogUiInput(snapshot, inFlight))
     }
 
-    private fun render() {
-        val state = currentState() ?: VodCatalogUiReducer.reduce(
+    private fun renderPage(categoryId: String) {
+        val holder = pageHolders[categoryId] ?: return
+        val state = currentState(categoryId) ?: VodCatalogUiReducer.reduce(
             VodCatalogUiInput(
                 snapshot = null,
                 inFlightPages = if (
-                    VodHostWiring.catalogCoordinator.hasInFlightPage(siteKey, currentCategory.categoryId, 1)
+                    VodHostWiring.catalogCoordinator.hasInFlightPage(siteKey, categoryId, 1)
                 ) setOf(1) else emptySet(),
             ),
         )
-        workAdapter.submitList(state.works)
+        holder.lastViewState = state.view
+        holder.adapter.submitList(state.works)
         when (state.view) {
-            VodCatalogViewState.FIRST_LOADING -> showHint(null, loading = true)
+            VodCatalogViewState.FIRST_LOADING -> showHint(holder, null, loading = true)
             VodCatalogViewState.FIRST_PAGE_ERROR ->
-                showHint(loadErrorText(state.loadError), retry = { loadPage(1) })
-            VodCatalogViewState.EMPTY -> showHint("当前栏目暂无内容")
+                showHint(holder, loadErrorText(state.loadError), retry = { loadPage(holder, 1) })
+            VodCatalogViewState.EMPTY -> showHint(holder, "当前栏目暂无内容")
             VodCatalogViewState.LIST ->
-                showHint(if (state.refreshFailed) "刷新失败，显示上次内容" else null)
+                showHint(holder, if (state.refreshFailed) "刷新失败，显示上次内容" else null)
             VodCatalogViewState.PARTIAL_RETRY -> {
                 val page = state.retryPages.minOrNull() ?: 1
-                showHint("部分内容加载失败", retry = { loadPage(page) })
+                showHint(holder, "部分内容加载失败", retry = { loadPage(holder, page) })
             }
+        }
+        if (categoryId == currentCategory.categoryId) {
+            holder.binding.vodWorkRecycler.post { notifyCategoryState(holder) }
         }
     }
 
-    private fun showHint(text: String?, loading: Boolean = false, retry: (() -> Unit)? = null) {
-        binding.vodCatalogLoading.visibility = if (loading) View.VISIBLE else View.GONE
-        binding.vodCatalogHintContainer.visibility = if (text == null) View.GONE else View.VISIBLE
-        binding.vodCatalogHint.text = text.orEmpty()
-        binding.vodCatalogRetry.visibility = if (retry != null) View.VISIBLE else View.GONE
-        binding.vodCatalogRetry.setOnClickListener { retry?.invoke() }
+    private fun isHolderHeaderLocked(holder: CategoryPageHolder): Boolean =
+        holder.lastViewState == VodCatalogViewState.FIRST_LOADING ||
+            holder.lastViewState == VodCatalogViewState.FIRST_PAGE_ERROR ||
+            holder.lastViewState == VodCatalogViewState.EMPTY
+
+    private fun notifyCategoryState(holder: CategoryPageHolder) {
+        val recycler = holder.binding.vodWorkRecycler
+        val canScroll = recycler.canScrollVertically(1) || recycler.canScrollVertically(-1)
+        onCategoryStateChanged?.invoke(categories, currentIndex, isHolderHeaderLocked(holder), canScroll)
+    }
+
+    private fun showHint(
+        holder: CategoryPageHolder,
+        text: String?,
+        loading: Boolean = false,
+        retry: (() -> Unit)? = null,
+    ) {
+        holder.binding.vodCatalogLoading.visibility = if (loading) View.VISIBLE else View.GONE
+        holder.binding.vodCatalogHintContainer.visibility = if (text == null) View.GONE else View.VISIBLE
+        holder.binding.vodCatalogHint.text = text.orEmpty()
+        holder.binding.vodCatalogRetry.visibility = if (retry != null) View.VISIBLE else View.GONE
+        holder.binding.vodCatalogRetry.setOnClickListener { retry?.invoke() }
     }
 
     private fun loadErrorText(error: VodLoadError?): String = when (error) {

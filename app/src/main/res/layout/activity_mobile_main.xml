@@ -70,7 +70,7 @@
             android:focusable="false" />
     </FrameLayout>
 
-    <androidx.viewpager.widget.ViewPager
+    <com.livetv.android.ui.shared.HomeModeViewPager
         android:id="@+id/home_pager"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -153,7 +153,7 @@
                 android:visibility="gone" />
         </LinearLayout>
         </FrameLayout>
-    </androidx.viewpager.widget.ViewPager>
+    </com.livetv.android.ui.shared.HomeModeViewPager>
 
     <LinearLayout
         android:id="@+id/layout_top_header_container"
@@ -185,64 +185,64 @@
                 android:textSize="@dimen/stage_text_title"
                 android:textStyle="bold" />
 
-            <FrameLayout
-                android:id="@+id/layout_home_primary_tabs"
+            <LinearLayout
+                android:id="@+id/mobile_mode_switch_pill"
                 android:layout_width="wrap_content"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_home_brand_pill"
+                android:clickable="true"
+                android:contentDescription="@string/mobile_home_tab_live"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minWidth="88dp"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="10dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/mobile_mode_switch_label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:text="@string/mobile_home_tab_live"
+                    android:textColor="@color/cb_on_dark_text"
+                    android:textSize="@dimen/stage_text_title"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:id="@+id/mobile_mode_switch_icon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginStart="4dp"
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_mode_switch" />
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:id="@+id/hsv_home_vod_subtabs"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:layout_marginEnd="12dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:scrollbars="none"
                 android:visibility="gone">
 
                 <LinearLayout
+                    android:id="@+id/layout_home_vod_subtabs"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/tab_home_live"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:clickable="true"
-                        android:contentDescription="@string/mobile_home_tab_live"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:includeFontPadding="false"
-                        android:minHeight="48dp"
-                        android:paddingStart="2dp"
-                        android:paddingEnd="2dp"
-                        android:text="@string/mobile_home_tab_live"
-                        android:textColor="@color/cb_on_dark_text"
-                        android:textSize="@dimen/stage_text_title"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tab_home_vod"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="20dp"
-                        android:clickable="true"
-                        android:contentDescription="@string/vod_entry_title"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:includeFontPadding="false"
-                        android:minHeight="48dp"
-                        android:paddingStart="2dp"
-                        android:paddingEnd="2dp"
-                        android:text="@string/mobile_home_tab_vod"
-                        android:textColor="@color/cb_on_dark_text"
-                        android:textSize="@dimen/stage_text_title" />
-                </LinearLayout>
-
-                <View
-                    android:id="@+id/home_tab_indicator"
-                    android:layout_width="18dp"
-                    android:layout_height="3dp"
-                    android:layout_gravity="bottom|start"
-                    android:layout_marginBottom="6dp"
-                    android:background="@drawable/bg_vod_tab_indicator"
-                    android:importantForAccessibility="no" />
-            </FrameLayout>
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
 
             <Space
+                android:id="@+id/header_spacer"
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />

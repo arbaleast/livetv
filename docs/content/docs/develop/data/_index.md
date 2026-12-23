@@ -34,6 +34,10 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 **存储**。点播存储按内存运行态与私有磁盘缓存分离：`VodMetadataDiskCache` 缓存元数据，`VodMetadataConfigStore` 保存元数据服务配置，`VodLocalLibraryStore` 保存本地收藏与观看历史；`VodPosterDiskCache`、`VodSearchHistoryStore` 与 `FileVodSourceQualityStore` 保存海报字节、搜索历史与聚合质量统计。`VodSessionController`、`VodSessionCacheResolver`、`VodOneShotManifestHandoff` 与 `VodLineNegativeCache` 只驻留进程内存，进程结束即释放。严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 或原始 HTML，具体明细见下方[存储边界总表](#storage-boundary-table)。
 
+## 点播元数据持久化 SWR
+
+元数据读取采用持久化 stale-while-revalidate（SWR），先返回本地缓存并标注 fresh 或 stale；fresh 命中不发网络请求，stale 命中立即展示并在后台合并并发刷新（Single-flight），成功时原子更新缓存与界面（按世代校验防旧回包覆盖），失败时保留旧值并显示非阻断提示，主动刷新可忽略 fresh 窗口强制拉取。无缓存时进入正常加载、成功或失败态；元数据服务未配置时仍隐藏入口。存储位置为 `VodMetadataDiskCache` 的 `filesDir/vod_metadata/`（静默清理旧 `cacheDir/vod_metadata/`），落盘强拦截凭据与签名参数，详见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})与[存储边界总表](#storage-boundary-table)。
+
 ## 频道目录数据
 
 频道目录是随包 CCTV 静态名录与联网 MGTV 公开目录异步合并成的进程内快照。本节讲清两路快慢不一的数据如何安全合并、互不覆盖。
@@ -171,7 +175,7 @@ flowchart TD
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
-| 点播内容 | 会话控制、候选准备、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存缓存 | 私有缓存 `cacheDir/vod_metadata/`（`VodMetadataDiskCache`）、`cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立偏好 `vod_metadata_config_prefs`（`VodMetadataConfigStore`）与 `vod_local_library_prefs`（`VodLocalLibraryStore`）、搜索历史（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 与原始 HTML | `VodMetadataDiskCache` / `VodMetadataConfigStore` / `VodLocalLibraryStore` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodSessionController` / `VodSessionCacheResolver` / `VodCandidatePreparationCoordinator` / `VodOneShotManifestHandoff` / `VodLineNegativeCache` | 元数据缓存、配置、本地收藏与历史、海报字节、搜索历史与质量统计保留；会话缓存、一次性清单与负缓存不保留 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；元数据缓存按 TTL 清理，本地收藏与历史按用户清理，海报按写入时间 FIFO 与 TTL 淘汰，质量统计按 schema 清理 |
+| 点播内容 | 会话控制、候选准备、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存缓存 | 私有持久化目录 `filesDir/vod_metadata/`（`VodMetadataDiskCache`，SWR）、私有缓存 `cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立偏好 `vod_metadata_config_prefs`（`VodMetadataConfigStore`）与 `vod_local_library_prefs`（`VodLocalLibraryStore`）、搜索历史（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 与原始 HTML | `VodMetadataDiskCache` / `VodMetadataConfigStore` / `VodLocalLibraryStore` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodSessionController` / `VodSessionCacheResolver` / `VodCandidatePreparationCoordinator` / `VodOneShotManifestHandoff` / `VodLineNegativeCache` | 元数据缓存、配置、本地收藏与历史、海报字节、搜索历史与质量统计保留；会话缓存、一次性清单与负缓存不保留 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；元数据缓存按 fresh / stale / expired 三态 SWR 刷新与保留期清理，本地收藏与历史按用户清理，海报按写入时间 FIFO 与 TTL 淘汰，质量统计按 schema 清理 |
 {#storage-boundary-table .wide}
 
 ## 改完跑哪些单测

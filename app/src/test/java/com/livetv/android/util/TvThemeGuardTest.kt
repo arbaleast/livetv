@@ -147,7 +147,6 @@ class TvThemeGuardTest {
             "app/src/main/res/layout/view_tv_epg_drawer.xml",
             "app/src/main/res/drawable/bg_player_drawer_item.xml",
             "app/src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt",
-            "app/src/main/java/com/livetv/android/ui/mobile/MobileNativePlayerActivity.kt",
             "app/src/main/java/com/livetv/android/webplayer/",
             "app/src/debug/",
         )
@@ -179,6 +178,9 @@ class TvThemeGuardTest {
         }
         for (vodSlotId in listOf(
             "@+id/chrome_subtitle",
+            "@+id/chrome_secondary_info",
+            "@+id/chrome_speed_capsule",
+            "@+id/chrome_vod_episodes",
             "@+id/chrome_drawer_vod_tabs_container",
             "@+id/chrome_drawer_vod_segments",
             "@+id/chrome_vod_seek_panel",
@@ -219,13 +221,17 @@ class TvThemeGuardTest {
                 assertTrue("$path 顶栏或首页既有控件缺失：$id", layout.contains(id))
             }
             assertFalse("$path 不应保留旧单图标 btn_vod_entry", layout.contains("@+id/btn_vod_entry"))
-            assertTrue("$path 缺少单宿主水平分页容器 home_pager", layout.contains("@+id/home_pager") && layout.contains("androidx.viewpager.widget.ViewPager"))
-            assertTrue("$path 缺少一级并列切换容器", layout.contains("@+id/layout_home_primary_tabs"))
-            assertTrue("$path 缺少「直播」标签", layout.contains("@+id/tab_home_live"))
-            assertTrue("$path 缺少「影视」标签", layout.contains("@+id/tab_home_vod"))
-            assertTrue("$path 缺少可插值短底线指示器", layout.contains("@+id/home_tab_indicator") && layout.contains("@drawable/bg_vod_tab_indicator"))
-            val tabsBlock = layout.substringAfter("@+id/layout_home_primary_tabs", "").substringBefore(">", "")
-            assertTrue("$path 一级并列切换默认必须 gone（门控关闭退化纯 LiveTV）", tabsBlock.contains("android:visibility=\"gone\""))
+            assertTrue("$path 缺少单宿主水平分页容器 home_pager", layout.contains("@+id/home_pager") && layout.contains("HomeModeViewPager"))
+            assertTrue("$path 缺少单胶囊模式切换容器", layout.contains("@+id/mobile_mode_switch_pill"))
+            assertTrue("$path 缺少模式文案", layout.contains("@+id/mobile_mode_switch_label"))
+            assertTrue("$path 缺少模式切换图标", layout.contains("@+id/mobile_mode_switch_icon") && layout.contains("@drawable/ic_mode_switch"))
+            assertTrue("$path 缺少单胶囊背景", layout.contains("@drawable/bg_home_brand_pill"))
+            val pillBlock = layout.substringAfter("@+id/mobile_mode_switch_pill", "").substringBefore(">", "")
+            assertTrue("$path 单胶囊模式切换默认必须 gone（门控关闭退化纯 LiveTV）", pillBlock.contains("android:visibility=\"gone\""))
+            assertFalse("$path 不应保留旧一级并列容器", layout.contains("@+id/layout_home_primary_tabs"))
+            assertFalse("$path 不应保留旧直播标签", layout.contains("@+id/tab_home_live"))
+            assertFalse("$path 不应保留旧影视标签", layout.contains("@+id/tab_home_vod"))
+            assertFalse("$path 不应保留旧底线指示器", layout.contains("@+id/home_tab_indicator"))
             assertFalse("$path 存在硬编码十六进制色值", HEX_REGEX.containsMatchIn(layout))
             assertFalse("$path 存在硬编码 sp 字号", Regex("""android:textSize="[0-9.]+sp"""").containsMatchIn(layout))
         }
@@ -249,6 +255,7 @@ class TvThemeGuardTest {
         val allowedMobile = setOf(
             "${mobileRoot}MobileUpdateDialog.kt",
             "${mobileRoot}MobileMainActivity.kt",
+            "${mobileRoot}MobileNativePlayerActivity.kt",
             "${mobileRoot}MobilePlayerChromeController.kt",
             "${mobileRoot}MobilePlayerChromePolicy.kt",
         )
@@ -289,10 +296,13 @@ class TvThemeGuardTest {
         assertTrue("缺少元数据三态入口门控", activity.contains("VodHostWiring.resolveEntryState("))
         assertTrue("缺少三态隐藏判定", activity.contains("VodDiscoveryEntryState.HIDDEN_UNCONFIGURED"))
         assertTrue("门控关闭须退化显示 topTitle", activity.contains("binding.topTitle.visibility = if (visible) View.GONE else View.VISIBLE"))
-        assertTrue("门控开启才显示并列标签", activity.contains("binding.layoutHomePrimaryTabs.visibility = if (visible) View.VISIBLE else View.GONE"))
+        assertTrue("门控开启才显示单胶囊模式入口", activity.contains("binding.mobileModeSwitchPill.visibility = if (visible) View.VISIBLE else View.GONE"))
         assertTrue("门控关闭时分页数必须固定为 1（零实例化 VOD）", activity.contains("override fun getCount(): Int = if (allowVod) 2 else 1"))
         assertTrue("缺少真实懒加载入口 ensureVodPaneAttached", activity.contains("ensureVodPaneAttached()") && activity.contains("VodCatalogPaneController("))
-        assertTrue("缺少长按直播进入 Debug 菜单", activity.contains("binding.tabHomeLive.setOnLongClickListener"))
+        assertTrue("缺少模式胶囊状态策略", activity.contains("HomeModeSwitchPolicy.resolveState("))
+        assertTrue("缺少单胶囊融合过渡", activity.contains("TransitionManager.beginDelayedTransition(") && activity.contains("ChangeBounds()"))
+        assertTrue("缺少无动画降级判断", activity.contains("ValueAnimator.areAnimatorsEnabled()"))
+        assertTrue("缺少长按模式胶囊进入 Debug 菜单", activity.contains("binding.mobileModeSwitchPill.setOnLongClickListener"))
         assertTrue("缺少影视页搜索分发", activity.contains("VodSearchActivity.createIntent("))
         assertTrue("缺少影视页刷新分发", activity.contains("vodPaneController?.refreshCurrentCategory("))
         assertFalse("不应引用已移除的旧 btnVodEntry", activity.contains("btnVodEntry"))

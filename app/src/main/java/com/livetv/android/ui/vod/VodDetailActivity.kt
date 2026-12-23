@@ -130,7 +130,26 @@ class VodDetailActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.IO) {
                 val mediaType = resolveMediaType(work.categoryId)
                 when (val discovery = VodHostWiring.discoveryProvider(this@VodDetailActivity)
-                    .loadDetail(mediaType, work.workId)
+                    .loadDetail(
+                        mediaType = mediaType,
+                        tmdbId = work.workId,
+                        onBackgroundRefresh = { bgResult ->
+                            runOnUiThread {
+                                if (generation != state.detailGeneration) return@runOnUiThread
+                                if (bgResult is VodDiscoveryResult.Success && !bgResult.refreshFailed) {
+                                    state = VodDetailUiReducer.reduce(
+                                        state,
+                                        VodDetailEvent.DetailResult(
+                                            work.workId,
+                                            generation,
+                                            VodDetailResult.Success(toWorkDetail(bgResult.data)),
+                                        ),
+                                    )
+                                    render()
+                                }
+                            }
+                        },
+                    )
                 ) {
                     is VodDiscoveryResult.Success -> VodDetailResult.Success(toWorkDetail(discovery.data))
                     is VodDiscoveryResult.Failure -> VodDetailResult.Failure(mapError(discovery.error))
@@ -177,7 +196,23 @@ class VodDetailActivity : AppCompatActivity() {
         seasonJob = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 VodHostWiring.discoveryProvider(this@VodDetailActivity)
-                    .loadSeason(work.workId, seasonNumber)
+                    .loadSeason(
+                        tmdbId = work.workId,
+                        seasonNumber = seasonNumber,
+                        onBackgroundRefresh = { bgResult ->
+                            runOnUiThread {
+                                if (generation != state.detailGeneration) return@runOnUiThread
+                                if (bgResult is VodDiscoveryResult.Success && !bgResult.refreshFailed) {
+                                    loadedSeasons[seasonNumber] = bgResult.data
+                                    state = VodDetailUiReducer.reduce(
+                                        state,
+                                        VodDetailEvent.SeasonLoaded(work.workId, generation, bgResult.data),
+                                    )
+                                    render()
+                                }
+                            }
+                        },
+                    )
             }
             if (generation != state.detailGeneration) return@launch
             loadingSeasonNumber = null

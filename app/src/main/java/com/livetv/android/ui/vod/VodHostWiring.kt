@@ -166,16 +166,31 @@ object VodHostWiring {
         }
 
     @Volatile
+    private var metadataDiskCacheInstance: VodMetadataDiskCache? = null
+
+    /** 元数据持久化 SWR 磁盘缓存（`filesDir/vod_metadata/`）；初始化时静默清理旧 `cacheDir/vod_metadata/`。 */
+    fun metadataDiskCache(context: Context): VodMetadataDiskCache =
+        metadataDiskCacheInstance ?: synchronized(this) {
+            metadataDiskCacheInstance ?: run {
+                val appContext = context.applicationContext
+                val persistentDir = File(appContext.filesDir, VodMetadataDiskCache.CACHE_DIR_NAME)
+                val legacyDir = File(appContext.cacheDir, VodMetadataDiskCache.CACHE_DIR_NAME)
+                VodMetadataDiskCache(dir = persistentDir).also { cache ->
+                    cache.cleanLegacyDirectory(legacyDir)
+                    metadataDiskCacheInstance = cache
+                }
+            }
+        }
+
+    @Volatile
     private var discoveryProviderInstance: VodDiscoveryProvider? = null
 
-    /** 可选元数据发现提供方（TMDB + 私有目录磁盘缓存，暂不切换既有 L1 调用链）。 */
+    /** 可选元数据发现提供方（TMDB + `filesDir/vod_metadata/` 持久化 SWR 磁盘缓存）。 */
     fun discoveryProvider(context: Context): VodDiscoveryProvider =
         discoveryProviderInstance ?: synchronized(this) {
             discoveryProviderInstance ?: TmdbMetadataClient(
                 configStore = metadataConfigStore(context),
-                diskCache = VodMetadataDiskCache(
-                    dir = File(context.applicationContext.cacheDir, VodMetadataDiskCache.CACHE_DIR_NAME),
-                ),
+                diskCache = metadataDiskCache(context),
             ).also { discoveryProviderInstance = it }
         }
 
@@ -464,9 +479,7 @@ object VodHostWiring {
     /** 解析点播入口三态：未配置隐藏、断网读缓存、无缓存可重试。 */
     fun resolveEntryState(context: Context, isOnline: Boolean): VodDiscoveryEntryState {
         val appContext = context.applicationContext
-        val hasCache = VodMetadataDiskCache(
-            File(appContext.cacheDir, VodMetadataDiskCache.CACHE_DIR_NAME),
-        ).hasAnyCache()
+        val hasCache = metadataDiskCache(appContext).hasAnyCache()
         return metadataConfigStore(appContext).resolveEntryState(
             isOnline = isOnline,
             hasCache = hasCache,

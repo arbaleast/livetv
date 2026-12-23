@@ -102,61 +102,80 @@
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/chrome_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:maxWidth="220dp"
+                    android:textColor="@color/mobile_text_primary"
+                    android:textSize="@dimen/stage_text_title" />
+
+                <!-- VOD 多集副标槽位：默认 gone，仅 ChromeMode.VOD 多集作品显示「· 第NN集」 -->
+                <TextView
+                    android:id="@+id/chrome_subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/cb_drawer_text_secondary"
+                    android:textSize="@dimen/stage_text_subtitle"
+                    android:visibility="gone" />
+
+                <!-- 静态 LIVE 徽标（小红点静态圆 + LIVE，零动画） -->
+                <LinearLayout
+                    android:id="@+id/chrome_live_badge"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_player_live_badge"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="7dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="7dp"
+                    android:paddingBottom="2dp">
+
+                    <View
+                        android:layout_width="6dp"
+                        android:layout_height="6dp"
+                        android:layout_marginEnd="4dp"
+                        android:background="@drawable/bg_player_live_dot" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:includeFontPadding="false"
+                        android:letterSpacing="0.06"
+                        android:text="@string/player_live_badge"
+                        android:textColor="@android:color/white"
+                        android:textSize="@dimen/stage_text_micro" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 通用只读次级信息槽位：默认 gone，由宿主按业务注入脱敏后的只读文案 -->
             <TextView
-                android:id="@+id/chrome_title"
+                android:id="@+id/chrome_secondary_info"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif-medium"
-                android:maxLines="1"
-                android:maxWidth="220dp"
-                android:textColor="@color/mobile_text_primary"
-                android:textSize="@dimen/stage_text_title" />
-
-            <!-- VOD 多集副标槽位：默认 gone，仅 ChromeMode.VOD 多集作品显示「· 第NN集」 -->
-            <TextView
-                android:id="@+id/chrome_subtitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginTop="2dp"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:textColor="@color/cb_drawer_text_secondary"
-                android:textSize="@dimen/stage_text_subtitle"
+                android:textSize="@dimen/stage_text_micro"
                 android:visibility="gone" />
-
-            <!-- 静态 LIVE 徽标（小红点静态圆 + LIVE，零动画） -->
-            <LinearLayout
-                android:id="@+id/chrome_live_badge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/bg_player_live_badge"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="7dp"
-                android:paddingTop="2dp"
-                android:paddingEnd="7dp"
-                android:paddingBottom="2dp">
-
-                <View
-                    android:layout_width="6dp"
-                    android:layout_height="6dp"
-                    android:layout_marginEnd="4dp"
-                    android:background="@drawable/bg_player_live_dot" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="sans-serif-medium"
-                    android:includeFontPadding="false"
-                    android:letterSpacing="0.06"
-                    android:text="@string/player_live_badge"
-                    android:textColor="@android:color/white"
-                    android:textSize="@dimen/stage_text_micro" />
-            </LinearLayout>
         </LinearLayout>
 
         <TextView
@@ -221,7 +240,55 @@
                 android:textColor="@android:color/white"
                 android:textSize="@dimen/stage_text_caption" />
         </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/chrome_more_btn_container"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="6dp">
+
+            <ImageButton
+                android:id="@+id/chrome_more_btn"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_player_soft_circle_button"
+                android:contentDescription="@string/player_cd_more"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_player_more" />
+
+            <View
+                android:id="@+id/chrome_more_indicator"
+                android:layout_width="6dp"
+                android:layout_height="6dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="16dp"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/bg_cb_more_indicator"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
+        </FrameLayout>
     </LinearLayout>
+
+    <!-- 顶部居中轻量倍速提示胶囊（默认 gone，仅长按临时倍速期间显示） -->
+    <TextView
+        android:id="@+id/chrome_speed_capsule"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="24dp"
+        android:background="@drawable/bg_player_hud_pill"
+        android:clickable="false"
+        android:focusable="false"
+        android:fontFamily="sans-serif-medium"
+        android:paddingStart="14dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="6dp"
+        android:text="@string/player_gesture_speed_active"
+        android:textColor="@android:color/white"
+        android:textSize="@dimen/stage_text_caption"
+        android:visibility="gone" />
 
     <!-- 左侧垂直居中悬浮 44dp 圆形锁屏按钮 -->
     <ImageButton
@@ -977,33 +1044,27 @@
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_player_pip" />
 
-            <FrameLayout
-                android:id="@+id/chrome_more_btn_container"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="6dp">
-
-                <ImageButton
-                    android:id="@+id/chrome_more_btn"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:background="@drawable/bg_player_soft_circle_button"
-                    android:contentDescription="@string/player_cd_more"
-                    android:padding="12dp"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_player_more" />
-
-                <View
-                    android:id="@+id/chrome_more_indicator"
-                    android:layout_width="6dp"
-                    android:layout_height="6dp"
-                    android:layout_gravity="top|end"
-                    android:layout_marginTop="16dp"
-                    android:layout_marginEnd="16dp"
-                    android:background="@drawable/bg_cb_more_indicator"
-                    android:importantForAccessibility="no"
-                    android:visibility="gone" />
-            </FrameLayout>
+            <!-- VOD 底栏选集胶囊：默认 gone 确保 LIVE 零泄露，多集剧集可见、单集电影隐藏 -->
+            <TextView
+                android:id="@+id/chrome_vod_episodes"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_player_pill_button"
+                android:clickable="true"
+                android:contentDescription="@string/vod_action_episodes"
+                android:ellipsize="end"
+                android:focusable="true"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="center"
+                android:maxWidth="136dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:text="@string/vod_action_episodes"
+                android:textColor="@android:color/white"
+                android:textSize="@dimen/stage_text_caption"
+                android:visibility="gone" />
 
             <ImageButton
                 android:id="@+id/chrome_rotate"
@@ -1033,9 +1094,9 @@
         android:id="@+id/chrome_more_panel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="0dp"
         android:layout_marginEnd="@dimen/cb_hud_horizontal_margin"
-        android:layout_marginBottom="0dp"
         android:background="@drawable/bg_cb_more_panel"
         android:clickable="true"
         android:columnCount="2"
