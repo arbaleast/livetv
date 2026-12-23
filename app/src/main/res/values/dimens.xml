@@ -28,6 +28,11 @@
     <dimen name="vod_player_title_logo_height_square">52dp</dimen>
     <dimen name="vod_player_title_logo_max_width">260dp</dimen>
     <dimen name="vod_player_title_logo_max_width_medium">240dp</dimen>
+    <dimen name="vod_portrait_dock_height">54dp</dimen>
+    <dimen name="vod_portrait_dock_gap">12dp</dimen>
+    <dimen name="vod_portrait_dock_bottom_margin">12dp</dimen>
+    <dimen name="vod_portrait_dock_extra_clearance">16dp</dimen>
+    <dimen name="vod_portrait_dock_scrim_height">68dp</dimen>
     <dimen name="stage_text_caption">12sp</dimen>
     <dimen name="stage_text_body">13sp</dimen>
     <dimen name="stage_text_subtitle">14sp</dimen>

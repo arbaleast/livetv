@@ -211,6 +211,7 @@
     <color name="cb_drawer_glass_start">@color/palette_cb_drawer_glass_start</color>
     <color name="cb_drawer_glass_end">@color/palette_cb_drawer_glass_end</color>
     <color name="cb_drawer_glass_edge">@color/palette_cb_drawer_glass_edge</color>
+    <color name="cb_dock_scrim_bottom">#59000000</color>
     <color name="cb_drawer_float_bg_start">@color/palette_cb_drawer_float_bg_start</color>
     <color name="cb_drawer_float_bg_end">@color/palette_cb_drawer_float_bg_end</color>
     <color name="cb_drawer_float_rim_top">@color/palette_cb_drawer_float_rim_top</color>

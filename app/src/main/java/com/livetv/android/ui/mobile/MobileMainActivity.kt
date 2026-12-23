@@ -395,7 +395,9 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun headerInsetPx(): Int =
-        if (headerHeightPx > 0) {
+        if (isPortraitDockActive()) {
+            safeTopPx + dp(8)
+        } else if (headerHeightPx > 0) {
             headerHeightPx
         } else if (isPortraitFlushTop()) {
             flushTopPaddingPx() +
@@ -406,12 +408,29 @@ class MobileMainActivity : AppCompatActivity() {
                 resources.getDimensionPixelSize(R.dimen.mobile_home_touch_target_min)
         }
 
+    private fun effectiveContentBottomInsetPx(): Int =
+        if (isPortraitDockActive()) {
+            com.livetv.android.domain.vod.ui.VodPortraitDockPolicy.computeContentBottomPaddingPx(
+                dockHeightPx = resources.getDimensionPixelSize(R.dimen.vod_portrait_dock_height),
+                dockBottomMarginPx = resources.getDimensionPixelSize(R.dimen.vod_portrait_dock_bottom_margin),
+                navBarInsetPx = safeBottomPx,
+                extraClearancePx = resources.getDimensionPixelSize(R.dimen.vod_portrait_dock_extra_clearance),
+            )
+        } else {
+            safeBottomPx
+        }
+
     private fun syncLiveListPadding() {
+        val bottomPad = if (isPortraitDockActive()) {
+            effectiveContentBottomInsetPx()
+        } else {
+            resources.getDimensionPixelSize(R.dimen.mobile_home_grid_bottom_padding) + safeBottomPx
+        }
         binding.rvChannels.setPadding(
             0,
             headerInsetPx(),
             0,
-            resources.getDimensionPixelSize(R.dimen.mobile_home_grid_bottom_padding) + safeBottomPx,
+            bottomPad,
         )
     }
 
@@ -431,7 +450,7 @@ class MobileMainActivity : AppCompatActivity() {
             safeLeftPx = safeLeftPx,
             safeTopPx = safeTopPx,
             safeRightPx = safeRightPx,
-            safeBottomPx = safeBottomPx,
+            safeBottomPx = effectiveContentBottomInsetPx(),
             headerTotalHeightPx = headerInsetPx(),
             topCutoutSpans = topCutoutSpans,
         )
@@ -1078,63 +1097,119 @@ class MobileMainActivity : AppCompatActivity() {
         val state = HomeModeSwitchPolicy.resolveState(vodEnabled, page == PAGE_VOD)
         val visual = HomeModeSwitchPolicy.visual(state)
         val pill = binding.mobileModeSwitchPill
-        val label = binding.mobileModeSwitchLabel
+        val liveLabel = binding.mobileModeSwitchLabel
+        val vodLabel = binding.mobileModeSwitchVodLabel
+        val slider = binding.mobileModeSwitchSlider
+        val divider = binding.mobileModeDivider
         val icon = binding.mobileModeSwitchIcon
-        val labelText = getString(visual.labelRes)
         val animationsEnabled = animate && SpringMotionHelper.animationsEnabled(this)
-        val duration = HomeModeSwitchPolicy.animationDurationMs(animationsEnabled)
-        val targetRotation = if (state == HomeModeSwitchState.VOD) {
-            HomeModeSwitchPolicy.ICON_ROTATION_DEGREES
-        } else {
-            0f
-        }
 
         val clickable = visual.clickTarget != null
         pill.isClickable = clickable
         pill.isFocusable = clickable
         pill.isEnabled = clickable
         pill.contentDescription = getString(visual.contentDescriptionRes)
-        icon.visibility = if (visual.showSwitchIcon) View.VISIBLE else View.GONE
-        if (duration <= 0L) {
-            modePillIconSpring?.cancel()
-            modePillIconSpring = null
-            label.animate().cancel()
-            icon.animate().cancel()
-            label.text = labelText
-            label.alpha = 1f
-            icon.rotation = targetRotation
-            pill.minimumWidth = dp(visual.pillMinWidthDp)
+        icon.visibility = View.GONE
+        vodLabel?.visibility = if (vodEnabled) View.VISIBLE else View.GONE
+        divider?.visibility = if (vodEnabled) View.VISIBLE else View.GONE
+
+        val activeColor = androidx.core.content.ContextCompat.getColor(this, R.color.cb_on_dark_text)
+        val inactiveColor = androidx.core.content.ContextCompat.getColor(this, R.color.cb_drawer_text_secondary)
+        val isVod = state == HomeModeSwitchState.VOD
+        liveLabel.text = getString(R.string.mobile_home_tab_live)
+        liveLabel.setTextColor(if (isVod) inactiveColor else activeColor)
+        vodLabel?.setTextColor(if (isVod) activeColor else inactiveColor)
+
+        val segmentWidthPx = if (liveLabel.width > 0) liveLabel.width.toFloat() else dp(56).toFloat()
+        val targetX = if (isVod && vodEnabled) segmentWidthPx else 0f
+        slider?.animate()?.cancel()
+        if (!animationsEnabled) {
+            slider?.translationX = targetX
+            syncPortraitDock(isVod, animationsEnabled = false)
             return
         }
+        slider?.animate()
+            ?.translationX(targetX)
+            ?.setDuration(200L)
+            ?.setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
+            ?.start()
+        syncPortraitDock(isVod, animationsEnabled)
+    }
 
-        val transition = TransitionSet().apply {
-            addTransition(ChangeBounds())
-            addTransition(Fade().apply {
-                mode = Fade.IN
-                setDuration(duration)
-            })
-            setDuration(duration)
-        }
-        TransitionManager.beginDelayedTransition(
-            binding.layoutTopHeader,
-            transition,
+    private fun isPortraitDockActive(): Boolean =
+        com.livetv.android.domain.vod.ui.VodPortraitDockPolicy.shouldUsePortraitDock(
+            isPortrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT,
+            smallestScreenWidthDp = resources.configuration.smallestScreenWidthDp,
+            vodEnabled = vodEnabled,
         )
-        pill.minimumWidth = dp(visual.pillMinWidthDp)
-        label.animate().cancel()
-        label.animate()
-            .alpha(0f)
-            .setDuration(duration / 2)
-            .withEndAction {
-                label.text = labelText
-                label.animate().alpha(1f).setDuration(duration / 2).start()
+
+    private fun syncPortraitDock(isVod: Boolean, animationsEnabled: Boolean) {
+        val dock = binding.mobilePortraitDockContainer ?: return
+        val scrim = binding.mobilePortraitDockScrim
+        val active = isPortraitDockActive()
+        dock.visibility = if (active) View.VISIBLE else View.GONE
+        // 不铺全宽底部黑幕，海报全出血透到底边，由哑光浮岛底 + 1dp 描边 + 轻投影保证对比度
+        scrim?.visibility = View.GONE
+        if (active) {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                window.isNavigationBarContrastEnforced = false
             }
-            .start()
-        modePillIconSpring?.cancel()
-        modePillIconSpring = if (visual.showSwitchIcon) {
-            SpringMotionHelper.springRotation(icon, targetRotation)
+            (dock.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                val targetBottom = resources.getDimensionPixelSize(R.dimen.vod_portrait_dock_bottom_margin) + safeBottomPx
+                if (lp.bottomMargin != targetBottom) {
+                    lp.bottomMargin = targetBottom
+                    dock.layoutParams = lp
+                }
+            }
+            binding.layoutTopHeader.visibility = View.GONE
+            binding.mobileModeSwitchPill.visibility = View.GONE
+            binding.mobileModeDivider?.visibility = View.GONE
+            binding.mobileSearch.visibility = View.GONE
+            binding.mobileRefresh.visibility = View.GONE
+            binding.mobileSettings.visibility = View.GONE
+            syncLiveListPadding()
+            syncVodPaneInsets()
+            binding.mobileDockLiveLabel?.setOnClickListener {
+                if (binding.homePager.currentItem != PAGE_LIVE) {
+                    binding.homePager.setCurrentItem(PAGE_LIVE, false)
+                }
+            }
+            binding.mobileDockVodLabel?.setOnClickListener {
+                if (vodEnabled && binding.homePager.currentItem != PAGE_VOD) {
+                    binding.homePager.setCurrentItem(PAGE_VOD, false)
+                }
+            }
+            binding.mobileDockSearch?.setOnClickListener { binding.mobileSearch.performClick() }
+            binding.mobileDockSettings?.setOnClickListener { binding.mobileSettings.performClick() }
+
+            val activeColor = androidx.core.content.ContextCompat.getColor(this, R.color.cb_on_dark_text)
+            val inactiveColor = androidx.core.content.ContextCompat.getColor(this, R.color.cb_drawer_text_secondary)
+            binding.mobileDockLiveLabel?.setTextColor(if (isVod) inactiveColor else activeColor)
+            binding.mobileDockVodLabel?.setTextColor(if (isVod) activeColor else inactiveColor)
+            val segW = binding.mobileDockLiveLabel?.width?.takeIf { it > 0 }?.toFloat() ?: dp(64).toFloat()
+            val targetX = if (isVod) segW else 0f
+            val dockSlider = binding.mobileDockModeSlider
+            dockSlider?.animate()?.cancel()
+            if (!animationsEnabled) {
+                dockSlider?.translationX = targetX
+            } else {
+                dockSlider?.animate()
+                    ?.translationX(targetX)
+                    ?.setDuration(200L)
+                    ?.setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f))
+                    ?.start()
+            }
         } else {
-            icon.rotation = 0f
-            null
+            if (binding.layoutSearchBar.visibility != View.VISIBLE) {
+                binding.layoutTopHeader.visibility = View.VISIBLE
+            }
+            binding.mobileModeSwitchPill.visibility = View.VISIBLE
+            binding.mobileModeDivider?.visibility = if (vodEnabled) View.VISIBLE else View.GONE
+            binding.mobileSearch.visibility = View.VISIBLE
+            binding.mobileRefresh.visibility = View.VISIBLE
+            binding.mobileSettings.visibility = View.VISIBLE
+            syncLiveListPadding()
+            syncVodPaneInsets()
         }
     }
 
