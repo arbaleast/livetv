@@ -35,7 +35,9 @@ class IkanbotSourceAdapter(
 
     override val siteKey: String = IkanbotSiteProfile.SITE_KEY
 
-    override fun resolve(ref: VodEpisodeRef): VodResolveResult {
+    override fun resolve(ref: VodEpisodeRef): VodResolveResult = resolve(ref, forceRefresh = false)
+
+    override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult {
         if (ref.siteKey != IkanbotSiteProfile.SITE_KEY) {
             return failure(StreamResolveError.UNSUPPORTED_SOURCE, "site mismatch")
         }
@@ -54,7 +56,7 @@ class IkanbotSourceAdapter(
             return failure(StreamResolveError.UNSUPPORTED_SOURCE, "playPageUrl must be a canonical play page")
         }
 
-        val resolved = loader.loadSources(ref.workId)
+        val resolved = loader.loadSources(ref.workId, forceRefresh = forceRefresh)
         return when (resolved) {
             is IkanbotResolveParseResult.Failure -> failure(
                 resolved.error.toResolveError(),

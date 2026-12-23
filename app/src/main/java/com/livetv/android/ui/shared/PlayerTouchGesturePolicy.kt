@@ -81,6 +81,7 @@ class PlayerTouchGestureStateMachine(
     private var seekStartPositionMs: Long = 0L
     private var seekDurationMs: Long = 0L
     private var currentSeekTargetMs: Long = 0L
+    private var accumulatedSeekDeltaMs: Double = 0.0
     private var savedSpeed: Float = DEFAULT_NORMAL_SPEED
 
     fun onDown(
@@ -102,6 +103,7 @@ class PlayerTouchGestureStateMachine(
         seekStartPositionMs = currentPositionMs.coerceAtLeast(0L)
         seekDurationMs = durationMs?.takeIf { it > 0L } ?: 0L
         currentSeekTargetMs = seekStartPositionMs
+        accumulatedSeekDeltaMs = 0.0
 
         if (isLocked || overlayBlocking) {
             dragEligible = false
@@ -155,18 +157,20 @@ class PlayerTouchGestureStateMachine(
 
         val dx = xPx - downX
         val dy = yPx - downY
+        val stepDx = xPx - lastMoveX
         val absDx = abs(dx)
         val absDy = abs(dy)
 
         if (eventTimeMs > lastMoveTimeMs && lastMoveTimeMs > 0L) {
             val dtSec = (eventTimeMs - lastMoveTimeMs) / 1_000f
-            val instVelocity = abs(xPx - lastMoveX) / dtSec
+            val instVelocity = abs(stepDx) / dtSec
             smoothedVelocityPxPerSec =
                 VELOCITY_EMA_ALPHA * instVelocity + (1f - VELOCITY_EMA_ALPHA) * smoothedVelocityPxPerSec
         }
         lastMoveX = xPx
         lastMoveTimeMs = eventTimeMs
 
+        var enteredSeekNow = false
         if (activeGesture == PlayerGestureKind.NONE) {
             if (absDx > touchSlopPx || absDy > touchSlopPx) {
                 longPressPending = false
@@ -174,6 +178,7 @@ class PlayerTouchGestureStateMachine(
             if (absDx > touchSlopPx && absDx >= absDy) {
                 if (capabilities.supportsSeek && seekDurationMs > 0L && viewWidthPx > 0) {
                     activeGesture = PlayerGestureKind.SEEK
+                    enteredSeekNow = true
                 } else {
                     return PlayerGestureAction.None
                 }
@@ -194,9 +199,11 @@ class PlayerTouchGestureStateMachine(
             PlayerGestureKind.SEEK -> {
                 if (viewWidthPx <= 0 || seekDurationMs <= 0L) return PlayerGestureAction.None
                 val baseSpanMs = minOf(seekDurationMs, MAX_FULL_WIDTH_SEEK_SPAN_MS)
-                val gain = computeSpeedGain(smoothedVelocityPxPerSec)
-                val rawDeltaMs = ((dx / viewWidthPx.toFloat()) * baseSpanMs.toFloat() * gain).roundToLong()
-                val targetMs = (seekStartPositionMs + rawDeltaMs).coerceIn(0L, seekDurationMs)
+                val gain = computeSpeedGain(smoothedVelocityPxPerSec).toDouble()
+                val incrementalDx = if (enteredSeekNow) dx.toDouble() else stepDx.toDouble()
+                accumulatedSeekDeltaMs += (incrementalDx / viewWidthPx.toDouble()) * baseSpanMs.toDouble() * gain
+                val targetMs = (seekStartPositionMs + accumulatedSeekDeltaMs.roundToLong())
+                    .coerceIn(0L, seekDurationMs)
                 currentSeekTargetMs = targetMs
                 val appliedDeltaMs = targetMs - seekStartPositionMs
                 PlayerGestureAction.SeekPreview(
@@ -251,6 +258,7 @@ class PlayerTouchGestureStateMachine(
         activeGesture = PlayerGestureKind.NONE
         longPressPending = false
         dragEligible = false
+        accumulatedSeekDeltaMs = 0.0
     }
 
     companion object {

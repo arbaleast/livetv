@@ -11,6 +11,7 @@ data class VodMetadataSource(
     val castAndCrew: List<String> = emptyList(),
     val synopsis: String? = null,
     val rating: Double? = null,
+    val titleLogoUrl: String? = null,
 )
 
 /**
@@ -29,6 +30,7 @@ data class VodMetadata(
     val synopsis: String?,
     val tmdbRating: Double?,
     val doubanRating: Double?,
+    val titleLogoUrl: String? = null,
 )
 
 /**
@@ -82,9 +84,61 @@ object VodMetadataMerger {
             synopsis = synopsis,
             tmdbRating = tmdb?.rating?.takeIf { it.isFinite() && it > 0.0 },
             doubanRating = douban?.rating?.takeIf { it.isFinite() && it > 0.0 },
+            titleLogoUrl = firstNonBlank(tmdb?.titleLogoUrl, douban?.titleLogoUrl),
         )
     }
 
     private fun firstNonBlank(vararg values: String?): String? =
         values.firstOrNull { !it.isNullOrBlank() }?.trim()
+}
+
+/** TMDB `images.logos` 单条候选（纯 Kotlin，便于单测）。 */
+data class TmdbLogoCandidate(
+    val filePath: String,
+    val iso6391: String?,
+    val aspectRatio: Double = 0.0,
+    val voteAverage: Double = 0.0,
+    val voteCount: Int = 0,
+)
+
+/**
+ * TMDB 中文艺术字（Logo）优选纯函数：
+ * - 仅匹配中文 `iso_639_1`（zh / zh-CN / zh-TW / zh-SG / zh-HK），无中文则返回 null 回退纯文本；
+ * - 优先横排（aspectRatio >= 1.2）、高评分与高投票条目；
+ * - `.svg` 自动转为 `w500` `.png`（零新增 SVG 解码依赖）。
+ */
+object TmdbLogoSelector {
+
+    private val CHINESE_LANG_TAGS = setOf("zh", "zh-cn", "zh-tw", "zh-sg", "zh-hk")
+
+    fun selectChineseLogoUrl(
+        candidates: List<TmdbLogoCandidate>,
+        imageBase: String = "https://image.tmdb.org/t/p",
+    ): String? {
+        val selected = candidates
+            .asSequence()
+            .filter { it.filePath.trim().startsWith("/") }
+            .filter { isChineseLanguage(it.iso6391) }
+            .sortedWith(
+                compareByDescending<TmdbLogoCandidate> { it.aspectRatio >= 1.2 }
+                    .thenByDescending { it.voteAverage }
+                    .thenByDescending { it.voteCount }
+                    .thenByDescending { it.aspectRatio },
+            )
+            .firstOrNull()
+            ?: return null
+
+        val rawPath = selected.filePath.trim()
+        val normalizedPath = if (rawPath.endsWith(".svg", ignoreCase = true)) {
+            rawPath.dropLast(4) + ".png"
+        } else {
+            rawPath
+        }
+        return "${imageBase.trimEnd('/')}/w500$normalizedPath"
+    }
+
+    private fun isChineseLanguage(raw: String?): Boolean {
+        val normalized = raw?.trim()?.replace('_', '-')?.lowercase() ?: return false
+        return normalized in CHINESE_LANG_TAGS
+    }
 }

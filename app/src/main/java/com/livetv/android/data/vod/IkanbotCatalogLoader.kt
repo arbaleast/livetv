@@ -14,6 +14,8 @@ import com.livetv.android.domain.vod.VodSiteRequestPolicies
 import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodWorkDetail
 import java.net.URLEncoder
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 
 /** 目录页抓取/解析结果；保留原始站点错误供适配器映射与熔断分类。 */
 sealed interface IkanbotCatalogLoadResult {
@@ -45,7 +47,53 @@ class IkanbotCatalogLoader(
     private val endpoint: VodSiteEndpointConfig = IkanbotSiteProfile.ENDPOINT,
     private val policies: VodSiteRequestPolicies = IkanbotSiteProfile.requestPolicies(),
     private val breaker: VodCircuitBreaker? = null,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val resolveCacheTtlMs: Long = DEFAULT_RESOLVE_CACHE_TTL_MS,
+    private val resolveCacheMaxEntries: Int = DEFAULT_RESOLVE_CACHE_MAX_ENTRIES,
 ) {
+    private data class CachedResolveEntry(
+        val result: IkanbotResolveParseResult.Success,
+        val createdAtMs: Long,
+        val expiresAtMs: Long,
+    )
+
+    private val resolveCacheLock = Any()
+    private val resolveCache = object : LinkedHashMap<String, CachedResolveEntry>(
+        resolveCacheMaxEntries.coerceAtLeast(1),
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, CachedResolveEntry>?,
+        ): Boolean = size > resolveCacheMaxEntries.coerceAtLeast(1)
+    }
+    private val inFlightSources = ConcurrentHashMap<String, CompletableFuture<IkanbotResolveParseResult>>()
+
+    private fun getCachedResolve(videoId: String): IkanbotResolveParseResult.Success? {
+        val now = clockMs()
+        return synchronized(resolveCacheLock) {
+            val entry = resolveCache[videoId] ?: return@synchronized null
+            if (now in entry.createdAtMs until entry.expiresAtMs) {
+                // 命中时不延长 expiresAtMs
+                entry.result
+            } else {
+                resolveCache.remove(videoId)
+                null
+            }
+        }
+    }
+
+    private fun putCachedResolve(videoId: String, result: IkanbotResolveParseResult.Success) {
+        if (resolveCacheTtlMs <= 0L) return
+        val now = clockMs()
+        synchronized(resolveCacheLock) {
+            resolveCache[videoId] = CachedResolveEntry(
+                result = result,
+                createdAtMs = now,
+                expiresAtMs = now + resolveCacheTtlMs,
+            )
+        }
+    }
     fun loadPage(categoryId: String, page: Int, allowHalfOpenProbe: Boolean = false): VodPageResult {
         if (page < 1) return VodPageResult.PageError(page, VodLoadError.PARSE)
         val cursor = try {
@@ -246,6 +294,7 @@ class IkanbotCatalogLoader(
                     )
 
                     is IkanbotResolveParseResult.Success -> {
+                        putCachedResolve(detail.videoId, resolved)
                         val groups = resolved.groups
                         val primaryEpisodes = groups.firstOrNull()?.episodes.orEmpty()
                         val seasons = if (primaryEpisodes.isEmpty()) {
@@ -308,15 +357,43 @@ class IkanbotCatalogLoader(
         )
     }
 
-    /** 先取得播放页的 mType，再请求 getResN；供只需要来源分组的调用方使用。 */
+    /**
+     * 先查进程内有界 LRU 缓存与单飞表；未命中或 `forceRefresh = true` 时才执行
+     * `loadPlayDetail` + `loadResolve`，成功结果写入缓存，失败不缓存。
+     */
     fun loadSources(
         videoId: String,
         allowHalfOpenProbe: Boolean = false,
-    ): IkanbotResolveParseResult =
-        when (val detail = loadPlayDetail(videoId, allowHalfOpenProbe)) {
-            is IkanbotDetailResult.Failure -> IkanbotResolveParseResult.Failure(detail.error)
-            is IkanbotDetailResult.Success -> loadResolve(videoId, detail.detail.mType, allowHalfOpenProbe)
+        forceRefresh: Boolean = false,
+    ): IkanbotResolveParseResult {
+        if (!forceRefresh) {
+            getCachedResolve(videoId)?.let { return it }
+            inFlightSources[videoId]?.let { return it.get() }
         }
+        val created = CompletableFuture<IkanbotResolveParseResult>()
+        if (!forceRefresh) {
+            val existing = inFlightSources.putIfAbsent(videoId, created)
+            if (existing != null) return existing.get()
+        } else {
+            inFlightSources[videoId] = created
+        }
+        return try {
+            val fresh = when (val detail = loadPlayDetail(videoId, allowHalfOpenProbe)) {
+                is IkanbotDetailResult.Failure -> IkanbotResolveParseResult.Failure(detail.error)
+                is IkanbotDetailResult.Success -> loadResolve(videoId, detail.detail.mType, allowHalfOpenProbe)
+            }
+            if (fresh is IkanbotResolveParseResult.Success) {
+                putCachedResolve(videoId, fresh)
+            }
+            created.complete(fresh)
+            fresh
+        } catch (t: Throwable) {
+            created.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightSources.remove(videoId, created)
+        }
+    }
 
     private fun toPageResult(result: IkanbotCatalogLoadResult): VodPageResult =
         when (result) {
@@ -402,5 +479,10 @@ class IkanbotCatalogLoader(
         is VodSiteError.Timeout -> VodLoadError.TIMEOUT
         is VodSiteError.ContractMismatch -> VodLoadError.PARSE
         else -> VodLoadError.UPSTREAM
+    }
+
+    companion object {
+        const val DEFAULT_RESOLVE_CACHE_TTL_MS: Long = 60_000L
+        const val DEFAULT_RESOLVE_CACHE_MAX_ENTRIES: Int = 32
     }
 }

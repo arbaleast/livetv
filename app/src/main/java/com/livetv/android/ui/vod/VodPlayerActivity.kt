@@ -97,6 +97,16 @@ class VodPlayerActivity : AppCompatActivity() {
     private var progressJob: Job? = null
     private var fullscreen = true
     private var playerPlaybackState: Int = Player.STATE_IDLE
+    private var vodLogSink: com.livetv.android.domain.logging.LogSink = NoOpLogSink
+    private var titleLogoUrl: String? = null
+    private lateinit var logoLoader: VodPosterLoader
+    private val diagnosticBuffer = com.livetv.android.domain.vod.ui.VodStartupDiagnosticBuffer()
+    private var hlsTelemetryReqId: Long = 0L
+    private var hlsTelemetryStartMs: Long = 0L
+    private var hlsManifestLogged: Boolean = false
+    private var hlsFirstSegmentLogged: Boolean = false
+    private var hlsDecoderInitLogged: Boolean = false
+    private var hlsFirstFrameLogged: Boolean = false
 
     @UnstableApi
     private val analyticsListener = object : AnalyticsListener {
@@ -106,6 +116,59 @@ class VodPlayerActivity : AppCompatActivity() {
             decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
         ) {
             coordinator.onVideoInputFormatChanged(format.sampleMimeType, format.bitrate)
+        }
+
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+        ) {
+            val reqId = hlsTelemetryReqId
+            if (reqId <= 0L) return
+            val elapsedMs = (SystemClock.elapsedRealtime() - hlsTelemetryStartMs).coerceAtLeast(0L)
+            when (mediaLoadData.dataType) {
+                C.DATA_TYPE_MANIFEST -> if (!hlsManifestLogged) {
+                    hlsManifestLogged = true
+                    vodLogSink.i(com.livetv.android.domain.logging.LogTag.VOD) {
+                        "hls_manifest_loaded req=$reqId elapsedMs=$elapsedMs loadMs=${loadEventInfo.loadDurationMs}"
+                    }
+                }
+                C.DATA_TYPE_MEDIA -> if (!hlsFirstSegmentLogged) {
+                    hlsFirstSegmentLogged = true
+                    vodLogSink.i(com.livetv.android.domain.logging.LogTag.VOD) {
+                        "hls_first_segment_loaded req=$reqId elapsedMs=$elapsedMs loadMs=${loadEventInfo.loadDurationMs} bytes=${loadEventInfo.bytesLoaded}"
+                    }
+                }
+            }
+        }
+
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            val reqId = hlsTelemetryReqId
+            if (reqId <= 0L || hlsDecoderInitLogged) return
+            hlsDecoderInitLogged = true
+            val elapsedMs = (SystemClock.elapsedRealtime() - hlsTelemetryStartMs).coerceAtLeast(0L)
+            vodLogSink.i(com.livetv.android.domain.logging.LogTag.VOD) {
+                "hls_decoder_init req=$reqId elapsedMs=$elapsedMs initMs=$initializationDurationMs"
+            }
+        }
+
+        override fun onRenderedFirstFrame(
+            eventTime: AnalyticsListener.EventTime,
+            output: Any,
+            renderTimeMs: Long,
+        ) {
+            val reqId = hlsTelemetryReqId
+            if (reqId <= 0L || hlsFirstFrameLogged) return
+            hlsFirstFrameLogged = true
+            val elapsedMs = (SystemClock.elapsedRealtime() - hlsTelemetryStartMs).coerceAtLeast(0L)
+            vodLogSink.i(com.livetv.android.domain.logging.LogTag.VOD) {
+                "hls_first_frame req=$reqId elapsedMs=$elapsedMs"
+            }
         }
 
         // TTFB 不使用 onLoadCompleted 的 loadDurationMs：真实首字节由 TransferListener 接入，当前保留 ttfbMs = null。
@@ -201,6 +264,8 @@ class VodPlayerActivity : AppCompatActivity() {
             }
         work = navContext.work
         ordered = navContext.ordered
+        titleLogoUrl = navContext.titleLogoUrl
+        logoLoader = VodPosterLoader()
         val selectedRef = navContext.selectedRef
         currentIndex = if (selectedRef != null) {
             ordered.indexOfFirst { it.ref == selectedRef }.coerceAtLeast(0)
@@ -267,6 +332,7 @@ class VodPlayerActivity : AppCompatActivity() {
         applyWindowInsets()
 
         val logSink = (application as? LiveTvApplication)?.logSink ?: NoOpLogSink
+        vodLogSink = logSink
         playerManager = PlayerManager(
             context = applicationContext,
             logSink = logSink,
@@ -274,8 +340,10 @@ class VodPlayerActivity : AppCompatActivity() {
                 clockMs = { SystemClock.elapsedRealtime() },
                 logSink = logSink,
             ),
+            loadControl = PlayerManager.createVodLoadControl(),
         )
         playerManager.listener = managerListener
+        playerManager.onVodStartupEvent = { event -> handleStartupEvent(event) }
 
         coordinator = VodPlaybackCoordinator(
             context = applicationContext,
@@ -310,11 +378,21 @@ class VodPlayerActivity : AppCompatActivity() {
 
                 override fun onEpisodeStarted(index: Int, episode: VodEpisode) {
                     currentIndex = index
+                    hlsTelemetryReqId += 1L
+                    hlsTelemetryStartMs = SystemClock.elapsedRealtime()
+                    hlsManifestLogged = false
+                    hlsFirstSegmentLogged = false
+                    hlsDecoderInitLogged = false
+                    hlsFirstFrameLogged = false
                     syncHeaderAndTransport()
                 }
 
                 override fun onRefetchGeneration(generation: Long) {
                     sessionGeneration = generation
+                }
+
+                override fun onStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {
+                    handleStartupEvent(event)
                 }
             },
             logSink = logSink,
@@ -338,6 +416,7 @@ class VodPlayerActivity : AppCompatActivity() {
 
         bindEndedActions()
         bindGestures()
+        bindTitleLogo()
         coordinator.onPlayerPageShown()
         playCurrent()
         startProgressLoop()
@@ -375,6 +454,53 @@ class VodPlayerActivity : AppCompatActivity() {
     private fun applyWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.vodPlayerRoot) { _, insets ->
             chrome.applyCutoutInsets(insets)
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val density = resources.displayMetrics.density
+            val compactHorizontal = (16f * density).toInt()
+            val lockStartPad = maxOf(compactHorizontal, safe.left)
+            val compactBottomBarBottom = (12f * density).toInt() + safe.bottom
+            val compactBottomBarTopMargin = (-6f * density).toInt()
+            val diagBottomMargin = (92f * density).toInt() + safe.bottom
+
+            binding.vodChrome.chromeTopBar.setPaddingRelative(
+                compactHorizontal,
+                binding.vodChrome.chromeTopBar.paddingTop,
+                compactHorizontal,
+                binding.vodChrome.chromeTopBar.paddingBottom,
+            )
+            binding.vodChrome.chromeVodSeekPanel.setPaddingRelative(
+                compactHorizontal,
+                0,
+                compactHorizontal,
+                0,
+            )
+            binding.vodChrome.chromeBottomBar.setPaddingRelative(
+                compactHorizontal,
+                0,
+                compactHorizontal,
+                compactBottomBarBottom,
+            )
+            (binding.vodChrome.chromeBottomBar.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                if (lp.topMargin != compactBottomBarTopMargin) {
+                    lp.topMargin = compactBottomBarTopMargin
+                    binding.vodChrome.chromeBottomBar.layoutParams = lp
+                }
+            }
+            (binding.vodChrome.chromeLock.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                if (lp.marginStart != lockStartPad) {
+                    lp.marginStart = lockStartPad
+                    binding.vodChrome.chromeLock.layoutParams = lp
+                }
+            }
+            (binding.vodStartupDiagnostics.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                if (lp.marginStart != compactHorizontal || lp.bottomMargin != diagBottomMargin) {
+                    lp.marginStart = compactHorizontal
+                    lp.bottomMargin = diagBottomMargin
+                    binding.vodStartupDiagnostics.layoutParams = lp
+                }
+            }
             insets
         }
         ViewCompat.requestApplyInsets(binding.vodPlayerRoot)
@@ -495,9 +621,15 @@ class VodPlayerActivity : AppCompatActivity() {
         if (currentIndex !in ordered.indices) return
         playerPlaybackState = Player.STATE_IDLE
         sessionGeneration++
+        diagnosticBuffer.startSession(sessionGeneration)
+        binding.vodStartupDiagnostics.animate().cancel()
+        binding.vodStartupDiagnostics.alpha = 1f
+        binding.vodStartupDiagnostics.text = ""
+        binding.vodStartupDiagnostics.visibility = View.GONE
         state = VodPlaybackUiReducer.initial(sessionGeneration)
         lastRenderedView = null
         chrome.hideError()
+        chrome.setSecondaryInfoLabel(null)
         chrome.setVodProgress(positionMs = null, durationMs = null)
         dispatch(VodPlaybackEvent.LoadStarted(sessionGeneration))
 
@@ -533,9 +665,10 @@ class VodPlayerActivity : AppCompatActivity() {
         runOnUiThread {
             val quality = status.qualityLabel
                 ?.takeIf { it.isNotBlank() && it != VodPlaybackFailoverController.QUALITY_LABEL_AUTO }
-            val readonlySummary = VodMultiSiteUiPolicy.readonlySourceSummary(
-                sourceDisplayName = status.currentSourceDisplayName,
-                qualityLabel = quality,
+            val readonlySummary = com.livetv.android.domain.vod.ui.VodPlayerSubtitleFormatter.format(
+                resolutionLabel = quality,
+                siteDisplayName = null,
+                rawLineLabel = status.currentSourceDisplayName,
             )
             chrome.setSecondaryInfoLabel(readonlySummary)
             chrome.setVodModeLabel(VodMultiSiteUiPolicy.SKIP_CURRENT_LINE_LABEL)
@@ -743,7 +876,163 @@ class VodPlayerActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    private fun handleStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {
+        if (event is com.livetv.android.domain.vod.ui.VodStartupEvent.LookupStarted &&
+            event.generation != diagnosticBuffer.activeGeneration
+        ) {
+            diagnosticBuffer.startSession(event.generation)
+            binding.vodStartupDiagnostics.animate().cancel()
+            binding.vodStartupDiagnostics.alpha = 1f
+        }
+        if (!diagnosticBuffer.append(event)) return
+        binding.vodStartupDiagnostics.text = renderDiagnosticLines(diagnosticBuffer.lines())
+        if (event is com.livetv.android.domain.vod.ui.VodStartupEvent.FirstFrameRendered) {
+            binding.vodStartupDiagnostics.animate()
+                .alpha(0f)
+                .setDuration(300L)
+                .withEndAction {
+                    binding.vodStartupDiagnostics.visibility = View.GONE
+                    binding.vodStartupDiagnostics.alpha = 1f
+                }
+                .start()
+        } else if (binding.vodStartupDiagnostics.visibility != View.VISIBLE) {
+            binding.vodStartupDiagnostics.alpha = 1f
+            binding.vodStartupDiagnostics.visibility = View.VISIBLE
+        }
+    }
+
+    private fun renderDiagnosticLines(lines: List<String>): CharSequence {
+        if (lines.isEmpty()) return ""
+        val baseColor = androidx.core.content.ContextCompat.getColor(this, R.color.cb_on_dark_text)
+        val alphas = floatArrayOf(0.40f, 0.60f, 0.78f, 0.95f)
+        val builder = android.text.SpannableStringBuilder()
+        val count = lines.size
+        lines.forEachIndexed { idx, line ->
+            if (idx > 0) builder.append('\n')
+            val start = builder.length
+            builder.append(line)
+            val end = builder.length
+            val alphaSlot = (alphas.size - count + idx).coerceIn(0, alphas.lastIndex)
+            val color = androidx.core.graphics.ColorUtils.setAlphaComponent(
+                baseColor,
+                (alphas[alphaSlot] * 255).toInt(),
+            )
+            builder.setSpan(
+                android.text.style.ForegroundColorSpan(color),
+                start,
+                end,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        return builder
+    }
+
+    private fun bindTitleLogo() {
+        val logoView = binding.vodChrome.chromeTitleLogo
+        val titleView = binding.vodChrome.chromeTitle
+        logoView.clearColorFilter()
+        logoView.visibility = View.GONE
+        titleView.visibility = View.VISIBLE
+        val url = titleLogoUrl?.trim().orEmpty()
+        if (url.isEmpty()) return
+        logoLoader.load(work.siteKey, url, logoView) { loaded ->
+            if (!isDestroyed && !isFinishing && loaded) {
+                val bitmap = (logoView.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                if (bitmap != null && !bitmap.isRecycled) {
+                    val pixels = IntArray(bitmap.width * bitmap.height)
+                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                    val bounds = com.livetv.android.domain.vod.ui.VodTitleLogoPresentation
+                        .computeTrimmedBounds(pixels, bitmap.width, bitmap.height)
+                    if (bounds == null) {
+                        logoView.clearColorFilter()
+                        logoView.visibility = View.GONE
+                        titleView.visibility = View.VISIBLE
+                        return@load
+                    }
+                    val displayBitmap = if (
+                        bounds.left > 0 || bounds.top > 0 ||
+                        bounds.width < bitmap.width || bounds.height < bitmap.height
+                    ) {
+                        android.graphics.Bitmap.createBitmap(
+                            bitmap,
+                            bounds.left,
+                            bounds.top,
+                            bounds.width,
+                            bounds.height,
+                        ).also { logoView.setImageBitmap(it) }
+                    } else {
+                        bitmap
+                    }
+                    val tier = com.livetv.android.domain.vod.ui.VodTitleLogoPresentation
+                        .resolveHeightTier(displayBitmap.width, displayBitmap.height)
+                    val targetHeight = resources.getDimensionPixelSize(
+                        when (tier) {
+                            com.livetv.android.domain.vod.ui.VodLogoHeightTier.WIDE ->
+                                R.dimen.vod_player_title_logo_height
+                            com.livetv.android.domain.vod.ui.VodLogoHeightTier.MEDIUM ->
+                                R.dimen.vod_player_title_logo_height_medium
+                            com.livetv.android.domain.vod.ui.VodLogoHeightTier.SQUARE ->
+                                R.dimen.vod_player_title_logo_height_square
+                        },
+                    )
+                    logoView.maxWidth = resources.getDimensionPixelSize(
+                        if (tier == com.livetv.android.domain.vod.ui.VodLogoHeightTier.WIDE) {
+                            R.dimen.vod_player_title_logo_max_width
+                        } else {
+                            R.dimen.vod_player_title_logo_max_width_medium
+                        },
+                    )
+                    logoView.layoutParams?.let { lp ->
+                        if (lp.height != targetHeight) {
+                            lp.height = targetHeight
+                            logoView.layoutParams = lp
+                        }
+                    }
+                    val samples = sampleBitmapPixels(displayBitmap)
+                    if (com.livetv.android.domain.vod.ui.VodTitleLogoPresentation.isDarkLogo(samples)) {
+                        val white = androidx.core.content.ContextCompat.getColor(this, R.color.cb_on_dark_text)
+                        logoView.setColorFilter(white, android.graphics.PorterDuff.Mode.SRC_IN)
+                    } else {
+                        logoView.clearColorFilter()
+                    }
+                }
+                logoView.visibility = View.VISIBLE
+                titleView.visibility = View.GONE
+            } else {
+                logoView.clearColorFilter()
+                logoView.visibility = View.GONE
+                titleView.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    private fun sampleBitmapPixels(bitmap: android.graphics.Bitmap): IntArray {
+        val cols = 8
+        val rows = 8
+        val w = bitmap.width.coerceAtLeast(1)
+        val h = bitmap.height.coerceAtLeast(1)
+        val out = IntArray(cols * rows)
+        var idx = 0
+        for (r in 0 until rows) {
+            val y = ((r + 0.5) * h / rows).toInt().coerceIn(0, h - 1)
+            for (c in 0 until cols) {
+                val x = ((c + 0.5) * w / cols).toInt().coerceIn(0, w - 1)
+                out[idx++] = bitmap.getPixel(x, y)
+            }
+        }
+        return out
+    }
+
     override fun onDestroy() {
+        if (::logoLoader.isInitialized) {
+            logoLoader.shutdown()
+        }
+        if (::binding.isInitialized) {
+            binding.vodStartupDiagnostics.animate().cancel()
+        }
+        if (::playerManager.isInitialized) {
+            playerManager.onVodStartupEvent = null
+        }
         if (::gestureController.isInitialized) gestureController.release()
         if (::coordinator.isInitialized) {
             coordinator.onHostStopped()

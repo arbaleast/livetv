@@ -160,7 +160,7 @@ class IkanbotParserTest {
         assertEquals(0, success.skippedEpisodeCount)
 
         val first = success.groups[0]
-        assertTrue(first.sourceId.matches(Regex("""siteA:work-1:线路一:[0-9a-f]{16}""")))
+        assertEquals("siteA:work-1:线路一", first.sourceId)
         assertEquals("线路一", first.providerId)
         assertEquals("线路一", first.displayName)
         assertEquals(VodSourceAvailability.AVAILABLE, first.availability)
@@ -195,7 +195,7 @@ class IkanbotParserTest {
         val duplicate = success.groups[1]
         assertEquals("线路一", duplicate.providerId)
         assertNotEquals(first.sourceId, duplicate.sourceId)
-        assertTrue(duplicate.sourceId.startsWith("siteA:work-1:线路一:"))
+        assertEquals("siteA:work-1:线路一#2", duplicate.sourceId)
         assertEquals(
             "https://cdn.example.test/multi/line-b-1.m3u8",
             duplicate.episodes[0].ref.episodeId,
@@ -203,7 +203,7 @@ class IkanbotParserTest {
 
         val third = success.groups[2]
         assertEquals("暴风", third.providerId)
-        assertTrue(third.sourceId.matches(Regex("""siteA:work-1:暴风:[0-9a-f]{16}""")))
+        assertEquals("siteA:work-1:暴风", third.sourceId)
         assertEquals(
             "https://cdn.example.test/multi/line-c-2.m3u8",
             third.episodes[1].ref.episodeId,
@@ -231,19 +231,15 @@ class IkanbotParserTest {
             baseUrl = IkanbotSiteProfile.BASE_URL,
         ) as IkanbotResolveParseResult.Success
 
-        fun byEpisodeSet(groups: List<VodSourceGroup>): Map<Set<String>, String> =
-            groups.associateBy(
-                { it.episodes.map { episode -> episode.ref.episodeId }.toSet() },
-                { it.sourceId },
-            )
-
-        val expected = byEpisodeSet(baseline.groups)
-        assertEquals(3, expected.size)
-        assertEquals(expected, byEpisodeSet(reordered.groups))
         assertEquals(
-            expected.getValue(setOf("https://cdn.example.test/multi/line-b-1.m3u8", "https://cdn.example.test/multi/line-b-2.m3u8")),
-            pruned.groups.single().sourceId,
+            setOf("siteA:work-1:线路一", "siteA:work-1:线路一#2", "siteA:work-1:暴风"),
+            baseline.groups.map { it.sourceId }.toSet(),
         )
+        assertEquals(
+            setOf("siteA:work-1:线路一", "siteA:work-1:线路一#2", "siteA:work-1:暴风"),
+            reordered.groups.map { it.sourceId }.toSet(),
+        )
+        assertEquals("siteA:work-1:线路一", pruned.groups.single().sourceId)
     }
 
     @Test
@@ -283,7 +279,7 @@ class IkanbotParserTest {
         )
 
         val dirty = success.groups.single()
-        assertTrue(dirty.sourceId.matches(Regex("""dirty:dirty-1:脏线路:[0-9a-f]{16}""")))
+        assertEquals("dirty:dirty-1:脏线路", dirty.sourceId)
         assertEquals("脏线路", dirty.providerId)
         assertEquals(VodSourceAvailability.DEGRADED, dirty.availability)
         assertEquals(3, dirty.episodes.size)

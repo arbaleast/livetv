@@ -178,12 +178,17 @@ internal class VodPlaybackCoordinator(
         fun onFatalError(reason: String)
         fun onEpisodeStarted(index: Int, episode: VodEpisode)
         fun onRefetchGeneration(generation: Long)
+        fun onStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {}
     }
 
     private val localLibraryStore: VodLocalLibraryStore = VodHostWiring.localLibraryStore(context)
     private val qualityStore = VodHostWiring.qualityStore(context)
     private val statsTracker = VodPlaybackStatsTracker(clockMs)
-    private val lookupExecutor = Executors.newSingleThreadExecutor()
+    private val lookupExecutor = Executors.newFixedThreadPool(3) { runnable ->
+        Thread(runnable, "vod-lookup-worker").apply { isDaemon = true }
+    }
+    @Volatile
+    private var activeLookupFuture: java.util.concurrent.Future<*>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionPlanner = VodProgressivePlaybackPlanner()
     private val ttffRecorder = VodTtffRecorder(
@@ -219,6 +224,13 @@ internal class VodPlaybackCoordinator(
             val ref = activeEpisodeRef ?: currentEpisode()?.ref ?: return -1L
             flushPlayedDuration()
             statsTracker.resetForNewPlayback(resetTotal = false)
+            callbacks.onStartupEvent(
+                com.livetv.android.domain.vod.ui.VodStartupEvent.FailoverTriggered(
+                    generation = sessionPlanner.currentSession(),
+                    reasonCode = "REFETCH",
+                    nextSourceLabel = null,
+                ),
+            )
             val resolver = object : VodSourceResolver {
                 override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean) =
                     VodHostWiring.resolverFor(ref.siteKey).resolve(ref, forceRefresh = true)
@@ -234,6 +246,13 @@ internal class VodPlaybackCoordinator(
         ) {
             flushPlayedDuration()
             statsTracker.resetForNewPlayback(resetTotal = true)
+            callbacks.onStartupEvent(
+                com.livetv.android.domain.vod.ui.VodStartupEvent.FailoverTriggered(
+                    generation = sessionPlanner.currentSession(),
+                    reasonCode = "SWITCH_SOURCE",
+                    nextSourceLabel = target.displayName,
+                ),
+            )
             val matchedPlayCandidate = resolvedEpisodeCandidates.firstOrNull {
                 it.siteKey == target.siteKey &&
                     it.providerId == target.providerId &&
@@ -352,7 +371,9 @@ internal class VodPlaybackCoordinator(
             episodeNumber = episodeNumber,
             workId = work.workId,
         )
-        lookupExecutor.execute {
+        playerManager.setVodStartupGeneration(session)
+        activeLookupFuture?.cancel(true)
+        activeLookupFuture = lookupExecutor.submit {
             val outcome = runCatching {
                 VodHostWiring.workCandidateResolver().resolveProgressive(
                     request = request,
@@ -371,9 +392,20 @@ internal class VodPlaybackCoordinator(
                             }
                         }
                     },
+                    generation = session,
+                    onStartupEvent = { event ->
+                        mainHandler.post {
+                            if (sessionPlanner.isCurrent(session) && currentIndex == index) {
+                                callbacks.onStartupEvent(event)
+                            }
+                        }
+                    },
                 )
             }
-            outcome.onFailure {
+            outcome.onFailure { error ->
+                if (error is InterruptedException || error is java.util.concurrent.CancellationException) {
+                    return@onFailure
+                }
                 mainHandler.post {
                     if (sessionPlanner.isCurrent(session) && currentIndex == index) {
                         callbacks.onFatalError("片源解析异常，请稍后重试")
@@ -419,7 +451,14 @@ internal class VodPlaybackCoordinator(
                 addResolvedCandidate(decision.candidate)
                 playProgressiveCandidate(decision.candidate, index, resumeMs, session)
             }
-            is VodProgressiveDecision.NoPlayableSource -> callbacks.onFatalError(decision.reason)
+            is VodProgressiveDecision.NoPlayableSource -> {
+                val message = if (!summary.isComplete || summary.failedSites.isNotEmpty()) {
+                    com.livetv.android.data.vod.VodWorkCandidateResolver.LOOKUP_FAILED_REASON
+                } else {
+                    decision.reason
+                }
+                callbacks.onFatalError(message)
+            }
             else -> Unit
         }
     }
@@ -493,6 +532,8 @@ internal class VodPlaybackCoordinator(
     fun release() {
         cancelFirstFrameWatchdog()
         sessionPlanner.cancelSession()
+        activeLookupFuture?.cancel(true)
+        activeLookupFuture = null
         lookupExecutor.shutdownNow()
     }
 

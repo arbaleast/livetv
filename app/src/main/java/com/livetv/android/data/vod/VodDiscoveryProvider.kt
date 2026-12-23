@@ -208,7 +208,7 @@ class TmdbMetadataClient(
         )
         val cacheKey = "tmdb:detail:$type:$id"
         return fetchJsonSwr(
-            pathAndQuery = "/$type/$id?language=zh-CN&append_to_response=external_ids,credits",
+            pathAndQuery = "/$type/$id?language=zh-CN&append_to_response=external_ids,credits,images&include_image_language=zh,null",
             stage = VodRequestStage.DETAIL,
             cacheKey = cacheKey,
             categoryId = type,
@@ -657,6 +657,25 @@ class TmdbMetadataClient(
             }
         }
         val vote = obj.optDouble("vote_average", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+        val logos = buildList {
+            val logoArr = obj.optJSONObject("images")?.optJSONArray("logos")
+            if (logoArr != null) {
+                for (i in 0 until logoArr.length()) {
+                    val logo = logoArr.optJSONObject(i) ?: continue
+                    val path = optCleanString(logo, "file_path") ?: continue
+                    add(
+                        com.livetv.android.domain.vod.TmdbLogoCandidate(
+                            filePath = path,
+                            iso6391 = optCleanString(logo, "iso_639_1"),
+                            aspectRatio = logo.optDouble("aspect_ratio", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                            voteAverage = logo.optDouble("vote_average", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                            voteCount = logo.optInt("vote_count", 0),
+                        ),
+                    )
+                }
+            }
+        }
+        val titleLogoUrl = com.livetv.android.domain.vod.TmdbLogoSelector.selectChineseLogoUrl(logos, imageBase)
         return VodMetadataSource(
             titleZh = title,
             originalTitle = originalTitle,
@@ -667,6 +686,7 @@ class TmdbMetadataClient(
             castAndCrew = cast,
             synopsis = optCleanString(obj, "overview"),
             rating = vote,
+            titleLogoUrl = titleLogoUrl,
         )
     }
 

@@ -63,6 +63,7 @@ sealed interface VodResolveResult {
 interface VodSourceAdapter {
     val siteKey: String
     fun resolve(ref: VodEpisodeRef): VodResolveResult
+    fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult = resolve(ref)
 }
 
 /**

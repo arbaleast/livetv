@@ -238,6 +238,7 @@ object XingfanParser {
             val paragraphs = SEARCH_P_RE.findAll(body).map { cleanInlineText(it.g(1)) }
                 .filter { it.isNotBlank() }.toList()
             val subtitle = paragraphs.getOrNull(1).orEmpty()
+            val year = Regex("(?:19|20)\\d{2}").find(subtitle)?.value?.toIntOrNull()
             works.putIfAbsent(
                 workId,
                 VodWorkSummary(
@@ -249,6 +250,7 @@ object XingfanParser {
                     detailPageUrl = detailPath.toAbsolute(siteKey),
                     badgeText = badge,
                     subtitle = subtitle,
+                    year = year,
                 ),
             )
         }

@@ -415,4 +415,71 @@ class VodSeasonAvailabilityTest {
         assertEquals("e2", (l3Result as VodWorkLookupResult.Success).candidates.first().episodeRef.episodeId)
         assertEquals("L2 与 L3 共享在途查询，上游搜索只应执行 1 次", 1, loader.searchCalls.get())
     }
+
+    @Test
+    fun `partial success caches playableIndex for L3 cacheHit while keeping missing episodes UNKNOWN`() {
+        val hitLoader = FakeLoader(
+            siteKey = "ikanbot",
+            searchHandler = { VodSearchPageResult.Success(1, listOf(workSummary("ikanbot", "w13", "沙丘3")), false) },
+            detailHandler = {
+                detailWithEpisodes("ikanbot", "w13", "沙丘3", listOf(episode("ikanbot", "e1", "第01集")))
+            },
+        )
+        val failLoader1 = FakeLoader(
+            siteKey = "ncat22",
+            searchHandler = { VodSearchPageResult.PageError(1, VodLoadError.TIMEOUT) },
+            detailHandler = { VodDetailResult.Failure(VodLoadError.TIMEOUT) },
+        )
+        val failLoader2 = FakeLoader(
+            siteKey = "xingfan",
+            searchHandler = { VodSearchPageResult.PageError(1, VodLoadError.NETWORK) },
+            detailHandler = { VodDetailResult.Failure(VodLoadError.NETWORK) },
+        )
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot", "ncat22", "xingfan"),
+            catalogLoaderProvider = {
+                when (it) {
+                    "ikanbot" -> hitLoader
+                    "ncat22" -> failLoader1
+                    "xingfan" -> failLoader2
+                    else -> null
+                }
+            },
+        )
+
+        // 1) L2 检查：1 站成功 + 2 站失败 -> 第 1 集 AVAILABLE，第 2 集保持 UNKNOWN（绝非 NO_MATCH）
+        val l2 = resolver.inspectSeasonAvailability(
+            VodSeasonAvailabilityRequest(
+                workId = "tmdb-800",
+                titleZh = "沙丘3",
+                year = 2024,
+                seasonNumber = 1,
+                expectedEpisodeNumbers = listOf(1, 2),
+            ),
+        )
+        assertFalse(l2.isComplete)
+        assertEquals(VodEpisodeSourceStatus.AVAILABLE, l2.episodeStatuses[1])
+        assertEquals(VodEpisodeSourceStatus.UNKNOWN, l2.episodeStatuses[2])
+
+        // 2) L3 resolveProgressive 必须立即命中缓存（cacheHit=true）
+        var firstFromCache = false
+        val done = java.util.concurrent.CountDownLatch(1)
+        resolver.resolveProgressive(
+            request = VodWorkLookupRequest(
+                workId = "tmdb-800",
+                titleZh = "沙丘3",
+                year = 2024,
+                mediaType = "tv",
+                seasonNumber = 1,
+                episodeNumber = 1,
+            ),
+            onCandidateReady = { _, _ -> },
+            onFirstCandidateMeta = { _, fromCache ->
+                firstFromCache = fromCache
+                done.countDown()
+            },
+        )
+        assertTrue(done.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue("1 站成功 + 2 站失败时，L3 应命中部分成功缓存 (cacheHit=true)", firstFromCache)
+    }
 }

@@ -307,6 +307,7 @@ class VodDetailActivity : AppCompatActivity() {
             area = meta.region,
             tmdbRating = meta.tmdbRating,
             doubanRating = meta.doubanRating,
+            titleLogoUrl = meta.titleLogoUrl,
         )
     }
 
@@ -541,6 +542,7 @@ class VodDetailActivity : AppCompatActivity() {
             episode.ref,
             activeSeason,
             clickAtMs = SystemClock.elapsedRealtime(),
+            titleLogoUrl = state.detail?.titleLogoUrl,
         )
         startActivity(VodPlayerActivity.createIntent(this, token))
     }

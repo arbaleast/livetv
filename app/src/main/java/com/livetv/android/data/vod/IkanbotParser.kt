@@ -433,6 +433,7 @@ object IkanbotParser {
         val groups = ArrayList<VodSourceGroup>(list.length())
         val itemErrors = ArrayList<IkanbotResolveItemError>()
         val seenSourceIds = HashSet<String>()
+        val flagSeqByBase = HashMap<String, Int>()
         val mediaUrls = LinkedHashMap<IkanbotMediaKey, String>()
         var skippedEpisodeCount = 0
 
@@ -535,15 +536,11 @@ object IkanbotParser {
                 val nonM3u8Count = outcome.entries.size - candidateEntries.size
                 skippedEpisodeCount += outcome.skippedCount + nonM3u8Count
 
-                // sourceId 不取先到先得，也不依赖列表下标；使用规范化后的分集地址锚定，
-                // 保证条目重排、同批其他条目增删不会改变同一来源的身份。
-                val sourceAnchor = candidateEntries
-                    .map { stableEpisodeId(it.url) }
-                    .distinct()
-                    .sorted()
-                    .joinToString("\n")
-                    .ifEmpty { normalizedUrlText }
-                val sourceId = "$baseSourceId:${sourceDigest(sourceAnchor)}"
+                // sourceId 基于稳定业务身份（siteId + videoId + providerId），与剧集列表内容解耦；
+                // 同 videoId + providerId 下存在多组重名 flag 时，按原响应顺序序号消歧。
+                val seq = (flagSeqByBase[baseSourceId] ?: 0) + 1
+                flagSeqByBase[baseSourceId] = seq
+                val sourceId = if (seq == 1) baseSourceId else "$baseSourceId#$seq"
                 if (!seenSourceIds.add(sourceId)) {
                     itemErrors += IkanbotResolveItemError(
                         itemKey = itemKey,

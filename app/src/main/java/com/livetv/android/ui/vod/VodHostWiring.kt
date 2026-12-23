@@ -236,11 +236,16 @@ object VodHostWiring {
         XingfanSourceAdapter(logSink = NoOpLogSink)
     }
 
+    /** 共享 Ikanbot 控制面 loader，供 siteWiring 与 IkanbotSourceAdapter 复用解析缓存。 */
+    internal val sharedIkanbotCatalogLoader: IkanbotCatalogLoader by lazy {
+        IkanbotCatalogLoader(clockMs = { SystemClock.elapsedRealtime() })
+    }
+
     /** 四个启用站点的无状态解析器；按 ref.siteKey 分发，不再把其他站回落到星帆。 */
     private val sourceAdapters: Map<String, VodSourceAdapter> by lazy {
         mapOf(
             XingfanSiteProfile.SITE_KEY to sourceAdapter,
-            IkanbotSiteProfile.SITE_KEY to IkanbotSourceAdapter(),
+            IkanbotSiteProfile.SITE_KEY to IkanbotSourceAdapter(loader = sharedIkanbotCatalogLoader),
             Ncat22SiteProfile.SITE_KEY to Ncat22SourceAdapter(),
             PomoSiteProfile.SITE_KEY to PomoSourceAdapter(),
         )
@@ -566,7 +571,7 @@ fun buildVodSiteWiring(
 /** 按 siteKey 构造真实加载器；只被调用方在门禁放行后调用。 */
 fun defaultVodCatalogLoader(siteKey: String): VodCatalogLoader? = when (siteKey) {
     XingfanSiteProfile.SITE_KEY -> XingfanCatalogLoaderAdapter(XingfanCatalogLoader(logSink = NoOpLogSink))
-    IkanbotSiteProfile.SITE_KEY -> IkanbotCatalogLoaderAdapter(IkanbotCatalogLoader())
+    IkanbotSiteProfile.SITE_KEY -> IkanbotCatalogLoaderAdapter(VodHostWiring.sharedIkanbotCatalogLoader)
     Ncat22SiteProfile.SITE_KEY -> Ncat22CatalogLoaderAdapter(Ncat22CatalogLoader())
     PomoSiteProfile.SITE_KEY -> PomoCatalogLoaderAdapter(PomoCatalogLoader())
     else -> null

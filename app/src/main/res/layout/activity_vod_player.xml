@@ -54,6 +54,29 @@
             android:textSize="@dimen/stage_text_body" />
     </LinearLayout>
 
+    <!-- 首帧前左下角 4 行只读起播诊断事件流（无底框、避开底部进度条与居中加载胶囊，首帧后淡出） -->
+    <TextView
+        android:id="@+id/vodStartupDiagnostics"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="16dp"
+        android:layout_marginBottom="92dp"
+        android:background="@android:color/transparent"
+        android:clickable="false"
+        android:ellipsize="end"
+        android:focusable="false"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="4"
+        android:maxWidth="300dp"
+        android:shadowColor="@color/cb_canvas"
+        android:shadowDx="0"
+        android:shadowDy="1"
+        android:shadowRadius="2"
+        android:textColor="@color/cb_on_dark_text"
+        android:textSize="@dimen/stage_text_micro"
+        android:visibility="gone" />
+
     <!-- 首帧后轻量缓冲 / 重试弱提示小胶囊：靠上避开画面中央与底部字幕区 -->
     <LinearLayout
         android:id="@+id/vodBufferCapsule"

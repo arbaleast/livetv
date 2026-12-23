@@ -70,7 +70,14 @@ class VodSessionCacheResolver(
     /** 失效/清空时递增；网络 I/O 前后比对，阻止在途旧结果写回。 */
     private var cacheEpoch: Long = 0L
 
-    override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult {
+    override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult =
+        resolveWithMeta(ref, forceRefresh).first
+
+    /** 解析并返回 `(结果, sessionCacheHit)`，供起播诊断区分「解析缓存命中」与「候选缓存」。 */
+    fun resolveWithMeta(
+        ref: VodEpisodeRef,
+        forceRefresh: Boolean = false,
+    ): Pair<VodResolveResult, Boolean> {
         val key = VodKeys.sessionKey(ref, ref.providerId, policyStamp)
         val now = clockMs()
         // 命中判定与代次快照在锁内完成；网络 I/O 放到锁外。
@@ -87,10 +94,10 @@ class VodSessionCacheResolver(
             }
             Probe(null, false, epoch)
         }
-        if (probe.hit) return VodResolveResult.Success(probe.session!!)
+        if (probe.hit) return VodResolveResult.Success(probe.session!!) to true
 
-        // 网络 I/O 不持缓存锁：不同剧集的解析互不阻塞。
-        val result = adapter.resolve(ref)
+        // 网络 I/O 不持缓存锁：不同剧集的解析互不阻塞；forceRefresh 穿透至适配器以绕过底层解析缓存。
+        val result = adapter.resolve(ref, forceRefresh)
         if (result is VodResolveResult.Success) {
             val session = result.session
             // 服务端真实有效期优先：把绝对的 (expiresAtMs - resolvedAtMs) 折算到单调时钟，
@@ -111,7 +118,7 @@ class VodSessionCacheResolver(
                 }
             }
         }
-        return result
+        return result to false
     }
 
     /** 切站点或配置变更时按条目元数据只清理该站点的会话缓存，不影响其他站点。 */

@@ -121,6 +121,16 @@
                     android:textColor="@color/mobile_text_primary"
                     android:textSize="@dimen/stage_text_title" />
 
+                <ImageView
+                    android:id="@+id/chrome_title_logo"
+                    android:layout_width="wrap_content"
+                    android:layout_height="@dimen/vod_player_title_logo_height"
+                    android:adjustViewBounds="true"
+                    android:contentDescription="@null"
+                    android:maxWidth="@dimen/vod_player_title_logo_max_width"
+                    android:scaleType="fitStart"
+                    android:visibility="gone" />
+
                 <!-- VOD 多集副标槽位：默认 gone，仅 ChromeMode.VOD 多集作品显示「· 第NN集」 -->
                 <TextView
                     android:id="@+id/chrome_subtitle"
@@ -171,8 +181,15 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
+                android:layout_marginEnd="16dp"
+                android:clickable="false"
                 android:ellipsize="end"
+                android:focusable="false"
                 android:maxLines="1"
+                android:shadowColor="@color/cb_canvas"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="2"
                 android:textColor="@color/cb_drawer_text_secondary"
                 android:textSize="@dimen/stage_text_micro"
                 android:visibility="gone" />

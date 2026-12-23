@@ -43,6 +43,7 @@ data class VodWorkSummary(
     val genres: List<String> = emptyList(),
     val tmdbRating: Double? = null,
     val doubanRating: Double? = null,
+    val titleLogoUrl: String? = null,
 ) {
     /** 卡片单一主评分：TMDB 优先，缺失回退豆瓣，均缺失返回 null（隐藏占位）。 */
     fun primaryRatingText(): String? {
@@ -68,6 +69,7 @@ data class VodWorkDetail(
     val genres: List<String> = emptyList(),
     val tmdbRating: Double? = null,
     val doubanRating: Double? = null,
+    val titleLogoUrl: String? = null,
     val sourcesState: VodAsyncSourcesState = VodAsyncSourcesState.Idle,
 )
 

@@ -93,6 +93,8 @@ class PlayerManager(
     private val vodConnectionConfigurator: ((java.net.HttpURLConnection) -> Unit)? = null,
     /** 测试接缝：仪器化回环测试放行本机回环地址的 URL 安全校验；生产为 null，仍走 VodUrlSafetyPolicy。 */
     private val vodUrlSafetyCheckOverride: ((String) -> Boolean)? = null,
+    /** 可选自定义 LoadControl；直播路径保持 null（Media3 默认），VOD 播放页注入低首帧配置。 */
+    private val loadControl: androidx.media3.exoplayer.LoadControl? = null,
 ) {
 
     companion object {
@@ -136,6 +138,23 @@ class PlayerManager(
         /** 向动态源（如 MGTV）请求首选清晰度编号（3=720P），服务端未开放时自动回退至最高可用清晰度。 */
         private const val DEFAULT_PREFERRED_DEFINITION = "3"
 
+        /** VOD 专用低首帧 LoadControl 参数（直播路径保持 Media3 默认值零改动）。 */
+        const val VOD_MIN_BUFFER_MS = 50_000
+        const val VOD_MAX_BUFFER_MS = 50_000
+        const val VOD_BUFFER_FOR_PLAYBACK_MS = 1_000
+        const val VOD_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_500
+
+        /** 构造 VOD 专用低首帧 DefaultLoadControl。 */
+        fun createVodLoadControl(): androidx.media3.exoplayer.DefaultLoadControl =
+            androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    VOD_MIN_BUFFER_MS,
+                    VOD_MAX_BUFFER_MS,
+                    VOD_BUFFER_FOR_PLAYBACK_MS,
+                    VOD_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                )
+                .build()
+
         private const val AD_VOLUME_FADE_MS = 200L
         private const val AD_VOLUME_FADE_STEPS = 10
         private const val AD_MUTE_TICK_INTERVAL_MS = 1_000L
@@ -154,6 +173,18 @@ class PlayerManager(
     /** 当前性能会话的世代号（切台时由 generationGate.next() 同步开启）。0 表示无会话。 */
     private var perfTraceId: Long = 0L
 
+    /** VOD 起播诊断事件回调与当前请求世代（仅 VOD 会话使用，主线程派发）。 */
+    var onVodStartupEvent: ((com.livetv.android.domain.vod.ui.VodStartupEvent) -> Unit)? = null
+    @Volatile
+    private var vodStartupGeneration: Long = 0L
+    @Volatile
+    private var vodFirstMediaDataEmitted: Boolean = false
+
+    fun setVodStartupGeneration(generation: Long) {
+        vodStartupGeneration = generation
+        vodFirstMediaDataEmitted = false
+    }
+
     /**
      * 播放性能分析回调集：首帧、二次缓冲、掉帧与解码器初始化由 Media3 原生事件源采集，
      * 全部绑定当前会话世代号，切台后的迟到回调因世代号失配自动被Recorder丢弃。
@@ -164,8 +195,58 @@ class PlayerManager(
             output: Any,
             renderTimeMs: Long,
         ) {
-            if (perfTraceId == 0L) return
-            perfRecorder.markFirstFrame(perfTraceId)
+            if (perfTraceId != 0L) {
+                perfRecorder.markFirstFrame(perfTraceId)
+            }
+            if (activeSession?.isVod == true && vodStartupGeneration > 0L) {
+                val gen = vodStartupGeneration
+                retryHandler.post {
+                    onVodStartupEvent?.invoke(
+                        com.livetv.android.domain.vod.ui.VodStartupEvent.FirstFrameRendered(gen),
+                    )
+                }
+            }
+        }
+
+        override fun onLoadCompleted(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+        ) {
+            if (activeSession?.isVod != true || vodStartupGeneration <= 0L) return
+            val gen = vodStartupGeneration
+            when (mediaLoadData.dataType) {
+                C.DATA_TYPE_MANIFEST -> {
+                    retryHandler.post {
+                        onVodStartupEvent?.invoke(
+                            com.livetv.android.domain.vod.ui.VodStartupEvent.HlsManifestLoaded(
+                                generation = gen,
+                                loadDurationMs = loadEventInfo.loadDurationMs.coerceAtLeast(0L),
+                            ),
+                        )
+                    }
+                }
+                C.DATA_TYPE_MEDIA -> {
+                    if (!vodFirstMediaDataEmitted) {
+                        vodFirstMediaDataEmitted = true
+                        val trackKind = when (mediaLoadData.trackType) {
+                            C.TRACK_TYPE_VIDEO -> com.livetv.android.domain.vod.ui.VodMediaTrackKind.VIDEO
+                            C.TRACK_TYPE_AUDIO -> com.livetv.android.domain.vod.ui.VodMediaTrackKind.AUDIO
+                            else -> com.livetv.android.domain.vod.ui.VodMediaTrackKind.UNKNOWN
+                        }
+                        retryHandler.post {
+                            onVodStartupEvent?.invoke(
+                                com.livetv.android.domain.vod.ui.VodStartupEvent.MediaDataLoaded(
+                                    generation = gen,
+                                    trackKind = trackKind,
+                                    bytesLoaded = loadEventInfo.bytesLoaded.coerceAtLeast(0L),
+                                    loadDurationMs = loadEventInfo.loadDurationMs.coerceAtLeast(0L),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
@@ -209,9 +290,22 @@ class PlayerManager(
             initializedTimestampMs: Long,
             initializationDurationMs: Long,
         ) {
-            if (perfTraceId == 0L) return
-            // 解码器名称属自由文本，只记事件名，不写名称，避免携带设备/实现细节。
-            perfRecorder.logEvent(perfTraceId, "decode", "initialized")
+            if (perfTraceId != 0L) {
+                // 解码器名称属自由文本，只记事件名，不写名称，避免携带设备/实现细节。
+                perfRecorder.logEvent(perfTraceId, "decode", "initialized")
+            }
+            if (activeSession?.isVod == true && vodStartupGeneration > 0L) {
+                val gen = vodStartupGeneration
+                retryHandler.post {
+                    onVodStartupEvent?.invoke(
+                        com.livetv.android.domain.vod.ui.VodStartupEvent.DecoderInitialized(
+                            generation = gen,
+                            decoderName = decoderName,
+                            initializationDurationMs = initializationDurationMs.coerceAtLeast(0L),
+                        ),
+                    )
+                }
+            }
         }
     }
 
@@ -283,6 +377,14 @@ class PlayerManager(
         Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "livetv-session-resolve").apply { isDaemon = true }
         }
+
+    /** VOD 解析专用受控有界线程池：快速切集/重播时不排在旧集阻塞请求之后，直播路径不共用。 */
+    private val vodResolutionExecutor: ExecutorService =
+        Executors.newFixedThreadPool(3) { runnable ->
+            Thread(runnable, "livetv-vod-resolve").apply { isDaemon = true }
+        }
+    @Volatile
+    private var activeVodResolveFuture: java.util.concurrent.Future<*>? = null
 
     /** 会话代际号：切台时递增，用于丢弃过期的解析结果。 */
     private val generationGate = SessionGenerationGate()
@@ -463,7 +565,11 @@ class PlayerManager(
                     .setAudioProcessors(arrayOf(adAudioTapProcessor))
                     .build()
             }
-            player = ExoPlayer.Builder(appContext, renderersFactory).build().apply {
+            val builder = ExoPlayer.Builder(appContext, renderersFactory)
+            if (loadControl != null) {
+                builder.setLoadControl(loadControl)
+            }
+            player = builder.build().apply {
                 playWhenReady = true
                 volume = AdMuteStateMachine.VOLUME_FULL
                 addListener(playerListener)
@@ -522,6 +628,8 @@ class PlayerManager(
         vodOneShotSessionKey = null
         vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
+        activeVodResolveFuture?.cancel(true)
+        activeVodResolveFuture = null
         CctvNativeDecryptor.releaseNativeThreadContext()
         if (!resolutionExecutor.isShutdown) {
             resolutionExecutor.execute { streamCoordinator.resetSession() }
@@ -537,6 +645,7 @@ class PlayerManager(
     fun release() {
         stop()
         resolutionExecutor.shutdownNow()
+        vodResolutionExecutor.shutdownNow()
         adAudioTapProcessor.release()
     }
 
@@ -826,16 +935,30 @@ class PlayerManager(
             it.clearMediaItems()
         }
         dispatch(PlaybackEvent.SwitchChannel)
-        resolutionExecutor.execute {
+        activeVodResolveFuture?.cancel(true)
+        activeVodResolveFuture = vodResolutionExecutor.submit {
             // 解析委托来自外部注入，任何未捕获异常都必须转成 Failure，
             // 否则播放线程异常终止会让播放器永久停在 Loading。
-            val result = runCatching { resolver.resolve(ref, forceRefresh = false) }
-                .getOrElse { e ->
-                    VodResolveResult.Failure(
-                        com.livetv.android.domain.stream.StreamResolveError.NETWORK_ERROR,
-                        e.message.orEmpty(),
-                    )
+            val resolveStartMs = clock.nowMs()
+            val (result, sessionCacheHit) = try {
+                if (resolver is com.livetv.android.data.vod.VodSessionCacheResolver) {
+                    resolver.resolveWithMeta(ref, forceRefresh = false)
+                } else {
+                    resolver.resolve(ref, forceRefresh = false) to false
                 }
+            } catch (e: InterruptedException) {
+                return@submit
+            } catch (e: java.util.concurrent.CancellationException) {
+                return@submit
+            } catch (e: Throwable) {
+                if (!generationGate.isCurrent(generation)) return@submit
+                VodResolveResult.Failure(
+                    com.livetv.android.domain.stream.StreamResolveError.NETWORK_ERROR,
+                    e.message.orEmpty(),
+                ) to false
+            }
+            val resolveElapsedMs = (clock.nowMs() - resolveStartMs).coerceAtLeast(0L)
+            val startupGen = vodStartupGeneration
             retryHandler.post {
                 if (!generationGate.isCurrent(generation) || vodResolver !== resolver) return@post
                 when (result) {
@@ -845,6 +968,15 @@ class PlayerManager(
                         )))
 
                     is VodResolveResult.Success -> {
+                        if (startupGen > 0L) {
+                            onVodStartupEvent?.invoke(
+                                com.livetv.android.domain.vod.ui.VodStartupEvent.MediaResolveCompleted(
+                                    generation = startupGen,
+                                    elapsedMs = resolveElapsedMs,
+                                    sessionCacheHit = sessionCacheHit,
+                                ),
+                            )
+                        }
                         val controller = VodSessionController(
                             result.session.candidates,
                             sessionGeneration = generation.toLong(),
