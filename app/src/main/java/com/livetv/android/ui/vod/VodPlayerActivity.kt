@@ -257,6 +257,9 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private var navToken: Long = -1L
+    private var upNextDismissedForEpisode: Boolean = false
+    private var lastUpNextProgress: Float = 0f
+    private var upNextAutoAdvanceTriggered: Boolean = false
 
     @UnstableApi
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -514,13 +517,34 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun bindEndedActions() {
-        binding.vodNextEpisode.setOnClickListener {
-            if (!coordinator.advanceToNextEpisode()) {
-                moveToEpisode(currentIndex + 1)
-            }
+        binding.vodUpNextCard.setOnClickListener {
+            advanceToNextEpisodeViaStandardEntry()
         }
-        binding.vodReplay.setOnClickListener { playCurrent() }
+        binding.vodUpNextDismiss.setOnClickListener {
+            upNextDismissedForEpisode = true
+            binding.vodUpNextCard.visibility = View.GONE
+        }
+        binding.vodReplay.setOnClickListener {
+            resetUpNextState()
+            playCurrent()
+        }
         binding.vodBackToDetail.setOnClickListener { finish() }
+    }
+
+    private fun resetUpNextState() {
+        upNextDismissedForEpisode = false
+        lastUpNextProgress = 0f
+        upNextAutoAdvanceTriggered = false
+        if (::binding.isInitialized) {
+            binding.vodUpNextCard.visibility = View.GONE
+            binding.vodUpNextProgress.progress = 0
+        }
+    }
+
+    private fun advanceToNextEpisodeViaStandardEntry() {
+        if (currentIndex + 1 !in ordered.indices) return
+        resetUpNextState()
+        moveToEpisode(currentIndex + 1)
     }
 
     private fun bindGestures() {
@@ -730,6 +754,7 @@ class VodPlayerActivity : AppCompatActivity() {
     private fun moveToEpisode(index: Int) {
         if (index !in ordered.indices) return
         currentIndex = index
+        resetUpNextState()
         chrome.closeDrawer(restoreControls = false)
         playCurrent()
     }
@@ -794,11 +819,28 @@ class VodPlayerActivity : AppCompatActivity() {
         when (state.view) {
             VodPlaybackViewState.FATAL -> {
                 binding.vodEndedPanel.visibility = View.GONE
+                binding.vodUpNextCard.visibility = View.GONE
                 if (viewChanged) {
                     chrome.showError(VodRetryTextPolicy.textFor(state.fatalError))
                 }
             }
             VodPlaybackViewState.ENDED -> {
+                val upNextEnded = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.evaluate(
+                    hasNextEpisode = currentIndex + 1 in ordered.indices,
+                    durationMs = state.durationMs,
+                    positionMs = state.positionMs ?: 0L,
+                    isPlaying = false,
+                    isEnded = true,
+                    dismissedForEpisode = upNextDismissedForEpisode,
+                    previousProgress = lastUpNextProgress,
+                )
+                binding.vodUpNextCard.visibility = View.GONE
+                if (upNextEnded.shouldAutoAdvance && !upNextAutoAdvanceTriggered) {
+                    upNextAutoAdvanceTriggered = true
+                    binding.vodEndedPanel.visibility = View.GONE
+                    advanceToNextEpisodeViaStandardEntry()
+                    return
+                }
                 if (viewChanged) {
                     chrome.hideError()
                     chrome.dismissAllImmediately()
@@ -806,16 +848,52 @@ class VodPlayerActivity : AppCompatActivity() {
                 binding.vodEndedPanel.visibility = View.VISIBLE
                 renderEndedPanel()
             }
-            else -> binding.vodEndedPanel.visibility = View.GONE
+            else -> {
+                binding.vodEndedPanel.visibility = View.GONE
+                renderUpNextCard()
+            }
         }
 
         chrome.setVodProgress(state.positionMs, state.durationMs)
     }
 
+    private fun renderUpNextCard() {
+        val nextIndex = currentIndex + 1
+        val hasNext = nextIndex in ordered.indices
+        val exo = binding.vodPlayerView.player as? ExoPlayer
+        val isPlaying = exo?.isPlaying == true
+        val upNext = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.evaluate(
+            hasNextEpisode = hasNext,
+            durationMs = state.durationMs,
+            positionMs = state.positionMs ?: 0L,
+            isPlaying = isPlaying,
+            isEnded = false,
+            dismissedForEpisode = upNextDismissedForEpisode,
+            previousProgress = lastUpNextProgress,
+        )
+        lastUpNextProgress = upNext.progress
+        val hideForOverlay = state.controlsVisible || binding.vodChrome.chromeBottomBar.visibility == View.VISIBLE
+        if (upNext.visible && !hideForOverlay && hasNext) {
+            val nextEp = ordered[nextIndex]
+            val seasonNum = if (::coordinator.isInitialized) {
+                intent.getLongExtra(EXTRA_NAV_TOKEN, -1L).let { VodNavigationHolder.peekPlayer(it)?.seasonNumber ?: 1 }
+            } else {
+                1
+            }
+            binding.vodUpNextTitle.text = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.formatNextEpisodeTitle(
+                seasonNumber = seasonNum,
+                nextEpisodeNumber = nextIndex + 1,
+                rawTitle = nextEp.title,
+            )
+            binding.vodUpNextProgress.progress = (upNext.progress * 1000f).toInt().coerceIn(0, 1000)
+            binding.vodUpNextCard.visibility = View.VISIBLE
+        } else {
+            binding.vodUpNextCard.visibility = View.GONE
+        }
+    }
+
     private fun renderEndedPanel() {
         val actions = VodEndedPolicy.actions(currentIndex < ordered.lastIndex)
-        binding.vodNextEpisode.visibility =
-            if (VodEndedAction.NEXT_EPISODE in actions) View.VISIBLE else View.GONE
         binding.vodReplay.visibility =
             if (VodEndedAction.REPLAY in actions) View.VISIBLE else View.GONE
         binding.vodBackToDetail.visibility =
