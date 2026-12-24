@@ -348,4 +348,67 @@ class Ncat22ParserTest {
         assertTrue(result is Ncat22DetailResult.Success)
         assertEquals("死神", (result as Ncat22DetailResult.Success).detail.title)
     }
+
+    @Test
+    fun `cleanTitleWatermark strips spaced and attached Unicode math domain watermarks`() {
+        assertEquals(
+            "哆啦A梦第一季",
+            Ncat22Parser.cleanTitleWatermark("𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞 哆啦A梦第一季 𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞"),
+        )
+        assertEquals(
+            "哆啦A梦第一季",
+            Ncat22Parser.cleanTitleWatermark("𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞哆啦A梦第一季"),
+        )
+        assertEquals(
+            "哆啦A梦第一季",
+            Ncat22Parser.cleanTitleWatermark("ℂℍℕ.𝕔𝕠𝕞 哆啦A梦第一季"),
+        )
+    }
+
+    @Test
+    fun `cleanTitleWatermark preserves normal titles with punctuation and digits`() {
+        listOf("Dr. Stone", "Re:Zero", "S.H.I.E.L.D.", "Fate/stay night", "2001太空漫游").forEach { title ->
+            assertEquals(title, Ncat22Parser.cleanTitleWatermark(title))
+        }
+    }
+
+    @Test
+    fun `cleaned watermarked detail title matches TMDB Doraemon season 1 in VodCrossSiteMatcher`() {
+        val html = """
+            <html><body>
+              <div class="detail-title">𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞
+                哆啦A梦第一季
+                𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞</div>
+              <a href="#" class="source-item"><span class="source-item-label">主线</span></a>
+              <div class="episode-list">
+                <a class="episode-item" href="/play/132928-41-1.html">第01集</a>
+              </div>
+            </body></html>
+        """.trimIndent()
+        val parsed = Ncat22Parser.parseDetailPage(html, requestedVodId = "132928")
+        assertTrue(parsed is Ncat22DetailResult.Success)
+        val detail = (parsed as Ncat22DetailResult.Success).detail
+        assertEquals("哆啦A梦第一季", detail.title)
+
+        val match = com.livetv.android.domain.vod.VodCrossSiteMatcher.match(
+            request = com.livetv.android.domain.vod.VodCrossSiteRequest(
+                title = "哆啦A梦",
+                year = 2005,
+                mediaType = com.livetv.android.domain.vod.VodCrossSiteMediaType.SERIES,
+                season = 1,
+            ),
+            candidates = listOf(
+                com.livetv.android.domain.vod.VodCrossSiteCandidate(
+                    siteKey = "ncat22",
+                    workId = "132928",
+                    title = detail.title,
+                    year = 2005,
+                    mediaType = com.livetv.android.domain.vod.VodCrossSiteMediaType.SERIES,
+                    payload = detail.vodId,
+                ),
+            ),
+        )
+        assertEquals(com.livetv.android.domain.vod.VodMatchStatus.EXACT_MATCH, match.status)
+        assertEquals("132928", match.selected?.payload)
+    }
 }

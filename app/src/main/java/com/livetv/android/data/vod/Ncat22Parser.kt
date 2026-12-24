@@ -171,7 +171,7 @@ object Ncat22Parser {
                 continue
             }
             val workId = detailPath.removePrefix("/detail/").removeSuffix(".html")
-            val title = firstText(card, setOf("title", "video-title"))
+            val title = cleanTitleWatermark(firstText(card, setOf("title", "video-title")))
             if (!Ncat22SiteProfile.isValidId(workId) || title.isEmpty()) {
                 skipped += 1
                 continue
@@ -387,13 +387,13 @@ object Ncat22Parser {
     private fun extractDetailTitle(root: HtmlNode): String {
         root.findFirst {
             it.tag == "h1" || it.hasClass("detail-title") || it.hasClass("video-title") || it.hasClass("vod-title")
-        }?.text()?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let { return it }
+        }?.text()?.let(::cleanTitleWatermark)?.takeIf { it.isNotEmpty() }?.let { return it }
 
         root.findFirst {
             it.tag == "meta" && it.attr("property").equals("og:title", ignoreCase = true)
-        }?.attr("content")?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let { return it }
+        }?.attr("content")?.let(::cleanTitleWatermark)?.takeIf { it.isNotEmpty() }?.let { return it }
 
-        val rawTitle = root.findFirst { it.tag == "title" }?.text()?.let(::normalizeText).orEmpty()
+        val rawTitle = root.findFirst { it.tag == "title" }?.text()?.let(::cleanTitleWatermark).orEmpty()
         if (rawTitle.isEmpty()) return ""
         return rawTitle
             .substringBefore(" - ")
@@ -490,7 +490,7 @@ object Ncat22Parser {
         for (card in cards) {
             val detailPath = Ncat22SiteProfile.parseDetailPath(card.attr("href")) ?: continue
             val workId = detailPath.removePrefix("/detail/").removeSuffix(".html")
-            val title = firstText(card, setOf("title", "video-title"))
+            val title = cleanTitleWatermark(firstText(card, setOf("title", "video-title")))
             if (!Ncat22SiteProfile.isValidId(workId) || title.isEmpty() || !seen.add(workId)) continue
             val meta = firstText(card, setOf("tags")).split('/').map { it.trim() }.filter { it.isNotEmpty() }
             val year = Regex("(?:19|20)\\d{2}").find(meta.firstOrNull().orEmpty())
@@ -631,6 +631,49 @@ object Ncat22Parser {
 
     private fun normalizeText(raw: String): String =
         raw.replace(WHITESPACE_REGEX, " ").trim()
+
+    /**
+     * 剥离 ncat22 注入的 Unicode 数学字母域名水印（如 `𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞`），
+     * 按完整 Unicode 码点处理增补平面（U+1D400..U+1D7FF）及 Letterlike 数学空洞字符，
+     * 整段移除水印及其内部连接符（`.` / `-` / `_`），不影响正常中英文/数字/符号片名。
+     */
+    internal fun cleanTitleWatermark(raw: String): String {
+        if (raw.isEmpty()) return ""
+        val out = StringBuilder(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val cp = Character.codePointAt(raw, i)
+            if (isMathAlphanumericCodePoint(cp)) {
+                var j = i + Character.charCount(cp)
+                while (j < raw.length) {
+                    val nextCp = Character.codePointAt(raw, j)
+                    if (isMathAlphanumericCodePoint(nextCp) ||
+                        nextCp == '.'.code || nextCp == '-'.code || nextCp == '_'.code
+                    ) {
+                        j += Character.charCount(nextCp)
+                    } else {
+                        break
+                    }
+                }
+                out.append(' ')
+                i = j
+            } else {
+                out.appendCodePoint(cp)
+                i += Character.charCount(cp)
+            }
+        }
+        return normalizeText(out.toString())
+    }
+
+    private fun isMathAlphanumericCodePoint(cp: Int): Boolean =
+        cp in 0x1D400..0x1D7FF || cp in LETTERLIKE_MATH_HOLES
+
+    private val LETTERLIKE_MATH_HOLES: Set<Int> = setOf(
+        0x2102, 0x210A, 0x210B, 0x210C, 0x210D, 0x210E, 0x210F,
+        0x2110, 0x2111, 0x2112, 0x2113, 0x2115, 0x2119, 0x211A,
+        0x211B, 0x211C, 0x211D, 0x2124, 0x2128, 0x212C, 0x212D,
+        0x212F, 0x2130, 0x2131, 0x2133, 0x2134,
+    )
 
     private fun isGeoOrRoleBlocked(html: String): Boolean {
         val root = HtmlDocumentParser.parse(html)
