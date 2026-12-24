@@ -257,9 +257,12 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private var navToken: Long = -1L
-    private var upNextDismissedForEpisode: Boolean = false
-    private var lastUpNextProgress: Float = 0f
+    private var upNextAutoAdvanceCancelled: Boolean = false
+    private var upNextEntryDismissed: Boolean = false
+    private var lastUpNextState: com.livetv.android.domain.vod.ui.VodUpNextState =
+        com.livetv.android.domain.vod.ui.VodUpNextState(com.livetv.android.domain.vod.ui.VodUpNextPhase.HIDDEN)
     private var upNextAutoAdvanceTriggered: Boolean = false
+    private var upNextCardShown: Boolean = false
 
     @UnstableApi
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -521,8 +524,13 @@ class VodPlayerActivity : AppCompatActivity() {
             advanceToNextEpisodeViaStandardEntry()
         }
         binding.vodUpNextDismiss.setOnClickListener {
-            upNextDismissedForEpisode = true
-            binding.vodUpNextCard.visibility = View.GONE
+            if (lastUpNextState.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN) {
+                upNextAutoAdvanceCancelled = true
+            } else {
+                upNextAutoAdvanceCancelled = true
+                upNextEntryDismissed = true
+            }
+            renderUpNextCard()
         }
         binding.vodReplay.setOnClickListener {
             resetUpNextState()
@@ -532,11 +540,18 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun resetUpNextState() {
-        upNextDismissedForEpisode = false
-        lastUpNextProgress = 0f
+        upNextAutoAdvanceCancelled = false
+        upNextEntryDismissed = false
+        lastUpNextState = com.livetv.android.domain.vod.ui.VodUpNextState(
+            com.livetv.android.domain.vod.ui.VodUpNextPhase.HIDDEN,
+        )
         upNextAutoAdvanceTriggered = false
+        upNextCardShown = false
         if (::binding.isInitialized) {
+            binding.vodUpNextCard.animate().cancel()
             binding.vodUpNextCard.visibility = View.GONE
+            binding.vodUpNextCard.alpha = 0f
+            binding.vodUpNextProgress.visibility = View.GONE
             binding.vodUpNextProgress.progress = 0
         }
     }
@@ -768,7 +783,12 @@ class VodPlayerActivity : AppCompatActivity() {
         progressJob?.cancel()
         progressJob = lifecycleScope.launch {
             while (isActive) {
-                delay(PROGRESS_TICK_MS)
+                val tickMs = if (lastUpNextState.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN && upNextCardShown) {
+                    150L
+                } else {
+                    PROGRESS_TICK_MS
+                }
+                delay(tickMs)
                 val exo: ExoPlayer? = binding.vodPlayerView.player as? ExoPlayer
                 if (exo != null &&
                     state.view != VodPlaybackViewState.ENDED &&
@@ -829,12 +849,14 @@ class VodPlayerActivity : AppCompatActivity() {
                     hasNextEpisode = currentIndex + 1 in ordered.indices,
                     durationMs = state.durationMs,
                     positionMs = state.positionMs ?: 0L,
-                    isPlaying = false,
+                    isNormalPlaying = false,
+                    isScrubbing = false,
                     isEnded = true,
-                    dismissedForEpisode = upNextDismissedForEpisode,
-                    previousProgress = lastUpNextProgress,
+                    autoAdvanceCancelled = upNextAutoAdvanceCancelled,
+                    entryDismissed = upNextEntryDismissed,
+                    previousState = lastUpNextState,
                 )
-                binding.vodUpNextCard.visibility = View.GONE
+                setUpNextCardVisible(false)
                 if (upNextEnded.shouldAutoAdvance && !upNextAutoAdvanceTriggered) {
                     upNextAutoAdvanceTriggered = true
                     binding.vodEndedPanel.visibility = View.GONE
@@ -861,39 +883,78 @@ class VodPlayerActivity : AppCompatActivity() {
         val nextIndex = currentIndex + 1
         val hasNext = nextIndex in ordered.indices
         val exo = binding.vodPlayerView.player as? ExoPlayer
-        val isPlaying = exo?.isPlaying == true
+        val isNormalPlaying = exo != null && exo.isPlaying && exo.playbackState == androidx.media3.common.Player.STATE_READY
         val upNext = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.evaluate(
             hasNextEpisode = hasNext,
             durationMs = state.durationMs,
             positionMs = state.positionMs ?: 0L,
-            isPlaying = isPlaying,
+            isNormalPlaying = isNormalPlaying,
+            isScrubbing = false,
             isEnded = false,
-            dismissedForEpisode = upNextDismissedForEpisode,
-            previousProgress = lastUpNextProgress,
+            autoAdvanceCancelled = upNextAutoAdvanceCancelled,
+            entryDismissed = upNextEntryDismissed,
+            previousState = lastUpNextState,
         )
-        lastUpNextProgress = upNext.progress
-        val hideForOverlay = chrome.isUpNextObstructed()
-        if (com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.shouldDisplayCard(upNext, hideForOverlay) && hasNext) {
+        lastUpNextState = upNext
+        val obstructed = chrome.isUpNextObstructed()
+        val shouldShow = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.shouldDisplayCard(upNext, obstructed) && hasNext
+        if (shouldShow) {
             val nextEp = ordered[nextIndex]
             val seasonNum = if (::coordinator.isInitialized) {
                 intent.getLongExtra(EXTRA_NAV_TOKEN, -1L).let { VodNavigationHolder.peekPlayer(it)?.seasonNumber ?: 1 }
             } else {
                 1
             }
+            binding.vodUpNextHeader.text = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.formatHeaderLabel(upNext)
             binding.vodUpNextTitle.text = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.formatNextEpisodeTitle(
                 seasonNumber = seasonNum,
                 nextEpisodeNumber = nextIndex + 1,
                 rawTitle = nextEp.title,
             )
-            binding.vodUpNextProgress.progress = (upNext.progress * 1000f).toInt().coerceIn(0, 1000)
-            binding.vodUpNextCard.translationY =
-                com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.computeLiftTranslationY(
-                    bottomControlsVisible = chrome.isBottomControlsVisible(),
-                    bottomControlsHeightPx = chrome.bottomControlsHeightPx(),
-                )
-            binding.vodUpNextCard.visibility = View.VISIBLE
+            if (upNext.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN) {
+                binding.vodUpNextProgress.visibility = View.VISIBLE
+                binding.vodUpNextProgress.progress = (upNext.progress * 1000f).toInt().coerceIn(0, 1000)
+            } else {
+                binding.vodUpNextProgress.visibility = View.GONE
+                binding.vodUpNextProgress.progress = 0
+            }
+        }
+        setUpNextCardVisible(shouldShow)
+    }
+
+    private fun setUpNextCardVisible(show: Boolean) {
+        if (show == upNextCardShown && (show == (binding.vodUpNextCard.visibility == View.VISIBLE))) return
+        upNextCardShown = show
+        binding.vodUpNextCard.animate().setListener(null).cancel()
+        if (show) {
+            binding.vodUpNextCard.isClickable = true
+            binding.vodUpNextDismiss.isClickable = true
+            if (binding.vodUpNextCard.visibility != View.VISIBLE) {
+                binding.vodUpNextCard.alpha = 0f
+                binding.vodUpNextCard.visibility = View.VISIBLE
+            }
+            binding.vodUpNextCard.animate().alpha(1f).setDuration(160L).start()
         } else {
-            binding.vodUpNextCard.visibility = View.GONE
+            binding.vodUpNextCard.isClickable = false
+            binding.vodUpNextDismiss.isClickable = false
+            if (binding.vodUpNextCard.visibility == View.VISIBLE) {
+                var cancelled = false
+                binding.vodUpNextCard.animate()
+                    .alpha(0f)
+                    .setDuration(160L)
+                    .setListener(object : android.animation.AnimatorListenerAdapter() {
+                        override fun onAnimationCancel(animation: android.animation.Animator) {
+                            cancelled = true
+                        }
+
+                        override fun onAnimationEnd(animation: android.animation.Animator) {
+                            if (!cancelled && !upNextCardShown) {
+                                binding.vodUpNextCard.visibility = View.GONE
+                            }
+                        }
+                    })
+                    .start()
+            }
         }
     }
 

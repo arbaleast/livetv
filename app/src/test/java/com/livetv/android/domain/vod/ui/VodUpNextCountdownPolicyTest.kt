@@ -8,110 +8,135 @@ import org.junit.Test
 class VodUpNextCountdownPolicyTest {
 
     @Test
-    fun `short video under 60s or no next episode never triggers`() {
-        val shortState = VodUpNextCountdownPolicy.evaluate(
-            hasNextEpisode = true,
-            durationMs = 59_000L,
-            positionMs = 50_000L,
-            isPlaying = true,
-            isEnded = false,
-            dismissedForEpisode = false,
-        )
-        assertFalse(shortState.visible)
-        assertFalse(shortState.shouldAutoAdvance)
-
-        val noNextState = VodUpNextCountdownPolicy.evaluate(
-            hasNextEpisode = false,
-            durationMs = 120_000L,
-            positionMs = 110_000L,
-            isPlaying = true,
-            isEnded = false,
-            dismissedForEpisode = false,
-        )
-        assertFalse(noNextState.visible)
-        assertFalse(noNextState.shouldAutoAdvance)
+    fun `reveal windows follow four duration tiers accurately`() {
+        assertEquals(0L, VodUpNextCountdownPolicy.revealWindowMs(2 * 60_000L + 59_000L))
+        assertEquals(20_000L, VodUpNextCountdownPolicy.revealWindowMs(3 * 60_000L))
+        assertEquals(20_000L, VodUpNextCountdownPolicy.revealWindowMs(14 * 60_000L))
+        assertEquals(60_000L, VodUpNextCountdownPolicy.revealWindowMs(15 * 60_000L))
+        assertEquals(60_000L, VodUpNextCountdownPolicy.revealWindowMs(34 * 60_000L))
+        assertEquals(90_000L, VodUpNextCountdownPolicy.revealWindowMs(35 * 60_000L))
+        assertEquals(90_000L, VodUpNextCountdownPolicy.revealWindowMs(50 * 60_000L))
     }
 
     @Test
-    fun `progress maps 15s 10s 5s 0s to 0 33 67 100 percent and hides beyond 15s`() {
-        val duration = 100_000L
-        val hidden = VodUpNextCountdownPolicy.evaluate(true, duration, 84_000L, true, false, false)
-        assertFalse(hidden.visible)
+    fun `static entry shows between 90s and 10s then countdown maps 10s 5s 0s`() {
+        val duration = 40 * 60_000L // >= 35m -> 90s reveal
 
-        val at15s = VodUpNextCountdownPolicy.evaluate(true, duration, 85_000L, true, false, false)
-        assertTrue(at15s.visible)
-        assertEquals(0f, at15s.progress, 0.001f)
+        val beforeWindow = VodUpNextCountdownPolicy.evaluate(
+            hasNextEpisode = true, durationMs = duration, positionMs = duration - 91_000L,
+            isNormalPlaying = true, isScrubbing = false, isEnded = false,
+            autoAdvanceCancelled = false, entryDismissed = false,
+        )
+        assertEquals(VodUpNextPhase.HIDDEN, beforeWindow.phase)
 
-        val at10s = VodUpNextCountdownPolicy.evaluate(true, duration, 90_000L, true, false, false)
-        assertTrue(at10s.visible)
-        assertEquals(1f / 3f, at10s.progress, 0.001f)
+        val staticState = VodUpNextCountdownPolicy.evaluate(
+            hasNextEpisode = true, durationMs = duration, positionMs = duration - 45_000L,
+            isNormalPlaying = true, isScrubbing = false, isEnded = false,
+            autoAdvanceCancelled = false, entryDismissed = false,
+        )
+        assertEquals(VodUpNextPhase.STATIC_ENTRY, staticState.phase)
+        assertEquals(0f, staticState.progress, 0.001f)
+        assertEquals("下一集", VodUpNextCountdownPolicy.formatHeaderLabel(staticState))
 
-        val at5s = VodUpNextCountdownPolicy.evaluate(true, duration, 95_000L, true, false, false)
-        assertTrue(at5s.visible)
-        assertEquals(2f / 3f, at5s.progress, 0.001f)
+        val at10s = VodUpNextCountdownPolicy.evaluate(
+            hasNextEpisode = true, durationMs = duration, positionMs = duration - 10_000L,
+            isNormalPlaying = true, isScrubbing = false, isEnded = false,
+            autoAdvanceCancelled = false, entryDismissed = false,
+        )
+        assertEquals(VodUpNextPhase.COUNTDOWN, at10s.phase)
+        assertEquals(10, at10s.remainingSeconds)
+        assertEquals(0f, at10s.progress, 0.001f)
+        assertEquals("下一集 · 10s", VodUpNextCountdownPolicy.formatHeaderLabel(at10s))
 
-        val ended = VodUpNextCountdownPolicy.evaluate(true, duration, 100_000L, true, true, false)
-        assertFalse(ended.visible)
+        val at5s = VodUpNextCountdownPolicy.evaluate(
+            hasNextEpisode = true, durationMs = duration, positionMs = duration - 5_000L,
+            isNormalPlaying = true, isScrubbing = false, isEnded = false,
+            autoAdvanceCancelled = false, entryDismissed = false,
+        )
+        assertEquals(VodUpNextPhase.COUNTDOWN, at5s.phase)
+        assertEquals(5, at5s.remainingSeconds)
+        assertEquals(0.5f, at5s.progress, 0.001f)
+
+        val ended = VodUpNextCountdownPolicy.evaluate(
+            hasNextEpisode = true, durationMs = duration, positionMs = duration,
+            isNormalPlaying = false, isScrubbing = false, isEnded = true,
+            autoAdvanceCancelled = false, entryDismissed = false,
+        )
+        assertEquals(VodUpNextPhase.HIDDEN, ended.phase)
         assertEquals(1f, ended.progress, 0.001f)
         assertTrue(ended.shouldAutoAdvance)
     }
 
     @Test
-    fun `seeking back beyond 15s hides card and pausing freezes progress`() {
-        val duration = 120_000L
+    fun `pause buffering or scrubbing freezes countdown and resumes from real remainingMs`() {
+        val duration = 20 * 60_000L
+        val at7s = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration - 7_000L, true, false, false, false, false,
+        )
+        assertEquals(7, at7s.remainingSeconds)
+
         val paused = VodUpNextCountdownPolicy.evaluate(
-            hasNextEpisode = true,
-            durationMs = duration,
-            positionMs = 115_000L,
-            isPlaying = false,
-            isEnded = false,
-            dismissedForEpisode = false,
-            previousProgress = 0.25f,
+            true, duration, duration - 4_000L, false, false, false, false, false, previousState = at7s,
         )
-        assertTrue(paused.visible)
-        assertEquals(0.25f, paused.progress, 0.001f)
+        assertEquals(VodUpNextPhase.COUNTDOWN, paused.phase)
+        assertEquals(7, paused.remainingSeconds)
+        assertEquals(at7s.progress, paused.progress, 0.001f)
 
-        val soughtBack = VodUpNextCountdownPolicy.evaluate(
-            hasNextEpisode = true,
-            durationMs = duration,
-            positionMs = 90_000L,
-            isPlaying = true,
-            isEnded = false,
-            dismissedForEpisode = false,
+        val scrubbing = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration - 3_000L, true, true, false, false, false, previousState = at7s,
         )
-        assertFalse(soughtBack.visible)
+        assertEquals(7, scrubbing.remainingSeconds)
+
+        val resumed = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration - 3_000L, true, false, false, false, false, previousState = paused,
+        )
+        assertEquals(3, resumed.remainingSeconds)
+        assertEquals(0.7f, resumed.progress, 0.001f)
     }
 
     @Test
-    fun `dismissed episode stays hidden and does not auto advance on ended`() {
+    fun `cancel in countdown degrades to static entry and protects easter egg on ended`() {
+        val duration = 20 * 60_000L
+        val afterCancelInCountdown = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration - 6_000L, true, false, false,
+            autoAdvanceCancelled = true, entryDismissed = false,
+        )
+        assertEquals(VodUpNextPhase.STATIC_ENTRY, afterCancelInCountdown.phase)
+        assertEquals(0f, afterCancelInCountdown.progress, 0.001f)
+
+        val endedAfterCancel = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration, false, false, true,
+            autoAdvanceCancelled = true, entryDismissed = false,
+        )
+        assertFalse(endedAfterCancel.shouldAutoAdvance)
+
+        val afterCancelInStatic = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration - 30_000L, true, false, false,
+            autoAdvanceCancelled = true, entryDismissed = true,
+        )
+        assertEquals(VodUpNextPhase.HIDDEN, afterCancelInStatic.phase)
+    }
+
+    @Test
+    fun `short video under 3m never auto reveals or auto advances`() {
         val duration = 120_000L
-        val dismissed = VodUpNextCountdownPolicy.evaluate(true, duration, 110_000L, true, false, true)
-        assertFalse(dismissed.visible)
-        assertFalse(dismissed.shouldAutoAdvance)
+        val nearEnd = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration - 5_000L, true, false, false, false, false,
+        )
+        assertEquals(VodUpNextPhase.HIDDEN, nearEnd.phase)
 
-        val endedDismissed = VodUpNextCountdownPolicy.evaluate(true, duration, 120_000L, true, true, true)
-        assertFalse(endedDismissed.visible)
-        assertFalse(endedDismissed.shouldAutoAdvance)
+        val ended = VodUpNextCountdownPolicy.evaluate(
+            true, duration, duration, false, false, true, false, false,
+        )
+        assertFalse(ended.shouldAutoAdvance)
     }
 
     @Test
-    fun `formatNextEpisodeTitle formats season episode and fallback cleanly`() {
-        assertEquals("S1E2：危机降临", VodUpNextCountdownPolicy.formatNextEpisodeTitle(1, 2, "危机降临"))
-        assertEquals("S1E2", VodUpNextCountdownPolicy.formatNextEpisodeTitle(1, 2, ""))
-        assertEquals("第 2 集：大结局", VodUpNextCountdownPolicy.formatNextEpisodeTitle(0, 2, "大结局"))
-    }
-
-    @Test
-    fun `shouldDisplayCard hides when outer chrome or drawer or lock obstructs and shows when clear`() {
-        val visibleState = VodUpNextCountdownPolicy.evaluate(true, 120_000L, 110_000L, true, false, false)
+    fun `shouldDisplayCard respects chrome obstruction and formats episode title`() {
+        val visibleState = VodUpNextState(VodUpNextPhase.STATIC_ENTRY)
         assertTrue(VodUpNextCountdownPolicy.shouldDisplayCard(visibleState, obstructed = false))
         assertFalse(VodUpNextCountdownPolicy.shouldDisplayCard(visibleState, obstructed = true))
-    }
-
-    @Test
-    fun `computeLiftTranslationY lifts card above bottom controls and resets when hidden`() {
-        assertEquals(-160f, VodUpNextCountdownPolicy.computeLiftTranslationY(true, 160), 0.001f)
-        assertEquals(0f, VodUpNextCountdownPolicy.computeLiftTranslationY(false, 160), 0.001f)
-        assertEquals(0f, VodUpNextCountdownPolicy.computeLiftTranslationY(true, 0), 0.001f)
+        assertEquals("S1E2 危机降临", VodUpNextCountdownPolicy.formatNextEpisodeTitle(1, 2, "危机降临"))
+        assertEquals("S1E2", VodUpNextCountdownPolicy.formatNextEpisodeTitle(1, 2, ""))
     }
 }
