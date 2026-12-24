@@ -37,7 +37,14 @@ flowchart TD
 
 ### 3.1 视频后处理：Anime4K 实时超分
 
-`PlayerManager` 通过 `androidx.media3:media3-effect` 将 `Anime4kCnnGlEffect` 接入 OpenGL 帧处理管线。着色器脚本位于 `assets/shaders/`（包含标准与强力两套 `2x` / `4x` `.passes` 通道），由纯策略类 `VideoEnhancePolicy` 管理“超分关 / AI 超分 / AI 强力”三档切换。手机播放页的视频信息面板会实时采集帧率与着色器耗时供真机调优。
+`PlayerManager` 通过 `androidx.media3:media3-effect` 将 `Anime4kCnnGlEffect` 接入 OpenGL 帧处理管线。着色器脚本位于 `assets/shaders/`（包含标准与强力两套 `2x` / `4x` `.passes` 通道），由纯策略类 `VideoEnhancePolicy` 管理“超分关 / AI 超分 / AI 强力”三档切换。
+
+当前接入范围仅限手机端 MGTV 直播；TV 端与点播页不挂载该效果，视频信息面板也仅在手机播放页展示。信息面板实时展示帧率、输入/输出分辨率与真实运行态，不采集着色器耗时。
+
+- **OFF 零拷贝直出**：OFF 启动不调用 `setVideoEffects`，保持原生 `SurfaceView api=3` 硬件直出与系统 PQ/SR。Media3 1.4.1 的默认 `MediaCodecVideoRenderer` 满足 `ownsVideoSink == true`，`onEnabled` 即使效果列表为 null 也会创建 `VideoSink`；若 `setVideoEffects` 早于首次 `onEnabled`，renderer 会保存列表并在 `onEnabled` 中应用。`onDisabled` 不释放 sink，`onReset` 只清 `hasSetVideoSink` 标记，下次 `onEnabled` 复用该 sink 并应用当前效果列表。因此 OFF 启动后动态开启只用 `setVideoEffects` 更新列表，不执行 `stop`/`prepare`；后续档位切换与关闭同样只更新列表。运行中回到 OFF 只清空效果列表，sink 不释放，后续帧走 Media3 直通而非原生 `api=3` 直出；OFF 启动态不预挂空效果列表。
+- **HDR 与尺寸护栏**：`toGlShaderProgram(context, useHdr)` 在 `useHdr == true` 时返回直通路径并上报 `HDR_UNSUPPORTED`，不把 HDR 帧送入 SDR CNN 模型。`configure` 查询 `GL_MAX_TEXTURE_SIZE`，计划输出任一边超出时直通并上报 `MAX_TEXTURE_SIZE`（当前各 stage 中间纹理均不大于最终输出）。`VideoEnhancePolicy` 支持按显示设备短边/长边封顶输出，屏幕无法容纳 4x 时回落 2x。
+- **4x 中间纹理**：4x 清单两级 CNN 存在跨 stage 的同名 `conv2d_*`；非 `MAIN` 中间目标键由 `save + 输出尺寸` 复合生成，`MAIN` 目标键额外包含 pass 序号，第二级严格按 2x 分辨率分配与绘制，不与第一级 1x 目标共享。
+- **异常回退与真实运行态**：着色器加载、编译/链接、FBO 创建或帧渲染失败时释放当前资源并回落直通，上报 `FAILED_FALLBACK` 及原因。运行态独立于用户档位，状态为 `OFF / INITIALIZING / ACTIVE / BYPASSED / FAILED_FALLBACK`；只有实际处理过至少一帧才进入 `ACTIVE`，并带上真实输入/输出尺寸。源分辨率触发 `isNoOp` 时，由视频输入格式回调补报 `BYPASSED`。关闭到 OFF 后运行态立即回到 `OFF`，旧 GL 线程的迟到回调按 token 丢弃。
 
 ### 3.2 音频旁路：端侧 KWS 广告自动静音
 
@@ -65,11 +72,12 @@ stateDiagram-v2
 
 ## 5. 点播会话复用同一播放内核的差异点
 
-点播复用 `PlayerManager` 与 Media3 硬解管线，但走独立的点播会话入口 `playVod`，不进入直播的频道选源与切台序列。与上文 MGTV 链路的关键差异有三处：
+点播复用 `PlayerManager` 与 Media3 硬解管线，但走独立的点播会话入口 `playVod`，不进入直播的频道选源与切台序列。与上文 MGTV 链路的关键差异有四处：
 
 - **候选来自按集映射而非签名**：候选由后台提供者按元数据反查并映射到具体剧集，播放层按目标集与提供者顺序筛选，请求头按主机白名单隔离，不经 MGTV 本地签名；具体模型与安全口径见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。
 - **点播错误裁决**：点播的 401、403 先区分签名或临时令牌过期与无权限 / 地区限制；前者仅在当前提供者内按会话预算有限次重新解析，后者立即停止当前提供者，不重试、不跨站规避；404、410 等确定性失败按点播规则写入负缓存并切换候选；429 使当前提供者进入冷却并继续其他独立提供者；5xx 按有限退避重试当前提供者。错误分类、负缓存与终态处理以[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})为准。
 - **世代与播完态隔离**：点播会话带独立世代，切集与重解析的过期回包不提交；播完事件只驱动点播的下一集 / 重播 / 返回动作，不触发直播切台。入口显隐与三级宿主见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})。
+- **超分未接入**：点播页不设置增强档位，`showVideoEnhance` 关闭，`Anime4kCnnGlEffect` 不挂载；视频信息面板不展示增强运行态。TV 端同样保持 OFF。
 
 ## 6. 改代码前须知与必跑测试
 
@@ -82,6 +90,8 @@ stateDiagram-v2
   --tests "*HeaderHostPolicyTest" \
   --tests "*RetryPolicyTest" \
   --tests "*VideoEnhancePolicyTest" \
+  --tests "*VideoEnhanceRuntimeStateTest" \
+  --tests "*Anime4kTargetKeyTest" \
   --tests "*AdMuteStateMachineTest" \
   --tests "*AdKwsAssetsTest" \
   --tests "*VodMediaHooksTest" \

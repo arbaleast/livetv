@@ -40,9 +40,10 @@ import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.util.PlayerKeyPolicy
 import com.livetv.android.util.PlayerTouchGestureMath
 import com.livetv.android.util.HeroFrameCachePolicy
+import com.livetv.android.util.VideoEnhanceBypassReason
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
-import com.livetv.android.util.VideoEnhanceStatus
+import com.livetv.android.util.VideoEnhanceRuntimeStatus
 import com.livetv.android.webplayer.CctvWebChannel
 
 /**
@@ -909,38 +910,27 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
             lastVideoInfoSampleMs = nowMs
         }
 
-        val status = VideoEnhancePolicy.resolveStatus(snap.enhanceMode, snap.inputWidth, snap.inputHeight)
-        val scale = VideoEnhancePolicy.scaleFactorForSource(snap.enhanceMode, snap.inputWidth, snap.inputHeight)
-        val statusDetail = when (status) {
-            VideoEnhanceStatus.OFF -> if (snap.glPipelineActive) {
-                "${getString(R.string.player_video_info_status_off)} (GL 直通)"
-            } else {
-                "${getString(R.string.player_video_info_status_off)} (api=3)"
+        val runtime = snap.enhanceRuntime
+        val statusDetail = when (runtime.status) {
+            VideoEnhanceRuntimeStatus.OFF -> getString(R.string.player_video_info_status_off)
+            VideoEnhanceRuntimeStatus.INITIALIZING ->
+                getString(R.string.player_video_info_status_initializing)
+            VideoEnhanceRuntimeStatus.ACTIVE -> when (snap.enhanceMode) {
+                VideoEnhanceMode.STANDARD ->
+                    getString(R.string.player_video_info_status_standard, runtime.scale)
+                VideoEnhanceMode.STRONG ->
+                    getString(R.string.player_video_info_status_strong, runtime.scale)
+                VideoEnhanceMode.OFF -> getString(R.string.player_video_info_status_off)
             }
-            VideoEnhanceStatus.ACTIVE_STANDARD -> {
-                val model = if (scale == 4) "Restore_M + Upscale_M+S" else "Restore_M + Upscale_M"
-                "${getString(R.string.player_video_info_status_standard, scale)} ($model)"
-            }
-            VideoEnhanceStatus.ACTIVE_STRONG -> {
-                val model = if (scale == 4) "Restore_L + Upscale_M+S" else "Restore_L + Upscale_M"
-                "${getString(R.string.player_video_info_status_strong, scale)} ($model)"
-            }
-            VideoEnhanceStatus.BYPASSED_HIGH_RES -> getString(R.string.player_video_info_status_bypass)
-        }
-        val outW = if (scale > 1) {
-            if (snap.outputWidth > snap.inputWidth) snap.outputWidth else snap.inputWidth * scale
-        } else {
-            snap.inputWidth
-        }
-        val outH = if (scale > 1) {
-            if (snap.outputHeight > snap.inputHeight) snap.outputHeight else snap.inputHeight * scale
-        } else {
-            snap.inputHeight
+            VideoEnhanceRuntimeStatus.BYPASSED ->
+                getString(R.string.player_video_info_status_bypass_reason, enhanceReasonLabel(runtime.reason))
+            VideoEnhanceRuntimeStatus.FAILED_FALLBACK ->
+                getString(R.string.player_video_info_status_failed, enhanceReasonLabel(runtime.reason))
         }
         val fpsVal = if (measuredFps >= 1f) measuredFps else snap.formatFps
         val fpsPart = if (fpsVal > 0f) String.format(java.util.Locale.US, "%.2f", fpsVal) else "--"
-        val resLine = if (scale > 1) {
-            "${snap.inputWidth}×${snap.inputHeight}@$fpsPart → ${outW}×${outH} (${scale}x)"
+        val resLine = if (runtime.isActive && runtime.hasDimensions) {
+            "${runtime.inputWidth}×${runtime.inputHeight}@$fpsPart → ${runtime.outputWidth}×${runtime.outputHeight} (${runtime.scale}x)"
         } else {
             "${snap.inputWidth}×${snap.inputHeight}@$fpsPart"
         }
@@ -990,6 +980,18 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
             mobileChrome?.showHudText(getString(R.string.player_enhance_hud_format, label))
         }
     }
+
+    private fun enhanceReasonLabel(reason: VideoEnhanceBypassReason?): String = getString(
+        when (reason) {
+            VideoEnhanceBypassReason.HDR_UNSUPPORTED -> R.string.player_video_info_enhance_reason_hdr
+            VideoEnhanceBypassReason.HIGH_RESOLUTION -> R.string.player_video_info_enhance_reason_high_res
+            VideoEnhanceBypassReason.MAX_TEXTURE_SIZE -> R.string.player_video_info_enhance_reason_max_texture
+            VideoEnhanceBypassReason.SHADER_LOAD_FAILED -> R.string.player_video_info_enhance_reason_shader_load
+            VideoEnhanceBypassReason.GL_INIT_FAILED -> R.string.player_video_info_enhance_reason_gl_init
+            VideoEnhanceBypassReason.GL_RENDER_FAILED -> R.string.player_video_info_enhance_reason_gl_render
+            null -> R.string.player_video_info_enhance_reason_unknown
+        }
+    )
 
     private fun toggleOrientation() {
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE

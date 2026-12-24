@@ -2,6 +2,7 @@ package com.livetv.android.player
 
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.util.VideoEnhanceMode
+import com.livetv.android.util.VideoEnhanceRuntimeState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -66,7 +67,7 @@ class NativePlayerUiStateTest {
         streamHost = "example.invalid",
         streamType = "HLS",
         enhanceMode = VideoEnhanceMode.OFF,
-        glPipelineActive = false,
+        enhanceRuntime = VideoEnhanceRuntimeState.OFF,
     )
 
     @Test

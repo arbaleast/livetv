@@ -4,8 +4,8 @@ package com.livetv.android.util
  * 播放器实时画质增强（AI 轻量 CNN 超分）档位。
  *
  * - [OFF]：完全关闭，`ExoPlayer` 不挂载任何 `VideoEffect`（保留原生 `SurfaceView api=3` 硬件直出与系统 PQ/SR）。
- * - [STANDARD]：Anime4K `Restore_CNN_M + Upscale_CNN_x2_M`（17 Pass，PKG110 实测 360p ~7.9ms / 540p ~15.4ms）。
- * - [STRONG]：Anime4K `Restore_CNN_L + Upscale_CNN_x2_M`（18 Pass，PKG110 实测 360p ~11.5ms / 540p ~21.9ms）。
+ * - [STANDARD]：Anime4K `Restore_CNN_M + Upscale_CNN_x2_M`（17 Pass；PKG110 历史手测参考值 360p ~7.9ms / 540p ~15.4ms，非可复现基准）。
+ * - [STRONG]：Anime4K `Restore_CNN_L + Upscale_CNN_x2_M`（18 Pass；PKG110 历史手测参考值 360p ~11.5ms / 540p ~21.9ms，非可复现基准）。
  */
 enum class VideoEnhanceMode(val storageValue: String) {
     OFF("off"),
@@ -77,16 +77,40 @@ object VideoEnhancePolicy {
     }
 
     /**
-     * `<= 480p`（如 640×360、854×480）低清源启用两级级联 4x 超分（直出 1440p/1920p），
-     * 540p/720p 源走单级 2x 超分。
+     * `<= 480p`（如 640×360、854×480）低清源在显示尺寸允许时启用两级级联 4x 超分，
+     * 其余源走单级 2x 超分。
+     *
+     * @param displayLongEdgePx 显示设备长边像素上限；提供后 4x 输出长边不得超过该值。
+     * @param displayShortEdgePx 显示设备短边像素上限；提供后 4x 输出短边不得超过该值。
      */
-    fun shouldUse4xForSource(width: Int, height: Int): Boolean =
-        width in 1..FOUR_X_MAX_WIDTH && height in 1..FOUR_X_MAX_HEIGHT
+    fun shouldUse4xForSource(
+        width: Int,
+        height: Int,
+        displayLongEdgePx: Int? = null,
+        displayShortEdgePx: Int? = null,
+    ): Boolean {
+        if (width !in 1..FOUR_X_MAX_WIDTH || height !in 1..FOUR_X_MAX_HEIGHT) return false
+        val outputLongEdge = maxOf(width, height) * 4
+        val outputShortEdge = minOf(width, height) * 4
+        if (displayLongEdgePx != null && displayLongEdgePx > 0 && outputLongEdge > displayLongEdgePx) {
+            return false
+        }
+        if (displayShortEdgePx != null && displayShortEdgePx > 0 && outputShortEdge > displayShortEdgePx) {
+            return false
+        }
+        return true
+    }
 
     /** 返回当前源尺寸下超分引擎的放大倍数（1 / 2 / 4）。 */
-    fun scaleFactorForSource(mode: VideoEnhanceMode, width: Int, height: Int): Int {
+    fun scaleFactorForSource(
+        mode: VideoEnhanceMode,
+        width: Int,
+        height: Int,
+        displayLongEdgePx: Int? = null,
+        displayShortEdgePx: Int? = null,
+    ): Int {
         if (mode == VideoEnhanceMode.OFF || shouldBypassForSource(width, height)) return 1
-        return if (shouldUse4xForSource(width, height)) 4 else 2
+        return if (shouldUse4xForSource(width, height, displayLongEdgePx, displayShortEdgePx)) 4 else 2
     }
 
     /** 返回对应档位 2x 预编译 Shader 清单的 assets 路径；[VideoEnhanceMode.OFF] 返回 `null`。 */

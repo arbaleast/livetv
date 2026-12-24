@@ -1,6 +1,7 @@
 package com.livetv.android.player
 
 import com.livetv.android.util.VideoEnhanceMode
+import com.livetv.android.util.VideoEnhanceRuntimeState
 
 /**
  * 实时视频信息条的**只读快照**（纯 Kotlin，可纯 JVM 单测）。
@@ -28,7 +29,7 @@ import com.livetv.android.util.VideoEnhanceMode
  * @param streamHost 播放地址的 Host
  * @param streamType `HLS` / `Progressive`
  * @param enhanceMode 当前超分档位
- * @param glPipelineActive GL 管线是否已激活过
+ * @param enhanceRuntime 超分管线真实运行态（含输入/输出尺寸与跳过/回退原因）
  */
 data class VideoInfoSnapshot(
     val inputWidth: Int,
@@ -48,5 +49,5 @@ data class VideoInfoSnapshot(
     val streamHost: String?,
     val streamType: String,
     val enhanceMode: VideoEnhanceMode,
-    val glPipelineActive: Boolean,
+    val enhanceRuntime: VideoEnhanceRuntimeState,
 )

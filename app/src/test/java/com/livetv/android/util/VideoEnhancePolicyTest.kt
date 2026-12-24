@@ -67,6 +67,78 @@ class VideoEnhancePolicyTest {
     }
 
     @Test
+    fun `1080p display cap turns 480p and 360p 4x into 2x`() {
+        assertFalse(VideoEnhancePolicy.shouldUse4xForSource(854, 480, 1920, 1080))
+        assertFalse(VideoEnhancePolicy.shouldUse4xForSource(640, 360, 1920, 1080))
+        assertEquals(
+            2,
+            VideoEnhancePolicy.scaleFactorForSource(
+                VideoEnhanceMode.STANDARD,
+                854,
+                480,
+                displayLongEdgePx = 1920,
+                displayShortEdgePx = 1080,
+            ),
+        )
+    }
+
+    @Test
+    fun `high density display allows 4x only when both output edges fit`() {
+        assertTrue(VideoEnhancePolicy.shouldUse4xForSource(640, 360, 3200, 1440))
+        assertFalse(VideoEnhancePolicy.shouldUse4xForSource(854, 480, 3200, 1440))
+        assertEquals(
+            4,
+            VideoEnhancePolicy.scaleFactorForSource(
+                VideoEnhanceMode.STANDARD,
+                640,
+                360,
+                displayLongEdgePx = 3200,
+                displayShortEdgePx = 1440,
+            ),
+        )
+        assertEquals(
+            2,
+            VideoEnhancePolicy.scaleFactorForSource(
+                VideoEnhanceMode.STANDARD,
+                854,
+                480,
+                displayLongEdgePx = 3200,
+                displayShortEdgePx = 1440,
+            ),
+        )
+    }
+
+    @Test
+    fun `unset display cap keeps existing 4x behavior`() {
+        assertTrue(VideoEnhancePolicy.shouldUse4xForSource(854, 480))
+        assertEquals(4, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STANDARD, 854, 480))
+    }
+
+    @Test
+    fun `display cap boundary uses greater than`() {
+        assertEquals(
+            4,
+            VideoEnhancePolicy.scaleFactorForSource(
+                VideoEnhanceMode.STANDARD,
+                640,
+                360,
+                displayLongEdgePx = 2560,
+                displayShortEdgePx = 1440,
+            ),
+        )
+        assertEquals(
+            2,
+            VideoEnhancePolicy.scaleFactorForSource(
+                VideoEnhanceMode.STANDARD,
+                640,
+                360,
+                displayLongEdgePx = 2559,
+                displayShortEdgePx = 1440,
+            ),
+        )
+    }
+
+    @Test
     fun `resolveStatus distinguishes OFF, active 2x, and 1080p bypass`() {
         assertEquals(
             VideoEnhanceStatus.OFF,

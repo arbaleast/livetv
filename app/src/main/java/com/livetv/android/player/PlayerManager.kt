@@ -5,6 +5,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -15,6 +17,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -45,8 +48,12 @@ import com.livetv.android.media.CctvNativeDecryptor
 import com.livetv.android.media.NoRetryOnClientErrorPolicy
 import com.livetv.android.media.ScopedHeaderDataSourceFactory
 import com.livetv.android.media.VodNonRedirectingHttpDataSourceFactory
+import com.livetv.android.util.VideoEnhanceBypassReason
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
+import com.livetv.android.util.VideoEnhanceRuntimeState
+import com.livetv.android.util.VideoEnhanceRuntimeStatus
+import com.livetv.android.util.VideoEnhanceRuntimeTracker
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLineCandidate
 import com.livetv.android.domain.vod.VodLineSelectionPolicy
@@ -168,7 +175,8 @@ class PlayerManager(
 
     private var player: ExoPlayer? = null
     private var videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
-    private var hasAppliedVideoEffectsOnce: Boolean = false
+    private val enhanceRuntimeTracker = VideoEnhanceRuntimeTracker()
+    private var enhanceRuntimeToken: Long = 0L
 
     /** 当前性能会话的世代号（切台时由 generationGate.next() 同步开启）。0 表示无会话。 */
     private var perfTraceId: Long = 0L
@@ -190,6 +198,29 @@ class PlayerManager(
      * 全部绑定当前会话世代号，切台后的迟到回调因世代号失配自动被Recorder丢弃。
      */
     private val perfAnalyticsListener = object : AnalyticsListener {
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            if (videoEnhanceMode == VideoEnhanceMode.OFF) return
+            val width = format.width
+            val height = format.height
+            if (width <= 0 || height <= 0) return
+            val reason = when {
+                format.colorInfo?.let { ColorInfo.isTransferHdr(it) } == true ->
+                    VideoEnhanceBypassReason.HDR_UNSUPPORTED
+                VideoEnhancePolicy.shouldBypassForSource(width, height) ->
+                    VideoEnhanceBypassReason.HIGH_RESOLUTION
+                else -> return
+            }
+            // 高清源在 isNoOp 阶段就被 Media3 跳过，不会进入 shader configure；
+            // 这里补报真实运行态，避免信息面板一直停在 INITIALIZING。
+            enhanceRuntimeTracker.onBypassed(reason, width, height)
+            videoInfo = getVideoInfoSnapshot()
+            emitState()
+        }
+
         override fun onRenderedFirstFrame(
             eventTime: AnalyticsListener.EventTime,
             output: Any,
@@ -553,7 +584,7 @@ class PlayerManager(
         vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
         if (player == null) {
-            hasAppliedVideoEffectsOnce = false
+            enhanceRuntimeTracker.onModeSelected(videoEnhanceMode)
             val renderersFactory = object : DefaultRenderersFactory(appContext) {
                 override fun buildAudioSink(
                     context: Context,
@@ -575,7 +606,8 @@ class PlayerManager(
                 addListener(playerListener)
                 addAnalyticsListener(perfAnalyticsListener)
                 if (VideoEnhancePolicy.shouldApplyOnPlayerStart(videoEnhanceMode)) {
-                    applyEffectsToPlayer(this, videoEnhanceMode)
+                    enhanceRuntimeToken++
+                    applyEffectsToPlayer(this, videoEnhanceMode, enhanceRuntimeToken)
                 }
             }
         }
@@ -616,6 +648,8 @@ class PlayerManager(
             it.release()
         }
         player = null
+        enhanceRuntimeToken++
+        enhanceRuntimeTracker.onOff()
         videoInfo = null
         currentChannel = null
         retryState = RetryPolicy.RetryState()
@@ -781,27 +815,86 @@ class PlayerManager(
             streamHost = host,
             streamType = if (isHls) "HLS" else "Progressive",
             enhanceMode = videoEnhanceMode,
-            glPipelineActive = hasAppliedVideoEffectsOnce,
+            enhanceRuntime = effectiveEnhanceRuntime(inputW, inputH),
         )
     }
 
     fun setVideoEnhanceMode(mode: VideoEnhanceMode) {
         videoEnhanceMode = mode
         perfRecorder.logEvent(perfTraceId, "enhance", mode.name)
-        val activePlayer = player ?: return
-        if (mode == VideoEnhanceMode.OFF && !hasAppliedVideoEffectsOnce) {
+        val activePlayer = player
+        if (mode == VideoEnhanceMode.OFF) {
+            enhanceRuntimeToken++
+            enhanceRuntimeTracker.onOff()
+            if (activePlayer != null) {
+                applyEffectsToPlayer(activePlayer, VideoEnhanceMode.OFF, enhanceRuntimeToken)
+            }
+            videoInfo = getVideoInfoSnapshot()
+            emitState()
             return
         }
-        applyEffectsToPlayer(activePlayer, mode)
+        if (activePlayer == null) {
+            enhanceRuntimeTracker.onModeSelected(mode)
+            videoInfo = getVideoInfoSnapshot()
+            emitState()
+            return
+        }
+        enhanceRuntimeTracker.onModeSelected(mode)
+        enhanceRuntimeToken++
+        val token = enhanceRuntimeToken
+        applyEffectsToPlayer(activePlayer, mode, token)
+        videoInfo = getVideoInfoSnapshot()
+        emitState()
     }
 
-    private fun applyEffectsToPlayer(targetPlayer: ExoPlayer, mode: VideoEnhanceMode) {
+    private fun applyEffectsToPlayer(targetPlayer: ExoPlayer, mode: VideoEnhanceMode, token: Long) {
         if (mode == VideoEnhanceMode.OFF) {
             targetPlayer.setVideoEffects(emptyList())
         } else {
-            hasAppliedVideoEffectsOnce = true
-            targetPlayer.setVideoEffects(listOf(Anime4kCnnGlEffect(mode)))
+            val (displayLongEdge, displayShortEdge) = displayEdgeCaps()
+            val effect = Anime4kCnnGlEffect(
+                mode = mode,
+                displayLongEdgePx = displayLongEdge,
+                displayShortEdgePx = displayShortEdge,
+            ) { state ->
+                retryHandler.post {
+                    if (token != enhanceRuntimeToken) return@post
+                    enhanceRuntimeTracker.onEffectState(state)
+                    videoInfo = getVideoInfoSnapshot()
+                    emitState()
+                }
+            }
+            targetPlayer.setVideoEffects(listOf(effect))
         }
+    }
+
+    /**
+     * 运行态只反映真实管线状态：未挂载或已关闭时为 OFF；源达到直通阈值且 effect 被
+     * [Anime4kCnnGlEffect.isNoOp] 跳过时，补充 HIGH_RESOLUTION 原因。
+     */
+    private fun effectiveEnhanceRuntime(inputWidth: Int, inputHeight: Int): VideoEnhanceRuntimeState {
+        if (videoEnhanceMode == VideoEnhanceMode.OFF) return VideoEnhanceRuntimeState.OFF
+        val current = enhanceRuntimeTracker.state
+        if (current.status == VideoEnhanceRuntimeStatus.INITIALIZING &&
+            inputWidth > 0 &&
+            inputHeight > 0 &&
+            VideoEnhancePolicy.shouldBypassForSource(inputWidth, inputHeight)
+        ) {
+            return VideoEnhanceRuntimeState.bypassed(
+                reason = VideoEnhanceBypassReason.HIGH_RESOLUTION,
+                inputWidth = inputWidth,
+                inputHeight = inputHeight,
+            )
+        }
+        return current
+    }
+
+    private fun displayEdgeCaps(): Pair<Int?, Int?> {
+        val metrics = appContext.resources.displayMetrics
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        if (width <= 0 || height <= 0) return null to null
+        return maxOf(width, height) to minOf(width, height)
     }
 
     /**
@@ -818,6 +911,9 @@ class PlayerManager(
         vodAutoAdvancePolicy.reset()
         currentChannel = channel
         activeSession = null
+        if (videoEnhanceMode != VideoEnhanceMode.OFF) {
+            enhanceRuntimeTracker.onInitialize()
+        }
         // 切入直播频道即退出 VOD 会话，避免旧 VOD 控制器被错误处理分支读到。
         vodController = null
         vodRef = null
@@ -1303,6 +1399,9 @@ class PlayerManager(
         event: PlaybackEvent = PlaybackEvent.Prepare,
     ) {
         val exoPlayer = player ?: return
+        if (videoEnhanceMode != VideoEnhanceMode.OFF) {
+            enhanceRuntimeTracker.onInitialize()
+        }
         val mediaSource = buildMediaSource(url, channel)
         exoPlayer.setMediaSource(mediaSource)
         exoPlayer.playWhenReady = true

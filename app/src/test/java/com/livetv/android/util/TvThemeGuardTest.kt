@@ -243,6 +243,8 @@ class TvThemeGuardTest {
         val allowList = setOf(
             "${mediaRoot}NoRetryOnClientErrorPolicy.kt",
             "${mediaRoot}ScopedHeaderDataSourceFactory.kt",
+            "${mediaRoot}Anime4kCnnGlEffect.kt",
+            "${mediaRoot}Anime4kTargetKey.kt",
         )
         val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
             .filter { it.startsWith(mediaRoot) }
