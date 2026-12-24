@@ -916,6 +916,9 @@ class PlayerManager(
         startPositionMs: Long? = null,
     ) {
         retryHandler.removeCallbacksAndMessages(null)
+        // 同一会话世代内可能再次起播（换线/同源重取/故障转移/5xx 重试），
+        // 首帧上报必须按“单次播放尝试”重置，否则第二次出画不会触发淡出。
+        vodFirstMediaDataEmitted = false
         volumeFadeRunnable = null
         resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
         vodAutoAdvancePolicy.reset()
@@ -1022,6 +1025,8 @@ class PlayerManager(
     fun switchVodLine(url: String) {
         val controller = vodController ?: return
         if (!generationGate.isCurrent(controller.sessionGeneration.toInt())) return
+        // 手动切线复用同一会话世代，也必须让这一次的新线路重新上报首帧。
+        vodFirstMediaDataEmitted = false
         // 只在线路真正 READY 时采样位置；连接阶段 currentPosition 恒为 0 会覆盖续播点。
         if (vodCurrentLineReady) {
             player?.currentPosition?.let { controller.notePosition(it) }

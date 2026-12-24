@@ -1,5 +1,7 @@
 package com.livetv.android.ui.vod
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -392,8 +394,8 @@ class VodPlayerActivity : AppCompatActivity() {
                     syncHeaderAndTransport()
                 }
 
-                override fun onRefetchGeneration(generation: Long) {
-                    sessionGeneration = generation
+                override fun onPlaybackSessionStarted(generation: Long) {
+                    resetPlaybackSession(generation)
                 }
 
                 override fun onStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {
@@ -624,24 +626,25 @@ class VodPlayerActivity : AppCompatActivity() {
 
     private fun playCurrent() {
         if (currentIndex !in ordered.indices) return
-        playerPlaybackState = Player.STATE_IDLE
-        sessionGeneration++
-        diagnosticBuffer.startSession(sessionGeneration)
-        binding.vodStartupDiagnostics.animate().cancel()
-        binding.vodStartupDiagnostics.alpha = 1f
-        binding.vodStartupDiagnostics.text = ""
-        binding.vodStartupDiagnostics.visibility = View.GONE
-        state = VodPlaybackUiReducer.initial(sessionGeneration)
-        lastRenderedView = null
-        chrome.hideError()
-        chrome.setSecondaryInfoLabel(null)
-        chrome.setVodProgress(positionMs = null, durationMs = null)
-        dispatch(VodPlaybackEvent.LoadStarted(sessionGeneration))
-
         coordinator.startEpisode(currentIndex)
         syncHeaderAndTransport()
         chrome.showControls(animate = false)
         render()
+    }
+
+    private fun resetPlaybackSession(generation: Long) {
+        playerPlaybackState = Player.STATE_IDLE
+        sessionGeneration = generation
+        diagnosticBuffer.startSession(generation)
+        cancelStartupDiagnosticsFade()
+        binding.vodStartupDiagnostics.text = ""
+        binding.vodStartupDiagnostics.visibility = View.GONE
+        state = VodPlaybackUiReducer.initial(generation)
+        lastRenderedView = null
+        chrome.hideError()
+        chrome.setSecondaryInfoLabel(null)
+        chrome.setVodProgress(positionMs = null, durationMs = null)
+        dispatch(VodPlaybackEvent.LoadStarted(generation))
     }
 
     private fun syncHeaderAndTransport() {
@@ -882,28 +885,53 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun handleStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {
-        if (event is com.livetv.android.domain.vod.ui.VodStartupEvent.LookupStarted &&
-            event.generation != diagnosticBuffer.activeGeneration
-        ) {
-            diagnosticBuffer.startSession(event.generation)
-            binding.vodStartupDiagnostics.animate().cancel()
-            binding.vodStartupDiagnostics.alpha = 1f
-        }
+        if (event.generation != diagnosticBuffer.activeGeneration) return
+        if (event.beginsNewAttempt) diagnosticBuffer.beginAttempt()
         if (!diagnosticBuffer.append(event)) return
-        binding.vodStartupDiagnostics.text = renderDiagnosticLines(diagnosticBuffer.lines())
         if (event is com.livetv.android.domain.vod.ui.VodStartupEvent.FirstFrameRendered) {
-            binding.vodStartupDiagnostics.animate()
-                .alpha(0f)
-                .setDuration(300L)
-                .withEndAction {
-                    binding.vodStartupDiagnostics.visibility = View.GONE
-                    binding.vodStartupDiagnostics.alpha = 1f
-                }
-                .start()
-        } else if (binding.vodStartupDiagnostics.visibility != View.VISIBLE) {
-            binding.vodStartupDiagnostics.alpha = 1f
-            binding.vodStartupDiagnostics.visibility = View.VISIBLE
+            binding.vodStartupDiagnostics.text = renderDiagnosticLines(diagnosticBuffer.lines())
+            fadeStartupDiagnosticsAfterFirstFrame()
+        } else {
+            revealStartupDiagnostics()
+            binding.vodStartupDiagnostics.text = renderDiagnosticLines(diagnosticBuffer.lines())
         }
+    }
+
+    private fun cancelStartupDiagnosticsFade() {
+        if (!::binding.isInitialized) return
+        val animator = binding.vodStartupDiagnostics.animate()
+        animator.setListener(null)
+        animator.cancel()
+        binding.vodStartupDiagnostics.alpha = 1f
+    }
+
+    private fun revealStartupDiagnostics() {
+        cancelStartupDiagnosticsFade()
+        binding.vodStartupDiagnostics.visibility = View.VISIBLE
+    }
+
+    private fun fadeStartupDiagnosticsAfterFirstFrame() {
+        cancelStartupDiagnosticsFade()
+        val view = binding.vodStartupDiagnostics
+        view.visibility = View.VISIBLE
+        val listener = object : AnimatorListenerAdapter() {
+            private var cancelled = false
+
+            override fun onAnimationCancel(animation: Animator) {
+                cancelled = true
+            }
+
+            override fun onAnimationEnd(animation: Animator) {
+                if (cancelled) return
+                view.visibility = View.GONE
+                view.alpha = 1f
+            }
+        }
+        view.animate()
+            .alpha(0f)
+            .setDuration(300L)
+            .setListener(listener)
+            .start()
     }
 
     private fun renderDiagnosticLines(lines: List<String>): CharSequence {
@@ -1036,7 +1064,7 @@ class VodPlayerActivity : AppCompatActivity() {
             logoLoader.shutdown()
         }
         if (::binding.isInitialized) {
-            binding.vodStartupDiagnostics.animate().cancel()
+            cancelStartupDiagnosticsFade()
         }
         if (::playerManager.isInitialized) {
             playerManager.onVodStartupEvent = null

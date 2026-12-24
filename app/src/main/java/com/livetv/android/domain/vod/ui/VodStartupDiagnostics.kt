@@ -15,6 +15,10 @@ enum class VodMediaTrackKind {
 sealed interface VodStartupEvent {
     val generation: Long
 
+    /** 是否开启一次新的起播尝试（保留历史行，仅解除首帧锁定与单次尝试去重）。 */
+    val beginsNewAttempt: Boolean
+        get() = false
+
     data class LookupStarted(
         override val generation: Long,
         val sites: List<String>,
@@ -39,7 +43,29 @@ sealed interface VodStartupEvent {
         override val generation: Long,
         val reasonCode: String,
         val nextSourceLabel: String?,
+    ) : VodStartupEvent {
+        override val beginsNewAttempt: Boolean
+            get() = true
+    }
+
+    data class DirectParseStarted(
+        override val generation: Long,
+        val episodeNumber: Int,
     ) : VodStartupEvent
+
+    data class LineConnecting(
+        override val generation: Long,
+        val lineLabel: String,
+    ) : VodStartupEvent
+
+    data class RetryScheduled(
+        override val generation: Long,
+        val delayMs: Long,
+        val attempt: Int,
+    ) : VodStartupEvent {
+        override val beginsNewAttempt: Boolean
+            get() = true
+    }
 
     data class MediaResolveCompleted(
         override val generation: Long,
@@ -89,12 +115,24 @@ object VodStartupDiagnosticFormatter {
             "已找到候选：$source (${event.elapsedMs.coerceAtLeast(0L)}ms)$suffix"
         }
 
+        is VodStartupEvent.DirectParseStarted ->
+            "正在解析第 ${event.episodeNumber.coerceAtLeast(1)} 集"
+
+        is VodStartupEvent.LineConnecting -> {
+            val line = sanitizeLabel(event.lineLabel, fallback = "自动线路")
+            "正在连接线路：$line"
+        }
+
         is VodStartupEvent.FailoverTriggered -> {
             val code = sanitizeLabel(event.reasonCode, fallback = "RETRY")
             val next = event.nextSourceLabel?.let { sanitizeLabel(it, fallback = "") }
                 ?.takeIf { it.isNotEmpty() }
             if (next != null) "切换备用源 ($code) → $next" else "切换备用源 ($code)"
         }
+
+        is VodStartupEvent.RetryScheduled ->
+            "服务端暂时异常，${event.delayMs.coerceAtLeast(0L)}ms 后重试 " +
+                "(第 ${event.attempt.coerceAtLeast(1)} 次)"
 
         is VodStartupEvent.MediaResolveCompleted -> {
             val suffix = if (event.sessionCacheHit) " · 解析缓存命中" else ""
@@ -172,17 +210,19 @@ class VodStartupDiagnosticBuffer(
     fun startSession(newGeneration: Long) {
         activeGeneration = newGeneration
         firstFrameLocked = false
-        manifestRecorded = false
-        mediaResolveRecordedForAttempt = false
+        resetAttemptDedupe()
         buffer.clear()
+    }
+
+    /** 首帧后的显式重试/换线：保留历史行，仅解除首帧锁定并重置单次尝试去重。 */
+    fun beginAttempt() {
+        firstFrameLocked = false
+        resetAttemptDedupe()
     }
 
     fun append(event: VodStartupEvent): Boolean {
         if (event.generation != activeGeneration || firstFrameLocked) return false
-        if (event is VodStartupEvent.FailoverTriggered) {
-            mediaResolveRecordedForAttempt = false
-            manifestRecorded = false
-        }
+        if (event.beginsNewAttempt) resetAttemptDedupe()
         if (event is VodStartupEvent.MediaResolveCompleted) {
             if (mediaResolveRecordedForAttempt) return false
             mediaResolveRecordedForAttempt = true
@@ -200,6 +240,11 @@ class VodStartupDiagnosticBuffer(
             firstFrameLocked = true
         }
         return true
+    }
+
+    private fun resetAttemptDedupe() {
+        manifestRecorded = false
+        mediaResolveRecordedForAttempt = false
     }
 
     fun lines(): List<String> = buffer.toList()

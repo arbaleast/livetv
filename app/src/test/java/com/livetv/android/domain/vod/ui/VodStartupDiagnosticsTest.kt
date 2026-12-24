@@ -116,4 +116,37 @@ class VodStartupDiagnosticsTest {
         assertTrue(buffer.append(VodStartupEvent.MediaResolveCompleted(5L, 45L, sessionCacheHit = false)))
         assertEquals(3, buffer.lines().size)
     }
+
+    @Test
+    fun `explicit attempt after first frame preserves history and locks again on next first frame`() {
+        val buffer = VodStartupDiagnosticBuffer(maxLines = 4)
+        buffer.startSession(8L)
+        assertTrue(buffer.append(VodStartupEvent.LineConnecting(8L, "优选线路")))
+        assertTrue(buffer.append(VodStartupEvent.FirstFrameRendered(8L)))
+        assertTrue(buffer.firstFrameLocked)
+
+        buffer.beginAttempt()
+
+        assertFalse(buffer.firstFrameLocked)
+        assertTrue(buffer.append(VodStartupEvent.FailoverTriggered(8L, "SWITCH_SOURCE", "高速线路")))
+        assertEquals(3, buffer.lines().size)
+        assertTrue(buffer.lines().any { it.contains("正在连接线路：优选线路") })
+        assertTrue(buffer.lines().last().contains("切换备用源 (SWITCH_SOURCE) → 高速线路"))
+
+        assertTrue(buffer.append(VodStartupEvent.FirstFrameRendered(8L)))
+        assertTrue(buffer.firstFrameLocked)
+        assertFalse(buffer.append(VodStartupEvent.DecoderInitialized(8L, "c2.qti.avc.decoder", 80L)))
+    }
+
+    @Test
+    fun `ordinary late startup events stay rejected after first frame without a new attempt`() {
+        val buffer = VodStartupDiagnosticBuffer(maxLines = 4)
+        buffer.startSession(11L)
+        assertTrue(buffer.append(VodStartupEvent.FirstFrameRendered(11L)))
+
+        assertFalse(buffer.append(VodStartupEvent.LineConnecting(11L, "高速线路")))
+        assertFalse(buffer.append(VodStartupEvent.RetryScheduled(11L, 1_000L, 1)))
+        assertFalse(buffer.append(VodStartupEvent.FirstFrameRendered(12L)))
+        assertEquals(1, buffer.lines().size)
+    }
 }

@@ -181,7 +181,7 @@ internal class VodPlaybackCoordinator(
         fun onStatusChanged(status: VodPlaybackStatus)
         fun onFatalError(reason: String)
         fun onEpisodeStarted(index: Int, episode: VodEpisode)
-        fun onRefetchGeneration(generation: Long)
+        fun onPlaybackSessionStarted(generation: Long)
         fun onStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {}
     }
 
@@ -240,7 +240,13 @@ internal class VodPlaybackCoordinator(
                 override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean) =
                     VodHostWiring.resolverFor(ref.siteKey).resolve(ref, forceRefresh = true)
             }
-            playerManager.playVod(ref, resolver, currentPositionMs())
+            startVodPlayback(
+                ref = ref,
+                resolver = resolver,
+                startPositionMs = currentPositionMs(),
+                session = sessionPlanner.currentSession(),
+                sourceLabel = "${readableSourceDisplayName(ref.siteKey)} · 同源重取",
+            )
             return ++refetchGeneration
         }
 
@@ -265,27 +271,52 @@ internal class VodPlaybackCoordinator(
             }
             if (matchedPlayCandidate != null) {
                 activeEpisodeRef = matchedPlayCandidate.episodeRef
-                playerManager.playVod(
-                    matchedPlayCandidate.episodeRef,
-                    VodHostWiring.resolverFor(matchedPlayCandidate.siteKey),
-                    startPositionMs,
+                startVodPlayback(
+                    ref = matchedPlayCandidate.episodeRef,
+                    resolver = VodHostWiring.resolverFor(matchedPlayCandidate.siteKey),
+                    startPositionMs = startPositionMs,
+                    session = sessionPlanner.currentSession(),
+                    sourceLabel = matchedPlayCandidate.displayName
+                        .ifBlank { readableSourceDisplayName(matchedPlayCandidate.siteKey) },
                 )
                 return
             }
             val index = lineCandidates.indexOfFirst { it.url == target.mediaUrl }
             if (index in lineCandidates.indices && index != activeLineIndex) {
                 activeLineIndex = index
+                callbacks.onStartupEvent(
+                    com.livetv.android.domain.vod.ui.VodStartupEvent.LineConnecting(
+                        generation = sessionPlanner.currentSession(),
+                        lineLabel = target.displayName.ifBlank {
+                            readableSourceDisplayName(target.siteKey)
+                        },
+                    ),
+                )
                 playerManager.switchVodLine(lineCandidates[index].url)
             } else {
                 val ref = activeEpisodeRef ?: currentEpisode()?.ref ?: return
                 val nextRef = ref.copy(siteKey = target.siteKey, sourceId = target.sourceId, providerId = target.providerId)
                 activeEpisodeRef = nextRef
-                playerManager.playVod(
-                    nextRef,
-                    VodHostWiring.resolverFor(target.siteKey),
-                    startPositionMs,
+                startVodPlayback(
+                    ref = nextRef,
+                    resolver = VodHostWiring.resolverFor(target.siteKey),
+                    startPositionMs = startPositionMs,
+                    session = sessionPlanner.currentSession(),
+                    sourceLabel = target.displayName.ifBlank {
+                        readableSourceDisplayName(target.siteKey)
+                    },
                 )
             }
+        }
+
+        override fun onRetryScheduled(delayMs: Long, attempt: Int) {
+            callbacks.onStartupEvent(
+                com.livetv.android.domain.vod.ui.VodStartupEvent.RetryScheduled(
+                    generation = sessionPlanner.currentSession(),
+                    delayMs = delayMs,
+                    attempt = attempt,
+                ),
+            )
         }
 
         override fun requireUserConfirm(reason: String) {
@@ -336,6 +367,9 @@ internal class VodPlaybackCoordinator(
         currentEpisodeNumber = episodeNumber
         val session = sessionPlanner.beginSession(VodEpisodeKey(seasonNumber, episodeNumber))
         activeSession = session
+        playerManager.setVodStartupGeneration(session)
+        callbacks.onPlaybackSessionStarted(session)
+        callbacks.onEpisodeStarted(index, episode)
         traceSessionId = VodTraceRecorder.beginSession(
             generation = session.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
         )
@@ -363,15 +397,41 @@ internal class VodPlaybackCoordinator(
         )
         if (resolvedRef.siteKey.equals("tmdb", ignoreCase = true)) {
             progressiveSessionActive = true
-            callbacks.onEpisodeStarted(index, episode)
             resolveMetadataCandidatesInBackground(index, episodeNumber, resumeMs, session)
             return
         }
 
         activeEpisodeRef = resolvedRef
         scheduleFirstFrameWatchdog(index)
-        playerManager.playVod(resolvedRef, timedResolver(resolvedRef.siteKey, session), resumeMs)
-        callbacks.onEpisodeStarted(index, episode)
+        callbacks.onStartupEvent(
+            com.livetv.android.domain.vod.ui.VodStartupEvent.DirectParseStarted(
+                generation = session,
+                episodeNumber = episodeNumber,
+            ),
+        )
+        startVodPlayback(
+            ref = resolvedRef,
+            resolver = timedResolver(resolvedRef.siteKey, session),
+            startPositionMs = resumeMs,
+            session = session,
+            sourceLabel = readableSourceDisplayName(resolvedRef.siteKey),
+        )
+    }
+
+    private fun startVodPlayback(
+        ref: VodEpisodeRef,
+        resolver: VodSourceResolver,
+        startPositionMs: Long?,
+        session: Long,
+        sourceLabel: String,
+    ) {
+        callbacks.onStartupEvent(
+            com.livetv.android.domain.vod.ui.VodStartupEvent.LineConnecting(
+                generation = session,
+                lineLabel = sourceLabel,
+            ),
+        )
+        playerManager.playVod(ref, resolver, startPositionMs)
     }
 
     /**
@@ -397,7 +457,6 @@ internal class VodPlaybackCoordinator(
             seriesYear = if (seasonNumber >= 2 && seasonAirYear != null) work.year else null,
             verifiedAliases = verifiedAliases,
         )
-        playerManager.setVodStartupGeneration(session)
         activeLookupFuture?.cancel(true)
         activeLookupFuture = lookupExecutor.submit {
             val outcome = runCatching {
@@ -531,10 +590,14 @@ internal class VodPlaybackCoordinator(
         val firstAuto = toAutoCandidate(candidate)
         failoverController.beginPlayback(firstAuto, autoCandidates, durationProvider())
         scheduleFirstFrameWatchdog(index)
-        playerManager.playVod(
-            candidate.episodeRef,
-            timedResolver(candidate.siteKey, session),
-            resumeMs,
+        startVodPlayback(
+            ref = candidate.episodeRef,
+            resolver = timedResolver(candidate.siteKey, session),
+            startPositionMs = resumeMs,
+            session = session,
+            sourceLabel = candidate.displayName.ifBlank {
+                readableSourceDisplayName(candidate.siteKey)
+            },
         )
     }
 
@@ -718,7 +781,7 @@ internal class VodPlaybackCoordinator(
                 VodPlaybackSwitchTrigger.PERSISTENT_PLAYER_FAILURE
         }
         val currentUrl = lineCandidates.getOrNull(activeLineIndex)?.url
-        val decision = failoverController.onPlaybackError(
+        failoverController.onPlaybackError(
             VodPlaybackErrorContext(
                 error = siteError,
                 trigger = trigger,
@@ -730,9 +793,6 @@ internal class VodPlaybackCoordinator(
                 nowMs = clockMs(),
             ),
         )
-        if (decision is VodFailoverDecision.RefetchedSameSource) {
-            callbacks.onRefetchGeneration(decision.generation)
-        }
         return false
     }
 

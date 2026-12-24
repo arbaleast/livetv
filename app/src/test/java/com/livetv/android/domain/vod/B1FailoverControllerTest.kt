@@ -1,5 +1,7 @@
 package com.livetv.android.domain.vod
 
+import com.livetv.android.domain.vod.ui.VodStartupDiagnosticFormatter
+import com.livetv.android.domain.vod.ui.VodStartupEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -21,6 +23,7 @@ class B1FailoverControllerTest {
         var applied: Triple<VodTimelineContinuityAction, String, Long>? = null
         var confirmReason: String? = null
         var fatalReason: String? = null
+        val retrySchedules: MutableList<Pair<Long, Int>> = mutableListOf()
 
         override fun currentPositionMs(): Long = positionMs
         override fun currentDurationMs(): Long? = durationMs
@@ -38,6 +41,9 @@ class B1FailoverControllerTest {
         }
         override fun requireUserConfirm(reason: String) { confirmReason = reason }
         override fun reportFatal(reason: String) { fatalReason = reason }
+        override fun onRetryScheduled(delayMs: Long, attempt: Int) {
+            retrySchedules += delayMs to attempt
+        }
     }
 
     private fun candidate(
@@ -417,6 +423,32 @@ class B1FailoverControllerTest {
         assertTrue(switched is VodFailoverDecision.Switched)
         assertEquals("ncat22", (switched as VodFailoverDecision.Switched).targetSiteKey)
         assertEquals("备线一", controller.currentStatus().currentSourceDisplayName)
+    }
+
+    @Test
+    fun `5xx backoff schedules a visible sanitized startup diagnostic`() {
+        val (controller, surface, _) = fixture()
+        val current = candidate("ikanbot", "ik-1", displayName = "主线一")
+        controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
+
+        val backoff = controller.onPlaybackError(
+            error(VodSiteError.HttpStatus(503, VodRequestStage.MEDIA), evidence = true),
+        )
+
+        assertTrue(backoff is VodFailoverDecision.RetryWithBackoff)
+        val scheduled = surface.retrySchedules.single()
+        assertEquals(1, scheduled.second)
+        val line = VodStartupDiagnosticFormatter.format(
+            VodStartupEvent.RetryScheduled(
+                generation = 1L,
+                delayMs = scheduled.first,
+                attempt = scheduled.second,
+            ),
+        )
+        assertTrue(line.contains("ms 后重试"))
+        assertTrue(line.contains("第 1 次"))
+        assertFalse(line.contains("://"))
+        assertFalse(line.contains("token", ignoreCase = true))
     }
 
     @Test

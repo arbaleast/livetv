@@ -52,6 +52,9 @@ interface VodPlaybackSurface {
 
     /** 无任何可用动作时向 UI 报错。 */
     fun reportFatal(reason: String)
+
+    /** 5xx 退避重试已排期；仅通知脱敏诊断，不参与重试裁决。 */
+    fun onRetryScheduled(delayMs: Long, attempt: Int) {}
 }
 
 /** 一次播放错误的上下文；所有字段都是脱敏值或时长，不含 URL/凭据。 */
@@ -401,6 +404,10 @@ class VodPlaybackFailoverController(
                     durationMs = delayMs.coerceAtLeast(0L),
                 )
                 emitNotice("当前线路服务暂时异常，正在重试")
+                surface.onRetryScheduled(
+                    delayMs = delayMs,
+                    attempt = serverErrorRetryAttempt,
+                )
                 return VodFailoverDecision.RetryWithBackoff(
                     delayMs = delayMs,
                     attempt = serverErrorRetryAttempt,
