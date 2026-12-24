@@ -29,6 +29,8 @@ aliases: ["/docs/develop/parameters"]
 
 ### 原生播放、重定向与广告静音
 
+> 本表参数对应[Media3 通用原生播放内核]({{< relref "/docs/develop/player/media3-pipeline" >}})、[MGTV 播放接入与 CDN 回源安全]({{< relref "/docs/develop/player/mgtv-playback" >}})与[端侧 KWS 广告自动静音]({{< relref "/docs/develop/player/ad-audio-mute" >}})的编码落地；[Anime4K 实时超分]({{< relref "/docs/develop/player/video-enhancement" >}})的着色器与模型内部实现常量归该专题页。
+
 | 参数 / 规则 | 当前设定值 | 归属类 / 配置文件 | 作用说明 |
 |---|---|---|---|
 | **单源退避重试延迟** | `1500 ms` → `3000 ms`（最多 2 次） | `player/RetryPolicy` | 常规网络波动或 `500/503` 时退避重连，耗尽后切备用源 |
@@ -84,7 +86,7 @@ aliases: ["/docs/develop/parameters"]
 | `CONNECT_TIMEOUT_MS` | `5000 ms`（5 秒） | `data/cctv/CctvEpgHttpClient` | EPG 接口连接超时，对齐 `CctvDnHttpClient`，超时即按未命中隐藏 |
 | `READ_TIMEOUT_MS` | `8000 ms`（8 秒） | `data/cctv/CctvEpgHttpClient` | EPG 接口读取超时 |
 | `MAX_RESPONSE_BYTES` | `512 * 1024`（512 KB） | `data/cctv/CctvEpgHttpClient` | 响应体字节上限，超限归类 `ResponseTooLarge`，不并入网络错误 |
-| `EPG_CACHE_TTL_MS` | `10 * 60 * 1000 ms`（10 分钟） | `data/cctv/CctvEpgStore` | 进程内节目缓存有效期，覆盖一次直播窗口后判过期重取 |
+| `EPG_CACHE_TTL_MS` | `10 * 60 * 1000 ms`（10 分钟） | `data/cctv/CctvEpgStore` | 进程内节目缓存有效期，缓存有效期内复用，过期后重新抓取 |
 | `NEXT_DAY_HOUR` | `21`（北京时间 21 点） | `data/cctv/CctvEpgRepository` | 晚间抓取窗口起点，到点后当日一档补拉次日 |
 | `EARLY_MORNING_END_HOUR` | `5`（北京时间 5 点） | `data/cctv/CctvEpgRepository` | 凌晨跨日边界，未命中时懒补前一日起点 |
 | `SKIP_EPG_ID` | `cctv4k` | `data/cctv/CctvEpgRepository` | 点播轮播频道，无节目单，直接跳过不抓取 |
@@ -124,8 +126,11 @@ aliases: ["/docs/develop/parameters"]
 | `stage_text_micro` / `caption` / `body` / `subtitle` / `title` / `headline` | `11` / `12` / `13` / `14` / `16` / `22 sp` | `res/values/dimens.xml` | 共享字阶六档 |
 | `PlayerLoadingDebounceController` 缓冲确认延迟 / 最短展示 | `250 ms` / `300 ms` | `ui/shared/playerloading/PlayerLoadingDebounceController` | 内置于 `WhaleLoadingView`；`BUFFERING` 与 `backgroundLit = true` 延迟确认，加载态展示后至少保留窗口，避免瞬时抖动闪烁 |
 | `LoadingVisualTier` 尺寸判定 | 高度 `< 180 dp` 为 `PIP`；`tv` 变体且高度 `≥ 180 dp` 为 `TV`；手机高度 `≥ 420 dp` 或高度 `≥ 300 dp` 且宽高比 `≥ 1.7` 为 `FULL`；其余为 `COMPACT` | `ui/shared/playerloading/PlayerLoadingState` | 按 `loadingVariant` 与容器实际宽高分 `PIP` / `COMPACT` / `FULL` / `TV` 四档 |
-| `LoadingVisualTier` 动图尺寸 / 圆角 | `PIP` 隐藏动图；`76 dp` / `16 dp`；`110 dp` / `20 dp`；`144 dp` / `24 dp` | `ui/shared/playerloading/WhaleLoadingView` | `centerCrop` 裁切，播中缓冲时叠加圆角半透明深色衬底、`#1AFFFFFF` 极淡描边与微弱阴影 |
-| 通用加载动图资源 | `res/drawable-nodpi/loading_whale.gif`（`640 × 360`，12 帧） | `ui/shared/playerloading/AnimatedLoadingDrawableFactory` | 逻辑名 `R.drawable.loading_whale`；API 28+ 后台异步 `ImageDecoder` + `OnHeaderDecodedListener` 降采样，API < 28 用 `Movie` 解码 GIF |
+| `LoadingVisualTier` 动图尺寸 / 圆角 | `PIP` 隐藏动图；`76 dp` / `16 dp`；`110 dp` / `20 dp`；`144 dp` / `24 dp` | `ui/shared/playerloading/WhaleLoadingView` | `centerCrop` 裁切 + 纯透明圆角轮廓裁切，无描边、无阴影、无深色衬底 |
+| 加载动图列与日志锚点 | 底边均距容器底部 `92 dp + bottomSafeInset`，日志左边距 `16 dp + leftSafeInset`，日志最多 `6` 行、淡出 `300 ms` | `ui/shared/playerloading/UniversalPlayerLoadingOverlay` | 动图列锚点与日志高度解耦，日志行数变化或淡出不推动动图列移动；日志宽度按容器宽度与动图档位约束以避免与动图列重叠 |
+| 通用加载动图资源（女仆款） | `res/drawable-nodpi/loading_whale_frame_00.png` 至 `loading_whale_frame_07.png` + `res/drawable/loading_whale_frames.xml`：`324 × 324`，8 帧，300 ms / 帧，RGBA 真 Alpha，无限循环 | `ui/shared/playerloading/AnimatedLoadingDrawableFactory` | `LoadingCharacterStyle.MAID`；后台异步解码 `AnimationDrawable`，低内存或解码失败降级为简约转圈 |
+| 通用加载动图资源（卫衣款） | `res/drawable-nodpi/loading_hoodie_frame_00.png` 至 `loading_hoodie_frame_07.png` + `res/drawable/loading_hoodie_frames.xml`：`332 × 332`，8 帧，300 ms / 帧，RGBA 真 Alpha，无限循环 | `ui/shared/playerloading/AnimatedLoadingDrawableFactory` | `LoadingCharacterStyle.HOODIE`；与女仆款共用解码与停帧释放链路 |
+| 加载动图样式偏好 | `loading_character_style`：`maid`（默认）/ `hoodie` | `ui/shared/PlayerUiPreferences`、`ui/vod/VodMetadataSettingsDialog` | 持久化于 `livetv_mobile_ui`，双端设置弹窗点击即写入并即时生效 |
 | `cb_tv_text_channel_number` / `program_title` / `program_time` / `subtitle` | `34` / `26` / `18` / `15 sp` | `res/values/dimens.xml` | TV 独立字阶四档 |
 | TV 频道砖尺寸 | `313 dp × 176 dp` | `ui/ChannelCardPresenter` | TV 首页双色渐变频道砖固定尺寸，比例 `16:9` |
 | 手机首页频道砖比例 | `16:10` | `ui/mobile/MobileChannelBrickLayout` | 手机双色渐变频道砖容器比例 |

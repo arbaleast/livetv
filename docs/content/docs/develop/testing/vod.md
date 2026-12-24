@@ -4,8 +4,10 @@ linkTitle: 点播多源测试与验收
 description: 元数据归并、统一剧集、按集候选、自动故障转移与界面纯净度的验收口径
 weight: 4
 aliases:
-  - "/docs/develop/vod-verification"
+params:
+  doc_status: implemented
 ---
+  - "/docs/develop/vod-verification"
 
 本页说明点播在元数据、统一剧集、按集候选、自动会话与界面纯净度上的验收口径。界面与交互见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，数据模型见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，提供者解析见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，播放过程见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 

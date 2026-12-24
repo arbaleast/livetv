@@ -85,9 +85,7 @@ class VodStartupSessionWiringTest {
             .substringBefore("    private fun syncHeaderAndTransport(")
         assertTrue(reset.contains("sessionGeneration = generation"))
         assertTrue(reset.contains("diagnosticBuffer.startSession(generation)"))
-        assertTrue(reset.contains("cancelStartupDiagnosticsFade()"))
-        assertTrue(reset.contains("binding.vodStartupDiagnostics.text = \"\""))
-        assertTrue(reset.contains("binding.vodStartupDiagnostics.visibility = View.GONE"))
+        assertTrue(reset.contains("binding.universalLoadingOverlay.setDebugLogs(\"\")"))
         assertTrue(activity.contains("override fun onPlaybackSessionStarted(generation: Long)"))
         assertFalse("Activity 不得再自行递增世代", activity.contains("sessionGeneration++"))
         assertFalse("旧的回写回调必须移除", activity.contains("onRefetchGeneration"))
@@ -162,16 +160,49 @@ class VodStartupSessionWiringTest {
     @Test
     fun `first frame fade is cancel safe and never hides a newly revealed diagnostic view`() {
         val activity = activity()
-        val fade = activity
-            .substringAfter("private fun fadeStartupDiagnosticsAfterFirstFrame()")
-            .substringBefore("    private fun renderDiagnosticLines(")
-        assertFalse("withEndAction 在 cancel 后仍可能把新显示的视图设为 GONE", activity.contains("withEndAction"))
+        val overlay = read("src/main/java/com/livetv/android/ui/shared/playerloading/UniversalPlayerLoadingOverlay.kt")
+        val layout = read("src/main/res/layout/activity_vod_player.xml")
+        val fade = overlay
+            .substringAfter("fun fadeOutDebugLogs(")
+            .substringBefore("    /** 取消淡出动画")
+        assertFalse("Activity 不得另建重复诊断日志视图", activity.contains("vodStartupDiagnostics"))
+        assertFalse("布局不得再保留重复诊断日志视图", layout.contains("vodStartupDiagnostics"))
+        assertFalse("withEndAction 在 cancel 后仍可能把新显示的视图设为 GONE", overlay.contains("withEndAction"))
         assertTrue(fade.contains("AnimatorListenerAdapter"))
         assertTrue(fade.contains("onAnimationCancel"))
         assertTrue(fade.contains("if (cancelled) return"))
-        assertTrue(activity.contains("animator.setListener(null)"))
+        assertTrue(overlay.contains("debugLogsView.animate().setListener(null).cancel()"))
+        assertTrue(activity.contains("binding.universalLoadingOverlay.setDebugLogs(renderDiagnosticLines(diagnosticBuffer.lines()))"))
+        assertTrue(activity.contains("binding.universalLoadingOverlay.fadeOutDebugLogs()"))
         assertTrue(activity.contains("if (event.generation != diagnosticBuffer.activeGeneration) return"))
         assertTrue(activity.contains("if (event.beginsNewAttempt) diagnosticBuffer.beginAttempt()"))
-        assertTrue(activity.contains("revealStartupDiagnostics()"))
+    }
+
+    @Test
+    fun `seek buffering logs real media3 load callbacks and fades out on ready`() {
+        val activity = activity()
+        val strings = read("src/main/res/values/strings.xml")
+        val buffering = activity
+            .substringAfter("Player.STATE_BUFFERING -> {")
+            .substringBefore("Player.STATE_READY -> {")
+        val ready = activity
+            .substringAfter("Player.STATE_READY -> {")
+            .substringBefore("else -> Unit")
+        assertFalse("缓冲态不得写入静态占位文案", buffering.contains("setDebugLogs("))
+        assertFalse("静态占位字符串应已移除", strings.contains("name=\"vod_seek_buffering_log\""))
+        assertTrue(activity.contains("override fun onLoadStarted("))
+        assertTrue(activity.contains("override fun onLoadCompleted("))
+        assertTrue(activity.contains("override fun onLoadError("))
+        assertTrue(activity.contains("override fun onVideoDecoderInitialized("))
+        assertTrue(activity.contains("seekDiagnosticBuffer.onLoadStarted("))
+        assertTrue(activity.contains("loadEventInfo.loadTaskId"))
+        assertTrue(activity.contains("seekDiagnosticBuffer.onLoadCompleted("))
+        assertTrue(activity.contains("seekDiagnosticBuffer.onLoadError("))
+        assertTrue(activity.contains("seekDiagnosticBuffer.onDecoderInitialized(decoderName, initializationDurationMs)"))
+        assertTrue(activity.contains("(playerPlaybackState == Player.STATE_BUFFERING || seekBufferingLogVisible)"))
+        assertTrue(activity.contains("binding.universalLoadingOverlay.setDebugLogs(\n            renderDiagnosticLines(seekDiagnosticBuffer.lines()),\n        )"))
+        assertTrue(ready.contains("if (seekBufferingLogVisible)"))
+        assertTrue(ready.contains("seekDiagnosticBuffer.clear()"))
+        assertTrue(ready.contains("binding.universalLoadingOverlay.fadeOutDebugLogs()"))
     }
 }

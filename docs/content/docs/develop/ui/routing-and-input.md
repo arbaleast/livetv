@@ -4,6 +4,8 @@ linkTitle: 双端界面与按键
 description: MainActivity 如何分流电视与触控设备、遥控器按键在 dispatchKeyEvent 拦截的原因、300 ms 连按防抖与手机端画中画策略
 weight: 60
 aliases: ["/docs/ui-routing", "/docs/dev/ui-routing"]
+params:
+  doc_status: implemented
 ---
 
 LiveTV 用同一个安装包同时服务两套截然不同的交互方式：电视端只有遥控器的上下左右、确认与返回键，交互围绕“焦点高亮在哪”运转；手机与平板端没有焦点框，交互围绕手指滑动手势、浮层自动收起与横竖屏旋转运转。

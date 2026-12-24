@@ -3,6 +3,8 @@ title: 视觉基线、焦点体系与浮层共用边界
 linkTitle: 视觉基线与焦点体系
 description: Cinematic Broadcast 落地后双端界面的纯黑画布、零蓝控件语义、四层语义色、频道身份渐变、焦点四态与浮层安全区现状
 weight: 55
+params:
+  doc_status: implemented
 ---
 
 LiveTV 双端界面的现状基线是 Cinematic Broadcast：纯黑画布、控件语义零蓝，频道身份色只来自 `ChannelCardPalette` 的确定性双色渐变。电视端与手机端共用同一组资源定义和部分布局，按端读取各自的语义层。双端入口分流与按键仲裁见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，节目单界面见[电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}})与[手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}})。运行期取值集中在[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本页只写符号名与必要的量级。

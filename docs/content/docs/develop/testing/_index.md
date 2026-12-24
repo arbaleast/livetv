@@ -18,7 +18,7 @@ LiveTV 是单 `app` 模块。直播画质与切台时序在模拟器上容易失
 
 ### L1 单元测试
 
-`app/src/test/` 现有约 112 个测试类、970 余个 `@Test`（复核命令：`find app/src/test -name "*Test.kt" | wc -l`、`grep -rn "@Test" app/src/test --include="*.kt" | wc -l`，数字随迭代增长，以复核命令为准），按源码顶层包覆盖全部核心策略：
+`app/src/test/` 现有约 192 个测试类、1600 余个 `@Test`（复核命令：`find app/src/test -name "*Test.kt" | wc -l`、`grep -rn "@Test" app/src/test --include="*.kt" | wc -l`，数字随迭代增长，以复核命令为准），按源码顶层包覆盖全部核心策略：
 
 | 测试包路径 | 测试类数 | 核心覆盖内容与代表测试类 |
 |---|---|---|

@@ -2,45 +2,28 @@
 title: VOD 续播与观看历史设计（规划修订中）
 linkTitle: VOD 续播与观看历史
 description: 点播进度记忆、观看历史与跨站降级恢复的规划修订方案，尚未实现
-weight: 72
+weight: 100
 params:
   doc_status: planned
 ---
 
-> [!IMPORTANT]
-> 本页所有条款均为规划修订中（未实现）的设计基线，已合并两轮交叉评审意见完成终版修订，等待人工审核。审核通过前不得依据本页修改业务代码或单元测试；现行已实现契约以[VOD 播放链路]({{< relref "/docs/develop/player/vod-playback" >}})与[VOD 交互]({{< relref "/docs/develop/ui/vod-interaction" >}})为准。
+> [!IMPORTANT] 规划中
+>
+> 本页所有条款均为规划修订中（未实现）的设计基线，等待人工审核；审核通过前不得依据本页修改业务代码或单元测试。当前 `VodLocalLibraryStore.kt` 仍为 `v1` 控制字符分隔与 `SharedPreferences.apply()` 实现，现行已实现契约以[VOD 播放链路]({{< relref "/docs/develop/player/vod-playback" >}})、[VOD 交互]({{< relref "/docs/develop/ui/vod-interaction" >}})与[VOD 数据模型与来源]({{< relref "/docs/develop/data/vod" >}})为准。
+>
+> **落地后毕业规则**：规划实现合入主干后，存储契约迁入[VOD 数据模型与来源]({{< relref "/docs/develop/data/vod" >}})、跨会话续播裁决迁入[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})、双端历史交互迁入[点播交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，本页转入[历史档案]({{< relref "/docs/archive" >}})。
 
-## 1. 范围与源码契约核对
+## 1. 范围与现状边界
 
-本页覆盖点播（VOD）单集进度记忆、观看历史展示与换源恢复，严格排除直播流。所有设计决策以当前仓库真实类契约为准；评审意见中假设的名称或职责与仓库不一致时，在本页对齐并在交付说明的源码契约偏差清单中列出。
+本页覆盖点播（VOD）单集进度记忆、观看历史展示与换源恢复，严格排除直播流。现行会话控制、起播位置注入、故障切源与类职责以[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})和[VOD 数据模型与来源]({{< relref "/docs/develop/data/vod" >}})为唯一权威，本页不重复盘点 `VodSessionController`、`PlayerManager`、`VodPlaybackCoordinator` 与 `VodLocalLibraryStore` 的现有签名和线程模型。
 
-### 1.1 现有类职责与线程模型
+与规划直接相关的现状约束：
 
-| 类与位置 | 真实签名与职责 | 线程模型 | 与本方案的关系 |
-| --- | --- | --- | --- |
-| `data.vod.VodLocalLibraryStore` | `VodLocalLibraryStore(backend: VodKeyValueBackend, clockMs: () -> Long = System::currentTimeMillis, maxHistoryEntries: Int = DEFAULT_MAX_HISTORY)`；提供 `loadFavorites`、`toggleFavorite`、`loadWatchHistory`、`findProgress(workId)`、`recordWatchProgress(workId, seasonNumber, episodeNumber, positionMs)`、`clearAll`；`DEFAULT_MAX_HISTORY = 100`；独立 `vod_local_library_prefs`，以控制字符分隔的单键文本存储 | 调用线程直接读写 `SharedPreferences.apply()`，当前无独立 IO 调度 | 唯一持久化载体，扩展为单键 JSON + 应用级串行 IO 写入队列，不引入 Room / DataStore / 独立文件后端 |
-| `data.vod.VodKeyValueBackend` | `getString(key: String): String?`、`putString(key: String, value: String?)` | 由后端实现决定；生产实现为 `SharedPreferences.apply()`，单测注入内存实现 | 保留作为 Store 的可测键值边界 |
-| `ui.vod.VodPlaybackCoordinator` | `internal class VodPlaybackCoordinator(context, work: VodWorkSummary, ordered: List<VodEpisode>, seasonNumber, seasonAirYear, verifiedAliases, playableIndex, playerManager, positionProvider: () -> Long, durationProvider: () -> Long?, offlineProvider: () -> Boolean, callbacks, clockMs = SystemClock.elapsedRealtime(), logSink, clickAtMs)`；持有 `VodLocalLibraryStore`、`VodPlaybackFailoverController`；现有 `startEpisode(index, startPositionMs)`、`saveProgress(positionMs)`、`onReady()`、`onSeekStarted()`、`onSeekCompleted()`、`onEnded()`、`onHostStopped()` | 主线程为主；`lookupExecutor` 为三条后台解析线程；`mainHandler` 回主线程 | 唯一恢复位置裁决入口，承载会话级内存快照与提交决策；`startEpisode` 现直接调用 `findProgress(work.workId)`，`saveProgress` 现直接调用 `recordWatchProgress` |
-| `domain.vod.VodSessionController` | `VodSessionController(candidates, sessionGeneration, clockMs, rateLimitCooldownMs)`；持有 `var resumePositionMs: Long? private set`、`notePosition(positionMs)`、`initial(startPositionMs)`、`switchTo(url)`、`onLineFailure`、`onForbidden`、`onRateLimited`、`onReResolveResult`、`onEnded`、`Decision.PlayLine(startPositionMs, ...)`；`companion clampResumePosition(positionMs, durationMs: Long?)` | 纯 Kotlin、无线程约束，由 `PlayerManager` 在主线程调用 | 已承担同集换源/自动故障切源时的会话续播位置，复用而不另建位置管理器 |
-| `player.PlayerManager` | `fun playVod(ref: VodEpisodeRef, resolver: VodSourceResolver, startPositionMs: Long? = null)`；私有 `prepareVod(url, startPositionMs, isRetry)` 先归一 `C.TIME_UNSET` 与 `C.TIME_END_OF_SOURCE` 为 null，再执行 `VodSessionController.clampResumePosition` 与 `setMediaSource(mediaSource, position)` + `prepare()`；`handleVodPlaybackError` 仅在 `vodCurrentLineReady` 或 `currentPosition > 0` 时 `notePosition` | 主线程播控，`vodResolutionExecutor` 异步解析后回主线程 | 只在准备阶段被动接收起播位置，禁止反向读取 Store、禁止在 `STATE_READY` 后二次 seek |
-| `domain.vod.ui.VodUpNextCountdownPolicy` | `evaluate(hasNextEpisode, durationMs, positionMs, isNormalPlaying, isScrubbing, isEnded, autoAdvanceCancelled, entryDismissed, previousState)` → `VodUpNextState(phase, remainingSeconds, progress, shouldAutoAdvance)`；`revealWindowMs` 按片长分段露出，临尾 10 秒倒计时；`computeLiftTranslationY` 处理底栏避让 | 纯 Kotlin 无副作用 | 已看完条目的下一集入口与自动连播直接复用，不另造连播策略 |
-| `domain.vod.VodCrossSiteMatcher` | `match(request: VodCrossSiteRequest, candidates: List<VodCrossSiteCandidate<T>>)` → `VodCrossSiteMatchResult`；硬条件为规范化片名与可信年份，并校验媒体类型、季集、版本标记与 `selectedSources` 唯一性；多来源返回 `AMBIGUOUS` 且 `selected` 为空 | 纯 Kotlin 无网络、无 Android 依赖 | 原站点不可用时的唯一严格匹配裁决器，禁止静默选首条 |
-| `ui.vod.VodPlayerActivity` | 承载 `VodPlaybackCoordinator` 与 `MobilePlayerChromeController`；250 ms `PROGRESS_TICK_MS` 循环读取 `exo.currentPosition` / `duration` 并派发 `VodPlaybackEvent.Progress`；`onPause()` 仅释放手势，`onStop()` 与 `onDestroy()` 均调用 `coordinator.onHostStopped()`；返回键由 `VodBackStackPolicy.resolve` 处理；未覆写 `dispatchKeyEvent` | Activity 主线程 | 仅转发采样与生命周期事件、触发 flush；不持有持久化协程作用域，不直接写盘 |
-| TV 与手机端 VOD 入口 | TV 端 `ui.MainBrowseFragment` 的 `TvAction.VOD` 打开 `ui.vod.VodCatalogActivity`（顶栏含标题、搜索、设置与 `vodCategoryTabs`）；手机端 `ui.mobile.MobileMainActivity` 的 `PAGE_VOD` 页由 `ui.vod.VodCatalogPaneController` 承载（含内联分类栏、搜索与设置；横屏时复用 `hsvHomeVodSubtabs`）；详情页 `ui.vod.VodDetailActivity` 展示进度与剧集抽屉 | 主线程 UI，列表/详情解析在 `Dispatchers.IO` | 历史入口挂载点：TV 端 `VodCatalogActivity` 顶栏，手机端 `VodCatalogPaneController` 顶栏 |
+- 同集换源位置已由 `VodSessionController.resumePositionMs` 与 `notePosition` 维护，`PlayerManager.prepareVod` 在准备阶段注入起播位置、`STATE_READY` 仅门控有效位置采样，因此不新增会话内位置管理器，也不在 `STATE_READY` 二次 seek。
+- `VodLocalLibraryStore` 以 `vod_local_library_prefs` 保管 `VodLocalWatchHistory`（控制字符分隔、`SharedPreferences.apply()`），历史页与续播胶囊尚未实现；现仅在目录与详情页展示 `findProgress` 进度。
+- `VodKeyValueBackend` 仅有 `getString` / `putString`，电影季集规范为 `seasonNumber = 1, episodeNumber = 1`，旧 `workId` 为不含 `siteKey:` 的裸逻辑键；TV 与手机端历史入口分别落在 `VodCatalogActivity` 与 `VodCatalogPaneController` 顶栏。
 
-### 1.2 评审假设与真实契约偏差
-
-| 评审表述 | 仓库现状 | 本页对齐方式 |
-| --- | --- | --- |
-| `VodResumeTracker` 作为独立状态模块 | 仓库不存在该类；同集位置已由 `VodSessionController.resumePositionMs` 与 `notePosition` 维护 | 不新增 `VodResumeTracker` 类，见下一节抽象收敛结论 |
-| `VodWatchHistoryEntry` 为待建模型 | 现存 `VodLocalWatchHistory(workId, seasonNumber, episodeNumber, positionMs, updatedAt)`，仅存逻辑键与毫秒进度，无时长、标题、海报、完成态与版本 | 以新增单键 JSON 契约取代分隔文本存储；旧键无损迁移 |
-| `PlayerManager` 在 `STATE_READY` 参与恢复 seek | 实际在 `prepareVod` 阶段通过 `setMediaSource(mediaSource, position)` 注入，`STATE_READY` 仅用于门控有效位置采样 | 固化现有职责，禁止新增 `STATE_READY` 二次 seek |
-| `VodPlayerActivity` 自行处理返回键与 D-Pad | 返回键走 `VodBackStackPolicy`，未覆写 `dispatchKeyEvent`；播放器控制条与按键由 `MobilePlayerChromeController` 接管 | 续播胶囊只消费自身动作按钮焦点，不改变全局按键分发 |
-| 历史页与续播提示条已存在 | 现仅在 `VodCatalogPaneController` 与 `VodDetailActivity` 展示 `findProgress` 进度；无独立历史页，也无续播胶囊 | 规划新增历史页与轻量胶囊，并明确为未实现 |
-| 电影的 `seasonNumber` 与 `episodeNumber` 为 `0/0` | `VodDetailActivity.openPlayer` 默认 `activeSeasonNumber = 1`，`VodPlaybackCoordinator.startEpisode` 的集号回退为 `index + 1`，单集电影实际为 `1/1`；`VodLocalWatchHistory` 仅校验 `seasonNumber >= 0` 且 `episodeNumber >= 1` | 电影固定规范为 `seasonNumber = 1, episodeNumber = 1`，由 `VodResumePolicy` 校验不变量 |
-| `VodKeyValueBackend` 支持同步 `commit()` | 现仅有 `getString` 与 `putString`，生产实现为 `SharedPreferences.edit().apply()`；`PlayerManager` 也未暴露 `resumePositionMs` 读取接口 | 扩展可选同步落盘语义与只读位置访问器，见第 4.2 节与第 5.1 节 |
-
-### 1.3 抽象收敛：不新增 `VodResumeTracker`
+### 1.1 抽象收敛：不新增 `VodResumeTracker`
 
 `VodSessionController` 已在同一播放会话内持有 `resumePositionMs`，并在 `initial`、`switchTo`、`onRateLimited`、`onReResolveResult`、`advanceOrFatal` 中统一输出 `Decision.PlayLine(startPositionMs)`；`PlayerManager` 的 `prepareVod` 与错误处理已基于此完成夹紧与位置采样。再建 `VodResumeTracker` 会与 `resumePositionMs` 形成双写源，增加同集换源时新旧位置竞争的风险。
 
@@ -48,16 +31,6 @@ params:
 
 1. 纯 Kotlin 策略对象 `VodResumePolicy`：集中主键生成、阈值判定、完成判定、LRU 淘汰、恢复守卫判定与 JSON 编解码，全部可 JVM 单测。
 2. `VodPlaybackCoordinator` 内的会话内存快照 `ProgressSample` 与 `CommitIntent` 状态：复用 `positionProvider`、`durationProvider` 与 `VodSessionController.notePosition`，仅新增采样与防抖决策，不新增持久层或线程调度类。
-
-### 1.4 源码契约核对补充表
-
-| 核查项 | 仓库真实结论 | 对本方案的约束 |
-| --- | --- | --- |
-| `VodWorkSummary` 与详情/播放入口模型字段 | `VodWorkSummary` 提供 `siteKey`、`workId`、`categoryId`、`title`、`posterUrl`、`detailPageUrl`、`badgeText`、`subtitle`、`year`、`area`、`genres`、`tmdbRating`、`doubanRating`、`titleLogoUrl`，不含 `tmdbId` 与 `mediaType`；`VodWorkDetail` 另含 `synopsis`、`seasons`、`metaTags`、`verifiedAliases`、`sourcesState`，同样不含二者。`data.vod.VodDiscoveryItem` / `VodDiscoveryDetail` 另有 `canonicalId = "tmdb:<type>:<id>"`、`mediaType`、`tmdbId`、`doubanId`，`domain.vod.VodExternalId` 含 `tmdbId`、`doubanId`、`imdbId`、`verified` | `identity` 解析器落在纯 Kotlin `domain.vod.VodResumePolicy`，入参取 `(siteKey, workId, categoryId)` 及可选的 `tmdbId` / `VodCrossSiteMediaType`；TMDB 入口由 `VodCatalogPaneController` / `VodSearchActivity` 将 `VodDiscoveryItem.mediaType` 写入 `categoryId`、`tmdbId` 写入 `workId`、`siteKey` 固定为 `"tmdb"`，据此还原 `tmdb:movie:<id>` 或 `tmdb:tv:<id>`；非 TMDB 入口生成 `site:<siteKey>:<workId>` |
-| 旧 `workId` 格式与电影季集值 | `VodLocalWatchHistory.workId` 在 `VodCatalogPaneController.resolvePrimaryPlayTarget`、`VodSearchActivity`、`VodDetailActivity.resolvePrimaryEpisode` 与 `VodPlaybackCoordinator.startEpisode` 中均为不含 `siteKey:` 前缀的裸逻辑键：TMDB 发现链路用纯数字 `tmdbId`，站点加载器用站点 ID，单测样例使用 `"tmdb:tv:101"` / `"tmdb:movie:202"`。电影经 `VodDetailActivity.openPlayer` 传 `activeSeasonNumber = 1`，`VodPlaybackCoordinator.startEpisode` 的集号回退为 `index + 1`，即 `1/1` | 迁移不伪造 `site:` 前缀，裸键归入 `legacy:<workId>`；电影键规范固化为 `1/1`，与 `VodLocalWatchHistory` 不变量和既有调用方一致 |
-| `VodLocalLibraryStore` 实例化与 `clearAll()` | `VodHostWiring.localLibraryStore(context)` 以 `@Volatile` 字段加同步双重检查锁构造 `VodLocalLibraryStore(context.applicationContext)`，三个现有业务调用方均经此入口；`clearAll()` 同时移除 `vod_favorites_v1` 与 `vod_watch_history_v1` | 沿用进程级单例并补齐 Store 内 `Mutex`、内存快照与水合门控；历史页清空必须走新增 `clearWatchHistory()`，不得复用 `clearAll()` |
-| `VodPlaybackCoordinator` 与会话位置接口 | `VodSessionController.resumePositionMs` 为 `var ... private set`，仅 `PlayerManager` 在 `switchVodLine` 与错误处理中调用 `notePosition` 并在重试时读取；`PlayerManager` 现仅暴露 `currentVodLines()`、`currentVodLineIndex()` 与 `currentVodPageUrl()`，Coordinator 没有读取 `resumePositionMs` 的接口 | 新增 `PlayerManager.currentVodResumePositionMs()` 只读访问器与 `noteVodPosition(positionMs)` 受世代保护的写入口，使同集换源位置由 `VodSessionController` 单源提供，消除与 Store 的双源歧义 |
-| `VodKeyValueBackend` 与跨站候选发现 | `VodKeyValueBackend` 仅有 `getString(key)` / `putString(key, value)`，生产后端用 `SharedPreferences.apply()`，无同步 `commit()`；仓库已有 `data.vod.VodWorkCandidateResolver`（按 `VodWorkLookupRequest` 反查三站、含 `stageBTimeoutMs` 与在途去重/取消）、`domain.vod.VodCrossSiteMatcher` 与 `domain.vod.ui.VodMultiSiteUiPolicy` | 扩展可选 `commit(key, value): Boolean` 供 IO 串行队列同步落盘；P4 复用 `VodWorkCandidateResolver` 与 `VodCrossSiteMatcher`，仅在其上定义轻量 `VodCrossSiteCandidateProvider` 接口与确认弹窗状态机 |
 
 ## 2. 数据模型与持久化契约
 
@@ -211,12 +184,14 @@ Store 内部使用单个 `Mutex`（或单消费者 `Channel` / `Dispatchers.IO.l
 
 ## 5. 恢复位置唯一裁决
 
+与[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})的硬切线：`vod-playback.md` 第 5 节负责单次播放会话内同源重解析、同站换源与跨站故障转移的进度保持基线；本节与第 7 节只写跨播放会话的续播裁决与 `v2` 持久化增量，会话内既有位置证据、时长夹紧与续播约束直接以 `vod-playback.md` 为准，不在此重复。
+
 ### 5.1 四级优先级
 
 `VodPlaybackCoordinator` 是起播恢复位置的唯一裁决入口，`startEpisode(index, startPositionMs)` 按以下固定优先级求值：
 
 1. 用户明确指定的起播位置，包括「从头播放」（`0L`）与点击历史记录时携带的指定时间戳。
-2. 当前播放会话显式持有或传入的有效位置，涵盖同集换源、同源重取与自动故障切源；经 `PlayerManager.currentVodResumePositionMs()` 读取当前 `sessionGeneration` 下的 `VodSessionController.resumePositionMs`，或取同次 `Decision.startPositionMs`，与 Coordinator 当前 `ProgressSample` 有效位置共用单一裁决顺序，不再从 Store 重复取同集位置。
+2. 当前播放会话显式持有或传入的有效位置，涵盖同集换源、同源重取与自动故障切源；经新增 `PlayerManager.currentVodResumePositionMs()` 读取当前 `sessionGeneration` 下的 `VodSessionController.resumePositionMs`，或取同次 `Decision.startPositionMs`，与 Coordinator 当前 `ProgressSample` 有效位置共用单一裁决顺序，不再从 Store 重复取同集位置；会话内基线见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 3. 本地 Store 中该条目的有效续播位置：读取前必须经 `awaitHydration()` 等待 Store 进入 `Ready` 或 `ReadOnlyDegraded`，禁止拿 `Uninitialized` / `Loading` 的空缓存判断无历史；条件为 `lastPositionMs != null && !completed`，且通过 15 秒片头忽略阈值与 `VodSessionController.clampResumePosition` 时长夹紧。
 4. 从 `0L` 开始。
 
@@ -261,10 +236,10 @@ durationMs > 0L && positionMs > 0L &&
 
 ## 7. 作品身份与跨站恢复
 
-### 7.1 身份分层与不持久化字段
+### 7.1 跨站恢复如何使用作品身份
 
-- `identity`：由 `domain.vod.VodResumePolicy.resolveIdentity` 生成；TMDB 作品优先生成 `tmdb:movie:<id>` 或 `tmdb:tv:<id>`；非 TMDB 来源或无可靠外部 ID 时降级为 `site:<siteKey>:<workId>`，其中 `workId` 使用站点逻辑键并禁止包含 URL、查询串与凭据；旧版迁移记录使用 `legacy:<workId>` 兼容键，语义与生成规则见第 2.3 节。
-- 集身份：`seasonNumber` 与 `episodeNumber` 与 `identity` 共同构成 `VodResumeKey`。
+作品身份主键（`tmdb:movie:<id>` / `tmdb:tv:<id>` / `site:<siteKey>:<workId>` / `legacy:<workId>`）及其 `seasonNumber`、`episodeNumber` 的唯一定义见第 2.1 节，由 `domain.vod.VodResumePolicy.resolveIdentity` 生成，`legacy:<workId>` 的迁移语义见第 2.3 节。跨站恢复只使用这套身份按以下边界组装请求：
+
 - 原播放来源：`originSiteKey` 仅用于恢复时优先尝试原站点解析，不参与主键。
 - 非易失轻量提示：`mediaType` 与 `year` 仅存储已从 `VodWorkSummary` / `VodWorkDetail` 或 TMDB 详情确认的值，`originWorkId` 仅存储原站逻辑定位提示，三者均供跨站匹配构造 `VodCrossSiteRequest`，不参与身份唯一性判定。
 - 不持久化 `sourceId`、`episodeId`、`playPageUrl` 与候选媒体 URL；直链过期后由 `VodEpisodeRef` 重新解析，身份不随线路变化。
@@ -334,18 +309,16 @@ flowchart TD
 
 P0 兼容准出：为现有调用方保留兼容桥接方法 `findProgress(workId)`、`recordWatchProgress(workId, seasonNumber, episodeNumber, positionMs)`、`loadWatchHistory()` 与 `clearAll()`，覆盖 `VodCatalogPaneController.resolvePrimaryPlayTarget`、`VodDetailActivity.resolvePrimaryEpisode` 与 `VodPlaybackCoordinator.startEpisode` / `saveProgress`，内部转换为新 `VodResumeKey` 与 `VodWatchHistoryEntry` 读写；`clearAll()` 桥接为 `clearWatchHistory()` 加移除 `vod_favorites_v1`，不得删除 `vod_watch_history_v2` 键。桥接层标记为过渡接口，在后续阶段迁移调用方后再移除。P0 独立提交后必须通过全量现有编译与单测（含 `VodMetadataAndLibraryStoreTest`、`VodMultiSiteUiGuardTest`），不得因模型升级破坏既有调用方。
 
-## 10. 八项开放问题裁决
+## 10. 关键裁决汇总
 
 | 序号 | 开放问题 | 裁决 | 理由 |
 | --- | --- | --- | --- |
 | 1 | 持久化载体与线程方案 | 复用 `VodLocalLibraryStore` 单键 JSON + `SharedPreferences` 单键提交 + 应用级 `Dispatchers.IO` 串行队列，不引入 Room / DataStore / 独立文件后端 | 与零账号轻量偏好现状一致，避免重型依赖与双写源 |
-| 2 | 历史模型的时间字段 | 合并为单一 `lastWatchedAt` | 单端本地无多端同步与第二排序维度，避免 `updatedAt` 与 `lastWatchedAt` 口径分叉 |
+| 2 | 位置裁决与 `consumed` 语义 | `VodPlaybackCoordinator` 唯一裁决，`PlayerManager` 仅在准备阶段被动接收；归零仅清空 `lastPositionMs` 并保留历史，`consumed` 仅管理当前会话胶囊展示，不持久化 | 与现有 `prepareVod` 契约一致，消除 `STATE_READY` 后二次 seek；不因单次操作丢失历史，也不因一次 Seek 永久屏蔽后续会话提示 |
 | 3 | `VodResumeTracker` 是否独立成类 | 不新增；复用 `VodSessionController.resumePositionMs` 与 `ProgressSample` 会话快照 | 防止会话位置双写，符合控制抽象膨胀的约束 |
-| 4 | 恢复位置裁决权 | `VodPlaybackCoordinator` 唯一裁决，`PlayerManager` 仅在准备阶段被动接收 | 与现有 `prepareVod` 契约一致，消除 `STATE_READY` 后二次 seek |
-| 5 | 完成态与 `STATE_ENDED` 关系 | 完成公式加有效起播门禁、稳定时长与有效播放累积校验，不盲信 `STATE_ENDED` | 坏源提前断流会产生伪结束事件，避免误标完成清空续播点 |
-| 6 | `siteVodId` 等易失效字段是否持久化 | 严格不持久化 `sourceId`、`episodeId`、`playPageUrl`；仅保留 `originSiteKey` 与可选非易失 `originWorkId`、`mediaType`、`year` 作为提示 | 直链与单集 ID 易失效，跨站恢复只覆盖 TMDB 锚定条目并走严格匹配与用户确认 |
-| 7 | 「从头播放」与 `consumed` 语义 | 归零仅清空 `lastPositionMs` 并保留历史；`consumed` 仅管理当前会话胶囊展示，不持久化 | 不因单次操作丢失历史，也不因一次 Seek 永久屏蔽后续会话提示 |
-| 8 | 淘汰粒度与连播复用 | 按单集 `(identity, seasonNumber, episodeNumber)` 去重、100 条上限，历史页按作品视觉分组；已看完条目复用 `VodUpNextCountdownPolicy` | 保留最近观看的单集恢复能力，同时避免重复实现下一集倒计时 |
+| 4 | 完成态与 `STATE_ENDED` 关系 | 完成公式加有效起播门禁、稳定时长与有效播放累积校验，不盲信 `STATE_ENDED` | 坏源提前断流会产生伪结束事件，避免误标完成清空续播点 |
+| 5 | `siteVodId` 等易失效字段是否持久化 | 严格不持久化 `sourceId`、`episodeId`、`playPageUrl`；仅保留 `originSiteKey` 与可选非易失 `originWorkId`、`mediaType`、`year` 作为提示 | 直链与单集 ID 易失效，跨站恢复只覆盖 TMDB 锚定条目并走严格匹配与用户确认 |
+| 6 | 时间字段、淘汰粒度与连播复用 | 合并为单一 `lastWatchedAt`；按单集 `(identity, seasonNumber, episodeNumber)` 去重、100 条上限，历史页按作品视觉分组；已看完条目复用 `VodUpNextCountdownPolicy` | 单端本地无多端同步与第二排序维度；保留最近观看的单集恢复能力，避免重复实现下一集倒计时 |
 
 > [!NOTE]
 > 本页给出的 15 秒片头阈值、2 秒采样检查周期、3.5 秒胶囊时长与完成公式常量均为规划值；审核通过进入编码阶段时，须按[参数唯一权威]({{< relref "/docs/reference/parameters" >}})的口径登记并完成真机校准。

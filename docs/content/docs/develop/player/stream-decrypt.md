@@ -3,6 +3,8 @@ title: CCTV 直播与点播流本地解密方案
 linkTitle: CCTV 流本地解密方案
 description: 针对央视直播分片视频载荷被加密导致原生播放花屏的问题，说明已落地并在真机验证通过的 wasm 解密链路、DataSource 内联接入方式、模块协作与验证结论
 weight: 70
+params:
+  doc_status: implemented
 ---
 
 > [!IMPORTANT]+ 已落地并验证
@@ -61,7 +63,7 @@ flowchart TD
 | wasm 解密器（JNI + native） | 把官方 H5E wasm 转成 C（wasm2c），经 JNI 暴露“输入 TS、输出解密 TS”单一接口；维护会话状态 | 新增 |
 | 播放器（`player/PlayerManager.kt`） | 构建 DataSource 时为 CCTV 域名装配解密 DataSource；播放状态机不变 | 局部扩展 |
 
-分层边界继续遵守[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})：`data/` 只负责鉴权与地址，解密能力放在 `media/` 与 native 层，纯 Kotlin 的策略层与播放器状态机不受污染。native 代码作为 CMake 外部构建目标接入，不改变单 `app` 模块的工程形态。
+分层边界继续遵守[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})：`data/` 只负责鉴权与地址，解密能力放在 `media/` 与 native 层，纯 Kotlin 的策略与播控规则不受污染。native 代码作为 CMake 外部构建目标接入，不改变单 `app` 模块的工程形态。
 
 ## 4. 解密器驱动要点
 

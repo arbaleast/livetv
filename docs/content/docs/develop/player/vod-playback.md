@@ -3,6 +3,8 @@ title: 点播播放会话与故障转移
 linkTitle: 点播播放会话与故障转移
 description: 点播自动会话、主候选起播、故障转移、换一条、跨集映射与时间轴续播规格
 weight: 70
+params:
+  doc_status: implemented
 ---
 
 本页说明点播播放层的 `VodSessionController` 自动会话、主候选起播、故障转移、换一条、跨集连播与时间轴续播。播放提供者与候选解析见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，数据模型与缓存边界见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，界面入口与控件见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，运行阈值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。

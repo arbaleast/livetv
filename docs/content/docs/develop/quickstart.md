@@ -4,6 +4,8 @@ linkTitle: 第一次构建
 description: 配置 JDK 17 与 Android SDK 34，用一条命令编出首个 arm64 安装包并装到真机验证
 weight: 10
 aliases: ["/docs/setup", "/docs/dev/setup", "/docs/development"]
+params:
+  doc_status: implemented
 ---
 
 本页覆盖从克隆代码、安装工具到编译首个 Debug 安装包并在真机验证首页启动的完整流程。日常增量编译与日志抓取速查见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。

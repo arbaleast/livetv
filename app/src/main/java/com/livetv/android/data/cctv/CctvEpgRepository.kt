@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
  * CCTV EPG 仓储：协调抓取窗口、按频道 in-flight 单飞合并、剥壳解析与缓存更新矩阵（纯 Kotlin）。
  *
  * 职责边界（R06 / R07）：
- * - 负责请求协调：按北京时间判断抓取窗口、同频道请求单飞合并（跨频道互不阻塞）、抓取结果转 [CctvEpgProgram] 列表；
+ * - 负责请求协调：按北京时间判断抓取窗口、同频道请求单飞合并，跨频道各自入队不吞请求，在单线程后台执行器串行抓取、不阻塞主线程；抓取结果转 [CctvEpgProgram] 列表；
  * - 不持有世代、不写界面、不碰磁盘——世代由 UI 侧持有，缓存由 [CctvEpgStore] 负责；
  * - 任何失败都归类为「未命中」，不抛异常、不污染缓存、不阻塞调用线程。
  *
@@ -29,7 +29,7 @@ class CctvEpgRepository(
     private val executor: Executor = DEFAULT_EXECUTOR,
 ) {
 
-    /** 按规范化 epgId 隔离的在途请求回调表：同频道合并回调，不同频道互不阻塞。 */
+    /** 按规范化 epgId 隔离的在途请求回调表：同频道请求单飞合并，跨频道各自入队不吞请求，在单线程后台执行器串行抓取、不阻塞主线程。 */
     private val inFlightLock = Any()
     private val inFlightCallbacks = HashMap<String, MutableList<((CctvEpgResolution) -> Unit)?>>()
 
@@ -92,13 +92,18 @@ class CctvEpgRepository(
         val now = nowProvider()
         val merged = mutableListOf<CctvEpgProgram>()
         var sawEmptySuccess = false
+        var sawFailure = false
         for (date in datesToFetch(id, now)) {
             val result = runCatching {
                 fetcher.fetch(
                     url = CctvEpgEndpoints.epgUrl(id, date),
                     headers = CctvEpgEndpoints.requestHeaders(id),
                 )
-            }.getOrNull() ?: continue
+            }.getOrNull()
+            if (result == null) {
+                sawFailure = true
+                continue
+            }
 
             when (result) {
                 is CctvEpgFetchResult.Success -> {
@@ -111,13 +116,16 @@ class CctvEpgRepository(
                     }
                 }
 
-                // 请求失败（任一类）：保留未过期缓存，无缓存则隐藏，不展示半条。
+                // 任一日期失败：本次结果视为不完整，既不覆写有效缓存，也不写负缓存。
                 is CctvEpgFetchResult.HttpError,
                 is CctvEpgFetchResult.NetworkError,
                 CctvEpgFetchResult.Timeout,
                 CctvEpgFetchResult.ResponseTooLarge,
-                -> Unit
+                -> sawFailure = true
             }
+        }
+        if (sawFailure) {
+            return
         }
         if (merged.isNotEmpty()) {
             val combined = merged

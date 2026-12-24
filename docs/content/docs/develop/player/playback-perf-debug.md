@@ -2,7 +2,9 @@
 title: 播放性能监测与 Debug 工具
 linkTitle: 性能监测与 Debug
 description: 双引擎播放性能打点、结构化日志协议与 Debug 工具契约，覆盖指标口径、构建隔离与真机验收边界
-weight: 25
+weight: 90
+params:
+  doc_status: implemented
 ---
 
 > [!NOTE] 实现与验收边界
@@ -105,4 +107,4 @@ resolve engine=native trace=43 event=source_ok channel=822501 t_resolve_ms=<ms> 
 | 日志脱敏守卫 | 断言 `url` 无 Query、`headers` 无值、`sign`/`did`/`token` 不落盘 | 复用 `LogSanitizer` 测试基线 |
 | Release 隔离守卫 | 扫描 `app/src/main/` 禁止 import `app/src/debug/` 调试实现 | 与 `CctvWebPrototypeGuardTest` 同类静态检查 |
 
-真机验收仍须手机与 TV 分别在开、关 HUD 两态下对比掉帧与内存，确认无明显退化；验证画中画、旋转与焦点归还不退化；故障注入后自愈分支能回到可播态。此项纯 JVM 单测无法覆盖，须由真机回归确认。相关架构边界见[Media3 播控管线]({{< relref "/docs/develop/player/media3-pipeline" >}})、[WebView 兜底引擎]({{< relref "/docs/develop/player/webview-fallback" >}})、[数据架构]({{< relref "/docs/develop/data" >}})、[交互分流与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})与[测试分层与真机回归]({{< relref "/docs/develop/testing" >}})。
+真机验收仍须手机与 TV 分别在开、关 HUD 两态下对比掉帧与内存，确认无明显退化；验证画中画、旋转与焦点归还不退化；故障注入后自愈分支能回到可播态。此项纯 JVM 单测无法覆盖，须由真机回归确认。相关架构边界见[Media3 通用原生播放内核]({{< relref "/docs/develop/player/media3-pipeline" >}})、[WebView 兜底引擎]({{< relref "/docs/develop/player/webview-fallback" >}})、[数据架构]({{< relref "/docs/develop/data" >}})、[交互分流与按键]({{< relref "/docs/develop/ui/routing-and-input" >}})与[测试分层与真机回归]({{< relref "/docs/develop/testing" >}})。

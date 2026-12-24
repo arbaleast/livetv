@@ -4,8 +4,10 @@ linkTitle: 点播数据架构
 description: 点播作品元数据、统一剧集、后台播放候选、归并、安全与缓存边界
 weight: 30
 aliases:
-  - "/docs/develop/data/vod-architecture-and-cache"
+params:
+  doc_status: implemented
 ---
+  - "/docs/develop/data/vod-architecture-and-cache"
 
 本页界定点播数据与领域层的稳定契约：作品身份、元数据归并、统一剧集、按集播放候选、后台提供者调度与缓存边界。播放开始后的会话、故障转移与换一条归[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，各提供者的解析规则见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，界面交互见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，验收口径见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 

@@ -3,9 +3,11 @@ title: TV 端双色渐变砖与播放器去蓝换肤设计规范（Phase 4A）
 linkTitle: TV 首页与播放器去蓝换肤规范
 description: Phase 4A 的只读审计基线、人工评审决议、TV 端蓝系残留台账、首页频道砖与左侧导航轨四态、播放器覆盖层去蓝 Token 映射、跨端隔离与绘制复用约束，以及自动化与真机验收标准
 weight: 27
+params:
+  doc_status: archived
 ---
 
-> [!IMPORTANT] 历史档案
+> [!NOTE] 已归档
 > 本文为 TV Phase 4A 换肤与审计评审记录，仅作历史参考；现行界面契约以 `develop/ui/` 文档为准。
 
 > [!NOTE] 状态：已落地并完成验收

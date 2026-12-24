@@ -4,9 +4,11 @@ linkTitle: 4K 轮播选集决策（归档）
 description: 手机 4K 点播轮播选集从一阶随机避重改为洗牌袋的目标背景、随包池只读核查、候选方案取舍、语义确认与落地验收结论
 weight: 30
 aliases: ["/docs/design/cctv4k-vod-shuffle-bag"]
+params:
+  doc_status: archived
 ---
 
-> [!WARNING]+ 历史档案
+> [!NOTE] 已归档
 > 本文为设计决策档案，记录当时的判断、核查事实与取舍，不作为现行实现说明。现行选集规则见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，进程级状态见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，测试口径见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})。
 
 > [!NOTE]+ 结论时效性

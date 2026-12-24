@@ -3,9 +3,11 @@ title: CCTV-4K 点播解密只读调用链审计报告
 linkTitle: 4K 点播解密审计
 description: 对评审提出的六个阻塞点做只读取证的报告：NAL 结构、VOD 导出契约、会话状态机、内存与 TS 回填契约、启用与降级约束，以及同一真实分片的离线对拍结论
 weight: 28
+params:
+  doc_status: archived
 ---
 
-> [!IMPORTANT] 历史档案
+> [!NOTE] 已归档
 > 本文为 4K 点播解密只读调用链审计的历史记录，存在待修订与版本核对项，不得作为现行上线准入依据；现行链路见 `develop/player/` 文档。
 
 > [!WARNING] [存疑 / 待修订]

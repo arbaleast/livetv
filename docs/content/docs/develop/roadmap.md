@@ -4,6 +4,8 @@ linkTitle: 路线图
 description: LiveTV 当前重点、后续计划与暂缓探索的功能方向
 weight: 20
 aliases: ["/docs/roadmap", "/docs/dev/roadmap", "/docs/design"]
+params:
+  doc_status: implemented
 ---
 
 LiveTV 已交付双端直播、节目单与点播能力，当前阶段以打磨弱网观看与遥控操作体验为主。下面按现在、接下来与暂缓探索三个时间层次列出功能方向，有明确跟踪项的附上对应 Issue 链接。

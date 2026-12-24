@@ -3,9 +3,11 @@ title: MGTV 签名选源与会话刷新
 linkTitle: MGTV 签名选源
 description: MGTV 频道如何在本地动态算出签名、按四条件白盒选源、用源码守卫锁定黄金向量，并在流地址临期时单次续期刷新
 weight: 31
+params:
+  doc_status: implemented
 ---
 
-当用户在电视或手机上点开一个 `mgtv:` 前缀的频道时，它手里只有频道标识（如机位 ID），还没有真正能播的 `.m3u8` 地址。本页只讲拿到合规流地址之前的数据与领域环节：本地算签名、白盒选源、源码守卫与临期刷新。选好之后如何经 Media3 出画、逐跳清头、实时超分与端侧广告静音，见[MGTV 播控管线]({{< relref "/docs/develop/player/media3-pipeline" >}})。
+当用户在电视或手机上点开一个 `mgtv:` 前缀的频道时，它手里只有频道标识（如机位 ID），还没有真正能播的 `.m3u8` 地址。本页只讲拿到合规流地址之前的数据与领域环节：本地算签名、白盒选源、源码守卫与临期刷新。拿到 `ResolvedStream` 后的出画与逐跳清头见[MGTV 播放接入与 CDN 回源安全]({{< relref "/docs/develop/player/mgtv-playback" >}})与[Media3 通用原生播放内核]({{< relref "/docs/develop/player/media3-pipeline" >}})，实时超分与端侧广告静音见[Anime4K 实时超分]({{< relref "/docs/develop/player/video-enhancement" >}})与[端侧 KWS 广告自动静音]({{< relref "/docs/develop/player/ad-audio-mute" >}})。
 
 ## 1. 本地计算签名与白盒选源（`data/mgtv/`）
 
@@ -29,4 +31,4 @@ weight: 31
 
 - **会话缓存与单次 403 续期（`StreamRefreshCoordinator`）**：流地址在内存中附带过期时间缓存；距离过期不足 60 秒时主动重解析。播放中途若收到 `403`，协调器允许**重解析一次**拿新签名重试；若新地址紧接着第二次仍返回 `403`，或遇到 `429`（请求过频），立即快速失败，绝不无限刷接口。
 
-常规网络超时与服务端抖动的退避重试、切备用源属于播放内核职责，见[MGTV 播控管线]({{< relref "/docs/develop/player/media3-pipeline" >}})。理解 MGTV 的数据入口后，下一篇进入央视鉴权与节目单数据：[CCTV 鉴权与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})。
+常规网络超时与服务端抖动的退避重试、切备用源属于播放内核职责，见[Media3 通用原生播放内核]({{< relref "/docs/develop/player/media3-pipeline" >}})。理解 MGTV 的数据入口后，下一篇进入央视鉴权与节目单数据：[CCTV 鉴权与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})。

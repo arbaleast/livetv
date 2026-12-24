@@ -2,9 +2,11 @@
 title: "MGTV 播放源：签名还原与接入报告（原 No-Go 已解除）"
 linkTitle: "MGTV 接入报告（归档）"
 weight: 20
+params:
+  doc_status: archived
 ---
 
-> [!WARNING]+ 历史档案
+> [!NOTE] 已归档
 > 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 > [!NOTE]+ 结论时效性说明

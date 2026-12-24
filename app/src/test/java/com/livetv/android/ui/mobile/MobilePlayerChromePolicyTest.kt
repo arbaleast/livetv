@@ -333,8 +333,12 @@ class MobilePlayerChromePolicyTest {
             MobilePlayerChromeActionPolicy.cycleVideoEnhance(VideoEnhanceMode.STANDARD),
         )
         assertEquals(
-            PlayerAction.SetVideoEnhance(VideoEnhanceMode.OFF),
+            PlayerAction.SetVideoEnhance(VideoEnhanceMode.FILM),
             MobilePlayerChromeActionPolicy.cycleVideoEnhance(VideoEnhanceMode.STRONG),
+        )
+        assertEquals(
+            PlayerAction.SetVideoEnhance(VideoEnhanceMode.OFF),
+            MobilePlayerChromeActionPolicy.cycleVideoEnhance(VideoEnhanceMode.FILM),
         )
 
         assertEquals(

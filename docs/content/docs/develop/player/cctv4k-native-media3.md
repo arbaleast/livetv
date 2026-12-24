@@ -3,7 +3,13 @@ title: CCTV-4K 点播原生 Media3 链路与回退边界
 linkTitle: 4K 点播原生链路
 description: CCTV-4K 点播原生解析、会话复用、失败回退与当前 WebView 兜底边界，覆盖纯 HTTP 双通道、续播与双端路由守卫
 weight: 26
+params:
+  doc_status: partial
 ---
+
+> [!WARNING] 部分实现
+>
+> 原生解析与续播接线仍在代码中保留，但当前路由已回退 WebView 兜底、电视端返回不支持提示；wasm 解密 trap 与原生路由启用尚未完成。
 
 > [!IMPORTANT] 当前路由
 > `cctv:cctv4k` 在手机端和电视端均不进入原生 Media3 播放。原生 wasm 解密 trap 未闭合，`RoutingStreamResolver.isCctvNativePlayable` 只将 `cctv1`–`cctv17` 直播判为原生可播；手机端由 `isCctvWebViewFallback` 交给 `CctvWebPlayerActivity`，电视端由 `TvChannelRoutePolicy` 返回 `UnsupportedCctv`。原生解析器、洗牌袋与续播参数仍保留接线，但当前路由不会选中它们。

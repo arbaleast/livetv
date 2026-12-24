@@ -244,6 +244,7 @@ class TvThemeGuardTest {
             "${mediaRoot}ScopedHeaderDataSourceFactory.kt",
             "${mediaRoot}Anime4kCnnGlEffect.kt",
             "${mediaRoot}Anime4kTargetKey.kt",
+            "${mediaRoot}CasGlEffect.kt",
         )
         val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
             .filter { it.startsWith(mediaRoot) }

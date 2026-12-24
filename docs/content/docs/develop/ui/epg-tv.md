@@ -4,6 +4,8 @@ linkTitle: 电视端 EPG 界面
 description: 切台轻提示、右键展开的底部节目流面板、频道节目窗口与电视端按键仲裁
 weight: 69
 aliases: ["/docs/develop/cctv/cctv-epg-ui"]
+params:
+  doc_status: implemented
 ---
 
 电视端节目单采用“切台轻提示 + 右键展开节目流”的按需界面。切台后，`TvPlayerActivity` 在右下角展示当前与下一档节目；该提示在 4 秒后自动收起，不改变遥控器按键语义。纯播放状态下按 <kbd>右</kbd> 键，才会从底部展开横向节目流面板。按 <kbd>确认</kbd> 或 <kbd>返回</kbd> 收起面板，回到纯播放状态。

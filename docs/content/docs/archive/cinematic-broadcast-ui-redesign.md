@@ -3,9 +3,11 @@ title: Cinematic Broadcast 双端视觉重设计提案
 linkTitle: Cinematic Broadcast 视觉提案
 description: 以全屏视频与排版为主角的双端极简直播视觉提案，覆盖炭黑色板、双色渐变频道砖、手机播放器 HUD、手机窄屏与宽屏首页、TV 两步演进的分阶段工程契约
 weight: 24
+params:
+  doc_status: archived
 ---
 
-> [!IMPORTANT] 历史档案
+> [!NOTE] 已归档
 > 本文为已交付与延期设计的评审记录，仅作决策依据与历史追溯；现行界面契约以 `develop/ui/` 与 `reference/parameters.md` 为准。
 
 > [!NOTE] 状态：主体方案与 Phase 4B-1 零蓝收口均已落地并完成验收

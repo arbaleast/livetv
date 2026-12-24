@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -21,11 +22,13 @@ import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.children
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
 import com.livetv.android.databinding.ViewMobileEpgDrawerItemBinding
@@ -42,6 +45,7 @@ import com.livetv.android.ui.shared.ChannelDrawerSegment
 import com.livetv.android.util.CctvEpgPresentation
 import com.livetv.android.util.EpgDataState
 import com.livetv.android.util.MobileEpgGuidePolicy
+import com.livetv.android.util.VideoEnhanceDebugState
 import com.livetv.android.util.VideoEnhanceMode
 import java.time.Instant
 import kotlin.math.roundToInt
@@ -493,6 +497,23 @@ internal class MobilePlayerChromeController(
             updateMoreButtonIndicator()
             callbacks.onAction(action)
             rescheduleAutoHideIfNeeded()
+        }
+        if (BuildConfig.DEBUG) {
+            binding.chromeEnhance.setOnLongClickListener {
+                val enabled = VideoEnhanceDebugState.toggleSplitCompare()
+                Log.i("VideoEnhance", "debug splitCompare=$enabled")
+                Toast.makeText(
+                    binding.root.context,
+                    if (enabled) {
+                        R.string.player_enhance_debug_split_on
+                    } else {
+                        R.string.player_enhance_debug_split_off
+                    },
+                    Toast.LENGTH_SHORT,
+                ).show()
+                rescheduleAutoHideIfNeeded()
+                true
+            }
         }
         binding.chromeAspect.setOnClickListener {
             callbacks.onCycleAspect()

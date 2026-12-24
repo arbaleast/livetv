@@ -3,7 +3,13 @@ title: CCTV-4K 点播流本地解密
 linkTitle: 4K 点播解密
 description: cctv4k 点播轮播 h5e 通道载荷的本地解密契约：type25 为使能 NAL、type1/5 载荷走同源 wasm VOD 导出族，覆盖 C 层分派、会话驱动、宿主参数、测试与降级边界
 weight: 27
+params:
+  doc_status: archived
 ---
+
+> [!NOTE] 已归档
+>
+> 本页仅作历史设计与离线验证依据留存，不作为现行实现入口；现行播放边界以[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})与[CCTV-4K 点播原生 Media3 链路与回退边界]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})为准。
 
 > [!IMPORTANT] 当前路由与启用前提
 > 本地解密实现、JVM 单测与离线整片对拍已存在；原生 wasm 解密在真机/主机触发 `wasm trap during vod-output: Out-of-bounds access in linear memory`，trap 未闭合。`cctv:cctv4k` 当前不进入原生路由：手机端由 `CctvWebPlayerActivity` 兜底，电视端返回不支持提示。恢复原生前须查清 C 侧 trap 根因、对齐 wasm 版本并重做逐 NAL 对拍；本页记录已编码的解密契约与恢复门槛。

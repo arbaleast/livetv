@@ -4,6 +4,8 @@ linkTitle: 手机端 EPG 界面
 description: 手机 / 平板播放器底栏融合节目时间轴、右侧竖向节目单抽屉与自动隐藏生命周期
 weight: 71
 aliases: ["/docs/develop/cctv/cctv-epg-mobile-ui"]
+params:
+  doc_status: implemented
 ---
 
 > [!NOTE] 当前形态已编码落地并完成手机真机验证

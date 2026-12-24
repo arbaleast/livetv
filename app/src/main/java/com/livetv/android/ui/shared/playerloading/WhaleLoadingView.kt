@@ -5,9 +5,11 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Outline
 import android.graphics.drawable.Animatable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.AttributeSet
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -22,13 +24,14 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.livetv.android.R
+import com.livetv.android.ui.shared.PlayerUiPreferences
 import kotlin.math.roundToInt
 
 /**
  * 全端通用的大肥鱼加载视图。
  *
  * 对外以 [submit] / [hide] / [cancelNow] 统一承载加载状态，内置防闪烁、容器尺寸分档、
- * 动图异步降采样解码、播中圆角衬底与生命周期停帧；触摸与遥控器事件完全穿透。
+ * 动图异步降采样解码、透明圆角裁切与生命周期停帧；触摸与遥控器事件完全穿透。
  */
 class WhaleLoadingView @JvmOverloads constructor(
     context: Context,
@@ -36,6 +39,7 @@ class WhaleLoadingView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
 
     private val density = resources.displayMetrics.density
+    private val contentColumn: LinearLayout
     private val medallion: FrameLayout
     private val whaleView: ImageView
     private val spinner: ProgressBar
@@ -50,10 +54,14 @@ class WhaleLoadingView @JvmOverloads constructor(
     private var forcedTier: LoadingVisualTier? = null
     private var appliedTier: LoadingVisualTier? = null
     private var styleOverride: LoadingStyle? = null
+    private var characterStyleOverride: LoadingCharacterStyle? = null
+    private var appliedCharacterStyle: LoadingCharacterStyle? = null
     private var backgroundLit = false
+    private var appliedBackgroundLit = false
     private var activeKey: String? = null
     private var decodeGeneration = 0
     private var lastAppliedRequest: PlayerLoadingRequest? = null
+    private var contentBottomMarginPx: Int? = null
     private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var released = false
 
@@ -127,21 +135,39 @@ class WhaleLoadingView @JvmOverloads constructor(
             isFocusable = false
             isFocusableInTouchMode = false
         }
+        contentColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            isClickable = false
+            isFocusable = false
+            isFocusableInTouchMode = false
+            addView(
+                medallion,
+                LinearLayout.LayoutParams(
+                    dp(LoadingVisualTier.FULL.whaleSizeDp),
+                    dp(LoadingVisualTier.FULL.whaleSizeDp),
+                ),
+            )
+            addView(
+                captionView,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
         addView(
-            medallion,
-            LayoutParams(dp(LoadingVisualTier.FULL.whaleSizeDp), dp(LoadingVisualTier.FULL.whaleSizeDp), Gravity.CENTER),
+            contentColumn,
+            LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ),
         )
         addView(
             spinner,
             LayoutParams(dp(20), dp(20), Gravity.CENTER),
-        )
-        addView(
-            captionView,
-            LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_HORIZONTAL,
-            ),
         )
     }
 
@@ -149,6 +175,32 @@ class WhaleLoadingView @JvmOverloads constructor(
     fun submit(request: PlayerLoadingRequest) {
         if (released) return
         debounce.request(request)
+    }
+
+    /**
+     * 将动图文案列水平居中并锚定到进度条上方；传 null 恢复垂直居中。
+     *
+     * 仅在主线程调用，参数单位为像素，避免在绘制热路径重复触发布局。
+     */
+    fun setContentAnchor(bottomMarginPx: Int?) {
+        if (released) return
+        if (contentBottomMarginPx == bottomMarginPx) return
+        contentBottomMarginPx = bottomMarginPx
+        applyContentAnchor()
+    }
+
+    private fun applyContentAnchor() {
+        val lp = contentColumn.layoutParams as LayoutParams
+        val gravity = if (contentBottomMarginPx == null) {
+            Gravity.CENTER
+        } else {
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        }
+        val bottomMargin = contentBottomMarginPx ?: 0
+        if (lp.gravity == gravity && lp.bottomMargin == bottomMargin) return
+        lp.gravity = gravity
+        lp.bottomMargin = bottomMargin
+        contentColumn.layoutParams = lp
     }
 
     /** 结束加载态，遵守最短展示窗口，避免瞬时抖动闪烁。 */
@@ -194,6 +246,18 @@ class WhaleLoadingView @JvmOverloads constructor(
         lastAppliedRequest?.let { apply(it) }
     }
 
+    /** 覆盖角色风格；为空时跟随 [PlayerUiPreferences] 中的双端共享偏好。 */
+    fun setCharacterStyle(style: LoadingCharacterStyle?) {
+        if (released || this.characterStyleOverride == style) return
+        this.characterStyleOverride = style
+        activeKey = null
+        stopAnimation()
+        lastAppliedRequest?.let { apply(it) }
+    }
+
+    /** 当前档位动图边长（dp），供宿主约束左下角日志宽度。 */
+    fun currentWhaleSizeDp(): Int = currentTier.whaleSizeDp
+
     /** 释放全部动画回调、待执行任务与布局监听。 */
     fun release() {
         if (released) return
@@ -213,12 +277,18 @@ class WhaleLoadingView @JvmOverloads constructor(
             return
         }
         visibility = View.VISIBLE
+        val previousTier = appliedTier
         recomputeTier()
-        backgroundLit = request.backgroundLit && appliedTier != LoadingVisualTier.PIP
-        captionView.text = request.primaryText.ifBlank { context.getString(R.string.player_loading_whale) }
-        applySizing()
-        applyCaptionTier()
-        applyMedallionBackground()
+        val lit = request.backgroundLit && currentTier != LoadingVisualTier.PIP
+        backgroundLit = lit
+        val caption = request.primaryText.ifBlank { context.getString(R.string.player_loading_whale) }
+        if (captionView.text?.toString() != caption) captionView.text = caption
+        if (previousTier != appliedTier || appliedBackgroundLit != lit) {
+            appliedBackgroundLit = lit
+            applySizing()
+            applyCaptionTier()
+            applyMedallionBackground()
+        }
 
         if (appliedTier == LoadingVisualTier.PIP) {
             stopAnimation()
@@ -230,7 +300,12 @@ class WhaleLoadingView @JvmOverloads constructor(
         captionView.visibility = View.VISIBLE
 
         val style = styleOverride ?: request.style
-        val key = "${style.name}|${currentTier.name}|$backgroundLit|$DRAWABLE_RES_ID"
+        val characterStyle = characterStyleOverride ?: PlayerUiPreferences.getLoadingCharacterStyle(context)
+        appliedCharacterStyle = characterStyle
+        val resId = AnimatedLoadingDrawableFactory.resIdFor(characterStyle)
+        val key = "${style.name}|${characterStyle.name}|${currentTier.name}|$backgroundLit|$resId"
+        // 高频 submit（网速、切台文案）只刷新文案；档位与样式未变时绝不重新解码或 setImageDrawable，
+        // 否则 AnimatedImageDrawable 会被重置回第 1 帧。
         if (activeKey == key && (whaleView.drawable != null || spinner.visibility == View.VISIBLE)) {
             (whaleView.drawable as? Animatable)?.takeIf { !it.isRunning }?.start()
             return
@@ -246,8 +321,7 @@ class WhaleLoadingView @JvmOverloads constructor(
         AnimatedLoadingDrawableFactory.decodeAsync(
             context = context,
             style = style,
-            targetSizePx = dp(currentTier.whaleSizeDp),
-            resId = DRAWABLE_RES_ID,
+            resId = resId,
         ) { drawable ->
             if (released || generation != decodeGeneration || activeKey != key || visibility != View.VISIBLE) {
                 (drawable as? Animatable)?.stop()
@@ -258,11 +332,21 @@ class WhaleLoadingView @JvmOverloads constructor(
                 showSpinner()
                 return@decodeAsync
             }
-            whaleView.setImageDrawable(drawable)
-            whaleView.visibility = View.VISIBLE
-            spinner.visibility = View.GONE
-            (drawable as? Animatable)?.start()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                bindAndStartDrawable(drawable)
+            } else {
+                post { bindAndStartDrawable(drawable) }
+            }
         }
+    }
+
+    /** 主线程先绑定 Callback 并让 View 可见，再启动逐帧播放。 */
+    private fun bindAndStartDrawable(drawable: Drawable) {
+        if (released || visibility != View.VISIBLE || whaleView.drawable === drawable) return
+        whaleView.setImageDrawable(drawable)
+        whaleView.visibility = View.VISIBLE
+        spinner.visibility = View.GONE
+        (drawable as? Animatable)?.start()
     }
 
     /** 停止帧播放并释放动图 Drawable 与动画回调，避免后台常驻帧调度。 */
@@ -305,14 +389,14 @@ class WhaleLoadingView @JvmOverloads constructor(
         (resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
 
     private fun applySizing() {
-        val medallionLp = medallion.layoutParams as LayoutParams
+        val medallionLp = medallion.layoutParams as ViewGroup.MarginLayoutParams
         val size = dp(currentTier.whaleSizeDp)
         medallionLp.width = size
         medallionLp.height = size
         medallion.layoutParams = medallionLp
         medallion.invalidateOutline()
 
-        val spinnerLp = spinner.layoutParams as LayoutParams
+        val spinnerLp = spinner.layoutParams as ViewGroup.MarginLayoutParams
         spinnerLp.width = dp(SPINNER_SIZE_DP)
         spinnerLp.height = dp(SPINNER_SIZE_DP)
         spinner.layoutParams = spinnerLp
@@ -320,7 +404,8 @@ class WhaleLoadingView @JvmOverloads constructor(
 
     private fun applyCaptionTier() {
         captionView.textSize = currentTier.captionSizeSp
-        (captionView.layoutParams as LayoutParams).topMargin = dp(currentTier.gapDp)
+        (captionView.layoutParams as ViewGroup.MarginLayoutParams).topMargin =
+            if (currentTier == LoadingVisualTier.PIP) 0 else dp(currentTier.gapDp)
     }
 
     private fun applyMedallionBackground() {
@@ -333,7 +418,7 @@ class WhaleLoadingView @JvmOverloads constructor(
             cornerRadius = dpFloat(currentTier.cornerRadiusDp)
             medallion.background = this
         }
-        medallion.elevation = dp(MEDALLION_ELEVATION_DP).toFloat()
+        medallion.elevation = 0f
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -346,6 +431,13 @@ class WhaleLoadingView @JvmOverloads constructor(
         super.onAttachedToWindow()
         layoutListener = ViewTreeObserver.OnGlobalLayoutListener { recomputeTier() }
         viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        // 设置弹窗写入偏好后，复用的加载层重新挂载时同步最新角色风格。
+        val request = lastAppliedRequest
+        if (characterStyleOverride == null && request != null &&
+            appliedCharacterStyle != PlayerUiPreferences.getLoadingCharacterStyle(context)
+        ) {
+            apply(request)
+        }
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -376,8 +468,6 @@ class WhaleLoadingView @JvmOverloads constructor(
     private fun dpFloat(value: Float): Float = value * density
 
     private companion object {
-        val DRAWABLE_RES_ID = R.drawable.loading_whale
         const val SPINNER_SIZE_DP = 20
-        const val MEDALLION_ELEVATION_DP = 3
     }
 }

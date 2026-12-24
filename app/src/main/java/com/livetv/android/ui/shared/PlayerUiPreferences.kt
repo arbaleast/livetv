@@ -84,6 +84,14 @@ internal class PlayerUiPreferenceStore(
         backend.putBoolean(KEY_AD_AUTO_MUTE_ENABLED, enabled)
     }
 
+    /** 加载动图角色风格持久化读写（默认 `maid`）。 */
+    fun getLoadingCharacterStyleStorageValue(): String =
+        backend.getString(KEY_LOADING_CHARACTER_STYLE, "maid") ?: "maid"
+
+    fun setLoadingCharacterStyleStorageValue(storageValue: String) {
+        backend.putString(KEY_LOADING_CHARACTER_STYLE, storageValue)
+    }
+
     /** 记录 CCTV 频道访问频次与跳转习惯（from -> to），用于概率命中预热。 */
     fun recordCctvSwitch(fromChannelId: String?, toChannelId: String) {
         val toKey = normalizeCctvKey(toChannelId) ?: return
@@ -177,6 +185,7 @@ internal class PlayerUiPreferenceStore(
         const val KEY_VOD_VIDEO_ENHANCE_MODE = "vod_video_enhance_mode"
         const val KEY_VIDEO_INFO_VISIBLE = "video_info_visible"
         const val KEY_AD_AUTO_MUTE_ENABLED = "ad_auto_mute_enabled"
+        const val KEY_LOADING_CHARACTER_STYLE = "loading_character_style"
         const val KEY_CCTV_CHANNEL_FREQ = "cctv_channel_freq"
         const val KEY_CCTV_CHANNEL_TRANSITIONS = "cctv_channel_transitions"
         const val KEY_LOADING_COPY_OVERRIDE_URL = "debug_loading_copy_override_url"
@@ -259,6 +268,20 @@ object PlayerUiPreferences {
     /** 持久化保存广告语音自动静音开关。 */
     fun setAdAutoMuteEnabled(context: Context, enabled: Boolean) {
         store(context).setAdAutoMuteEnabled(enabled)
+    }
+
+    /** 读取加载动图角色风格（默认 [com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle.MAID]）。 */
+    fun getLoadingCharacterStyle(context: Context): com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle =
+        com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle.fromStorageValue(
+            store(context).getLoadingCharacterStyleStorageValue()
+        )
+
+    /** 持久化保存加载动图角色风格。 */
+    fun setLoadingCharacterStyle(
+        context: Context,
+        style: com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle,
+    ) {
+        store(context).setLoadingCharacterStyleStorageValue(style.storageValue)
     }
 
     /** 记录 CCTV 频道访问频次与跳转习惯（from -> to）。 */

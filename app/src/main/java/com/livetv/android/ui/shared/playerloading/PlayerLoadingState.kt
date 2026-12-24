@@ -17,6 +17,17 @@ enum class LoadingStyle {
     MINIMAL_SPINNER,
 }
 
+/** 加载动图角色风格，双端共用同一偏好与资源集（默认 [MAID]）。 */
+enum class LoadingCharacterStyle(val storageValue: String) {
+    MAID("maid"),
+    HOODIE("hoodie");
+
+    companion object {
+        fun fromStorageValue(value: String?): LoadingCharacterStyle =
+            entries.firstOrNull { it.storageValue == value } ?: MAID
+    }
+}
+
 /** 设备形态声明：布局显式指定或由视图按系统界面模式推导。 */
 enum class LoadingVisualVariant {
     AUTO,

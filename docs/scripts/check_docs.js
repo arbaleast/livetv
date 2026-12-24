@@ -243,6 +243,144 @@ function checkRelrefs(errors, errorsPush) {
     });
   }
 }
+// A9. params.doc_status 枚举、顶部状态 Callout 与跨状态引用门禁
+const DOC_STATUS_VALUES = new Set(['implemented', 'partial', 'planned', 'archived']);
+const STATUS_CALLOUT_PREFIX = {
+  planned: '> [!IMPORTANT] 规划中',
+  partial: '> [!WARNING] 部分实现',
+  archived: '> [!NOTE] 已归档'
+};
+const IMPLEMENTED_FORBIDDEN_CALLOUT_RE = /^>\s*\[!(?:IMPORTANT|WARNING|NOTE)\][+-]?\s*(?:规划中|尚未实现|已归档)/;
+const STATUS_BANNER_START_RE = /^>\s*\[!(?:NOTE|WARNING|IMPORTANT)\][+-]?\s*(?:已归档|历史档案)/;
+
+function docStatusOf(text) {
+  const { fm } = fmBlock(text);
+  if (!fm) return null;
+  const m = fm.match(/^params:[\s\S]*?^\s*doc_status:\s*(\S+)/m);
+  return m ? m[1] : null;
+}
+function docStatusFindings(p, text) {
+  const out = [];
+  const r = rel(p);
+  const status = docStatusOf(text);
+  const isArchivePage = isArchive(r);
+  const isDevelopPage = r.startsWith('docs/content/docs/develop/');
+  if (!isArchivePage && !isDevelopPage) return out;
+  if (r.endsWith('/_index.md')) return out;
+  if (!status) {
+    out.push({ line: 1, message: 'DOC_STATUS_MISSING: 缺少 params.doc_status' });
+    return out;
+  }
+  if (!DOC_STATUS_VALUES.has(status)) {
+    out.push({ line: 1, message: `DOC_STATUS_INVALID: ${status}` });
+    return out;
+  }
+  if (isArchivePage && status !== 'archived') {
+    out.push({ line: 1, message: `DOC_STATUS_ARCHIVE_MISMATCH: archive/ 正文页必须为 archived，实际为 ${status}` });
+  }
+  const h2Line = firstH2Line(text);
+  const prefix = STATUS_CALLOUT_PREFIX[status];
+  const topStatusCallouts = [...bodyLines(text)].filter(([ln, line]) =>
+    ln < h2Line && (Object.values(STATUS_CALLOUT_PREFIX).some(p => line.startsWith(p)) || STATUS_BANNER_START_RE.test(line.trim()))
+  );
+  if (topStatusCallouts.length > 1) {
+    out.push({ line: topStatusCallouts[1][0], message: `DOC_STATUS_DOUBLE_BANNER: 首个 ## 前出现 ${topStatusCallouts.length} 个状态/历史横幅，须合并为单个` });
+  }
+  if (prefix) {
+    const hasCallout = bodyLines(text).some(([ln, line]) => ln < h2Line && line.startsWith(prefix));
+    if (!hasCallout) {
+      out.push({ line: 1, message: `DOC_STATUS_CALLOUT_MISSING: 首个 ## 前缺少 "${prefix}" 开头的状态提示块` });
+    }
+  } else if (status === 'implemented') {
+    for (const [ln, line] of bodyLines(text)) {
+      if (ln >= h2Line) break;
+      if (IMPLEMENTED_FORBIDDEN_CALLOUT_RE.test(line.trim())) {
+        out.push({ line: ln, message: 'DOC_STATUS_IMPLEMENTED_LEAK: implemented 页面首节前残留规划/未实现/已归档状态提示块' });
+      }
+    }
+  }
+  return out;
+}
+function firstH2Line(text) {
+  for (const [ln, line] of bodyLines(text)) if (/^##\s/.test(line)) return ln;
+  return Infinity;
+}
+function collectAnchors(contentRoot = CONTENT) {
+  const map = new Map();
+  for (const p of walkMd(contentRoot)) {
+    const set = new Set();
+    for (const [, line] of bodyLines(readText(p))) {
+      for (const m of line.matchAll(/\{#([A-Za-z0-9_:.-]+)/g)) set.add(m[1]);
+      const h = line.match(/^#{2,6}\s+(.+?)\s*$/);
+      if (!h) continue;
+      const clean = h[1].replace(/\{#[^}]*\}/g, '').replace(/\s+\.\w+/g, '')
+        .replace(/[.,:;!?，。：；！？、/\\()（）\[\]【】《》"'`]/g, '')
+        .trim().replace(/\s+/g, '-').toLowerCase();
+      if (clean) set.add(clean);
+    }
+    map.set(hugoPath(p, contentRoot), set);
+  }
+  return map;
+}
+function checkRelrefAnchors(errors, errorsPush, contentRoot = CONTENT) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  const anchors = collectAnchors(contentRoot);
+  for (const p of walkMd(contentRoot)) {
+    readText(p).split('\n').forEach((line, i) => {
+      for (const m of line.matchAll(/relref\s+["'](\/docs[^"']*)["']/g)) {
+        const idx = m[1].indexOf('#');
+        if (idx < 0) continue;
+        const target = m[1].slice(0, idx).replace(/\/+$/, '');
+        const anchor = m[1].slice(idx + 1);
+        const set = anchors.get(target);
+        if (!set || !set.has(anchor)) push(rel(p), i + 1, `RELREF_ANCHOR_NOT_FOUND: ${m[1]}`);
+      }
+    });
+  }
+}
+function checkCrossStatusRefs(errors, errorsPush, contentRoot = CONTENT) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  const statusMap = new Map();
+  for (const p of walkMd(contentRoot)) statusMap.set(hugoPath(p, contentRoot), docStatusOf(readText(p)));
+  for (const p of walkMd(contentRoot)) {
+    const r = rel(p);
+    const text = readText(p);
+    if (docStatusOf(text) !== 'implemented') continue;
+    const lines = text.split('\n');
+    let section = '';
+    lines.forEach((line, i) => {
+      if (/^#{2,4}\s/.test(line)) section = line;
+      for (const m of line.matchAll(/relref\s+["'](\/docs[^"']*)["']/g)) {
+        const target = m[1].split('#')[0].replace(/\/+$/, '');
+        if (statusMap.get(target) !== 'planned') continue;
+        const ctx = section + ' ' + line;
+        if (!/规划|未实现|尚未实现|暂缓|长期探索|待.{0,20}实施|实施待排期/.test(ctx)) {
+          push(r, i + 1, `DOC_STATUS_CROSS_REF: implemented 页面引用 planned 页面 ${m[1]}，须置于明确标注规划的上下文中`);
+        }
+      }
+    });
+  }
+}
+function checkDocStatus(errors, errorsPush) {
+  const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
+  for (const p of walkMd(CONTENT)) {
+    for (const f of docStatusFindings(p, readText(p))) push(rel(p), f.line, f.message);
+  }
+  checkCrossStatusRefs(errors, push);
+}
+function docStatusCounts(contentRoot = CONTENT) {
+  const counts = { implemented: 0, partial: 0, planned: 0, archived: 0 };
+  let total = 0;
+  for (const p of walkMd(contentRoot)) {
+    const r = rel(p, contentRoot);
+    if (!r.startsWith('docs/develop/') && !r.startsWith('docs/archive/')) continue;
+    if (r.endsWith('/_index.md')) continue;
+    const status = docStatusOf(readText(p));
+    if (status && Object.hasOwn(counts, status)) counts[status]++;
+    total++;
+  }
+  return { ...counts, total };
+}
 function checkReadmeLinks(errors, errorsPush) {
   const push = errorsPush || ((r, l, m) => errors.push(`${r}:${l}: ${m}`));
   if (!fs.existsSync(README)) return;
@@ -541,6 +679,8 @@ function runStatic() {
   checkDirWhitelist(errors);
   checkDevelopDirWhitelist(errors);
   checkDevelopHeadingNumbers(errors);
+  checkRelrefAnchors(errors);
+  checkDocStatus(errors);
   checkStaticRules(errors);
   if (errors.length) {
     console.log(`文档检查失败，共 ${errors.length} 处问题：`);
@@ -558,6 +698,14 @@ function runStatic() {
   console.log('  - 无废弃 dev/、develop/cctv/ 与 design/ 路径残留');
   console.log(`  - 关键设计文档存在性守卫：${REQUIRED_KEY_DOCS.length}/${REQUIRED_KEY_DOCS.length} 存在`);
   console.log(`  - ${nRelref} 处 relref 目标全部存在；README 相对链接/图片全部存在`);
+  console.log('  - 带 #anchor 的 relref 目标锚点全部存在');
+  const statusCounts = docStatusCounts();
+  const statusSum = DOC_STATUS_VALUES.size === Object.keys(statusCounts).length - 1
+    && [...DOC_STATUS_VALUES].every(v => statusCounts[v] >= 0)
+    && [...DOC_STATUS_VALUES].reduce((n, v) => n + statusCounts[v], 0) === statusCounts.total;
+  if (!statusSum) errors.push('docs/scripts/check_docs.js: DOC_STATUS_COUNT_MISMATCH: 四态计数不等于受控页面总数');
+  console.log(`  - params.doc_status 枚举/顶部 Callout/跨状态引用门禁：${DOC_STATUS_VALUES.size} 态合规`);
+  console.log(`  - params.doc_status 四态计数：implemented=${statusCounts.implemented} / partial=${statusCounts.partial} / planned=${statusCounts.planned} / archived=${statusCounts.archived}，合计 ${statusCounts.total}（恒等式${statusSum ? '成立' : '不成立'}）`);
   console.log('  - 逐级 symlink 拦截：无符号链接');
   console.log('  - 目录白名单：docs/content/docs/ 分区目录、develop/ 子目录全部合法');
   console.log('  - develop/ 标题编号（## N. / ### N.M）：连续编号，文末相关文档/参考豁免');
@@ -586,6 +734,8 @@ module.exports = {
   headingNumberFindings, checkDevelopHeadingNumbers,
   isArchive, symbolTarget, USER_LIKE, boundaryLeaks, sourceCoordLeaks, internalIdLeaks,
   relrefTarget, inlineCodeSpans, bareOrCodeRelrefFindings,
+  DOC_STATUS_VALUES, STATUS_CALLOUT_PREFIX, docStatusOf, docStatusFindings, docStatusCounts, firstH2Line,
+  collectAnchors, checkRelrefAnchors, checkDocStatus, checkCrossStatusRefs,
   archiveBannerPresent, mermaidStaticFindings, checkStaticRules, hasHugo
 };
 
@@ -1134,6 +1284,45 @@ function runSelfTest() {
       assert.ok(badHeadingHits.some(f => /HEADING_NUMBER_SEQUENCE/.test(f.message)), '标题编号跳号未拦截');
       assert.ok(headingNumberFindings('## 1. 总览\n### 1.1.1 细节\n').some(f => /HEADING_NUMBER_FORMAT/.test(f.message)), 'H3 编号格式错误未拦截');
       assert.ok(headingNumberFindings('## 1. 总览\n### 1.1 细节\n## 参考\n## 2. 多余章节\n').some(f => /豁免章节应位于文末/.test(f.message)), '豁免章节后仍有章节未拦截');
+      // params.doc_status 门禁：四态枚举、顶部 Callout、archive 一致性、跨状态引用上下文。
+      const okImplemented = '---\ntitle: A\nweight: 1\nparams:\n  doc_status: implemented\n---\n\n## 1. 现状\n正文\n';
+      const okPlanned = '---\ntitle: B\nweight: 1\nparams:\n  doc_status: planned\n---\n\n> [!IMPORTANT] 规划中\n>\n> 尚未实现\n\n## 1. 设计\n正文\n';
+      const okArchived = '---\ntitle: C\nweight: 1\nparams:\n  doc_status: archived\n---\n\n> [!NOTE] 已归档\n>\n> 历史档案\n\n## 1. 记录\n正文\n';
+      assert.equal(docStatusFindings('docs/content/docs/develop/a.md', okImplemented).length, 0, 'implemented 合规页被误报');
+      assert.equal(docStatusFindings('docs/content/docs/develop/b.md', okPlanned).length, 0, 'planned 合规页被误报');
+      assert.equal(docStatusFindings('docs/content/docs/archive/c.md', okArchived).length, 0, 'archive 合规页被误报');
+      assert.ok(docStatusFindings('docs/content/docs/develop/missing.md', '---\ntitle: D\nweight: 1\n---\n\n## 1. 现状\n').some(f => /DOC_STATUS_MISSING/.test(f.message)), '缺失状态未拦截');
+      assert.ok(docStatusFindings('docs/content/docs/develop/bad.md', okPlanned.replace('planned', 'unknown')).some(f => /DOC_STATUS_INVALID/.test(f.message)), '非法状态未拦截');
+      assert.ok(docStatusFindings('docs/content/docs/develop/no-callout.md', okPlanned.replace('> [!IMPORTANT] 规划中\n>\n> 尚未实现\n', '')).some(f => /DOC_STATUS_CALLOUT_MISSING/.test(f.message)), '缺失顶部状态 Callout 未拦截');
+      assert.ok(docStatusFindings('docs/content/docs/archive/mismatch.md', okImplemented).some(f => /DOC_STATUS_ARCHIVE_MISMATCH/.test(f.message)), 'archive 状态错配未拦截');
+      assert.ok(docStatusFindings('docs/content/docs/develop/leak.md', okImplemented.replace('## 1. 现状', '> [!IMPORTANT] 规划中\n>\n> 尚未实现\n\n## 1. 现状')).some(f => /DOC_STATUS_IMPLEMENTED_LEAK/.test(f.message)), 'implemented 页面残留规划 Callout 未拦截');
+      const synthStatusRoot = path.join(tmpRoot, 'status-ref');
+      const writeStatus = (rr, ss) => { const p = path.join(synthStatusRoot, rr); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, ss); };
+      writeStatus('docs/content/docs/develop/main.md', okImplemented.replace('## 1. 现状', '见[弹幕设计]({{< relref "/docs/develop/ui/danmaku" >}})。\n\n## 1. 现状'));
+      writeStatus('docs/content/docs/develop/ui/danmaku.md', okPlanned);
+      const crossErrs = [];
+      checkCrossStatusRefs(crossErrs, null, path.join(synthStatusRoot, 'docs/content'));
+      assert.equal(crossErrs.length, 1, 'implemented 直引 planned 未拦截');
+      const okPartial = '---\ntitle: P\nweight: 1\nparams:\n  doc_status: partial\n---\n\n> [!WARNING] 部分实现\n>\n> 仅部分落地\n\n## 1. 现状\n正文\n';
+      assert.equal(docStatusFindings('docs/content/docs/develop/p.md', okPartial).length, 0, 'partial 合规页被误报');
+      assert.ok(docStatusFindings('docs/content/docs/develop/p2.md', okPartial.replace('> [!WARNING] 部分实现\n', '')).some(f => /DOC_STATUS_CALLOUT_MISSING/.test(f.message)), 'partial 缺失顶部状态 Callout 未拦截');
+      assert.ok(docStatusFindings('docs/content/docs/develop/leak2.md', okImplemented.replace('## 1. 现状', '> [!NOTE] 已归档\n>\n> 历史档案\n\n## 1. 现状')).some(f => /DOC_STATUS_IMPLEMENTED_LEAK/.test(f.message)), 'implemented 残留已归档 Callout 未拦截');
+      const doubleBanner = okArchived.replace('> [!NOTE] 已归档\n>\n> 历史档案\n\n', '> [!NOTE] 已归档\n>\n> 历史档案\n\n> [!WARNING]+ 历史档案\n> 另一份横幅\n\n');
+      assert.ok(docStatusFindings('docs/content/docs/archive/double.md', doubleBanner).some(f => /DOC_STATUS_DOUBLE_BANNER/.test(f.message)), '顶部双横幅未拦截');
+      const counts = docStatusCounts(path.join(synthStatusRoot, 'docs/content'));
+      assert.equal(counts.implemented, 1, 'implemented 计数错误');
+      assert.equal(counts.planned, 1, 'planned 计数错误');
+      assert.equal(counts.partial, 0, 'partial 计数错误');
+      assert.equal(counts.archived, 0, 'archived 计数错误');
+      assert.equal(counts.total, 2, '受控页面总数错误');
+      assert.equal(['implemented', 'partial', 'planned', 'archived'].reduce((n, k) => n + counts[k], 0), counts.total, '四态计数恒等式不成立');
+      writeStatus('docs/content/docs/develop/context-ok.md', okImplemented.replace('## 1. 现状', '规划中的[弹幕设计]({{< relref "/docs/develop/ui/danmaku" >}})尚待实施。\n\n## 1. 现状'));
+      const ctxErrs = [];
+      checkCrossStatusRefs(ctxErrs, null, path.join(synthStatusRoot, 'docs/content'));
+      assert.equal(ctxErrs.filter(e => e.includes('context-ok.md')).length, 0, '含明确规划上下文的 implemented 引用被误报');
+      assert.equal(docStatusOf(okPlanned), 'planned', 'docStatusOf 解析失败');
+      assert.equal(firstH2Line(okPlanned), 12, 'firstH2Line 行号错误');
+      assert.ok(collectAnchors(path.join(synthStatusRoot, 'docs/content')).size === 3, '锚点采集数量错误');
     });
 
     group('C5 check-public 合成产物（Mermaid 放行/PrettyURL/环/嵌套 div/严格JSON/archive/_print/同源绝对重定向）', () => {

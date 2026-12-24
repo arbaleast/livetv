@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle
 
 /**
  * [PlayerUiPreferenceStore] 与 [PlayerUiPreferences] CCTV 网页控件状态持久化的纯 JVM 单元测试。
@@ -133,5 +134,20 @@ class PlayerUiPreferencesTest {
 
         store.setAdAutoMuteEnabled(false)
         assertFalse(PlayerUiPreferenceStore(backend).isAdAutoMuteEnabled())
+    }
+
+    @Test
+    fun `loading character style defaults to maid and persists round-trip`() {
+        val backend = InMemoryStore()
+        val store = PlayerUiPreferenceStore(backend)
+        assertEquals("maid", store.getLoadingCharacterStyleStorageValue())
+        assertEquals(LoadingCharacterStyle.MAID, LoadingCharacterStyle.fromStorageValue(store.getLoadingCharacterStyleStorageValue()))
+
+        store.setLoadingCharacterStyleStorageValue(LoadingCharacterStyle.HOODIE.storageValue)
+        assertEquals("hoodie", PlayerUiPreferenceStore(backend).getLoadingCharacterStyleStorageValue())
+        assertEquals(LoadingCharacterStyle.HOODIE, LoadingCharacterStyle.fromStorageValue(PlayerUiPreferenceStore(backend).getLoadingCharacterStyleStorageValue()))
+
+        store.setLoadingCharacterStyleStorageValue("unknown")
+        assertEquals(LoadingCharacterStyle.MAID, LoadingCharacterStyle.fromStorageValue(PlayerUiPreferenceStore(backend).getLoadingCharacterStyleStorageValue()))
     }
 }

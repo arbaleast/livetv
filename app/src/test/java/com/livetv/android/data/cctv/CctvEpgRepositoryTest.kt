@@ -4,6 +4,7 @@ import com.livetv.android.domain.epg.CctvEpgProgram
 import com.livetv.android.domain.epg.CctvEpgResolution
 import com.livetv.android.domain.epg.CctvEpgTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -324,5 +325,93 @@ class CctvEpgRepositoryTest {
         assertEquals("晚间新闻", playing.program.title)
         assertEquals("次日节目", playing.next?.title)
         assertEquals(2, repo.currentPrograms("cctv1").size)
+    }
+
+    @Test
+    fun `evening partial failure keeps existing valid cache`() {
+        val now = beijing(2026, 12, 15, 22, 10)
+        val existing = nowProgram(now)
+        val store = CctvEpgStore()
+        store.putValid("cctv1", listOf(existing))
+        val fetcher = fakeFetcher { url ->
+            when {
+                url.contains("d=20261215") -> CctvEpgFetchResult.Success(validJsonCovering(now))
+                url.contains("d=20261216") -> CctvEpgFetchResult.Timeout
+                else -> CctvEpgFetchResult.HttpError(500)
+            }
+        }
+
+        repo(fetcher, store, now).refreshSync("cctv1")
+
+        assertEquals("当日成功、次日失败不得用残缺结果覆写有效缓存", listOf(existing), store.programs("cctv1"))
+    }
+
+    @Test
+    fun `evening partial failure writes nothing when no cache`() {
+        val now = beijing(2026, 12, 15, 22, 10)
+        val store = CctvEpgStore()
+        val fetcher = fakeFetcher { url ->
+            when {
+                url.contains("d=20261215") -> CctvEpgFetchResult.Success(validJsonCovering(now))
+                url.contains("d=20261216") -> CctvEpgFetchResult.HttpError(404)
+                else -> CctvEpgFetchResult.HttpError(500)
+            }
+        }
+
+        repo(fetcher, store, now).refreshSync("cctv1")
+
+        assertNull("任一日期失败时不落残缺缓存", store.get("cctv1"))
+        assertTrue(repo(fetcher, store, now).resolveNow("cctv1", now) is CctvEpgResolution.Empty)
+    }
+
+    @Test
+    fun `evening empty success plus failed tomorrow does not record negative cache`() {
+        val now = beijing(2026, 12, 15, 22, 10)
+        val existing = nowProgram(now)
+        val emptyBody = """{"data":{"cctv1":{"list":[]}}}"""
+        val fetcher = fakeFetcher { url ->
+            when {
+                url.contains("d=20261215") -> CctvEpgFetchResult.Success(emptyBody)
+                url.contains("d=20261216") -> CctvEpgFetchResult.ResponseTooLarge
+                else -> CctvEpgFetchResult.HttpError(500)
+            }
+        }
+
+        val cachedStore = CctvEpgStore()
+        cachedStore.putValid("cctv1", listOf(existing))
+        repo(fetcher, cachedStore, now).refreshSync("cctv1")
+        assertEquals("业务空叠加次日失败不得覆写有效缓存", listOf(existing), cachedStore.programs("cctv1"))
+
+        val emptyStore = CctvEpgStore()
+        repo(fetcher, emptyStore, now).refreshSync("cctv1")
+        assertNull("业务空叠加次日失败不得写负缓存", emptyStore.get("cctv1"))
+    }
+
+    @Test
+    fun `early morning partial failure keeps existing valid cache`() {
+        val now = beijing(2026, 12, 15, 3, 0)
+        // 缓存只含昨日节目、不覆盖当前时刻：凌晨 3 点且未命中 → 抓前一日 + 当日两档。
+        val existing = CctvEpgProgram(
+            title = "昨日有效缓存",
+            startInstant = now.minusSeconds(7200),
+            endInstant = now.minusSeconds(3600),
+        )
+        val store = CctvEpgStore()
+        store.putValid("cctv1", listOf(existing))
+        val fetcher = fakeFetcher { url ->
+            when {
+                url.contains("d=20261214") -> CctvEpgFetchResult.Success(
+                    """{"data":{"cctv1":{"list":[{"title":"昨日新节目","startTime":${
+                        now.minusSeconds(3600).epochSecond
+                    },"endTime":${now.minusSeconds(1800).epochSecond}}]}}}""",
+                )
+                url.contains("d=20261215") -> CctvEpgFetchResult.NetworkError("reset")
+                else -> CctvEpgFetchResult.HttpError(500)
+            }
+        }
+
+        repo(fetcher, store, now).refreshSync("cctv1")
+
+        assertEquals("凌晨双日抓取中当日失败不得覆写有效缓存", listOf(existing), store.programs("cctv1"))
     }
 }

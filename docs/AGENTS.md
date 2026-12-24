@@ -20,7 +20,7 @@ docs/
         ├── develop/                  # 进阶篇 / 开发篇（Advanced）：横切工程 + 四层语义分区，子目录仅 data / player / ui / testing
         ├── reference/                # 参考手册（Reference）：命令 / 日志契约与版本 / 阈值唯一权威表
         ├── appendix/                 # 附录（Appendix）：术语表、故障处理、版本说明、反馈与免责声明
-        └── archive/                  # 历史档案（保留顶部历史横幅，不充当现行功能说明）
+        └── archive/                  # 历史档案（params.doc_status: archived + 顶部历史横幅，不充当现行功能说明）
 ```
 
 ### 各分区写作边界
@@ -28,7 +28,7 @@ docs/
 | 分区 / 页面 | 读者 | 必须写清什么 | 严禁出现 |
 |---|---|---|---|
 | `introduction.md`、`guide/**`、`appendix/troubleshooting.md`、`appendix/changelog.md`、`appendix/feedback.md`、`develop/roadmap.md` | 普通用户 / 评估者 | 可见行为、前置条件、操作步骤、如何确认成功、故障排查与产品边界；`develop/roadmap.md` 另需用白话写清架构取舍的背景、理由、代价与已放弃方案，不堆源码细节 | `.kt`/`.kts`/`.java`/`.xml` 文件名、`app/src/`、`./gradlew`、`adb` 命令、内部阶段号 |
-| `develop/**` | 开发者 | 按架构骨架 / 数据与领域 / 播放内核 / 交互与界面四层各守唯一权威（四层只表依赖与阅读顺序，见 `develop/_index.md`）；每页先用白话与流程图讲清“触发 → 流转 → 结果”，再落到类职责、易错点与必跑验证 | 源码行号（`Foo.kt:12`）、反驳旧文档的废话（如“不是旧目录”）、无上下文的散乱常量表、跨层复述别页唯一权威（存储总表 / 命令表 / 版本表） |
+| `develop/**` | 开发者 | 按架构骨架 / 数据与领域 / 播放内核 / 交互与界面四层各守唯一权威（四层只表依赖与阅读顺序，不等同于七个源码包的一一映射，见 `develop/_index.md`）；每页先用白话与流程图讲清“触发 → 流转 → 结果”，再落到类职责、易错点与必跑验证 | 源码行号（`Foo.kt:12`）、反驳旧文档的废话（如“不是旧目录”）、无上下文的散乱常量表、跨层复述别页唯一权威（存储总表 / 命令表 / 版本表） |
 | `reference/**` | 开发者 | 集中收录构建命令、Intent Extra 契约、日志 Tag、工具链版本与运行阈值唯一权威表，不展开冗长叙事 | 源码行号、重复叙事 |
 | `appendix/glossary.md` | 全站读者 | 每个专有概念的一句话白话定义 + 在本项目中的具体含义（带 `#term-*` 锚点） | 未在项目中使用的泛泛百科词条 |
 | `archive/**` | 查阅历史背景者 | 原始调研、GAP 报告与审计记录，前 20 行必须含历史档案提示 | 充当现行实现依据 |
@@ -40,7 +40,7 @@ docs/
 | 层 | 写什么 | 不写什么 |
 |---|---|---|
 | 横切工程辅助（`quickstart`、`testing`） | 从零配环境、构建装机、测试分层、守卫测试与真机必验项 | 架构取舍、单源协议细节、具体业务链路 |
-| 架构骨架（`architecture`） | 全仓包结构、单向依赖红线、应用级全景链路、跨层装配方式 | 单源协议细节、具体落盘清单、UI 手势规则 |
+| 架构骨架（`architecture`） | 全仓包结构、四层与七个源码包的语义映射、单向依赖红线、应用级与 VOD 子系统装配边界 | 单源协议细节、具体落盘清单、UI 手势规则 |
 | 数据与领域（`data/`） | 六类数据模型、抓取解析、存储边界总表、签名选源与鉴权、EPG 领域链路 | Media3 播放参数、UI 分流与手势、播放内核状态机 |
 | 播放内核（`player/`） | Media3 播控管线、分片解密、302 清头、超分与广告静音、WebView 兜底引擎闭环 | 签名算法与选源细节、存储落点清单、UI 分流规则 |
 | 交互与界面（`ui/`） | 双端入口分流、遥控器按键拦截、触控浮层、节目单界面接线 | 数据契约、播控细节、单向依赖红线 |
@@ -51,7 +51,7 @@ docs/
 |---|---|---|
 | 代码地图、依赖红线、装配全景 | `develop/architecture.md` | 数据链路链 `data/`，播控链 `player/` |
 | 六类数据、存储边界、签名选源、鉴权、EPG 链路 | `develop/data/` | 播控参数链 `player/`，界面接线链 `ui/` |
-| Media3 管线、分片解密、WebView 兜底 | `develop/player/` | 数据来源链 `data/`，界面入口链 `ui/` |
+| Media3 通用管线、MGTV 播放接入、分片解密、超分与广告静音、WebView 兜底 | `develop/player/` | 数据来源链 `data/`，界面入口链 `ui/` |
 | 双端分流、按键拦截、节目单界面 | `develop/ui/` | 数据契约链 `data/`，播控链 `player/` |
 | 环境、构建、测试 | `develop/quickstart.md`、`develop/testing/_index.md` | 架构链 `architecture` |
 
@@ -73,7 +73,7 @@ docs/
 
 ### 状态标注、草稿隔离与多 Agent 并发协作
 
-- **可选机器状态**：文档默认不写状态字段即表示现行维护文档；确需机器识别规划或部分落地状态时，仅使用 Hugo 规范的 Front Matter 字段 `params.doc_status`（取值 `planned` 或 `partial`），不引入强制摘要表与验证等级表。
+- **机器状态与 Callout 门禁**：`develop/` 与 `archive/` 下的非 `_index.md` 正文页必须在 Front Matter 声明 `params.doc_status`，取值仅 `implemented` / `partial` / `planned` / `archived`；`archive/` 正文页固定 `archived`。非 `implemented` 页面须在首个 `##` 标题前放置对应状态 Callout，标题分别以 `> [!IMPORTANT] 规划中`、`> [!WARNING] 部分实现`、`> [!NOTE] 已归档` 开头，且首个 `##` 前仅保留一个状态 / 历史横幅（已有历史档案横幅时合并内容并对齐前缀，避免双横幅）；`implemented` 页面首节前不得出现规划中、尚未实现或已归档提示块。现状页面引用 `planned` 页面时，只可置于明确标注规划的上下文。`check_docs.js` 输出四态计数与受控页面总数恒等式，并对必填、枚举、顶部 Callout、双横幅、防残留与跨状态上下文逐项校验。`index.md` 之外的首页、`reference/`、`appendix/`、`guide/` 不强制机器状态；不引入强制摘要表与验证等级表。
 - **草稿与本地产物边界**：未定案研究、抓包分析与一次性探针可在 topic branch 内短期版本化于 `docs/content/` 之外（如 `docs/drafts/`）以便跨 worktree 交接，不进入 Hugo 构建，合入 `main` 前删除或提炼进正式文档；未跟踪的本地截屏与临时日志留在 `work/`（或 `/tmp/`）。
 - **多 Agent 并发协作约定**：各抽象层下的叶子功能文档可由多个 Agent / worktree 并行修改；跨模块共享热点文件（`develop/data/_index.md` 存储边界总表、各层 `_index.md`、`docs/AGENTS.md` 与 `docs/scripts/check_docs.js`）统一由集成任务单点更新，减少合并冲突。
 

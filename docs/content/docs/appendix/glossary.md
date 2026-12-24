@@ -41,7 +41,7 @@ aliases: ["/docs/glossary"]
 
 ### Host 白名单与逐跳清头 {#term-host-allowlist}
 
-> 拉取某些直播源时需要附带专用请求头（如 `Referer`）。遇到 HTTP `302` 跳转到新地址时，播放器在每一跳都会**先清空旧请求头**，核对新域名仍在受信任的域名后缀白名单内才重新挂上请求头（白名单之外宁可不带也绝不误传，即 fail-closed），防止把请求头泄漏给第三方域名。详见[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})。
+> 拉取某些直播源时需要附带专用请求头（如 `Referer`）。遇到 HTTP `302` 跳转到新地址时，播放器在每一跳都会**先清空旧请求头**，核对新域名仍在受信任的域名后缀白名单内才重新挂上请求头（白名单之外宁可不带也绝不误传，即 fail-closed），防止把请求头泄漏给第三方域名。详见[MGTV 播放接入与 CDN 回源安全]({{< relref "/docs/develop/player/mgtv-playback" >}})。
 
 ### 302 明文回源 {#term-cleartext-origin}
 
@@ -49,11 +49,11 @@ aliases: ["/docs/glossary"]
 
 ### Anime4K 实时超分 {#term-anime4k}
 
-> 运行在手机 GPU（OpenGL 着色器）上的轻量级实时画面超分辨率算法。原生播放器每解码出一帧画面，先经过 4 个着色器通道执行线条锐化与边缘重建再渲染到屏幕，分为“超分关 / AI 超分 / AI 强力”三档。
+> 运行在手机 GPU（OpenGL 着色器）上的轻量级实时画面超分辨率算法。原生播放器解码画面后，经多通道 CNN 着色器执行线条锐化与边缘重建再渲染到屏幕，分为“超分关 / AI 超分 / AI 强力 / 真人增强”档位。详见[Anime4K 实时超分]({{< relref "/docs/develop/player/video-enhancement" >}})。
 
 ### 端侧 KWS 广告静音 {#term-ad-kws}
 
-> KWS 即关键词唤醒（Keyword Spotting）。播放原生频道时，应用在设备本地用轻量级离线语音模型实时检测音频流中的高频广告促销词，命中后自动把播放器静音，广告结束连续数秒无命中（或手动按音量键）立即恢复原音量，全程无录音上传。
+> KWS 即关键词唤醒（Keyword Spotting）。播放原生频道时，应用在设备本地用轻量级离线语音模型实时检测音频流中的高频广告促销词，命中后自动把播放器静音，广告结束连续 8 秒无命中（或手动按音量键）立即恢复原音量，全程无录音上传。详见[端侧 KWS 广告自动静音]({{< relref "/docs/develop/player/ad-audio-mute" >}})。
 
 ## 测试与质量门禁
 

@@ -4,9 +4,11 @@ linkTitle: EPG 可行性调研（归档）
 description: 评估为 LiveTV 增加电子节目单所需的公开数据源、时区对齐、频道映射与合规风险，并给出是否进入实现的结论
 weight: 25
 aliases: ["/docs/design/epg"]
+params:
+  doc_status: archived
 ---
 
-> [!WARNING]+ 历史档案
+> [!NOTE] 已归档
 > 本文为可行性调研档案，记录当时的判断与结论，不作为现行实现说明。现行能力请以[功能与平台概览]({{< relref "/docs/introduction" >}})为准，落地实现见[央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})。
 
 > [!NOTE]+ 结论时效性

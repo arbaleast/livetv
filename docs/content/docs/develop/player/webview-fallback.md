@@ -3,13 +3,16 @@ title: 央视网页兜底与跨引擎切换
 linkTitle: CCTV 网页与跨引擎
 description: 央视频道原生优先、失败才降级的手机端 WebView 兜底通道——隔离容器如何通过资源拦截、内存 LRU 缓存、1-Slot 相邻台预热、2 秒回切保活与尾帧交接实现秒切体验，以及兜底内切台如何回流原生
 weight: 50
+params:
+  doc_status: implemented
 ---
 
 本篇按“问题 → 解法”展开，全貌如下：
 
 ```text
 路由总原则：原生优先，WebView 兜底
-  ├─ cctv1–17 / mgtv / iptv / cctv4k 点播 → 原生 Media3（首选）
+  ├─ cctv1–17 / mgtv / iptv → 原生 Media3（首选，手机与电视）
+  ├─ cctv4k 点播轮播 → 手机 WebView 兜底，电视端显示不支持
   ├─ 原生失败 → 降级到本容器
   └─ 兜底内切到原生可播频道 → 回流原生
 
@@ -23,10 +26,10 @@ weight: 50
 
 ## 1. 隔离容器的定位与接管时机
 
-央视频道的 CCTV 1–17 直播（`cctv:` 前缀）与 4K 点播轮播（`cctv:cctv4k`）双端默认走原生 Media3 播放：直播由 `data/cctv/` 在本地复现鉴权、拿到流地址并解密，4K 由点播解析器经 VDN 换流接口取流（机制见 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})与 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})）。原生是**首选通道**，隔离 WebView 容器只在原生解析或起播持续失败时接管，用官方网页自己的脚本把这一路播出来；待下次切台或重试仍会再次优先尝试原生。
+CCTV 1–17 直播（`cctv:` 前缀）双端默认走原生 Media3 播放，由 `data/cctv/` 在本地复现鉴权、拿到流地址并解密（机制见 [CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})与 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})）；原生解析或起播持续失败时由本容器接管，待下次切台或重试仍会再次优先尝试原生。4K 点播轮播（`cctv:cctv4k`）因原生 wasm 解密 trap 未闭合，手机端直接由隔离 WebView 容器播放，电视端显示不支持；原生解析器与洗牌袋代码保留但不进入生产路由，见 [CCTV-4K 原生 Media3 适配]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})。
 
 > [!IMPORTANT]+ 原生优先原则
-> 凡是 `cctv1`–`cctv17` 直播与 `cctv4k` 点播，无论从首页点选、原生播放器切台，还是在兜底网页的选台抽屉里切换，都优先进入原生 Media3；只有原生解析或起播失败后才降级到本容器。兜底不是终点，下一次切台仍会重新给原生机会。
+> 凡是 `cctv1`–`cctv17` 直播，无论从首页点选、原生播放器切台，还是在兜底网页的选台抽屉里切换，都优先进入原生 Media3；只有原生解析或起播失败后才降级到本容器。`cctv4k` 点播轮播不走原生，手机端直接由本容器播放，下一次切台仍会给其他原生可播频道重新尝试原生的机会。
 
 电视端不带此容器，直播与 4K 点播始终走原生播放。因此这是**手机与平板端专用**的一条失效补充通道。
 
@@ -40,7 +43,7 @@ weight: 50
 | 每次切台重新加载 | 核心脚本体积大，切台要等数秒白屏 |
 | 引擎间交接不干净 | 切回原生频道时黑屏闪烁，极端情况旧网页与 ExoPlayer 同时出声（双音轨） |
 
-`webplayer/` 包的目标是把这套网页容器打磨到接近原生播放器的手感。
+`webplayer/` 是带独立播放引擎的功能包：`CctvWebPlayerActivity` 承担 Activity 宿主与资源生命周期，`CctvWebEngine` 管理 WebView 加载、内存 LRU 缓存与预热保活，`CctvWebSwitchPolicy` 等承担切台策略，`CrossEngineSwitchCoordinator` 与 `ui/mobile/`、`ui/shared/` 协作完成原生 Media3 与 WebView 的跨引擎交接。
 
 ## 3. 消除页面干扰：先隔离，再聚焦
 
@@ -180,7 +183,7 @@ flowchart TD
 |---|---|---|
 | `cctv1`–`cctv17` 直播 | `SwitchToNativePlayer` | 从兜底回流原生，兑现原生优先 |
 | MGTV / 普通 IPTV | `SwitchToNativePlayer` | 跨源切回原生 |
-| `cctv4k` | `ReloadInPlace` | 已在兜底容器内时切到 4K，仍按节目池重载；入口默认走原生 |
+| `cctv4k` | `ReloadInPlace` | 手机端入口直接走兜底容器，容器内切换按节目池重载；电视端显示不支持 |
 | 8K 或不支持的 CCTV | `UnsupportedToast` | 提示暂不支持 |
 
 反向从原生切往兜底网页时，`PlayerTransitionAndPipPolicy.evaluateMgtvToCctvSwitch` 确认目标确需兜底，才停 ExoPlayer 并跳转；点原生可播条目则留在原生，不会白停当前播放。同时 `PlayerTransitionHelper` 维护全局唯一活跃播放页弱引用，新引擎启动前强制关闭小窗中的另一引擎实例，从根源杜绝双音轨。

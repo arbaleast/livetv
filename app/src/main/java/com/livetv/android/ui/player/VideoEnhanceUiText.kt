@@ -19,6 +19,7 @@ object VideoEnhanceUiText {
         VideoEnhanceMode.OFF -> R.string.player_enhance_off
         VideoEnhanceMode.STANDARD -> R.string.player_enhance_standard
         VideoEnhanceMode.STRONG -> R.string.player_enhance_strong
+        VideoEnhanceMode.FILM -> R.string.player_enhance_film
     }
 
     fun statusRes(
@@ -30,6 +31,11 @@ object VideoEnhanceUiText {
         VideoEnhanceRuntimeStatus.ACTIVE -> when (mode) {
             VideoEnhanceMode.STANDARD -> R.string.player_video_info_status_standard
             VideoEnhanceMode.STRONG -> R.string.player_video_info_status_strong
+            VideoEnhanceMode.FILM -> if (runtime.scale >= 2) {
+                R.string.player_video_info_status_film_fsr1
+            } else {
+                R.string.player_video_info_status_film_rcas
+            }
             VideoEnhanceMode.OFF -> R.string.player_video_info_status_off
         }
         VideoEnhanceRuntimeStatus.BYPASSED -> R.string.player_video_info_status_bypass_reason
@@ -60,7 +66,15 @@ object VideoEnhanceUiText {
         val res = statusRes(mode, runtime)
         return when (runtime.status) {
             VideoEnhanceRuntimeStatus.ACTIVE ->
-                context.getString(res, runtime.scale)
+                if (mode == VideoEnhanceMode.FILM) {
+                    if (runtime.scale >= 2) {
+                        context.getString(res, runtime.scale)
+                    } else {
+                        context.getString(res)
+                    }
+                } else {
+                    context.getString(res, runtime.scale)
+                }
             VideoEnhanceRuntimeStatus.BYPASSED,
             VideoEnhanceRuntimeStatus.FAILED_FALLBACK,
             -> context.getString(res, context.getString(reasonRes(runtime.reason)))

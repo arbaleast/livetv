@@ -4,6 +4,8 @@ linkTitle: 点播源接入与解析
 description: 后台播放提供者、反查门禁、按集候选解析与短期负缓存规则
 weight: 3
 aliases: ["/docs/develop/data/vod-sources-and-governance"]
+params:
+  doc_status: implemented
 ---
 
 本页说明点播后台播放提供者的接入事实、反查门禁、按集解析与短期失败记忆。站点只负责为已知作品与剧集提供播放候选，不组成前台目录，也不对用户暴露为可切换的来源列表。作品与剧集模型见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。

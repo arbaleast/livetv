@@ -106,6 +106,35 @@ data class VideoEnhanceRuntimeState(
 }
 
 /**
+ * 解析处于 [VideoEnhanceRuntimeStatus.INITIALIZING] 时的暂态直通原因。
+ *
+ * Media3 在源格式未变化时可能不会重发输入格式回调；例如 1080p HDR 在运行中由 OFF
+ * 切到 ON，此时 effect 尚未进入 shader configure，但输入格式缓存仍可证明源是 HDR。
+ * HDR 必须优先于分辨率判定，避免把 HDR 直通误报为 [VideoEnhanceBypassReason.HIGH_RESOLUTION]。
+ */
+fun VideoEnhanceRuntimeState.resolveInitializingBypass(
+    inputWidth: Int,
+    inputHeight: Int,
+    inputIsHdr: Boolean,
+    mode: VideoEnhanceMode = VideoEnhanceMode.STANDARD,
+): VideoEnhanceRuntimeState {
+    if (status != VideoEnhanceRuntimeStatus.INITIALIZING) return this
+    val reason = when {
+        inputIsHdr -> VideoEnhanceBypassReason.HDR_UNSUPPORTED
+        inputWidth > 0 &&
+            inputHeight > 0 &&
+            VideoEnhancePolicy.shouldBypassForMode(mode, inputWidth, inputHeight) ->
+            VideoEnhanceBypassReason.HIGH_RESOLUTION
+        else -> return this
+    }
+    return VideoEnhanceRuntimeState.bypassed(
+        reason = reason,
+        inputWidth = inputWidth,
+        inputHeight = inputHeight,
+    )
+}
+
+/**
  * 运行态状态机。GL 线程回调经宿主切回主线程后写入本对象；关闭后忽略迟到回调。
  */
 class VideoEnhanceRuntimeTracker {

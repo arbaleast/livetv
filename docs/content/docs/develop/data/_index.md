@@ -10,7 +10,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## 数据全景与分层设计
 
-所有领域模型和处理策略集中在 `domain` 包（零 Android 依赖的纯 Kotlin），`data` 包负责抓包、签名、DTO 映射与线程切换；完整包结构、单向依赖红线与装配方式见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。六类数据各走一条独立链路，互不写对方的存储。
+所有领域模型、纯 Kotlin 界面归约与处理策略集中在 `domain` 包（零 Android 依赖），`data` 包负责抓包、签名、DTO 映射与线程切换；点播子系统另由 `ui/vod/VodHostWiring` 装配站点注册表、缓存与存储，并直接消费 `data/vod/` 实现。完整包结构、单向依赖红线与两处装配边界见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。六类数据各走一条独立链路，互不写对方的存储。
 
 | 数据类别 | 领域模型（`domain`） | 来源与解析（`data`） | 处理协调 | 存储归属 |
 |---|---|---|---|---|
@@ -34,19 +34,13 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 **存储**。点播存储按内存运行态与私有磁盘缓存分离：`VodMetadataDiskCache` 缓存元数据，`VodMetadataConfigStore` 保存元数据服务配置，`VodLocalLibraryStore` 保存本地收藏与观看历史；`VodPosterDiskCache`、`VodSearchHistoryStore` 与 `FileVodSourceQualityStore` 保存海报字节、搜索历史与聚合质量统计。`VodSessionController`、`VodSessionCacheResolver`、`VodOneShotManifestHandoff` 与 `VodLineNegativeCache` 只驻留进程内存，进程结束即释放。严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 或原始 HTML，具体明细见下方[存储边界总表](#storage-boundary-table)。弹幕关联配置、绑定历史与轨道缓存作为点播附属数据独立管理，见[弹幕关联与缓存数据](#弹幕关联与缓存数据)。
 
-## 点播元数据持久化 SWR
+## 点播元数据读取机制
 
-元数据读取采用持久化 stale-while-revalidate（SWR），先返回本地缓存并标注 fresh 或 stale；fresh 命中不发网络请求，stale 命中立即展示并在后台合并并发刷新（Single-flight），成功时原子更新缓存与界面（按世代校验防旧回包覆盖），失败时保留旧值并显示非阻断提示，主动刷新可忽略 fresh 窗口强制拉取。缓存最长保留 30 天，条目数超过上限时按最近访问时间淘汰最旧条目；无缓存时进入正常加载、成功或失败态，元数据服务未配置时仍隐藏入口。存储位置为 `VodMetadataDiskCache` 的 `filesDir/vod_metadata/`（静默清理旧 `cacheDir/vod_metadata/`），落盘强拦截凭据与签名参数，详见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})与[存储边界总表](#storage-boundary-table)。
+`VodMetadataDiskCache` 以持久化 stale-while-revalidate（SWR）读取元数据，fresh / stale / expired 三态、后台合并刷新与 30 天保留期等细节见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，归属与清理规则见[存储边界总表](#storage-boundary-table)。
 
 ## 弹幕关联与缓存数据
 
-弹幕是点播的附属数据，全部条款规划中未实现，设计基线见[点播弹幕系统设计]({{< relref "/docs/develop/ui/danmaku" >}})。配置、绑定历史与轨道缓存不进入现有元数据缓存目录，独立落在私有偏好与私有目录中。
-
-身份分三层：TMDB 跨站点作品身份以 `tmdb:{mediaType}:{id}` 加剧集或电影标识表达；LiveTV 复合逻辑身份以 `VodKeys.contentId(siteKey, workId, VodEpisodeKey)` 确定性投影，有 TMDB ID 时并入 TMDB 作品身份，作为剧集绑定与 `enabledOverride` 的主键；远端轨道按 `dandanplay:{episodeId}:v{parserVersion}` 归属，与 LiveTV 绑定解耦。绑定键不依赖 `sourceId`、`episodeId` 与播放 URL，不另造 ID。换源自动复用剧集绑定关系与 `enabledOverride`，`timeOffsetMs` 绑定到具体播放源 / 视频版本，不随换源无条件复用。
-
-处理按三层分离：作品身份匹配、剧集身份匹配与弹幕可用性检查互相独立。绑定版本状态、确认来源与匹配过程状态分别维护，可用性拆为远端检查结果与本地缓存状态两个正交维度；完整保留历史绑定版本，每个版本独立持有一份最小结构化证据快照，不永久保存完整原始 API 响应。`AUTO` 写入前二次校验当前绑定状态与确认来源，`USER` 确认来源优先级最高，自动算法绝不覆盖；未确认候选不覆写已有历史绑定，解除绑定不级联删除轨道缓存。磁盘写入沿用 `synchronized(lock)`、临时文件、`fsync` 与 `renameTo` 原子替换，不引入 Room、SQLite 或 DataStore。
-
-严禁落盘播放 URL、签名参数、播放会话 Token、Cookie、AppSecret 与完整原始 API 响应。默认阈值与缓存参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+弹幕是点播的附属数据，全部条款规划中未实现，设计基线见[点播弹幕系统设计]({{< relref "/docs/develop/ui/danmaku" >}})。配置、绑定历史与轨道缓存独立落在私有偏好与私有目录，不进入现有元数据缓存目录；归属与清理规则见[存储边界总表](#storage-boundary-table)，严禁落盘播放 URL、签名参数、播放会话 Token、Cookie、AppSecret 与完整原始 API 响应。默认阈值与缓存参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ## 频道目录数据
 
@@ -218,4 +212,4 @@ flowchart TD
   --console=plain --no-daemon
 ```
 
-本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的点播内容；直播播放阶段的解码、超分与广告静音接着读[MGTV 播控与增强]({{< relref "/docs/develop/player/media3-pipeline" >}})与[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，点播播放会话与故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
+本页产出的是带 `cctv:` 或 `mgtv:` 前缀的频道与可播流，以及独立于直播的点播内容；直播播放阶段的内核装配与重试接着读[Media3 通用原生播放内核]({{< relref "/docs/develop/player/media3-pipeline" >}})，MGTV 回源清头读[MGTV 播放接入与 CDN 回源安全]({{< relref "/docs/develop/player/mgtv-playback" >}})，超分与广告静音读[Anime4K 实时超分]({{< relref "/docs/develop/player/video-enhancement" >}})与[端侧 KWS 广告自动静音]({{< relref "/docs/develop/player/ad-audio-mute" >}})，网页兜底读[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，点播播放会话与故障转移见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。

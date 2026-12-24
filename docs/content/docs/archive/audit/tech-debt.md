@@ -2,9 +2,11 @@
 title: "LiveTV 技术债与重构决策清单（TECH_DEBT）"
 linkTitle: "技术债清单"
 weight: 40
+params:
+  doc_status: archived
 ---
 
-> [!WARNING]+ 历史档案
+> [!NOTE] 已归档
 > 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 

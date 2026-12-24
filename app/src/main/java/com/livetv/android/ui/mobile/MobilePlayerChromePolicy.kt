@@ -691,7 +691,7 @@ class MobilePlayerChromeStateMachine(
  * 共享外框「点击 → 播放控制意图」的纯函数映射（零 Android 依赖，可纯 JVM 单测）。
  *
  * 外框只根据自己**上一次渲染过的状态**推导意图，不读偏好、不碰播放器：
- * - 超分：`OFF → STANDARD → STRONG → OFF`（档位循环规则仍在 [VideoEnhanceMode.next]）；
+ * - 画质增强：`OFF → STANDARD → STRONG → FILM → OFF`（档位循环规则仍在 [VideoEnhanceMode.next]）；
  * - 广告静音：取反当前已知开关状态。
  */
 object MobilePlayerChromeActionPolicy {

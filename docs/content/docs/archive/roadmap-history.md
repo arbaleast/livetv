@@ -3,9 +3,11 @@ title: "历史路线图与已完成里程碑（归档）"
 linkTitle: "历史路线图（归档）"
 description: "原路线图移出的已完成里程碑与内部规划编号，仅作演进脉络参考"
 weight: 25
+params:
+  doc_status: archived
 ---
 
-> [!WARNING]+ 历史档案
+> [!NOTE] 已归档
 > 本文为历史档案，记录当时的研究与审计结论，**不作为现行实现说明**。现行能力请以[使用指南]({{< relref "/docs/introduction" >}})与[开发与架构]({{< relref "/docs/develop/architecture" >}})为准。
 
 > 本文归档原路线图移出的已完成里程碑与内部规划编号，仅作演进脉络参考。现行阶段与方向见[路线图]({{< relref "/docs/develop/roadmap" >}})。

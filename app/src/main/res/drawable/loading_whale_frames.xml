@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 女仆加载动图透明 PNG 序列帧：真 Alpha 通道，无黑底抠图噪点；8 帧 × 300 ms 无限循环。 -->
+<animation-list xmlns:android="http://schemas.android.com/apk/res/android" android:oneshot="false">
+    <item android:drawable="@drawable/loading_whale_frame_00" android:duration="300" />
+    <item android:drawable="@drawable/loading_whale_frame_01" android:duration="300" />
+    <item android:drawable="@drawable/loading_whale_frame_02" android:duration="300" />
+    <item android:drawable="@drawable/loading_whale_frame_03" android:duration="300" />
+    <item android:drawable="@drawable/loading_whale_frame_04" android:duration="300" />
+    <item android:drawable="@drawable/loading_whale_frame_05" android:duration="300" />
+    <item android:drawable="@drawable/loading_whale_frame_06" android:duration="300" />
+    <item android:drawable="@drawable/loading_whale_frame_07" android:duration="300" />
+</animation-list>

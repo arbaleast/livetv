@@ -2,9 +2,11 @@
 title: "CCTV 直播流视频载荷解密逆向研究（归档）"
 linkTitle: "CCTV 流解密逆向（归档）"
 weight: 20
+params:
+  doc_status: archived
 ---
 
-> [!WARNING]+ 历史档案
+> [!NOTE] 已归档
 > 本文为 2026-12-13 的逆向研究档案，记录 CCTV 直播 `cdrm` 分片视频载荷加密的取证过程、失败路线与结论，**不作为现行实现说明**。现行播放链路请以[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})和[CCTV 直播鉴权机制与原生直连]({{< relref "/docs/develop/data/cctv-auth" >}})为准；拟议的原生解密方案见[CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})。
 
 > [!NOTE]+ 研究缘起

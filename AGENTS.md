@@ -11,7 +11,10 @@
 | 改架构、分层依赖、包结构或数据流 | `docs/content/docs/develop/architecture.md` |
 | 改数据结构、频道 / 流 / 节目单 / 更新的抓取解析与存储边界 | `docs/content/docs/develop/data/_index.md` |
 | 改 MGTV 签名选源 | `docs/content/docs/develop/data/mgtv-source.md` |
-| 改 302 跟随、Anime4K 超分或广告静音 | `docs/content/docs/develop/player/media3-pipeline.md` |
+| 改 Media3 播控内核、重试与错误归一 | `docs/content/docs/develop/player/media3-pipeline.md` |
+| 改 MGTV 播放接入、302 跟随与明文回源 | `docs/content/docs/develop/player/mgtv-playback.md` |
+| 改 Anime4K / FILM 超分 | `docs/content/docs/develop/player/video-enhancement.md` |
+| 改 KWS 广告自动静音 | `docs/content/docs/develop/player/ad-audio-mute.md` |
 | 改 CCTV 隔离 WebView、预热保活或跨引擎切换 | `docs/content/docs/develop/player/webview-fallback.md` |
 | 改 TV / 手机端分流、UI 布局、按键拦截或画中画 | `docs/content/docs/develop/ui/routing-and-input.md` |
 | 从零配环境、编译第一个 APK（新手向） | `docs/content/docs/develop/quickstart.md` |

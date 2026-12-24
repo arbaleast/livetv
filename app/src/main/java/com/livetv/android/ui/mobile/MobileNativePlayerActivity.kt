@@ -31,6 +31,7 @@ import com.livetv.android.domain.stream.RoutingStreamResolver
 import com.livetv.android.player.PlaybackState
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.player.NativePlayerHostActivity
+import com.livetv.android.ui.player.VideoEnhanceUiText
 import com.livetv.android.ui.shared.CrossEngineCctvPrecheck
 import com.livetv.android.ui.shared.PlayerGestureCapabilities
 import com.livetv.android.ui.shared.PlayerTouchGestureController
@@ -40,10 +41,9 @@ import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.util.PlayerKeyPolicy
 import com.livetv.android.util.PlayerTouchGestureMath
 import com.livetv.android.util.HeroFrameCachePolicy
-import com.livetv.android.util.VideoEnhanceBypassReason
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
-import com.livetv.android.util.VideoEnhanceRuntimeStatus
+import com.livetv.android.util.VideoEnhanceRuntimeState
 import com.livetv.android.webplayer.CctvWebChannel
 
 /**
@@ -911,22 +911,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
         }
 
         val runtime = snap.enhanceRuntime
-        val statusDetail = when (runtime.status) {
-            VideoEnhanceRuntimeStatus.OFF -> getString(R.string.player_video_info_status_off)
-            VideoEnhanceRuntimeStatus.INITIALIZING ->
-                getString(R.string.player_video_info_status_initializing)
-            VideoEnhanceRuntimeStatus.ACTIVE -> when (snap.enhanceMode) {
-                VideoEnhanceMode.STANDARD ->
-                    getString(R.string.player_video_info_status_standard, runtime.scale)
-                VideoEnhanceMode.STRONG ->
-                    getString(R.string.player_video_info_status_strong, runtime.scale)
-                VideoEnhanceMode.OFF -> getString(R.string.player_video_info_status_off)
-            }
-            VideoEnhanceRuntimeStatus.BYPASSED ->
-                getString(R.string.player_video_info_status_bypass_reason, enhanceReasonLabel(runtime.reason))
-            VideoEnhanceRuntimeStatus.FAILED_FALLBACK ->
-                getString(R.string.player_video_info_status_failed, enhanceReasonLabel(runtime.reason))
-        }
+        val statusDetail = VideoEnhanceUiText.statusText(this, snap.enhanceMode, runtime)
         val fpsVal = if (measuredFps >= 1f) measuredFps else snap.formatFps
         val fpsPart = if (fpsVal > 0f) String.format(java.util.Locale.US, "%.2f", fpsVal) else "--"
         val resLine = if (runtime.isActive && runtime.hasDimensions) {
@@ -969,29 +954,20 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     private fun updateVideoEnhanceUi(showHud: Boolean) {
-        val labelRes = when (videoEnhanceMode) {
-            VideoEnhanceMode.OFF -> R.string.player_enhance_off
-            VideoEnhanceMode.STANDARD -> R.string.player_enhance_standard
-            VideoEnhanceMode.STRONG -> R.string.player_enhance_strong
-        }
-        val label = getString(labelRes)
+        val label = getString(VideoEnhanceUiText.modeLabelRes(videoEnhanceMode))
         mobileChrome?.updateEnhanceLabel(label, videoEnhanceMode)
         if (showHud) {
-            mobileChrome?.showHudText(getString(R.string.player_enhance_hud_format, label))
+            val runtime = playerManager.getVideoInfoSnapshot()?.enhanceRuntime
+                ?: if (videoEnhanceMode == VideoEnhanceMode.OFF) {
+                    VideoEnhanceRuntimeState.OFF
+                } else {
+                    VideoEnhanceRuntimeState.INITIALIZING
+                }
+            mobileChrome?.showHudText(
+                VideoEnhanceUiText.switchHudText(this, videoEnhanceMode, runtime),
+            )
         }
     }
-
-    private fun enhanceReasonLabel(reason: VideoEnhanceBypassReason?): String = getString(
-        when (reason) {
-            VideoEnhanceBypassReason.HDR_UNSUPPORTED -> R.string.player_video_info_enhance_reason_hdr
-            VideoEnhanceBypassReason.HIGH_RESOLUTION -> R.string.player_video_info_enhance_reason_high_res
-            VideoEnhanceBypassReason.MAX_TEXTURE_SIZE -> R.string.player_video_info_enhance_reason_max_texture
-            VideoEnhanceBypassReason.SHADER_LOAD_FAILED -> R.string.player_video_info_enhance_reason_shader_load
-            VideoEnhanceBypassReason.GL_INIT_FAILED -> R.string.player_video_info_enhance_reason_gl_init
-            VideoEnhanceBypassReason.GL_RENDER_FAILED -> R.string.player_video_info_enhance_reason_gl_render
-            null -> R.string.player_video_info_enhance_reason_unknown
-        }
-    )
 
     private fun toggleOrientation() {
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE

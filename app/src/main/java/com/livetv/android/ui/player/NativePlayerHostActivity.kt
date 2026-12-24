@@ -200,7 +200,8 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
             ) { snapshot ->
                 (application as? com.livetv.android.LiveTvApplication)?.perfDebugBridge?.onPerfSnapshot(snapshot)
             },
-        ).also {
+        )
+        playerManager.also {
             it.listener = playerUiListener
             it.onPlayerChanged = { exoPlayer -> binding.playerView.player = exoPlayer }
             val adMuteEnabled = PlayerUiPreferences.isAdAutoMuteEnabled(this)
