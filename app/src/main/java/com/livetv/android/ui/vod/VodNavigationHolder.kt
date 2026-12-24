@@ -23,6 +23,7 @@ data class VodPlayerNavContext(
     val clickAtMs: Long = 0L,
     val titleLogoUrl: String? = null,
     val seasonAirYear: Int? = null,
+    val verifiedAliases: List<String> = emptyList(),
 )
 
 object VodNavigationHolder {
@@ -50,6 +51,7 @@ object VodNavigationHolder {
         clickAtMs: Long = 0L,
         titleLogoUrl: String? = null,
         seasonAirYear: Int? = null,
+        verifiedAliases: List<String> = emptyList(),
     ): Long {
         val token = seq.incrementAndGet()
         players[token] = VodPlayerNavContext(
@@ -60,6 +62,7 @@ object VodNavigationHolder {
             clickAtMs,
             titleLogoUrl,
             seasonAirYear,
+            verifiedAliases,
         )
         trimPlayersIfNeeded()
         return token

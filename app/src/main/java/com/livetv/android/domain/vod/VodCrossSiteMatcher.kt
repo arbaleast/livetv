@@ -26,6 +26,7 @@ data class VodCrossSiteRequest(
     val area: String? = null,
     val genres: List<String> = emptyList(),
     val seriesYear: Int? = null,
+    val verifiedAliases: List<String> = emptyList(),
 )
 
 /**
@@ -90,13 +91,20 @@ object VodCrossSiteMatcher {
         if (targetFacts.baseTitle.isEmpty()) {
             return insufficientMetadata()
         }
+        val allowedBaseTitles = buildSet {
+            add(targetFacts.baseTitle)
+            request.verifiedAliases.forEach { alias ->
+                val aliasBase = titleFacts(alias, null).baseTitle
+                if (aliasBase.isNotEmpty()) add(aliasBase)
+            }
+        }
 
         val targetSeason = request.season ?: targetFacts.season
         val evaluated = candidates.mapNotNull { candidate ->
             val facts = titleFacts(candidate.title, candidate.subtitle)
             val candidateSeason = candidate.season ?: facts.season
             if (facts.baseTitle.isEmpty() ||
-                facts.baseTitle != targetFacts.baseTitle ||
+                facts.baseTitle !in allowedBaseTitles ||
                 !yearCompatible(request.year, request.seriesYear, targetSeason, candidate.year, candidateSeason) ||
                 !mediaTypeCompatible(request.mediaType, candidate.mediaType) ||
                 !markersCompatible(targetFacts, facts) ||

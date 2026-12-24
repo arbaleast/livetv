@@ -165,6 +165,7 @@ internal class VodPlaybackCoordinator(
     private val ordered: List<VodEpisode>,
     private val seasonNumber: Int,
     private val seasonAirYear: Int? = null,
+    private val verifiedAliases: List<String> = emptyList(),
     private val playableIndex: VodEpisodePlayableIndex?,
     private val playerManager: PlayerManager,
     private val positionProvider: () -> Long,
@@ -394,6 +395,7 @@ internal class VodPlaybackCoordinator(
             episodeNumber = episodeNumber,
             workId = work.workId,
             seriesYear = if (seasonNumber >= 2 && seasonAirYear != null) work.year else null,
+            verifiedAliases = verifiedAliases,
         )
         playerManager.setVodStartupGeneration(session)
         activeLookupFuture?.cancel(true)

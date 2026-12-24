@@ -351,6 +351,7 @@ class VodDetailActivity : AppCompatActivity() {
             tmdbRating = meta.tmdbRating,
             doubanRating = meta.doubanRating,
             titleLogoUrl = meta.titleLogoUrl,
+            verifiedAliases = data.verifiedAliases,
         )
     }
 
@@ -526,6 +527,7 @@ class VodDetailActivity : AppCompatActivity() {
             expectedTitleByNumber = expectedTitles,
             forceRefresh = forceRefresh,
             seriesYear = if (seasonNumber >= 2 && seasonAirYear != null) seriesYear else null,
+            verifiedAliases = detail?.verifiedAliases.orEmpty(),
         )
         availabilityJob = lifecycleScope.launch {
             withContext(Dispatchers.IO) {
@@ -594,6 +596,7 @@ class VodDetailActivity : AppCompatActivity() {
             clickAtMs = SystemClock.elapsedRealtime(),
             titleLogoUrl = state.detail?.titleLogoUrl,
             seasonAirYear = activeSeasonAirYear,
+            verifiedAliases = state.detail?.verifiedAliases.orEmpty(),
         )
         startActivity(VodPlayerActivity.createIntent(this, token))
     }

@@ -41,6 +41,7 @@ data class VodDiscoveryDetail(
     val tmdbId: String? = null,
     val doubanId: String? = null,
     val imdbId: String? = null,
+    val verifiedAliases: List<String> = emptyList(),
 )
 
 sealed interface VodDiscoveryResult<out T> {
@@ -206,9 +207,9 @@ class TmdbMetadataClient(
         val id = normalizeNumericTmdbId(tmdbId) ?: return VodDiscoveryResult.Failure(
             VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "tmdbId"),
         )
-        val cacheKey = "tmdb:detail:$type:$id"
+        val cacheKey = "tmdb:detail:v2:$type:$id"
         return fetchJsonSwr(
-            pathAndQuery = "/$type/$id?language=zh-CN&append_to_response=external_ids,credits,images&include_image_language=zh,null",
+            pathAndQuery = "/$type/$id?language=zh-CN&append_to_response=external_ids,credits,images,alternative_titles,translations&include_image_language=zh,null",
             stage = VodRequestStage.DETAIL,
             cacheKey = cacheKey,
             categoryId = type,
@@ -590,6 +591,7 @@ class TmdbMetadataClient(
         }
         val imdbId = obj.optJSONObject("external_ids")
             ?.let { optCleanString(it, "imdb_id") }
+        val verifiedAliases = extractVerifiedChineseAliases(obj, mediaType, merged.titleZh)
         return VodDiscoveryDetail(
             canonicalId = "tmdb:$mediaType:$tmdbId",
             mediaType = mediaType,
@@ -597,7 +599,48 @@ class TmdbMetadataClient(
             seasons = seasons,
             tmdbId = tmdbId,
             imdbId = imdbId,
+            verifiedAliases = verifiedAliases,
         )
+    }
+
+    internal fun extractVerifiedChineseAliases(
+        obj: JSONObject,
+        mediaType: String,
+        mainTitle: String,
+    ): List<String> {
+        val mainTrimmed = mainTitle.trim()
+        val result = LinkedHashSet<String>()
+        val cjkRegions = setOf("CN", "HK", "TW", "SG")
+
+        val altObj = obj.optJSONObject("alternative_titles")
+        val altArr = if (mediaType == "tv") altObj?.optJSONArray("results") else altObj?.optJSONArray("titles")
+        if (altArr != null) {
+            for (i in 0 until altArr.length()) {
+                val item = altArr.optJSONObject(i) ?: continue
+                val region = optCleanString(item, "iso_3166_1")?.uppercase(java.util.Locale.US)
+                if (region !in cjkRegions) continue
+                val alias = optCleanString(item, "title") ?: continue
+                if (alias != mainTrimmed) result += alias
+            }
+        }
+
+        val transArr = obj.optJSONObject("translations")?.optJSONArray("translations")
+        if (transArr != null) {
+            for (i in 0 until transArr.length()) {
+                val item = transArr.optJSONObject(i) ?: continue
+                val lang = optCleanString(item, "iso_639_1")?.lowercase(java.util.Locale.US)
+                val region = optCleanString(item, "iso_3166_1")?.uppercase(java.util.Locale.US)
+                if (lang != "zh" && region !in cjkRegions) continue
+                val dataObj = item.optJSONObject("data") ?: continue
+                val alias = if (mediaType == "tv") {
+                    optCleanString(dataObj, "name")
+                } else {
+                    optCleanString(dataObj, "title")
+                } ?: continue
+                if (alias != mainTrimmed) result += alias
+            }
+        }
+        return result.toList()
     }
 
     private fun parseSeason(obj: JSONObject, tmdbId: String, seasonNumber: Int): VodSeason {

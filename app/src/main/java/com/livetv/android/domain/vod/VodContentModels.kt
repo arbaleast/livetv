@@ -70,6 +70,7 @@ data class VodWorkDetail(
     val tmdbRating: Double? = null,
     val doubanRating: Double? = null,
     val titleLogoUrl: String? = null,
+    val verifiedAliases: List<String> = emptyList(),
     val sourcesState: VodAsyncSourcesState = VodAsyncSourcesState.Idle,
 )
 

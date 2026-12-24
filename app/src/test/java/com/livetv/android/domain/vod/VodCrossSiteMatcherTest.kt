@@ -506,4 +506,71 @@ class VodCrossSiteMatcherTest {
         )
         assertEquals(VodMatchStatus.NOT_FOUND, result.status)
     }
+
+    @Test
+    fun `verifiedAliases matches exact Chinese alias while rejecting wrong year or unverified title`() {
+        val hit = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "校外",
+                year = 2026,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 1,
+                verifiedAliases = listOf("校园之外", "校園戀曲"),
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "ncat22",
+                    workId = "oc-1",
+                    title = "校园之外第一季",
+                    year = 2026,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "oc-1",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.EXACT_MATCH, hit.status)
+        assertEquals("oc-1", hit.selected?.payload)
+
+        val wrongYear = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "校外",
+                year = 2026,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 1,
+                verifiedAliases = listOf("校园之外"),
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "ncat22",
+                    workId = "oc-2025",
+                    title = "校园之外第一季",
+                    year = 2025,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "oc-2025",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, wrongYear.status)
+
+        val unverifiedTitle = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "校外",
+                year = 2026,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 1,
+                verifiedAliases = listOf("校园之外"),
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "ncat22",
+                    workId = "other",
+                    title = "校园大逃杀第一季",
+                    year = 2026,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "other",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, unverifiedTitle.status)
+    }
 }

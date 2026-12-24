@@ -40,6 +40,7 @@ data class VodWorkLookupRequest(
     val siteGateVersion: String = "default",
     val forceRefresh: Boolean = false,
     val seriesYear: Int? = null,
+    val verifiedAliases: List<String> = emptyList(),
 )
 
 /** L2 后台按季播放源存在性检查请求（复用按作品反查，禁止逐集独立发网）。 */
@@ -55,6 +56,7 @@ data class VodSeasonAvailabilityRequest(
     val siteGateVersion: String = "default",
     val forceRefresh: Boolean = false,
     val seriesYear: Int? = null,
+    val verifiedAliases: List<String> = emptyList(),
 )
 
 /** L3 后台反查三站结果：严格区分确认无匹配 [NotFound] 与站点失败/超时 [Failed]。 */
@@ -320,6 +322,7 @@ class VodWorkCandidateResolver(
             queries = queries,
             year = request.year,
             seriesYear = request.seriesYear,
+            verifiedAliases = request.verifiedAliases,
             mediaType = mediaType,
             seasonNumber = seasonNum,
             expectedTitleByNumber = request.expectedTitleByNumber,
@@ -356,6 +359,7 @@ class VodWorkCandidateResolver(
         queries: List<String>,
         year: Int?,
         seriesYear: Int? = null,
+        verifiedAliases: List<String> = emptyList(),
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         expectedTitleByNumber: Map<Int, String>,
@@ -411,6 +415,7 @@ class VodWorkCandidateResolver(
                         queries = queries,
                         year = year,
                         seriesYear = seriesYear,
+                        verifiedAliases = verifiedAliases,
                         mediaType = mediaType,
                         seasonNumber = seasonNumber,
                         expectedTitleByNumber = expectedTitleByNumber,
@@ -495,11 +500,12 @@ class VodWorkCandidateResolver(
         queries: List<String>,
         year: Int?,
         seriesYear: Int?,
+        verifiedAliases: List<String>,
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         expectedTitleByNumber: Map<Int, String>,
     ): SiteQueryResult {
-        return when (val lookup = findExactWorkDetailed(loader, queries, year, mediaType, seasonNumber, seriesYear)) {
+        return when (val lookup = findExactWorkDetailed(loader, queries, year, mediaType, seasonNumber, seriesYear, verifiedAliases)) {
             is ExactWorkLookup.Failed -> SiteQueryResult(
                 siteKey = siteKey,
                 succeeded = false,
@@ -619,6 +625,7 @@ class VodWorkCandidateResolver(
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         seriesYear: Int? = null,
+        verifiedAliases: List<String> = emptyList(),
     ): ExactWorkLookup {
         var anyFailed = false
         var sawWorks = false
@@ -655,6 +662,7 @@ class VodWorkCandidateResolver(
                     mediaType = mediaType,
                     season = targetSeason,
                     seriesYear = seriesYear,
+                    verifiedAliases = verifiedAliases,
                 ),
                 candidates = candidates,
             )
@@ -696,6 +704,7 @@ class VodWorkCandidateResolver(
                 queries = queries,
                 year = request.year,
                 seriesYear = request.seriesYear,
+                verifiedAliases = request.verifiedAliases,
                 mediaType = mediaType,
                 seasonNumber = seasonNum,
                 expectedTitleByNumber = emptyMap(),
@@ -863,6 +872,7 @@ class VodWorkCandidateResolver(
                         queries = queries,
                         year = request.year,
                         seriesYear = request.seriesYear,
+                        verifiedAliases = request.verifiedAliases,
                         mediaType = mediaType,
                         seasonNumber = seasonNum,
                         expectedTitleByNumber = emptyMap(),
@@ -885,6 +895,7 @@ class VodWorkCandidateResolver(
             queries = queries,
             year = request.year,
             seriesYear = request.seriesYear,
+            verifiedAliases = request.verifiedAliases,
             mediaType = mediaType,
             seasonNumber = seasonNum,
             expectedTitleByNumber = emptyMap(),
