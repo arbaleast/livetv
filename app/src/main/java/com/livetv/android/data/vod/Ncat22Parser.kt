@@ -509,10 +509,15 @@ object Ncat22Parser {
                 ?.let { resolveAgainst(baseUrl, it) }
                 ?.takeIf { VodUrlSafetyPolicy.isAllowed(it) }
                 .orEmpty()
+            val badgeText = firstText(
+                card,
+                setOf("search-result-item-type", "type", "badge", "category", "v-item-top-left", "label"),
+            )
+            val categoryId = mapSearchBadgeToCategoryId(badgeText)
             works += VodWorkSummary(
                 siteKey = Ncat22SiteProfile.SITE_KEY,
                 workId = workId,
-                categoryId = "search",
+                categoryId = categoryId,
                 title = title,
                 posterUrl = posterUrl,
                 detailPageUrl = baseUrl.trimEnd('/') + detailPath,
@@ -675,6 +680,12 @@ object Ncat22Parser {
         0x211B, 0x211C, 0x211D, 0x2124, 0x2128, 0x212C, 0x212D,
         0x212F, 0x2130, 0x2131, 0x2133, 0x2134,
     )
+
+    private fun mapSearchBadgeToCategoryId(badge: String): String = when (badge.trim()) {
+        "电影" -> "movie"
+        "剧集", "电视剧", "连续剧" -> "tv"
+        else -> "search"
+    }
 
     private fun isGeoOrRoleBlocked(html: String): Boolean {
         val root = HtmlDocumentParser.parse(html)

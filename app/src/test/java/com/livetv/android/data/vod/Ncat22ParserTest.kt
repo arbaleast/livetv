@@ -463,4 +463,76 @@ class Ncat22ParserTest {
         assertEquals("33", detail.sources[0].sourceId)
         assertEquals("旧线路", detail.sources[0].displayName)
     }
+
+    @Test
+    fun `parseSearchPage extracts movie and series badges to disambiguate same-year works`() {
+        val html = """
+            <html><body>
+              <a href="/search?k=test&t=tok123">next</a>
+              <a class="search-result-item" href="/detail/33234.html">
+                <span class="badge">剧集</span>
+                <div class="title">微微一笑很倾城</div>
+                <div class="tags">2016 / 中国大陆 / 剧情,爱情</div>
+              </a>
+              <a class="search-result-item" href="/detail/14806.html">
+                <span class="badge">电影</span>
+                <div class="title">微微一笑很倾城</div>
+                <div class="tags">2016 / 中国大陆 / 爱情</div>
+              </a>
+              <a class="search-result-item" href="/detail/99999.html">
+                <span class="badge">动漫</span>
+                <div class="title">某动画</div>
+                <div class="tags">2020 / 日本 / 动画</div>
+              </a>
+            </body></html>
+        """.trimIndent()
+
+        val parsed = Ncat22Parser.parseSearchPage(html, Ncat22SiteProfile.BASE_URL)
+        assertTrue(parsed is Ncat22SearchParseResult.Success)
+        val works = (parsed as Ncat22SearchParseResult.Success).page.works
+        assertEquals(3, works.size)
+        assertEquals("tv", works[0].categoryId)
+        assertEquals("movie", works[1].categoryId)
+        assertEquals("search", works[2].categoryId)
+
+        val candidates = works.map { w ->
+            val mt = when (w.categoryId) {
+                "movie" -> com.livetv.android.domain.vod.VodCrossSiteMediaType.MOVIE
+                "tv" -> com.livetv.android.domain.vod.VodCrossSiteMediaType.SERIES
+                else -> com.livetv.android.domain.vod.VodCrossSiteMediaType.UNKNOWN
+            }
+            com.livetv.android.domain.vod.VodCrossSiteCandidate(
+                siteKey = w.siteKey,
+                workId = w.workId,
+                title = w.title,
+                year = w.year,
+                mediaType = mt,
+                payload = w.workId,
+            )
+        }
+
+        val tvMatch = com.livetv.android.domain.vod.VodCrossSiteMatcher.match(
+            com.livetv.android.domain.vod.VodCrossSiteRequest(
+                title = "微微一笑很倾城",
+                year = 2016,
+                mediaType = com.livetv.android.domain.vod.VodCrossSiteMediaType.SERIES,
+                season = 1,
+            ),
+            candidates,
+        )
+        assertEquals(com.livetv.android.domain.vod.VodMatchStatus.EXACT_MATCH, tvMatch.status)
+        assertEquals("33234", tvMatch.selected?.payload)
+
+        val movieMatch = com.livetv.android.domain.vod.VodCrossSiteMatcher.match(
+            com.livetv.android.domain.vod.VodCrossSiteRequest(
+                title = "微微一笑很倾城",
+                year = 2016,
+                mediaType = com.livetv.android.domain.vod.VodCrossSiteMediaType.MOVIE,
+                season = null,
+            ),
+            candidates,
+        )
+        assertEquals(com.livetv.android.domain.vod.VodMatchStatus.EXACT_MATCH, movieMatch.status)
+        assertEquals("14806", movieMatch.selected?.payload)
+    }
 }

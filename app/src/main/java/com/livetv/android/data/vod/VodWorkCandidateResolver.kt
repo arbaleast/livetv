@@ -629,6 +629,7 @@ class VodWorkCandidateResolver(
     ): ExactWorkLookup {
         var anyFailed = false
         var sawWorks = false
+        var sawAmbiguous = false
         val targetSeason = if (mediaType == VodCrossSiteMediaType.SERIES && seasonNumber > 0) {
             seasonNumber
         } else {
@@ -649,6 +650,7 @@ class VodWorkCandidateResolver(
                     workId = work.workId,
                     title = work.title,
                     year = work.year,
+                    mediaType = parseMediaType(work.categoryId),
                     area = work.area,
                     genres = work.genres,
                     posterUrl = work.posterUrl.takeIf { it.isNotBlank() },
@@ -669,9 +671,15 @@ class VodWorkCandidateResolver(
             if (decision.status == VodMatchStatus.EXACT_MATCH && decision.selected != null) {
                 return ExactWorkLookup.Found(decision.selected.payload)
             }
+            if (decision.status == VodMatchStatus.AMBIGUOUS ||
+                (decision.status == VodMatchStatus.EXACT_MATCH && decision.selected == null)
+            ) {
+                sawAmbiguous = true
+            }
         }
         return when {
             anyFailed -> ExactWorkLookup.Failed("lookup_failed")
+            sawAmbiguous -> ExactWorkLookup.NoMatch("ambiguous_match")
             sawWorks -> ExactWorkLookup.NoMatch("title_year_mismatch")
             else -> ExactWorkLookup.NoMatch("no_result")
         }
