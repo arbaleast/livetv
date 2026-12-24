@@ -141,53 +141,36 @@ class VodUpNextCountdownPolicyTest {
     }
 
     @Test
-    fun `computeBottomMarginPx lifts above bottom controls when visible and restores base when hidden`() {
+    fun `computeLiftTranslationY lifts above bottom controls when visible and restores to 0 when hidden`() {
         assertEquals(
-            72,
-            VodUpNextCountdownPolicy.computeBottomMarginPx(
-                baseBottomMarginPx = 72,
+            0f,
+            VodUpNextCountdownPolicy.computeLiftTranslationY(
                 bottomControlsVisible = false,
                 bottomControlsHeightPx = 300,
+                baseBottomMarginPx = 60,
                 gapPx = 36,
             ),
+            0.001f,
         )
         assertEquals(
-            336,
-            VodUpNextCountdownPolicy.computeBottomMarginPx(
-                baseBottomMarginPx = 72,
+            -276f,
+            VodUpNextCountdownPolicy.computeLiftTranslationY(
                 bottomControlsVisible = true,
                 bottomControlsHeightPx = 300,
+                baseBottomMarginPx = 60,
                 gapPx = 36,
             ),
+            0.001f,
         )
         assertEquals(
-            72,
-            VodUpNextCountdownPolicy.computeBottomMarginPx(
-                baseBottomMarginPx = 72,
+            0f,
+            VodUpNextCountdownPolicy.computeLiftTranslationY(
                 bottomControlsVisible = true,
                 bottomControlsHeightPx = 0,
+                baseBottomMarginPx = 60,
                 gapPx = 36,
             ),
-        )
-    }
-
-    @Test
-    fun `selectSurfaceMode enables hardware blur only on API 31+ with cross-window blur enabled`() {
-        assertEquals(
-            VodUpNextSurfaceMode.HARDWARE_BLUR,
-            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 31, crossWindowBlurEnabled = true),
-        )
-        assertEquals(
-            VodUpNextSurfaceMode.HARDWARE_BLUR,
-            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 35, crossWindowBlurEnabled = true),
-        )
-        assertEquals(
-            VodUpNextSurfaceMode.TRANSLUCENT_FALLBACK,
-            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 35, crossWindowBlurEnabled = false),
-        )
-        assertEquals(
-            VodUpNextSurfaceMode.TRANSLUCENT_FALLBACK,
-            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 30, crossWindowBlurEnabled = true),
+            0.001f,
         )
     }
 }

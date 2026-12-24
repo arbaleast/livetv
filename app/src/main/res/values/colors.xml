@@ -41,10 +41,7 @@
     <color name="palette_accent_1f">#1F3B82F6</color>
     <color name="palette_accent_59">#593B82F6</color>
     <color name="palette_panel_cc181818">#CC181818</color>
-    <color name="palette_glass_blur_bg">#85181A1F</color>
-    <color name="palette_glass_blur_stroke">#42FFFFFF</color>
-    <color name="palette_glass_fallback_bg">#D1181A1F</color>
-    <color name="palette_glass_fallback_stroke">#38FFFFFF</color>
+    <color name="palette_up_next_card_bg">#EB14161A</color>
     <color name="palette_badge_2">#0EA5E9</color>
     <color name="palette_badge_3">#8B5CF6</color>
     <color name="palette_badge_4">#10B981</color>
@@ -72,10 +69,8 @@
     <color name="stage_hairline">@color/palette_white_26</color>
     <color name="stage_hairline_subtle">@color/palette_white_1f</color>
     <color name="stage_overlay_panel_bg">@color/palette_panel_cc181818</color>
-    <color name="vod_up_next_glass_blur_bg">@color/palette_glass_blur_bg</color>
-    <color name="vod_up_next_glass_blur_stroke">@color/palette_glass_blur_stroke</color>
-    <color name="vod_up_next_glass_fallback_bg">@color/palette_glass_fallback_bg</color>
-    <color name="vod_up_next_glass_fallback_stroke">@color/palette_glass_fallback_stroke</color>
+    <color name="vod_up_next_card_bg">@color/palette_up_next_card_bg</color>
+    <color name="vod_up_next_card_stroke">@color/palette_white_2e</color>
     <!-- 播放诊断状态语义色：只做资源映射，不引入新的十六进制值。 -->
     <color name="vod_diag_ok">@color/stage_accent</color>
     <color name="vod_diag_timeout">@color/stage_accent_gold</color>

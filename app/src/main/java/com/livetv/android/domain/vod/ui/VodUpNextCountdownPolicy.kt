@@ -9,12 +9,6 @@ enum class VodUpNextPhase {
     COUNTDOWN,
 }
 
-/** 片尾「下一集」胶囊材质模式（纯 Kotlin，便于单测）。 */
-enum class VodUpNextSurfaceMode {
-    HARDWARE_BLUR,
-    TRANSLUCENT_FALLBACK,
-}
-
 /** 片尾「下一集」紧凑胶囊状态（纯 Kotlin，零 Android 依赖）。 */
 data class VodUpNextState(
     val phase: VodUpNextPhase,
@@ -111,30 +105,26 @@ object VodUpNextCountdownPolicy {
         )
     }
 
-    /** 仅当策略允许展示且当前未被模态抽屉/面板/锁屏遮挡时才显示胶囊（呼出底栏播控条时不隐藏，改由位置上移避让）。 */
+    /** 仅当策略允许展示且当前未被模态抽屉/面板/锁屏遮挡时才显示卡片（呼出底栏播控条时不隐藏，改由位置上移避让）。 */
     fun shouldDisplayCard(state: VodUpNextState, obstructed: Boolean): Boolean =
         state.visible && !obstructed
 
-    /** 计算胶囊距离底部的偏移量：底部播控条展开时上移至进度条/时间标签上方 gapPx 处，收起时回落 baseBottomMarginPx。 */
-    fun computeBottomMarginPx(
-        baseBottomMarginPx: Int,
+    /**
+     * 计算卡片的垂直避让位移（translationY）：
+     * - 底部播控条展开时向上平移至进度条/时间标签正上方 gapPx 处；
+     * - 播控条收起或未测量完成时平滑回落至左下角安全区（0f）。
+     */
+    fun computeLiftTranslationY(
         bottomControlsVisible: Boolean,
         bottomControlsHeightPx: Int,
+        baseBottomMarginPx: Int,
         gapPx: Int,
-    ): Int {
-        if (!bottomControlsVisible || bottomControlsHeightPx <= 0) {
-            return baseBottomMarginPx.coerceAtLeast(0)
-        }
-        return maxOf(baseBottomMarginPx, bottomControlsHeightPx + gapPx.coerceAtLeast(0))
+    ): Float {
+        if (!bottomControlsVisible || bottomControlsHeightPx <= 0) return 0f
+        val liftPx = (bottomControlsHeightPx + gapPx.coerceAtLeast(0) - baseBottomMarginPx.coerceAtLeast(0))
+            .coerceAtLeast(0)
+        return -liftPx.toFloat()
     }
-
-    /** API 31+ 且系统开启跨窗口模糊时启用硬件毛玻璃，否则自动降级为高质感半透明深灰。 */
-    fun selectSurfaceMode(sdkInt: Int, crossWindowBlurEnabled: Boolean): VodUpNextSurfaceMode =
-        if (sdkInt >= 31 && crossWindowBlurEnabled) {
-            VodUpNextSurfaceMode.HARDWARE_BLUR
-        } else {
-            VodUpNextSurfaceMode.TRANSLUCENT_FALLBACK
-        }
 
     fun formatHeaderLabel(state: VodUpNextState): String = when (state.phase) {
         VodUpNextPhase.COUNTDOWN -> "下一集 · ${state.remainingSeconds}s"

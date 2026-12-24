@@ -546,27 +546,32 @@ class VodPlayerActivity : AppCompatActivity() {
                     binding.vodStartupDiagnostics.layoutParams = lp
                 }
             }
+            (binding.vodUpNextCard.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+                if (lp.marginStart != compactHorizontal) {
+                    lp.marginStart = compactHorizontal
+                    binding.vodUpNextCard.layoutParams = lp
+                }
+            }
             insets
         }
         ViewCompat.requestApplyInsets(binding.vodPlayerRoot)
     }
 
-    private lateinit var upNextOverlayHost: VodUpNextOverlayHost
+    private var lastUpNextTranslationY: Float = 0f
 
     private fun bindEndedActions() {
-        upNextOverlayHost = VodUpNextOverlayHost(
-            activity = this,
-            onAdvanceClick = { advanceToNextEpisodeViaStandardEntry() },
-            onDismissClick = {
-                if (lastUpNextState.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN) {
-                    upNextAutoAdvanceCancelled = true
-                } else {
-                    upNextAutoAdvanceCancelled = true
-                    upNextEntryDismissed = true
-                }
-                renderUpNextCard()
-            },
-        )
+        binding.vodUpNextCard.setOnClickListener {
+            advanceToNextEpisodeViaStandardEntry()
+        }
+        binding.vodUpNextDismiss.setOnClickListener {
+            if (lastUpNextState.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN) {
+                upNextAutoAdvanceCancelled = true
+            } else {
+                upNextAutoAdvanceCancelled = true
+                upNextEntryDismissed = true
+            }
+            renderUpNextCard()
+        }
         binding.vodReplay.setOnClickListener {
             resetUpNextState()
             playCurrent()
@@ -582,8 +587,14 @@ class VodPlayerActivity : AppCompatActivity() {
         )
         upNextAutoAdvanceTriggered = false
         upNextCardShown = false
-        if (::upNextOverlayHost.isInitialized) {
-            upNextOverlayHost.hideImmediately()
+        lastUpNextTranslationY = 0f
+        if (::binding.isInitialized) {
+            binding.vodUpNextCard.animate().setListener(null).cancel()
+            binding.vodUpNextCard.visibility = View.GONE
+            binding.vodUpNextCard.alpha = 0f
+            binding.vodUpNextCard.translationY = 0f
+            binding.vodUpNextProgress.visibility = View.GONE
+            binding.vodUpNextProgress.progress = 0
         }
     }
 
@@ -941,10 +952,7 @@ class VodPlayerActivity : AppCompatActivity() {
         when (state.view) {
             VodPlaybackViewState.FATAL -> {
                 binding.vodEndedPanel.visibility = View.GONE
-                if (::upNextOverlayHost.isInitialized) {
-                    upNextOverlayHost.hideImmediately()
-                }
-                upNextCardShown = false
+                setUpNextCardVisible(false)
                 if (viewChanged) {
                     chrome.showError(VodRetryTextPolicy.textFor(state.fatalError))
                 }
@@ -961,10 +969,7 @@ class VodPlayerActivity : AppCompatActivity() {
                     entryDismissed = upNextEntryDismissed,
                     previousState = lastUpNextState,
                 )
-                if (::upNextOverlayHost.isInitialized) {
-                    upNextOverlayHost.hideImmediately()
-                }
-                upNextCardShown = false
+                setUpNextCardVisible(false)
                 if (upNextEnded.shouldAutoAdvance && !upNextAutoAdvanceTriggered) {
                     upNextAutoAdvanceTriggered = true
                     binding.vodEndedPanel.visibility = View.GONE
@@ -988,7 +993,6 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun renderUpNextCard() {
-        if (!::upNextOverlayHost.isInitialized) return
         val nextIndex = currentIndex + 1
         val hasNext = nextIndex in ordered.indices
         val exo = binding.vodPlayerView.player as? ExoPlayer
@@ -1007,40 +1011,90 @@ class VodPlayerActivity : AppCompatActivity() {
         lastUpNextState = upNext
         val obstructed = chrome.isUpNextObstructed()
         val shouldShow = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.shouldDisplayCard(upNext, obstructed) && hasNext
-        upNextCardShown = shouldShow
-        if (!shouldShow) {
-            upNextOverlayHost.hideImmediately()
-            return
-        }
-        val nextEp = ordered[nextIndex]
-        val seasonNum = if (::coordinator.isInitialized) {
-            intent.getLongExtra(EXTRA_NAV_TOKEN, -1L).let { VodNavigationHolder.peekPlayer(it)?.seasonNumber ?: 1 }
-        } else {
-            1
-        }
-        val density = resources.displayMetrics.density
-        val baseBottomPx = (24f * density).toInt()
-        val endMarginPx = (20f * density).toInt()
-        val gapPx = (12f * density).toInt()
-        val bottomMarginPx = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.computeBottomMarginPx(
-            baseBottomMarginPx = baseBottomPx,
-            bottomControlsVisible = chrome.isBottomControlsVisible(),
-            bottomControlsHeightPx = chrome.bottomControlsHeightPx(),
-            gapPx = gapPx,
-        )
-        upNextOverlayHost.update(
-            visible = true,
-            headerText = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.formatHeaderLabel(upNext),
-            titleText = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.formatNextEpisodeTitle(
+        if (shouldShow) {
+            val nextEp = ordered[nextIndex]
+            val seasonNum = if (::coordinator.isInitialized) {
+                intent.getLongExtra(EXTRA_NAV_TOKEN, -1L).let { VodNavigationHolder.peekPlayer(it)?.seasonNumber ?: 1 }
+            } else {
+                1
+            }
+            binding.vodUpNextHeader.text = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.formatHeaderLabel(upNext)
+            binding.vodUpNextTitle.text = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.formatNextEpisodeTitle(
                 seasonNumber = seasonNum,
                 nextEpisodeNumber = nextIndex + 1,
                 rawTitle = nextEp.title,
-            ),
-            showProgress = upNext.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN,
-            progress = upNext.progress,
-            bottomMarginPx = bottomMarginPx,
-            endMarginPx = endMarginPx,
-        )
+            )
+            if (upNext.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN) {
+                binding.vodUpNextProgress.visibility = View.VISIBLE
+                binding.vodUpNextProgress.progress = (upNext.progress * 1000f).toInt().coerceIn(0, 1000)
+            } else {
+                binding.vodUpNextProgress.visibility = View.GONE
+                binding.vodUpNextProgress.progress = 0
+            }
+            val density = resources.displayMetrics.density
+            val baseBottomPx = (binding.vodUpNextCard.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.bottomMargin
+                ?: (20f * density).toInt()
+            val gapPx = (12f * density).toInt()
+            val targetTranslationY = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.computeLiftTranslationY(
+                bottomControlsVisible = chrome.isBottomControlsVisible(),
+                bottomControlsHeightPx = chrome.bottomControlsHeightPx(),
+                baseBottomMarginPx = baseBottomPx,
+                gapPx = gapPx,
+            )
+            if (targetTranslationY != lastUpNextTranslationY) {
+                lastUpNextTranslationY = targetTranslationY
+                if (binding.vodUpNextCard.visibility == View.VISIBLE) {
+                    binding.vodUpNextCard.animate()
+                        .translationY(targetTranslationY)
+                        .setDuration(180L)
+                        .start()
+                } else {
+                    binding.vodUpNextCard.translationY = targetTranslationY
+                }
+            }
+        }
+        setUpNextCardVisible(shouldShow)
+    }
+
+    private fun setUpNextCardVisible(show: Boolean) {
+        if (show == upNextCardShown && (show == (binding.vodUpNextCard.visibility == View.VISIBLE))) return
+        upNextCardShown = show
+        binding.vodUpNextCard.animate().setListener(null).cancel()
+        if (show) {
+            binding.vodUpNextCard.isClickable = true
+            binding.vodUpNextDismiss.isClickable = true
+            if (binding.vodUpNextCard.visibility != View.VISIBLE) {
+                binding.vodUpNextCard.alpha = 0f
+                binding.vodUpNextCard.translationY = lastUpNextTranslationY
+                binding.vodUpNextCard.visibility = View.VISIBLE
+            }
+            binding.vodUpNextCard.animate()
+                .alpha(1f)
+                .translationY(lastUpNextTranslationY)
+                .setDuration(160L)
+                .start()
+        } else {
+            binding.vodUpNextCard.isClickable = false
+            binding.vodUpNextDismiss.isClickable = false
+            if (binding.vodUpNextCard.visibility == View.VISIBLE) {
+                var cancelled = false
+                binding.vodUpNextCard.animate()
+                    .alpha(0f)
+                    .setDuration(160L)
+                    .setListener(object : AnimatorListenerAdapter() {
+                        override fun onAnimationCancel(animation: Animator) {
+                            cancelled = true
+                        }
+
+                        override fun onAnimationEnd(animation: Animator) {
+                            if (!cancelled && !upNextCardShown) {
+                                binding.vodUpNextCard.visibility = View.GONE
+                            }
+                        }
+                    })
+                    .start()
+            }
+        }
     }
 
     private fun renderEndedPanel() {
@@ -1103,26 +1157,14 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
-        if (::upNextOverlayHost.isInitialized) upNextOverlayHost.hideImmediately()
         if (::gestureController.isInitialized) gestureController.release()
         super.onPause()
     }
 
     override fun onStop() {
-        if (::upNextOverlayHost.isInitialized) upNextOverlayHost.hideImmediately()
         if (::gestureController.isInitialized) gestureController.release()
         if (::coordinator.isInitialized) coordinator.onHostStopped()
         super.onStop()
-    }
-
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration,
-    ) {
-        if (isInPictureInPictureMode && ::upNextOverlayHost.isInitialized) {
-            upNextOverlayHost.hideImmediately()
-        }
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     }
 
     private fun handleStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {
@@ -1300,9 +1342,6 @@ class VodPlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         if (isFinishing && !isChangingConfigurations && navToken > 0L) {
             VodNavigationHolder.releasePlayer(navToken)
-        }
-        if (::upNextOverlayHost.isInitialized) {
-            upNextOverlayHost.destroy()
         }
         if (::logoLoader.isInitialized) {
             logoLoader.shutdown()
