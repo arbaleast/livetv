@@ -37,10 +37,10 @@ enum class VideoEnhanceStatus {
  */
 object VideoEnhancePolicy {
 
-    private const val BYPASS_MIN_WIDTH = 1920
-    private const val BYPASS_MIN_HEIGHT = 1080
-    private const val FOUR_X_MAX_WIDTH = 960
-    private const val FOUR_X_MAX_HEIGHT = 480
+    private const val BYPASS_MIN_LONG_EDGE = 1920
+    private const val BYPASS_MIN_SHORT_EDGE = 1080
+    private const val FOUR_X_MAX_LONG_EDGE = 960
+    private const val FOUR_X_MAX_SHORT_EDGE = 480
 
     /**
      * 仅当档位非 [VideoEnhanceMode.OFF] 时，才在播放器启动阶段挂载 VideoEffect；
@@ -50,10 +50,18 @@ object VideoEnhancePolicy {
         mode != VideoEnhanceMode.OFF
 
     /**
-     * `>= 1080p` 高清源或无效尺寸自动直通跳过 2x CNN 推理，避免浪费 GPU 算力。
+     * 长边 `>= 1920` 或短边 `>= 1080` 的 `1080p` 高清源，以及无效尺寸，自动直通跳过
+     * 2x CNN 推理，避免浪费 GPU 算力。按长短边归一化，避免竖屏 `720×1280` 因高度
+     * 达到 1080 被误判为 1080p。
      */
     fun shouldBypassForSource(width: Int, height: Int): Boolean =
-        width <= 0 || height <= 0 || width >= BYPASS_MIN_WIDTH || height >= BYPASS_MIN_HEIGHT
+        if (width <= 0 || height <= 0) {
+            true
+        } else {
+            val longEdge = maxOf(width, height)
+            val shortEdge = minOf(width, height)
+            longEdge >= BYPASS_MIN_LONG_EDGE || shortEdge >= BYPASS_MIN_SHORT_EDGE
+        }
 
     /** 返回当前源尺寸下超分引擎的实际生效状态。 */
     fun resolveStatus(mode: VideoEnhanceMode, inputWidth: Int, inputHeight: Int): VideoEnhanceStatus =
@@ -77,8 +85,9 @@ object VideoEnhancePolicy {
     }
 
     /**
-     * `<= 480p`（如 640×360、854×480）低清源在显示尺寸允许时启用两级级联 4x 超分，
-     * 其余源走单级 2x 超分。
+     * 长边 `<= 960` 且短边 `<= 480` 的 `<= 480p` 低清源（如 640×360、854×480，以及
+     * 竖屏 360×640、480×854）在显示尺寸允许时启用两级级联 4x 超分，其余源走单级
+     * 2x 超分。
      *
      * @param displayLongEdgePx 显示设备长边像素上限；提供后 4x 输出长边不得超过该值。
      * @param displayShortEdgePx 显示设备短边像素上限；提供后 4x 输出短边不得超过该值。
@@ -89,9 +98,11 @@ object VideoEnhancePolicy {
         displayLongEdgePx: Int? = null,
         displayShortEdgePx: Int? = null,
     ): Boolean {
-        if (width !in 1..FOUR_X_MAX_WIDTH || height !in 1..FOUR_X_MAX_HEIGHT) return false
-        val outputLongEdge = maxOf(width, height) * 4
-        val outputShortEdge = minOf(width, height) * 4
+        val longEdge = maxOf(width, height)
+        val shortEdge = minOf(width, height)
+        if (longEdge !in 1..FOUR_X_MAX_LONG_EDGE || shortEdge !in 1..FOUR_X_MAX_SHORT_EDGE) return false
+        val outputLongEdge = longEdge * 4
+        val outputShortEdge = shortEdge * 4
         if (displayLongEdgePx != null && displayLongEdgePx > 0 && outputLongEdge > displayLongEdgePx) {
             return false
         }

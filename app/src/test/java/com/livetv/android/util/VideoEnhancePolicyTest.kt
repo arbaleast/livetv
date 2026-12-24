@@ -41,7 +41,9 @@ class VideoEnhancePolicyTest {
         assertFalse(VideoEnhancePolicy.shouldBypassForSource(640, 360))
         assertFalse(VideoEnhancePolicy.shouldBypassForSource(960, 540))
         assertFalse(VideoEnhancePolicy.shouldBypassForSource(1280, 720))
+        assertFalse(VideoEnhancePolicy.shouldBypassForSource(720, 1280))
         assertTrue(VideoEnhancePolicy.shouldBypassForSource(1920, 1080))
+        assertTrue(VideoEnhancePolicy.shouldBypassForSource(1080, 1920))
         assertTrue(VideoEnhancePolicy.shouldBypassForSource(3840, 2160))
         assertTrue(VideoEnhancePolicy.shouldBypassForSource(1440, 1080))
     }
@@ -60,10 +62,19 @@ class VideoEnhancePolicyTest {
     fun `scale factor selects 4x for 360p-480p, 2x for 540p-720p, and 1x for 1080p or OFF`() {
         assertEquals(4, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STANDARD, 640, 360))
         assertEquals(4, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STRONG, 854, 480))
+        assertEquals(4, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STANDARD, 480, 854))
         assertEquals(2, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STANDARD, 960, 540))
         assertEquals(2, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STRONG, 1280, 720))
+        assertEquals(2, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STANDARD, 720, 1280))
         assertEquals(1, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.STANDARD, 1920, 1080))
         assertEquals(1, VideoEnhancePolicy.scaleFactorForSource(VideoEnhanceMode.OFF, 640, 360))
+    }
+
+    @Test
+    fun `orientation does not change resolution class or 4x eligibility`() {
+        assertFalse(VideoEnhancePolicy.shouldUse4xForSource(720, 1280))
+        assertTrue(VideoEnhancePolicy.shouldUse4xForSource(480, 854))
+        assertFalse(VideoEnhancePolicy.shouldUse4xForSource(540, 960))
     }
 
     @Test
@@ -151,6 +162,10 @@ class VideoEnhancePolicyTest {
         assertEquals(
             VideoEnhanceStatus.ACTIVE_STRONG,
             VideoEnhancePolicy.resolveStatus(VideoEnhanceMode.STRONG, 960, 540),
+        )
+        assertEquals(
+            VideoEnhanceStatus.ACTIVE_STANDARD,
+            VideoEnhancePolicy.resolveStatus(VideoEnhanceMode.STANDARD, 720, 1280),
         )
         assertEquals(
             VideoEnhanceStatus.BYPASSED_HIGH_RES,

@@ -1023,6 +1023,10 @@ class PlayerManager(
         activeSession = null
         vodController = null
         vodCurrentLineReady = false
+        if (player == null) {
+            // 故障转移/重连会先 stop 清空播放器；VOD 入口必须自行重建，不能依赖直播入口。
+            start(null)
+        }
         vodRef = ref
         vodResolver = resolver
         val generation = generationGate.next()
