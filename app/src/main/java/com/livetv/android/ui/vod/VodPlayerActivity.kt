@@ -254,10 +254,13 @@ class VodPlayerActivity : AppCompatActivity() {
         }
     }
 
+    private var navToken: Long = -1L
+
     @UnstableApi
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val navContext = VodNavigationHolder.takePlayer(intent.getLongExtra(EXTRA_NAV_TOKEN, -1L))
+        navToken = intent.getLongExtra(EXTRA_NAV_TOKEN, -1L)
+        val navContext = VodNavigationHolder.peekPlayer(navToken)
             ?: run {
                 finish()
                 return
@@ -350,6 +353,7 @@ class VodPlayerActivity : AppCompatActivity() {
             work = work,
             ordered = ordered,
             seasonNumber = navContext.seasonNumber,
+            seasonAirYear = navContext.seasonAirYear,
             playableIndex = null,
             playerManager = playerManager,
             positionProvider = {
@@ -1024,6 +1028,9 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing && !isChangingConfigurations && navToken > 0L) {
+            VodNavigationHolder.releasePlayer(navToken)
+        }
         if (::logoLoader.isInitialized) {
             logoLoader.shutdown()
         }

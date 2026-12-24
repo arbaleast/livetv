@@ -22,12 +22,14 @@ data class VodPlayerNavContext(
     val seasonNumber: Int = 1,
     val clickAtMs: Long = 0L,
     val titleLogoUrl: String? = null,
+    val seasonAirYear: Int? = null,
 )
 
 object VodNavigationHolder {
 
     private data class DetailContext(val work: VodWorkSummary)
 
+    private const val MAX_PLAYER_ENTRIES: Int = 16
     private val seq = AtomicLong(0L)
     private val details = ConcurrentHashMap<Long, DetailContext>()
     private val players = ConcurrentHashMap<Long, VodPlayerNavContext>()
@@ -47,6 +49,7 @@ object VodNavigationHolder {
         seasonNumber: Int = 1,
         clickAtMs: Long = 0L,
         titleLogoUrl: String? = null,
+        seasonAirYear: Int? = null,
     ): Long {
         val token = seq.incrementAndGet()
         players[token] = VodPlayerNavContext(
@@ -56,9 +59,26 @@ object VodNavigationHolder {
             seasonNumber,
             clickAtMs,
             titleLogoUrl,
+            seasonAirYear,
         )
+        trimPlayersIfNeeded()
         return token
     }
 
+    /** 存活期读取上下文（不移除），供配置变更重建时复用。 */
+    fun peekPlayer(token: Long): VodPlayerNavContext? = players[token]
+
+    /** 仅在 Activity 真正退出（非配置变更重建）时释放，防内存泄漏。 */
+    fun releasePlayer(token: Long) {
+        players.remove(token)
+    }
+
     fun takePlayer(token: Long): VodPlayerNavContext? = players.remove(token)
+
+    private fun trimPlayersIfNeeded() {
+        while (players.size > MAX_PLAYER_ENTRIES) {
+            val oldest = players.keys.minOrNull() ?: break
+            players.remove(oldest)
+        }
+    }
 }
