@@ -69,7 +69,7 @@ data class PlayerChromeCapabilities(
         val VOD = PlayerChromeCapabilities(
             showTransportControls = true,
             showAspectRatio = true,
-            showVideoEnhance = false,
+            showVideoEnhance = true,
             showWebControlToggle = false,
             showReload = false,
             showAdMuteToggle = false,

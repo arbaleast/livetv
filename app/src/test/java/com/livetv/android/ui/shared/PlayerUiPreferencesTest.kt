@@ -90,6 +90,26 @@ class PlayerUiPreferencesTest {
     }
 
     @Test
+    fun `vod and live video enhance modes are isolated and both default OFF`() {
+        val backend = InMemoryStore()
+        val store = PlayerUiPreferenceStore(backend)
+        assertEquals("off", store.getVideoEnhanceModeStorageValue())
+        assertEquals("off", store.getVodVideoEnhanceModeStorageValue())
+
+        store.setVideoEnhanceModeStorageValue("standard")
+        assertEquals("standard", store.getVideoEnhanceModeStorageValue())
+        assertEquals("off", store.getVodVideoEnhanceModeStorageValue())
+
+        store.setVodVideoEnhanceModeStorageValue("strong")
+        assertEquals("strong", store.getVodVideoEnhanceModeStorageValue())
+        assertEquals("standard", store.getVideoEnhanceModeStorageValue())
+
+        val reopened = PlayerUiPreferenceStore(backend)
+        assertEquals("standard", reopened.getVideoEnhanceModeStorageValue())
+        assertEquals("strong", reopened.getVodVideoEnhanceModeStorageValue())
+    }
+
+    @Test
     fun `video info overlay preference defaults to true and persists round-trip`() {
         val backend = InMemoryStore()
         val store = PlayerUiPreferenceStore(backend)

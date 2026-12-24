@@ -32,6 +32,16 @@ class MobilePlayerChromePolicyTest {
     }
 
     @Test
+    fun `VOD exposes video enhance while CCTV stays disabled`() {
+        val vod = PlayerChromeCapabilities.VOD
+        assertTrue(vod.showVideoEnhance)
+        assertTrue(vod.showTransportControls)
+        assertTrue(vod.showAspectRatio)
+
+        assertFalse(PlayerChromeCapabilities.CCTV.showVideoEnhance)
+    }
+
+    @Test
     fun `timing constants match unified mobile chrome spec`() {
         assertEquals(3_500L, MobilePlayerChromePolicy.CHROME_AUTO_HIDE_MS)
         assertEquals(150L, MobilePlayerChromePolicy.CHROME_FADE_MS)

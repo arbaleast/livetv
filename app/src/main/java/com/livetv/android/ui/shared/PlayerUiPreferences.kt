@@ -60,6 +60,14 @@ internal class PlayerUiPreferenceStore(
         backend.putString(KEY_VIDEO_ENHANCE_MODE, storageValue)
     }
 
+    /** 点播画质增强档位持久化读写，与直播偏好隔离（默认 `off`）。 */
+    fun getVodVideoEnhanceModeStorageValue(): String =
+        backend.getString(KEY_VOD_VIDEO_ENHANCE_MODE, "off") ?: "off"
+
+    fun setVodVideoEnhanceModeStorageValue(storageValue: String) {
+        backend.putString(KEY_VOD_VIDEO_ENHANCE_MODE, storageValue)
+    }
+
     /** 视频播放信息悬浮条是否显示（默认 `true`）。 */
     fun isVideoInfoVisible(): Boolean =
         backend.getBoolean(KEY_VIDEO_INFO_VISIBLE, true)
@@ -166,6 +174,7 @@ internal class PlayerUiPreferenceStore(
         const val KEY_FAVORITES = "favorite_channel_ids"
         const val KEY_CCTV_WEB_CONTROLS_VISIBLE = "cctv_web_controls_visible"
         const val KEY_VIDEO_ENHANCE_MODE = "video_enhance_mode"
+        const val KEY_VOD_VIDEO_ENHANCE_MODE = "vod_video_enhance_mode"
         const val KEY_VIDEO_INFO_VISIBLE = "video_info_visible"
         const val KEY_AD_AUTO_MUTE_ENABLED = "ad_auto_mute_enabled"
         const val KEY_CCTV_CHANNEL_FREQ = "cctv_channel_freq"
@@ -221,6 +230,17 @@ object PlayerUiPreferences {
     /** 持久化保存画质增强档位。 */
     fun setVideoEnhanceMode(context: Context, mode: com.livetv.android.util.VideoEnhanceMode) {
         store(context).setVideoEnhanceModeStorageValue(mode.storageValue)
+    }
+
+    /** 读取点播画质增强档位，与直播偏好隔离（默认 [com.livetv.android.util.VideoEnhanceMode.OFF]）。 */
+    fun getVodVideoEnhanceMode(context: Context): com.livetv.android.util.VideoEnhanceMode =
+        com.livetv.android.util.VideoEnhanceMode.fromStorageValue(
+            store(context).getVodVideoEnhanceModeStorageValue()
+        )
+
+    /** 持久化保存点播画质增强档位。 */
+    fun setVodVideoEnhanceMode(context: Context, mode: com.livetv.android.util.VideoEnhanceMode) {
+        store(context).setVodVideoEnhanceModeStorageValue(mode.storageValue)
     }
 
     /** 读取视频播放信息悬浮条是否显示（默认 `true`）。 */

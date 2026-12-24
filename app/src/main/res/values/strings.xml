@@ -127,9 +127,9 @@
     <string name="player_video_info_status_initializing">AI 初始化中…</string>
     <string name="player_video_info_status_bypass_reason">直通：%1$s</string>
     <string name="player_video_info_status_failed">回退直通：%1$s</string>
-    <string name="player_video_info_enhance_reason_hdr">HDR 不支持</string>
-    <string name="player_video_info_enhance_reason_high_res">源分辨率过高</string>
-    <string name="player_video_info_enhance_reason_max_texture">超过最大纹理尺寸</string>
+    <string name="player_video_info_enhance_reason_hdr">HDR 片源</string>
+    <string name="player_video_info_enhance_reason_high_res">当前片源 ≥1080p</string>
+    <string name="player_video_info_enhance_reason_max_texture">超出设备最大纹理限制</string>
     <string name="player_video_info_enhance_reason_shader_load">着色器资源加载失败</string>
     <string name="player_video_info_enhance_reason_gl_init">GL 初始化失败</string>
     <string name="player_video_info_enhance_reason_gl_render">帧渲染失败</string>
