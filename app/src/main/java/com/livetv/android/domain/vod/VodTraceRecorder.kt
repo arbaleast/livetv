@@ -259,12 +259,19 @@ data class VodTraceSessionSnapshot(
     val outcomeSummary: String
         get() {
             val dFailure = events.lastOrNull {
-                it.stage == VodTraceStage.D && !it.errorClass.isNullOrBlank() && it.errorClass != "none"
+                it.stage == VodTraceStage.D && !it.errorClass.isNullOrBlank() && it.errorClass != "none" && it.errorClass != "ok"
             }
             if (dFailure != null) return dFailure.errorClass ?: "failed"
+            val terminalFailure = events.lastOrNull {
+                it.droppedReason in TERMINAL_FAILURE_REASONS ||
+                    (it.stage == VodTraceStage.D && it.droppedReason == "playback_fatal")
+            }
+            if (terminalFailure != null) {
+                return terminalFailure.droppedReason ?: "failed"
+            }
             val success = events.lastOrNull {
-                (it.stage == VodTraceStage.D && it.httpCode in 200..299) ||
-                    it.errorClass == "ok" ||
+                (it.stage == VodTraceStage.D && (it.httpCode in 200..299 || it.errorClass == "ok")) ||
+                    it.droppedReason == "first_frame" ||
                     it.droppedReason == "winner"
             }
             return if (success != null) "ok" else "running"
@@ -272,8 +279,20 @@ data class VodTraceSessionSnapshot(
 
     val winningSiteKey: String
         get() = events.lastOrNull {
-            it.droppedReason == "winner" || (it.stage == VodTraceStage.C && it.errorClass == "ok")
+            it.droppedReason == "winner" ||
+                (it.stage == VodTraceStage.C && it.errorClass == "ok") ||
+                (it.stage == VodTraceStage.D && (it.httpCode in 200..299 || it.errorClass == "ok" || it.droppedReason == "first_frame"))
         }?.siteKey
-            ?: events.lastOrNull { !it.siteKey.isNullOrBlank() && it.errorClass == "ok" }?.siteKey
+            ?.takeIf { it.isNotBlank() }
             ?: "-"
+
+    companion object {
+        private val TERMINAL_FAILURE_REASONS = setOf(
+            "metadata_empty",
+            "metadata_failed",
+            "playback_fatal",
+            "playback_error",
+            "no_playable_source",
+        )
+    }
 }

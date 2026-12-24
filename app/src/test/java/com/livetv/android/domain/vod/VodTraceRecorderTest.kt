@@ -260,4 +260,42 @@ class VodTraceRecorderTest {
         assertTrue(snapshot.events.all { it.sessionId == sessionId })
         assertTrue(VodTraceRecorder.formatSanitizedReport().contains("xingfan"))
     }
+
+    @Test
+    fun `stage B catalog 200 with all sites dropped and metadata_empty does not report ok or winner`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(stage = VodTraceStage.A, sessionId = sid, siteKey = "tmdb", droppedReason = "metadata_entry", timestampMs = 100L)
+        VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = sid, siteKey = "ncat22", httpCode = 200, errorClass = "ok", timestampMs = 200L)
+        VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = sid, siteKey = "ncat22", droppedReason = "title_year_mismatch", timestampMs = 205L)
+        VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = sid, siteKey = "ikanbot", httpCode = 200, errorClass = "ok", timestampMs = 250L)
+        VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = sid, siteKey = "ikanbot", droppedReason = "title_year_mismatch", timestampMs = 255L)
+        VodTraceRecorder.record(stage = VodTraceStage.A, sessionId = sid, siteKey = "tmdb", droppedReason = "metadata_empty", timestampMs = 300L)
+        VodTraceRecorder.record(stage = VodTraceStage.E, sessionId = sid, droppedReason = "session_released", timestampMs = 350L)
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("metadata_empty", snap.outcomeSummary)
+        assertEquals("-", snap.winningSiteKey)
+    }
+
+    @Test
+    fun `successful playback with winner and stage D first_frame reports ok and winner site`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = sid, siteKey = "xingfan", droppedReason = "winner", timestampMs = 200L)
+        VodTraceRecorder.record(stage = VodTraceStage.D, sessionId = sid, siteKey = "xingfan", droppedReason = "first_frame", timestampMs = 500L)
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("ok", snap.outcomeSummary)
+        assertEquals("xingfan", snap.winningSiteKey)
+    }
+
+    @Test
+    fun `stage D playback_fatal overrides earlier stage B and C success`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = sid, siteKey = "ikanbot", droppedReason = "winner", timestampMs = 200L)
+        VodTraceRecorder.record(stage = VodTraceStage.C, sessionId = sid, siteKey = "ikanbot", errorClass = "ok", timestampMs = 300L)
+        VodTraceRecorder.record(stage = VodTraceStage.D, sessionId = sid, siteKey = "ikanbot", droppedReason = "playback_fatal", timestampMs = 600L)
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("playback_fatal", snap.outcomeSummary)
+    }
 }
