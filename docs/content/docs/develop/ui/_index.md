@@ -19,6 +19,7 @@ LLMS 索引： [llms.txt](/livetv/llms.txt)
 |---|---|---|
 | [视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}}) | 基线层 | 主题继承、四层语义色体系、频道身份渐变、材质与安全区、字阶与焦点四态 |
 | [双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}}) | 跨端机制层 | 入口分流、`dispatchKeyEvent` 按键仲裁、连按防抖、旋转与画中画 |
+| [播放器通用加载层]({{< relref "/docs/develop/ui/player-loading-overlay" >}}) | 跨端机制层 | 全端通用大肥鱼视图、内置防闪烁、按容器尺寸自适应、交互穿透、异步解码与降级兜底 |
 | [点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}}) | 单功能面 | 影视发现、详情、选集与播放交互、失败态与双端交互边界 |
 | [电视端 EPG 界面]({{< relref "/docs/develop/ui/epg-tv" >}}) | 单功能面 | 切台轻提示自动收起、右键呼出节目流面板 |
 | [手机端 EPG 界面]({{< relref "/docs/develop/ui/epg-mobile" >}}) | 单功能面 | 融合底栏时间轴与右侧竖向节目单抽屉 |
@@ -34,7 +35,7 @@ LLMS 索引： [llms.txt](/livetv/llms.txt)
 | 原生播放宿主 | `TvPlayerActivity` | `MobileNativePlayerActivity` | 二者继承 `NativePlayerHostActivity`，共用 `activity_player.xml`；`mobile_chrome` 与 `view_tap_catcher` 按端显隐，TV 端保持 `GONE` |
 | 网页兜底播放 | 无独立页面（CCTV 走原生优先） | `CctvWebPlayerActivity` | WebView 壳复用 `MobilePlayerChromeController` 与 `MobilePlayerLoadingOverlay` |
 | 选台抽屉 | `ChannelDrawerAdapter`（`NativePlayerHostActivity` 绑定） | `ChannelDrawerAdapter`（`MobilePlayerChromeController` 绑定） | 共用频道行适配逻辑，电视端宽 `280dp`；手机端换台抽屉用悬浮圆角暗玻璃面板与安全区钳制宽度 |
-| 加载 / 切台过渡遮罩 | 无独立 TV 遮罩（仅状态胶囊） | `MobilePlayerLoadingOverlay` | `MobileNativePlayerActivity` 与 `CctvWebPlayerActivity` 双入口共用；`PixelCopy` + API 31+ `RenderEffect` |
+| 加载 / 切台过渡遮罩 | `UniversalPlayerLoadingOverlay` 内含 `WhaleLoadingView`（共用宿主） | `MobilePlayerLoadingOverlay` 内含 `WhaleLoadingView` | 通用视图内置防抖与视觉渲染；手机过渡遮罩另含 `PixelCopy` + API 31+ `RenderEffect` 尾帧转场 |
 | 错误卡 | `activity_player.xml` 的 `tv_error_card` | `view_mobile_player_chrome.xml` 的 `chrome_error_card` | 双端各自布局与视觉实现，不共用同一布局节点 |
 | 升级弹窗 | `TvUpdateDialog` + `dialog_tv_update.xml` | `MobileUpdateDialog`（系统 AlertDialog 代码构建） | 双端各自实现，视觉资源不共用 |
 | 调试性能浮窗 | — | — | 仅 `app/src/debug/java/com/livetv/android/perfbridge/PerfDebugHud.kt`，位于 debug 源集，与生产资源隔离 |

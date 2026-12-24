@@ -303,7 +303,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
     }
 
     override fun onNoRotatableChannel() {
-        showStatus(getString(R.string.player_no_channel), showProgress = false)
+        showStatus(getString(R.string.player_no_channel))
     }
 
     /**

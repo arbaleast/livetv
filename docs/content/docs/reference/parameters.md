@@ -122,6 +122,10 @@ aliases: ["/docs/develop/parameters"]
 | `cb_scrim_top_height` / `cb_scrim_top_height_min` / `cb_scrim_top_max_fraction` | `112 dp` / `96 dp` / `18%` | `res/values/dimens.xml` | 播放器顶部暗幕参考高度、下限与视口上限 |
 | `cb_scrim_bottom_height` / `cb_scrim_bottom_height_min` / `cb_scrim_bottom_max_fraction` | `152 dp` / `140 dp` / `38%` | `res/values/dimens.xml` | 播放器底部暗幕参考高度、下限与视口上限 |
 | `stage_text_micro` / `caption` / `body` / `subtitle` / `title` / `headline` | `11` / `12` / `13` / `14` / `16` / `22 sp` | `res/values/dimens.xml` | 共享字阶六档 |
+| `PlayerLoadingDebounceController` 缓冲确认延迟 / 最短展示 | `250 ms` / `300 ms` | `ui/shared/playerloading/PlayerLoadingDebounceController` | 内置于 `WhaleLoadingView`；`BUFFERING` 与 `backgroundLit = true` 延迟确认，加载态展示后至少保留窗口，避免瞬时抖动闪烁 |
+| `LoadingVisualTier` 尺寸判定 | 高度 `< 180 dp` 为 `PIP`；`tv` 变体且高度 `≥ 180 dp` 为 `TV`；手机高度 `≥ 420 dp` 或高度 `≥ 300 dp` 且宽高比 `≥ 1.7` 为 `FULL`；其余为 `COMPACT` | `ui/shared/playerloading/PlayerLoadingState` | 按 `loadingVariant` 与容器实际宽高分 `PIP` / `COMPACT` / `FULL` / `TV` 四档 |
+| `LoadingVisualTier` 动图尺寸 / 圆角 | `PIP` 隐藏动图；`76 dp` / `16 dp`；`110 dp` / `20 dp`；`144 dp` / `24 dp` | `ui/shared/playerloading/WhaleLoadingView` | `centerCrop` 裁切，播中缓冲时叠加圆角半透明深色衬底、`#1AFFFFFF` 极淡描边与微弱阴影 |
+| 通用加载动图资源 | `res/drawable-nodpi/loading_whale.gif`（`640 × 360`，12 帧） | `ui/shared/playerloading/AnimatedLoadingDrawableFactory` | 逻辑名 `R.drawable.loading_whale`；API 28+ 后台异步 `ImageDecoder` + `OnHeaderDecodedListener` 降采样，API < 28 用 `Movie` 解码 GIF |
 | `cb_tv_text_channel_number` / `program_title` / `program_time` / `subtitle` | `34` / `26` / `18` / `15 sp` | `res/values/dimens.xml` | TV 独立字阶四档 |
 | TV 频道砖尺寸 | `313 dp × 176 dp` | `ui/ChannelCardPresenter` | TV 首页双色渐变频道砖固定尺寸，比例 `16:9` |
 | 手机首页频道砖比例 | `16:10` | `ui/mobile/MobileChannelBrickLayout` | 手机双色渐变频道砖容器比例 |

@@ -2,7 +2,7 @@
 <!--
   VOD L3 播放页（共享 MobilePlayerChrome 双模式：ChromeMode.VOD）。
   直接复用 view_mobile_player_chrome.xml 承担顶底栏、上下独立暗幕、锁屏、亮度/音量 HUD、
-  右侧悬浮暗玻璃选集抽屉与右下角更多线路面板；本布局仅保留 PlayerView、轻量缓冲胶囊与播完操作区。
+   右侧悬浮暗玻璃选集抽屉与右下角更多线路面板；本布局仅保留 PlayerView、居中动图加载态、轻量缓冲提示与播完操作区。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -23,38 +23,15 @@
         android:id="@+id/vodChrome"
         layout="@layout/view_mobile_player_chrome" />
 
-    <!-- 首帧前起播加载胶囊 -->
-    <LinearLayout
-        android:id="@+id/vodLoadingCapsule"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center"
-        android:background="@drawable/bg_vod_buffer_capsule"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="10dp"
-        android:visibility="gone">
+    <!-- 通用加载层：居中大肥鱼动图 + 左上角独立日志插槽，点击穿透 -->
+    <com.livetv.android.ui.shared.playerloading.UniversalPlayerLoadingOverlay
+        android:id="@+id/universal_loading_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        app:loadingVariant="phone"
+        android:visibility="gone" />
 
-        <ProgressBar
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:indeterminate="true"
-            android:indeterminateTint="@color/cb_on_dark_text" />
-
-        <TextView
-            android:id="@+id/vodLoadingText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="正在加载…"
-            android:textColor="@color/cb_on_dark_text"
-            android:textSize="@dimen/stage_text_body" />
-    </LinearLayout>
-
-    <!-- 首帧前左下角 4 行只读起播诊断事件流（无底框、避开底部进度条与居中加载胶囊，首帧后淡出） -->
+    <!-- 首帧前左下角 4 行只读起播诊断事件流（无底框、避开底部进度条与居中加载动图，首帧后淡出） -->
     <TextView
         android:id="@+id/vodStartupDiagnostics"
         android:layout_width="wrap_content"
@@ -93,18 +70,10 @@
         android:paddingBottom="8dp"
         android:visibility="gone">
 
-        <ProgressBar
-            android:id="@+id/vodBufferRing"
-            android:layout_width="16dp"
-            android:layout_height="16dp"
-            android:indeterminate="true"
-            android:indeterminateTint="@color/cb_on_dark_text" />
-
         <TextView
             android:id="@+id/vodBufferText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
             android:textColor="@color/cb_on_dark_text"
             android:textSize="@dimen/stage_text_caption" />
     </LinearLayout>

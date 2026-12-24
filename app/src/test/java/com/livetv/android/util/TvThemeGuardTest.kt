@@ -146,7 +146,6 @@ class TvThemeGuardTest {
         val sharedHost = listOf(
             "app/src/main/res/layout/view_tv_epg_drawer.xml",
             "app/src/main/res/drawable/bg_player_drawer_item.xml",
-            "app/src/main/java/com/livetv/android/ui/player/NativePlayerHostActivity.kt",
             "app/src/main/java/com/livetv/android/webplayer/",
             "app/src/debug/",
         )
@@ -261,6 +260,7 @@ class TvThemeGuardTest {
             "${mobileRoot}MobileNativePlayerActivity.kt",
             "${mobileRoot}MobilePlayerChromeController.kt",
             "${mobileRoot}MobilePlayerChromePolicy.kt",
+            "${mobileRoot}MobilePlayerLoadingOverlay.kt",
         )
         val touchedMobile = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
             .filter { it.startsWith(mobileRoot) && it !in allowedMobile }

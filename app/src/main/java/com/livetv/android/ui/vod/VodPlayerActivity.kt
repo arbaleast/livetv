@@ -60,6 +60,8 @@ import com.livetv.android.ui.player.VideoEnhanceUiText
 import com.livetv.android.ui.shared.PlayerGestureCapabilities
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.ui.shared.PlayerTouchGestureController
+import com.livetv.android.ui.shared.playerloading.PlayerLoadingRequest
+import com.livetv.android.ui.shared.playerloading.PlayerLoadingState
 import com.livetv.android.util.PlayerTouchGestureMath
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
@@ -119,7 +121,6 @@ class VodPlayerActivity : AppCompatActivity() {
     private var hlsFirstSegmentLogged: Boolean = false
     private var hlsDecoderInitLogged: Boolean = false
     private var hlsFirstFrameLogged: Boolean = false
-
     @UnstableApi
     private val analyticsListener = object : AnalyticsListener {
         override fun onVideoInputFormatChanged(
@@ -412,7 +413,7 @@ class VodPlayerActivity : AppCompatActivity() {
                                 StreamResolveError.UNSUPPORTED_SOURCE,
                             ),
                         )
-                        binding.vodLoadingCapsule.visibility = View.GONE
+                        binding.universalLoadingOverlay.clear()
                         binding.vodBufferCapsule.visibility = View.GONE
                         chrome.showError(reason, showRetry = true)
                     }
@@ -958,11 +959,30 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun render() {
-        val showInitialLoading = state.view == VodPlaybackViewState.LOADING && !state.firstFrameShown
-        binding.vodLoadingCapsule.visibility = if (showInitialLoading) View.VISIBLE else View.GONE
+        val showInitialLoading = state.view == VodPlaybackViewState.LOADING
+        val showMidPlayBuffering = state.view == VodPlaybackViewState.REBUFFERING && state.firstFrameShown
+        when {
+            showInitialLoading -> binding.universalLoadingOverlay.render(
+                PlayerLoadingRequest(
+                    scene = PlayerLoadingState.INITIAL_LOAD,
+                    primaryText = getString(R.string.player_loading_whale),
+                    debugLogs = diagnosticBuffer.lines(),
+                ),
+            )
+
+            showMidPlayBuffering -> binding.universalLoadingOverlay.render(
+                PlayerLoadingRequest(
+                    scene = PlayerLoadingState.BUFFERING,
+                    primaryText = getString(R.string.player_buffering),
+                    backgroundLit = true,
+                ),
+            )
+
+            else -> binding.universalLoadingOverlay.clear()
+        }
 
         val lightHint = when (state.view) {
-            VodPlaybackViewState.REBUFFERING -> "缓冲中…"
+            VodPlaybackViewState.REBUFFERING -> if (showMidPlayBuffering) null else "缓冲中…"
             VodPlaybackViewState.RETRYING -> VodRetryTextPolicy.retryingHint()
             else -> null
         }
@@ -1188,6 +1208,7 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        binding.universalLoadingOverlay.clear()
         if (::gestureController.isInitialized) gestureController.release()
         if (::coordinator.isInitialized) coordinator.onHostStopped()
         super.onStop()
@@ -1366,6 +1387,8 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::binding.isInitialized) binding.universalLoadingOverlay.cancelNow()
+        if (::binding.isInitialized) binding.universalLoadingOverlay.release()
         if (isFinishing && !isChangingConfigurations && navToken > 0L) {
             VodNavigationHolder.releasePlayer(navToken)
         }

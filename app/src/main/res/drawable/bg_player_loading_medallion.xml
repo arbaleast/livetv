@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  全端加载动图圆角衬底：起播纯黑画面下自然融入，中途缓冲亮画面下以半透明深色圆角与极淡浅色描边托底，
+  避免纯黑底动图出现生硬黑方框；配合 WhaleLoadingView 的 clipToOutline 与 elevation 形成柔和阴影。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/palette_black_80" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/palette_white_1a" />
+    <corners android:radius="20dp" />
+</shape>

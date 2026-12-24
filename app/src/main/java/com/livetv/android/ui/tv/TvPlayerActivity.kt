@@ -27,6 +27,8 @@ import com.livetv.android.ui.shared.ChannelDrawerModel
 import com.livetv.android.ui.shared.ChannelDrawerRow
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.player.NativePlayerHostActivity
+import com.livetv.android.ui.shared.playerloading.PlayerLoadingRequest
+import com.livetv.android.ui.shared.playerloading.PlayerLoadingState
 import com.livetv.android.util.PlayerKeyPolicy
 import com.livetv.android.util.TvChannelRouteAction
 import com.livetv.android.util.TvChannelRoutePolicy
@@ -505,7 +507,7 @@ class TvPlayerActivity : NativePlayerHostActivity() {
         TvChannelRoutePolicy.decide(channel) == TvChannelRouteAction.PlayNative
 
     override fun onNoRotatableChannel() {
-        showStatus(getString(R.string.player_no_channel), showProgress = false)
+        showStatus(getString(R.string.player_no_channel))
     }
 
     override fun onChannelChosen(channel: Channel) {
@@ -660,38 +662,43 @@ class TvPlayerActivity : NativePlayerHostActivity() {
         when (state) {
             PlaybackState.Idle -> {
                 switchHintJob?.cancel()
+                universalLoadingOverlay.clear()
                 hideStatus()
                 hideErrorCard(restoreFocus = true)
             }
 
             PlaybackState.Loading -> {
-                showStatus(
-                    message = getString(R.string.player_loading, currentChannel?.name.orEmpty()),
-                    showProgress = true,
+                showUniversalLoading(
+                    scene = PlayerLoadingState.INITIAL_LOAD,
+                    primaryText = getString(R.string.player_loading, currentChannel?.name.orEmpty()),
                 )
             }
 
             PlaybackState.Buffering -> {
-                showStatus(
-                    message = getString(R.string.player_buffering),
-                    showProgress = true,
+                showUniversalLoading(
+                    scene = PlayerLoadingState.BUFFERING,
+                    primaryText = getString(R.string.player_buffering),
+                    backgroundLit = true,
                 )
             }
 
             PlaybackState.Playing -> {
                 switchHintJob?.cancel()
+                universalLoadingOverlay.clear()
                 hideStatus()
                 hideErrorCard(restoreFocus = true)
             }
 
             PlaybackState.Paused -> {
                 switchHintJob?.cancel()
+                universalLoadingOverlay.clear()
                 hideStatus()
                 hideErrorCard(restoreFocus = true)
             }
 
             is PlaybackState.Error -> {
                 switchHintJob?.cancel()
+                universalLoadingOverlay.clear()
                 hideStatus()
                 showErrorCard(state.error)
             }
@@ -700,17 +707,33 @@ class TvPlayerActivity : NativePlayerHostActivity() {
 
     override fun onRetryHint(retryCount: Int, maxRetries: Int) {
         switchHintJob?.cancel()
-        showStatus(
-            message = getString(R.string.player_retrying, retryCount, maxRetries),
-            showProgress = true,
+        showUniversalLoading(
+            scene = PlayerLoadingState.RECONNECTING,
+            primaryText = getString(R.string.player_retrying, retryCount, maxRetries),
         )
     }
 
     override fun onSourceSwitchHint() {
         switchHintJob?.cancel()
-        showStatus(
-            message = getString(R.string.player_switching_source),
-            showProgress = true,
+        showUniversalLoading(
+            scene = PlayerLoadingState.CHANNEL_SWITCH,
+            primaryText = getString(R.string.player_switching_source),
+        )
+    }
+
+    /** 统一加载请求入口；中央动图与瞬时文字互斥，避免双层叠加。 */
+    private fun showUniversalLoading(
+        scene: PlayerLoadingState,
+        primaryText: String = getString(R.string.player_loading_whale),
+        backgroundLit: Boolean = false,
+    ) {
+        hideStatus()
+        universalLoadingOverlay.render(
+            PlayerLoadingRequest(
+                scene = scene,
+                primaryText = primaryText,
+                backgroundLit = backgroundLit,
+            ),
         )
     }
 
@@ -899,27 +922,33 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     private fun showChannelSwitchedHint(channel: Channel) {
         val loadingNow = playerManager.playbackState == PlaybackState.Loading ||
             playerManager.playbackState == PlaybackState.Buffering
-        showStatus(
-            message = getString(R.string.player_switched_to, channel.name),
-            showProgress = loadingNow,
-        )
+        if (loadingNow) {
+            showUniversalLoading(PlayerLoadingState.CHANNEL_SWITCH)
+        } else {
+            universalLoadingOverlay.clear()
+            showStatus(getString(R.string.player_switched_to, channel.name))
+        }
 
         switchHintJob?.cancel()
         switchHintJob = lifecycleScope.launch {
             delay(SWITCH_HINT_AUTO_HIDE_DELAY_MS)
             if (!isFinishing && !isDestroyed) {
                 when (playerManager.playbackState) {
-                    PlaybackState.Loading -> showStatus(
-                        message = getString(R.string.player_loading, currentChannel?.name.orEmpty()),
-                        showProgress = true,
+                    PlaybackState.Loading -> showUniversalLoading(
+                        scene = PlayerLoadingState.INITIAL_LOAD,
+                        primaryText = getString(R.string.player_loading, currentChannel?.name.orEmpty()),
                     )
 
-                    PlaybackState.Buffering -> showStatus(
-                        message = getString(R.string.player_buffering),
-                        showProgress = true,
+                    PlaybackState.Buffering -> showUniversalLoading(
+                        scene = PlayerLoadingState.BUFFERING,
+                        primaryText = getString(R.string.player_buffering),
+                        backgroundLit = true,
                     )
 
-                    else -> hideStatus()
+                    else -> {
+                        universalLoadingOverlay.clear()
+                        hideStatus()
+                    }
                 }
             }
         }

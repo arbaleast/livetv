@@ -36,6 +36,7 @@ import com.livetv.android.ui.shared.CrossEngineCctvPrecheck
 import com.livetv.android.ui.shared.PlayerTransitionHelper
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
+import com.livetv.android.ui.shared.playerloading.UniversalPlayerLoadingOverlay
 import com.livetv.android.util.PlayerOrientationPolicy
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.webplayer.CctvWebChannel
@@ -75,6 +76,8 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
     protected lateinit var binding: ActivityPlayerBinding
     protected lateinit var playerManager: PlayerManager
     protected lateinit var navigator: ChannelNavigator
+    protected lateinit var universalLoadingOverlay: UniversalPlayerLoadingOverlay
+        private set
 
     /** 当前播放的频道。 */
     protected var currentChannel: Channel? = null
@@ -170,6 +173,7 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
         applyInitialOrientation(intent)
 
         binding = ActivityPlayerBinding.inflate(layoutInflater)
+        universalLoadingOverlay = binding.universalLoadingOverlay
         binding.playerView.controllerAutoShow = false
         binding.playerView.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
@@ -285,6 +289,7 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         onPlaybackStopping()
+        universalLoadingOverlay.cancelNow()
         // 退后台保存当期点播页：仅 cctv4k 原生会话会把 vodPageUrl 留在 activeSession。
         resumePageUrlOnStart = playerManager.currentVodPageUrl()
         playerManager.stop()
@@ -294,6 +299,8 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
         onReleaseChrome()
         switchHintJob?.cancel()
         switchHintJob = null
+        universalLoadingOverlay.cancelNow()
+        universalLoadingOverlay.release()
         binding.channelDrawer.animate().cancel()
         binding.drawerScrim.animate().cancel()
         binding.playerView.player = null
@@ -541,9 +548,8 @@ abstract class NativePlayerHostActivity : AppCompatActivity() {
 
     // ---------------- 通用状态渲染 ----------------
 
-    protected fun showStatus(message: String, showProgress: Boolean) {
+    protected fun showStatus(message: String) {
         binding.statusText.text = message
-        binding.statusProgress.visibility = if (showProgress) View.VISIBLE else View.GONE
         binding.statusContainer.visibility = View.VISIBLE
         binding.errorText.visibility = View.GONE
     }

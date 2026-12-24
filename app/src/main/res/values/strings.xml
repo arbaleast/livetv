@@ -55,6 +55,7 @@
 
     <!-- 播放页 -->
     <string name="player_loading">正在加载：%1$s</string>
+    <string name="player_loading_whale">正在加载...</string>
     <string name="player_buffering">缓冲中…</string>
     <string name="player_retrying">播放失败，正在重试（%1$d/%2$d）…</string>
     <string name="player_switching_source">主线路不可用，正在切换备用线路…</string>

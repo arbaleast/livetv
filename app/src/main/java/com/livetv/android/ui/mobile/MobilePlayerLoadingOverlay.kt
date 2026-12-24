@@ -3,7 +3,6 @@ package com.livetv.android.ui.mobile
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.RenderEffect
@@ -24,13 +23,17 @@ import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.livetv.android.R
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
+import com.livetv.android.ui.shared.playerloading.LoadingVisualVariant
+import com.livetv.android.ui.shared.playerloading.PlayerLoadingRequest
+import com.livetv.android.ui.shared.playerloading.PlayerLoadingState
+import com.livetv.android.ui.shared.playerloading.LoadingVisualTier
+import com.livetv.android.ui.shared.playerloading.WhaleLoadingView
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
@@ -66,7 +69,7 @@ internal class MobilePlayerLoadingOverlay(
     private val subtitleView: TextView
     private val segmentBarContainer: LinearLayout
     private val segmentViews: List<View>
-    private val fallbackSpinnerView: ProgressBar
+    private val fallbackLoadingVisual: WhaleLoadingView
     private val stageView: TextView
     private val programInfoCard: LinearLayout
     private val nowPlayingView: TextView
@@ -158,10 +161,9 @@ internal class MobilePlayerLoadingOverlay(
         }
         segmentViews = builtSegments
 
-        val fallbackSpinnerSize = dp(16)
-        fallbackSpinnerView = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
-            isIndeterminate = true
-            indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+        fallbackLoadingVisual = WhaleLoadingView(context).apply {
+            setVariant(LoadingVisualVariant.PHONE)
+            setTierOverride(LoadingVisualTier.FULL)
             visibility = View.GONE
         }
 
@@ -240,8 +242,11 @@ internal class MobilePlayerLoadingOverlay(
                 },
             )
             addView(
-                fallbackSpinnerView,
-                LinearLayout.LayoutParams(fallbackSpinnerSize, fallbackSpinnerSize).apply {
+                fallbackLoadingVisual,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
                     topMargin = dp(14)
                 },
             )
@@ -420,16 +425,21 @@ internal class MobilePlayerLoadingOverlay(
         scheduleSoftStageAdvance(generation)
     }
 
-    /**
-     * 当真实阶段信号无法细分时，隐藏极细分段条并回退为居中的 16dp 纯白极简细环。
-     */
+    /** 当真实阶段信号无法细分时，隐藏分段条并回退为通用大肥鱼加载视觉。 */
     fun fallbackToIndeterminate(generation: Long = activeGeneration) {
         if (!MobileLoadingScenePolicy.isGenerationValid(activeGeneration, generation)) return
         if (isHiding || scrimContainer.visibility != View.VISIBLE) return
         stopSegmentBreathing()
         segmentViews.forEach { it.animate().cancel() }
         segmentBarContainer.visibility = View.GONE
-        fadeInView(fallbackSpinnerView)
+        fallbackLoadingVisual.submit(
+            PlayerLoadingRequest(
+                scene = PlayerLoadingState.INITIAL_LOAD,
+                primaryText = context.getString(R.string.player_loading_whale),
+                backgroundLit = true,
+            ),
+        )
+        fadeInView(fallbackLoadingVisual)
     }
 
     /**
@@ -979,6 +989,7 @@ internal class MobilePlayerLoadingOverlay(
         cancelPendingPixelCopy()
         cancelTimersOnly()
         clearImmediately()
+        fallbackLoadingVisual.release()
     }
 
     fun hasVisibleLastFrame(): Boolean =
@@ -1067,9 +1078,10 @@ internal class MobilePlayerLoadingOverlay(
         breathingIndex: Int,
     ) {
         stopSegmentBreathing()
-        fallbackSpinnerView.animate().cancel()
-        fallbackSpinnerView.alpha = 1f
-        fallbackSpinnerView.visibility = View.GONE
+        fallbackLoadingVisual.cancelNow()
+        fallbackLoadingVisual.animate().cancel()
+        fallbackLoadingVisual.alpha = 1f
+        fallbackLoadingVisual.visibility = View.GONE
 
         if (totalSegments <= 0) {
             segmentViews.forEach { it.animate().cancel() }
@@ -1408,6 +1420,7 @@ internal class MobilePlayerLoadingOverlay(
     private fun resetScrimAndChildViews() {
         isHiding = false
         stopSegmentBreathing()
+        fallbackLoadingVisual.cancelNow()
         centerColumn.animate().cancel()
         centerColumn.alpha = 1f
         mainTitleView.animate().cancel()

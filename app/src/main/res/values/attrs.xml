@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="UniversalPlayerLoadingOverlay">
+        <attr name="loadingVariant" format="enum">
+            <enum name="auto" value="0" />
+            <enum name="phone" value="1" />
+            <enum name="tv" value="2" />
+        </attr>
+    </declare-styleable>
+</resources>

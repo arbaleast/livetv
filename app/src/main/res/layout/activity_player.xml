@@ -58,7 +58,7 @@
         android:textSize="@dimen/stage_text_subtitle"
         android:visibility="gone" />
 
-    <!-- 加载 / 缓冲 / 切台状态胶囊（含转圈指示器） -->
+    <!-- 切台 / 重试等瞬时文字提示，不承担加载动画 -->
     <LinearLayout
         android:id="@+id/status_container"
         android:layout_width="wrap_content"
@@ -75,15 +75,6 @@
         android:paddingBottom="10dp"
         android:visibility="gone">
 
-        <ProgressBar
-            android:id="@+id/status_progress"
-            style="?android:attr/progressBarStyleSmall"
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:layout_marginEnd="10dp"
-            android:indeterminate="true" android:indeterminateTint="@color/tv_progress_fill"
-            android:visibility="gone" />
-
         <TextView
             android:id="@+id/status_text"
             android:layout_width="wrap_content"
@@ -93,6 +84,18 @@
             android:textColor="@color/tv_text_primary"
             android:textSize="@dimen/stage_text_title" />
     </LinearLayout>
+
+    <!-- 通用加载层：居中动图 + 左上角日志插槽，点击与方向键穿透 -->
+    <com.livetv.android.ui.shared.playerloading.UniversalPlayerLoadingOverlay
+        android:id="@+id/universal_loading_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_marginStart="@dimen/tv_overscan_horizontal"
+        android:layout_marginEnd="@dimen/tv_overscan_horizontal"
+        android:layout_marginTop="@dimen/tv_overscan_vertical"
+        android:layout_marginBottom="@dimen/tv_overscan_vertical"
+        app:loadingVariant="tv"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/error_text"

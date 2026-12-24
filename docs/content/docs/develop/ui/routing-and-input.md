@@ -52,6 +52,7 @@ flowchart TD
 - **宿主只管共性**：屏幕常亮（`FLAG_KEEP_SCREEN_ON`）、沉浸式边到边全屏、`PlayerManager` 的创建与释放、目录兜底加载（`ensureCatalogLoaded`），以及从 Intent / 实例状态中定位初始频道（优先恢复旋转前保存的 `current_channel_id`，其次按 `channel_id` 查表，再其次按非空 `stream_url` 匹配，防止空地址串台；完整键值表见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})）。
 - **宿主严禁判设备形态**：遥控器按键、选台抽屉焦点或触控亮度手势全部下沉到两个子类各自实现，保证改手机浮层不会把电视遥控器焦点改坏。
 - **双端共用播放布局**：宿主通过 `ActivityPlayerBinding` 加载 `activity_player.xml`；布局中的 `mobile_chrome` 与 `view_tap_catcher` 由子类按端显隐。TV 端保持默认 `GONE`，手机端 `MobileNativePlayerActivity` 在触控初始化时将 `viewTapCatcher` 与 `mobileChrome.chromeRoot` 置为 `VISIBLE`，避免 TV 遥控器焦点落入触控外框。
+- **共用加载与交互穿透**：宿主接入[播放器通用加载层]({{< relref "/docs/develop/ui/player-loading-overlay" >}})的 `WhaleLoadingView` 通用视图，防抖内置于视图；加载层对点击与方向键完全穿透，卡顿时仍可直接切台、唤出控制栏或退出。
 
 ## 2. 电视端（Android TV）的三个关键机制
 
