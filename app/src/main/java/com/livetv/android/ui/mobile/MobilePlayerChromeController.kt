@@ -1371,10 +1371,9 @@ internal class MobilePlayerChromeController(
     /** 面板当前是否实际可见。 */
     private fun isPanelVisible(): Boolean = binding.chromeEpgPanel.visibility == View.VISIBLE
 
-    /** 播控条展开、抽屉/面板打开或锁屏态时平滑淡出右下角片尾胶囊（使用权威状态字段，不猜测子 View visibility）。 */
+    /** 仅当模态抽屉/面板打开或锁屏态时隐藏右下角片尾胶囊；呼出底部播控条时不隐藏，改由位置上移避让进度条。 */
     fun isUpNextObstructed(): Boolean =
-        isBottomControlsVisible() ||
-            isDrawerOpen ||
+        isDrawerOpen ||
             isEpgDrawerOpen ||
             isMorePanelOpen ||
             isPanelVisible() ||
@@ -1384,6 +1383,9 @@ internal class MobilePlayerChromeController(
     fun isBottomControlsVisible(): Boolean =
         binding.chromeTopBar.visibility == View.VISIBLE ||
             binding.chromeVodSeekPanel.visibility == View.VISIBLE
+
+    /** 底部播控条容器实际测量高度（px），用于片尾胶囊在播控展开时精准上移避让进度条与时间标签。 */
+    fun bottomControlsHeightPx(): Int = binding.chromeBottomStack.height.coerceAtLeast(0)
 
     /** 1000ms 局部 tick 是否该运行：相位允许 tick + 信息条或节目单抽屉可见 + 前台。 */
     private fun isClockRunning(): Boolean =

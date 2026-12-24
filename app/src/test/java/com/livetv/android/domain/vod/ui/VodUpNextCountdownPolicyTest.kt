@@ -139,4 +139,55 @@ class VodUpNextCountdownPolicyTest {
         assertEquals("S1E2 危机降临", VodUpNextCountdownPolicy.formatNextEpisodeTitle(1, 2, "危机降临"))
         assertEquals("S1E2", VodUpNextCountdownPolicy.formatNextEpisodeTitle(1, 2, ""))
     }
+
+    @Test
+    fun `computeBottomMarginPx lifts above bottom controls when visible and restores base when hidden`() {
+        assertEquals(
+            72,
+            VodUpNextCountdownPolicy.computeBottomMarginPx(
+                baseBottomMarginPx = 72,
+                bottomControlsVisible = false,
+                bottomControlsHeightPx = 300,
+                gapPx = 36,
+            ),
+        )
+        assertEquals(
+            336,
+            VodUpNextCountdownPolicy.computeBottomMarginPx(
+                baseBottomMarginPx = 72,
+                bottomControlsVisible = true,
+                bottomControlsHeightPx = 300,
+                gapPx = 36,
+            ),
+        )
+        assertEquals(
+            72,
+            VodUpNextCountdownPolicy.computeBottomMarginPx(
+                baseBottomMarginPx = 72,
+                bottomControlsVisible = true,
+                bottomControlsHeightPx = 0,
+                gapPx = 36,
+            ),
+        )
+    }
+
+    @Test
+    fun `selectSurfaceMode enables hardware blur only on API 31+ with cross-window blur enabled`() {
+        assertEquals(
+            VodUpNextSurfaceMode.HARDWARE_BLUR,
+            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 31, crossWindowBlurEnabled = true),
+        )
+        assertEquals(
+            VodUpNextSurfaceMode.HARDWARE_BLUR,
+            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 35, crossWindowBlurEnabled = true),
+        )
+        assertEquals(
+            VodUpNextSurfaceMode.TRANSLUCENT_FALLBACK,
+            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 35, crossWindowBlurEnabled = false),
+        )
+        assertEquals(
+            VodUpNextSurfaceMode.TRANSLUCENT_FALLBACK,
+            VodUpNextCountdownPolicy.selectSurfaceMode(sdkInt = 30, crossWindowBlurEnabled = true),
+        )
+    }
 }

@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodUpNextCard"
+    android:layout_width="wrap_content"
+    android:layout_height="48dp"
+    android:background="@drawable/bg_vod_up_next_glass_fallback"
+    android:clickable="true"
+    android:clipToOutline="true"
+    android:focusable="true">
+
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingEnd="6dp">
+
+        <TextView
+            android:id="@+id/vodUpNextPlayIcon"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="@drawable/bg_cb_inverse_button"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="▶"
+            android:textColor="@color/cb_inverse_text"
+            android:textSize="@dimen/stage_text_micro"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="4dp"
+            android:maxWidth="164dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/vodUpNextHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:text="下一集"
+                android:textColor="@color/cb_drawer_text_secondary"
+                android:textSize="@dimen/stage_text_micro" />
+
+            <TextView
+                android:id="@+id/vodUpNextTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:maxWidth="164dp"
+                android:textColor="@color/cb_on_dark_text"
+                android:textSize="@dimen/stage_text_caption"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/vodUpNextDismiss"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:clickable="true"
+            android:contentDescription="取消自动连播"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="×"
+            android:textColor="@color/cb_on_dark_text"
+            android:textSize="@dimen/stage_text_subtitle" />
+    </LinearLayout>
+
+    <ProgressBar
+        android:id="@+id/vodUpNextProgress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="2dp"
+        android:layout_gravity="bottom"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
+        android:indeterminate="false"
+        android:max="1000"
+        android:progress="0"
+        android:progressBackgroundTint="@color/cb_drawer_glass_edge"
+        android:progressTint="@color/cb_on_dark_text"
+        android:visibility="gone" />
+</FrameLayout>
