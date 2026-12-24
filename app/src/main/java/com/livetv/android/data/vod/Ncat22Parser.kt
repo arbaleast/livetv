@@ -306,7 +306,8 @@ object Ncat22Parser {
 
         val usedPanelAlignment = deferredTabs.isNotEmpty()
         if (usedPanelAlignment) {
-            val episodePanels = root.flatten().filter { it.tag == "div" && it.hasClass("episode-list") }
+            val panelScope = root.findFirst { it.tag == "div" && it.hasClass("episode-list-box-main") } ?: root
+            val episodePanels = panelScope.flatten().filter { it.tag == "div" && it.hasClass("episode-list") }
             deferredTabs.forEachIndexed { idx, tab ->
                 val panel = episodePanels.getOrNull(idx) ?: return@forEachIndexed
                 val panelPlayPath = panel.flatten()

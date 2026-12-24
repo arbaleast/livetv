@@ -411,4 +411,56 @@ class Ncat22ParserTest {
         assertEquals(com.livetv.android.domain.vod.VodMatchStatus.EXACT_MATCH, match.status)
         assertEquals("132928", match.selected?.payload)
     }
+
+    @Test
+    fun `parseDetailPage scopes episode panels to episode-list-box-main ignoring stray panels`() {
+        val html = """
+            <html><body>
+              <div class="detail-title">校园之外第一季</div>
+              <div class="episode-list"><a class="episode-item" href="/play/999-1-1.html">干扰前置</a></div>
+              <div class="source-list-box-main">
+                <a href="#" class="source-item"><span class="source-item-label">线路A</span></a>
+                <a href="#" class="source-item"><span class="source-item-label">线路B</span></a>
+              </div>
+              <div class="episode-list-box-main">
+                <div class="episode-list">
+                  <a class="episode-item" href="/play/10002-11-1.html">第01集</a>
+                </div>
+                <div class="episode-list">
+                  <a class="episode-item" href="/play/10002-22-1.html">第01集</a>
+                </div>
+              </div>
+              <div class="episode-list"><a class="episode-item" href="/play/999-2-1.html">干扰后置</a></div>
+            </body></html>
+        """.trimIndent()
+
+        val result = Ncat22Parser.parseDetailPage(html, requestedVodId = "10002")
+        assertTrue(result is Ncat22DetailResult.Success)
+        val detail = (result as Ncat22DetailResult.Success).detail
+        assertEquals(2, detail.sources.size)
+        assertEquals("11", detail.sources[0].sourceId)
+        assertEquals("线路A", detail.sources[0].displayName)
+        assertEquals("22", detail.sources[1].sourceId)
+        assertEquals("线路B", detail.sources[1].displayName)
+    }
+
+    @Test
+    fun `parseDetailPage falls back to root when episode-list-box-main is absent`() {
+        val html = """
+            <html><body>
+              <div class="detail-title">旧结构剧</div>
+              <a href="#" class="source-item"><span class="source-item-label">旧线路</span></a>
+              <div class="episode-list">
+                <a class="episode-item" href="/play/10003-33-1.html">第01集</a>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val result = Ncat22Parser.parseDetailPage(html, requestedVodId = "10003")
+        assertTrue(result is Ncat22DetailResult.Success)
+        val detail = (result as Ncat22DetailResult.Success).detail
+        assertEquals(1, detail.sources.size)
+        assertEquals("33", detail.sources[0].sourceId)
+        assertEquals("旧线路", detail.sources[0].displayName)
+    }
 }
