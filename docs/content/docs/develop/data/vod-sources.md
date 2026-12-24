@@ -18,8 +18,8 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 | 提供者 | 当前状态 | 反查与解析要点 | 边界 |
 |---|---|---|---|
 | ikanbot | 生产启用 | 电影与电视剧目录页、搜索页用于反查；详情返回 `mtype`，再请求 `/api/getResN` 获取分组、选集与 HTTPS HLS 地址，按 `sourceId` 与 `episodeId` 精确定位候选 | 缺失 `mtype`、`videoId` 等关键字段即判契约不符，不猜测；只接受 HTTPS HLS 直链；外部实测尚未闭环 |
-| ncat22 | 生产启用 | 电影、电视剧与动漫栏目单页，搜索页提取 `t` Token 并随请求携带；`/detail/` 与 `/play/{vodId}-{sourceId}-{episodeId}.html` 提供稳定来源引用，播放页经 302 跟随取 HLS `src` | 不分页，不执行 JS；拒绝非规范 URL、非 HTTPS 媒体地址与不支持的 `#EXT-X-KEY`；外部稳定性尚未闭环 |
-| xingfan | 生产启用 | 电视剧、电影、动漫、综艺四栏目索引页用于后台反查（L1 前台默认仅展示 3 分类，不含综艺 Tab）；播放页提取 `zanpiancms_player` 聚合 id，请求 `https://new.playerla.com/api/hub/resolve` 解包 `lines[]`，按 `priority` 降序取通过 HTTPS 校验的直连地址 | 只登记四个栏目，`/xijupian/` 不在范围；拒绝 `back.playerla.com` 挑战页与 `signed` 线路；不绕过挑战页，不清洗广告片段 |
+| ncat22 | 生产启用 | 电影、电视剧与动漫栏目单页，搜索页提取 `t` Token 并随请求携带；`/detail/` 解析支持 `.detail-title` 与 `og:title`/`<title>` 兜底，兼容 `a.source-item[href="#"]` + `source-item-label` 并在同作用域 `div.episode-list` 面板内按 `a.episode-item` 的 `/play/{vodId}-{sourceId}-{episodeId}.html` 提取真实 `sourceId`（按 `sourceId` 去重并跳过空面板）；播放页提取 `playSource` 取 HLS `src` | 不分页，不执行 JS；拒绝非规范 URL、非 HTTPS 媒体地址与不支持的 `#EXT-X-KEY`；仅当全部线路有效集数为空时才报契约不符 |
+| xingfan | 生产启用 | 电视剧、电影、动漫、综艺四栏目索引页用于后台反查（L1 前台默认仅展示 3 分类，不含综艺 Tab）；播放页提取 `zanpiancms_player` 聚合 id，经统一控制面向 `https://new.playerla.com/api/hub/resolve` 取值并解包 `lines[]`，按 `priority` 降序取通过 HTTPS 校验的直连地址 | 只登记四个栏目，`/xijupian/` 不在范围；拒绝 `back.playerla.com` 挑战页与 `signed` 线路；不绕过挑战页，不清洗广告片段。目录、搜索、详情、播放页与解析请求统一经 `PinnedHttp1ControlClient`，测试通过 `XingfanHttpFetcher` 注入合成响应 |
 | pomo | 观察期，生产关闭 | 目录与搜索页用于反查，来源发现先走 `api.php?type=auto_search`，再走 `api.php?type=auto_detail` 获取提供者与剧集；`fengbao`、`xigua`、`tiantang`、`feifan` 按稳定别名归类 | 不调用返回 500 的第三方 `parse` 接口；网盘链接不包装为播放候选；上游协议与真机实测未闭环 |
 
 提供者的目录页与搜索页只按已知作品元数据反查，不能作为独立作品源出现在发现页。各提供者的支持声明只表示代码接口范围，不代表上游长期可用。
@@ -52,6 +52,7 @@ aliases: ["/docs/develop/data/vod-sources-and-governance"]
 ## 4. 请求与安全
 
 - **请求隔离**：目录、搜索、详情、解析与播放页请求按用途使用独立策略；站点请求头只发送到策略声明的精确域名，不进入媒体分片、密钥或海报请求。跨主机重定向时清空旧请求头并按新目标重新判定。
+- **统一控制面**：`ikanbot`、`ncat22`、`xingfan` 与观察期 `pomo` 的控制请求共用 `PinnedHttp1ControlClient`，由 `DnsPinnedSocketConnector` 每次按全量校验后的地址建连；不发送 `Range`，不跟随跨主机任意重定向。站点策略可通过 `VodRequestPolicy.allowedRedirectHosts` 声明允许的 HTTPS 重定向主机，策略为空时保持既有逐跳安全校验语义；xingfan 只放行 `www.xingfan.cc`、`xingfan.cc` 与 `new.playerla.com`，拒绝挑战主机与协议降级。控制面响应按 `Content-Type` 的 `charset` 解码，在响应体上限内解压 `gzip` / `deflate`，未知或叠加编码 fail-closed；瞬态 `GET` 受总预算约束最多重试一次，`4xx`、安全拦截与契约错误不重试，诊断输出与 `LTV.NetDiag` 同源脱敏。
 - **媒体头限制**：只有显式注册的兼容路径可以携带播放期媒体头，新提供者默认不发送；媒体头不含鉴权字段，不进入磁盘、快照、历史、质量统计或日志，跨会话不复用。
 - **地址校验**：只接受 HTTPS；逐跳解析重定向并限制跳转链长度；拒绝私网、环回、链路本地、组播、保留地址与歧义主机；DNS 解析后校验全部地址，按已校验地址建连并保留原主机名与 SNI。
 - **签名与权限边界**：签名 URL 或临时 Token 只属于当前播放会话，不持久化、不跨会话复用。401、403 先按语义分类：明确为签名或临时令牌过期时，允许播放层在同一提供者内按会话预算有限次重新解析；明确无权限、角色校验或地区限制时，立即停止当前提供者访问，不重试、不跨站切换规避，也不尝试绕过。

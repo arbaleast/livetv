@@ -223,9 +223,7 @@ object Ncat22Parser {
             return Ncat22DetailResult.Failure(VodSiteError.GeoOrRoleBlocked)
         }
         val root = HtmlDocumentParser.parse(html)
-        val title = root.findFirst {
-            it.tag == "h1" || it.hasClass("video-title") || it.hasClass("vod-title")
-        }?.text()?.let(::normalizeText).orEmpty()
+        val title = extractDetailTitle(root)
         if (title.isEmpty()) {
             return Ncat22DetailResult.Failure(
                 VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "title"),
@@ -245,11 +243,35 @@ object Ncat22Parser {
             .orEmpty()
 
         val builders = LinkedHashMap<String, SourceBuilder>()
+        data class DeferredSourceTab(
+            val label: String,
+            val subLabel: String,
+            val episodeCountLabel: String,
+            val providerId: String?,
+        )
+        val deferredTabs = mutableListOf<DeferredSourceTab>()
         val sourceNodes = root.flatten().filter { it.tag == "a" && it.hasClass("source-item") }
         for (node in sourceNodes) {
-            val hrefPath = Ncat22SiteProfile.parsePlayPath(node.attr("href"))
+            val rawHref = node.attr("href")?.trim().orEmpty()
+            val hrefPath = Ncat22SiteProfile.parsePlayPath(rawHref)
             val hrefSourceId = hrefPath?.sourceId
             val attrSourceId = node.attr("data-source-id")?.trim()?.takeIf { it.isNotEmpty() }
+            val label = firstText(node, setOf("label", "source-label", "source-item-label"))
+            val subLabel = firstText(node, setOf("sublabel", "source-sublabel", "source-item-sublabel"))
+            val episodeCountLabel = firstText(node, setOf("num", "source-num", "source-item-num"))
+
+            if (attrSourceId == null && hrefSourceId == null && (rawHref.isEmpty() || rawHref.startsWith("#"))) {
+                if (label.isNotEmpty()) {
+                    deferredTabs += DeferredSourceTab(
+                        label = label,
+                        subLabel = subLabel,
+                        episodeCountLabel = episodeCountLabel,
+                        providerId = node.attr("data-provider-id")?.trim()?.takeIf { it.isNotEmpty() },
+                    )
+                }
+                continue
+            }
+
             val sourceId = attrSourceId ?: hrefSourceId
             if (sourceId == null || !Ncat22SiteProfile.isValidId(sourceId)) {
                 return Ncat22DetailResult.Failure(
@@ -266,7 +288,6 @@ object Ncat22Parser {
                     VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "sourceId"),
                 )
             }
-            val label = firstText(node, setOf("label", "source-label"))
             if (label.isEmpty()) {
                 return Ncat22DetailResult.Failure(
                     VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "source.label"),
@@ -275,26 +296,55 @@ object Ncat22Parser {
             if (sourceId in builders) continue
             builders[sourceId] = SourceBuilder(
                 sourceId = sourceId,
-                providerId = node.attr("data-provider-id")?.trim()?.takeIf { it.isNotEmpty() } ?: sourceId,
+                providerId = node.attr("data-provider-id")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "${Ncat22SiteProfile.SITE_KEY}-$sourceId",
                 displayName = label,
-                subLabel = firstText(node, setOf("sublabel", "source-sublabel")),
-                episodeCountLabel = firstText(node, setOf("num", "source-num")),
+                subLabel = subLabel,
+                episodeCountLabel = episodeCountLabel,
             )
+        }
+
+        val usedPanelAlignment = deferredTabs.isNotEmpty()
+        if (usedPanelAlignment) {
+            val episodePanels = root.flatten().filter { it.tag == "div" && it.hasClass("episode-list") }
+            deferredTabs.forEachIndexed { idx, tab ->
+                val panel = episodePanels.getOrNull(idx) ?: return@forEachIndexed
+                val panelPlayPath = panel.flatten()
+                    .filter { it.tag == "a" && it.hasClass("episode-item") }
+                    .mapNotNull { Ncat22SiteProfile.parsePlayPath(it.attr("href")) }
+                    .firstOrNull { it.vodId == requestedVodId && Ncat22SiteProfile.isValidId(it.sourceId) }
+                    ?: return@forEachIndexed
+                val sid = panelPlayPath.sourceId
+                if (sid in builders) return@forEachIndexed
+                builders[sid] = SourceBuilder(
+                    sourceId = sid,
+                    providerId = tab.providerId ?: "${Ncat22SiteProfile.SITE_KEY}-$sid",
+                    displayName = tab.label,
+                    subLabel = tab.subLabel,
+                    episodeCountLabel = tab.episodeCountLabel,
+                )
+            }
+            if (builders.isEmpty()) {
+                return Ncat22DetailResult.Failure(
+                    VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "sourceId"),
+                )
+            }
         }
 
         val episodeNodes = root.flatten().filter { it.tag == "a" && it.hasClass("episode-item") }
         for (node in episodeNodes) {
             val playPath = Ncat22SiteProfile.parsePlayPath(node.attr("href"))
-                ?: return Ncat22DetailResult.Failure(
+                ?: if (usedPanelAlignment) continue else return Ncat22DetailResult.Failure(
                     VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "episode.link"),
                 )
             if (playPath.vodId != requestedVodId) {
+                if (usedPanelAlignment) continue
                 return Ncat22DetailResult.Failure(
                     VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "episode.vodId"),
                 )
             }
             val builder = builders[playPath.sourceId]
-                ?: return Ncat22DetailResult.Failure(
+                ?: if (usedPanelAlignment) continue else return Ncat22DetailResult.Failure(
                     VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "episode.sourceId"),
                 )
             val episodeTitle = firstText(node, setOf("episode-title", "title"))
@@ -332,6 +382,25 @@ object Ncat22Parser {
                 sources = builders.values.map { it.build() },
             ),
         )
+    }
+
+    private fun extractDetailTitle(root: HtmlNode): String {
+        root.findFirst {
+            it.tag == "h1" || it.hasClass("detail-title") || it.hasClass("video-title") || it.hasClass("vod-title")
+        }?.text()?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let { return it }
+
+        root.findFirst {
+            it.tag == "meta" && it.attr("property").equals("og:title", ignoreCase = true)
+        }?.attr("content")?.let(::normalizeText)?.takeIf { it.isNotEmpty() }?.let { return it }
+
+        val rawTitle = root.findFirst { it.tag == "title" }?.text()?.let(::normalizeText).orEmpty()
+        if (rawTitle.isEmpty()) return ""
+        return rawTitle
+            .substringBefore(" - ")
+            .substringBefore(" | ")
+            .substringBefore("_")
+            .replace(Regex("(?:在线观看|免费观看|高清完整版|全集).*$"), "")
+            .trim()
     }
 
     fun parsePlayPage(

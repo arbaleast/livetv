@@ -261,4 +261,91 @@ class Ncat22ParserTest {
         assertTrue(mixed.errors.any { it is VodSiteError.TlsOrSafetyReject && it.reason == "playlist URI rejected" })
         assertFalse(mixed.allUrls.any { it.startsWith("http://") || it.contains("127.0.0.1") || it.contains("192.0.2.") })
     }
+
+    @Test
+    fun `parseDetailPage supports live detail-title and panel-aligned source-item tabs`() {
+        val html = """
+            <html><body>
+              <div class="detail-title">死神</div>
+              <div class="source-list-box-main">
+                <a href="#" class="source-item">
+                  <span class="source-item-label">高速蓝光</span>
+                  <span class="source-item-sublabel">无广告</span>
+                  <span class="source-item-num">2集</span>
+                </a>
+                <a href="#" class="source-item">
+                  <span class="source-item-label">备用线路</span>
+                  <span class="source-item-num">1集</span>
+                </a>
+              </div>
+              <div class="episode-list-box-main">
+                <div class="episode-list">
+                  <a class="episode-item" href="/play/10001-41-1.html">第01集</a>
+                  <a class="episode-item" href="/play/10001-41-2.html">第02集</a>
+                </div>
+                <div class="episode-list">
+                  <a class="episode-item" href="/play/10001-35-1.html">第01集</a>
+                </div>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val result = Ncat22Parser.parseDetailPage(html, requestedVodId = "10001")
+        assertTrue(result is Ncat22DetailResult.Success)
+        val detail = (result as Ncat22DetailResult.Success).detail
+        assertEquals("死神", detail.title)
+        assertEquals(2, detail.sources.size)
+        assertEquals("41", detail.sources[0].sourceId)
+        assertEquals("高速蓝光", detail.sources[0].displayName)
+        assertEquals(2, detail.sources[0].episodes.size)
+        assertEquals("35", detail.sources[1].sourceId)
+        assertEquals("备用线路", detail.sources[1].displayName)
+        assertEquals(1, detail.sources[1].episodes.size)
+    }
+
+    @Test
+    fun `parseDetailPage skips empty panels and deduplicates repeated sourceIds`() {
+        val html = """
+            <html><body>
+              <div class="detail-title">死神</div>
+              <a href="#" class="source-item"><span class="source-item-label">空面板</span></a>
+              <a href="#" class="source-item"><span class="source-item-label">主线</span></a>
+              <a href="#" class="source-item"><span class="source-item-label">重复主线</span></a>
+              <div class="episode-list"></div>
+              <div class="episode-list">
+                <a class="episode-item" href="/play/10001-41-1.html">第01集</a>
+              </div>
+              <div class="episode-list">
+                <a class="episode-item" href="/play/10001-41-1.html">第01集</a>
+              </div>
+            </body></html>
+        """.trimIndent()
+
+        val result = Ncat22Parser.parseDetailPage(html, requestedVodId = "10001")
+        assertTrue(result is Ncat22DetailResult.Success)
+        val detail = (result as Ncat22DetailResult.Success).detail
+        assertEquals(1, detail.sources.size)
+        assertEquals("41", detail.sources[0].sourceId)
+        assertEquals("主线", detail.sources[0].displayName)
+        assertEquals(1, detail.sources[0].episodes.size)
+    }
+
+    @Test
+    fun `parseDetailPage falls back to stripped document title when heading is absent`() {
+        val html = """
+            <html>
+              <head><title>死神在线观看 - 某站点</title></head>
+              <body>
+                <a href="#" class="source-item"><span class="source-item-label">主线</span></a>
+                <div class="episode-list">
+                  <a class="episode-item" href="/play/10001-41-1.html">第01集</a>
+                </div>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val result = Ncat22Parser.parseDetailPage(html, requestedVodId = "10001")
+        assertTrue(result is Ncat22DetailResult.Success)
+        assertEquals("死神", (result as Ncat22DetailResult.Success).detail.title)
+    }
 }
