@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/vod_diag_card_surface" />
+    <stroke
+        android:width="@dimen/stage_stroke_thin"
+        android:color="@color/stage_hairline_subtle" />
+    <corners android:radius="@dimen/stage_radius_sm" />
+</shape>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_inverse_surface" />
+            <stroke
+                android:width="@dimen/stage_focus_stroke_width"
+                android:color="@color/stage_focus_stroke" />
+            <corners android:radius="@dimen/stage_radius_sm" />
+        </shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_surface_elevated" />
+            <corners android:radius="@dimen/stage_radius_sm" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/vod_diag_action_surface" />
+            <stroke
+                android:width="@dimen/stage_stroke_thin"
+                android:color="@color/stage_hairline_subtle" />
+            <corners android:radius="@dimen/stage_radius_sm" />
+        </shape>
+    </item>
+</selector>

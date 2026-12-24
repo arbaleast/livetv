@@ -260,4 +260,22 @@
     <string name="update_up_to_date">当前已是最新版本（v%1$s）</string>
     <string name="update_url_not_configured">当前未配置更新源</string>
     <string name="update_check_failed">检查更新失败：%1$s</string>
+    <string name="vod_settings_diagnostics">播放诊断</string>
+    <string name="vod_diag_title">播放诊断</string>
+    <string name="vod_diag_privacy_note">仅展示脱敏字段，不包含 URL、域名、IP、请求头或凭据；记录只保存在本机内存。</string>
+    <string name="vod_diag_sessions_title">最近会话</string>
+    <string name="vod_diag_timeline_title">A→E 时间线</string>
+    <string name="vod_diag_empty">暂无播放诊断记录</string>
+    <string name="vod_diag_no_timeline">请选择一个会话查看 A→E 时间线</string>
+    <string name="vod_diag_copy">复制脱敏报告</string>
+    <string name="vod_diag_clear">清空记录</string>
+    <string name="vod_diag_close">关闭</string>
+    <string name="vod_diag_copied">已复制脱敏报告</string>
+    <string name="vod_diag_cleared">播放诊断记录已清空</string>
+    <string name="vod_diag_session_summary">%1$s · %2$s · 会话总时长 %3$d ms · 胜出 %4$s · gen=%5$d · %6$d 条事件</string>
+    <string name="vod_diag_event_ok">OK</string>
+    <string name="vod_diag_event_dropped">淘汰</string>
+    <string name="vod_diag_event_timeout">超时重试</string>
+    <string name="vod_diag_event_failed">失败</string>
+    <string name="vod_diag_event_note">记录</string>
 </resources>

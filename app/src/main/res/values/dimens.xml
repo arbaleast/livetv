@@ -47,6 +47,15 @@
 
     <!-- 常规轮廓细线；2dp 焦点外框继续走 stage_focus_stroke_width -->
     <dimen name="stage_stroke_thin">1dp</dimen>
+    <!-- 播放诊断面板共享间距；双端使用同一套中立语义值。 -->
+    <dimen name="vod_diag_padding">16dp</dimen>
+    <dimen name="vod_diag_gap">8dp</dimen>
+    <dimen name="vod_diag_section_gap">12dp</dimen>
+    <dimen name="vod_diag_row_padding">10dp</dimen>
+    <dimen name="vod_diag_button_min_height">48dp</dimen>
+    <dimen name="vod_diag_dialog_max_width">720dp</dimen>
+    <dimen name="vod_diag_dialog_max_height">640dp</dimen>
+    <dimen name="vod_diag_window_margin">24dp</dimen>
 
     <dimen name="tv_card_corner_radius">@dimen/stage_radius_md</dimen>
     <item name="tv_card_focus_scale" type="dimen" format="float">1.05</item>

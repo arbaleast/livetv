@@ -4,6 +4,9 @@ import android.app.AlertDialog
 import android.content.Context
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
+import android.util.TypedValue
+import android.view.ViewGroup
+import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -61,6 +64,25 @@ object VodMetadataSettingsDialog {
         container.addView(proxyLabel)
         container.addView(proxyInput)
 
+        val diagnosticsButton = Button(context).apply {
+            setText(R.string.vod_settings_diagnostics)
+            isAllCaps = false
+            background = context.getDrawable(R.drawable.bg_vod_diag_button)
+            setTextColor(context.getColorStateList(R.color.vod_diag_button_text))
+            setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.stage_text_body),
+            )
+            minHeight = resources.getDimensionPixelSize(R.dimen.vod_diag_button_min_height)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = resources.getDimensionPixelSize(R.dimen.vod_diag_section_gap)
+            }
+        }
+        container.addView(diagnosticsButton)
+
         val dialog = AlertDialog.Builder(context)
             .setTitle(R.string.vod_settings_title)
             .setView(container)
@@ -72,6 +94,14 @@ object VodMetadataSettingsDialog {
             }
             .setNegativeButton(R.string.vod_settings_cancel, null)
             .create()
+
+        diagnosticsButton.setOnClickListener {
+            VodPlaybackDiagnosticsDialog.show(context) {
+                diagnosticsButton.post {
+                    if (dialog.isShowing) diagnosticsButton.requestFocus()
+                }
+            }
+        }
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

@@ -15,6 +15,8 @@ import com.livetv.android.domain.vod.VodQualityOutcome
 import com.livetv.android.domain.vod.VodResolvedSession
 import com.livetv.android.domain.vod.VodSiteGenerationTracker
 import com.livetv.android.domain.vod.VodSourceQualityStore
+import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 
 fun interface VodPreparationCancellable {
@@ -142,6 +144,8 @@ class VodCandidatePreparationCoordinator(
     private var policyStamp: String = ""
     private var startedAtMs: Long = 0L
     private var finished: Boolean = false
+    @Volatile
+    private var requestSeq: Long = 0L
     private var deadlineTimer: VodPreparationCancellable? = null
     private var upgradeTimer: VodPreparationCancellable? = null
     private var onOutcome: (VodPreparationOutcome) -> Unit = {}
@@ -166,7 +170,11 @@ class VodCandidatePreparationCoordinator(
         val pool = selector.filterCandidates(breakerAdjusted)
         val ranked = selector.rankCandidates(pool.eligible.filter { it.siteKey == site })
 
+        val oldTimers: List<VodPreparationCancellable>
+        val requestId: Long
         synchronized(lock) {
+            oldTimers = listOfNotNull(deadlineTimer, upgradeTimer)
+            states.values.forEach { it.token?.cancel() }
             states.clear()
             sessions.clear()
             rankedCandidates = ranked
@@ -179,60 +187,83 @@ class VodCandidatePreparationCoordinator(
             deadlineTimer = null
             upgradeTimer = null
             this.onOutcome = onOutcome
+            requestId = ++requestSeq
             ranked.take(maxInitial).forEach { candidate ->
                 states[candidate.key()] = CandidateState(candidate.key(), candidate)
             }
         }
+        oldTimers.forEach { it.cancel() }
 
-        deadlineTimer = scheduler.schedule(preparationDeadlineMs) {
-            finishAt(clockMs())
+        val scheduled = scheduler.schedule(preparationDeadlineMs) {
+            finishAt(requestId, clockMs())
         }
-        states.keys.toList().forEach(::startCandidate)
+        synchronized(lock) {
+            if (requestSeq == requestId) {
+                deadlineTimer = scheduled
+            } else {
+                scheduled.cancel()
+            }
+        }
+        states.keys.toList().forEach { startCandidate(it, requestId) }
 
-        return VodPreparationHandle { discard() }
+        return VodPreparationHandle { discard(requestId) }
     }
 
-    private fun startCandidate(key: CandidateKey) {
+    private fun startCandidate(key: CandidateKey, requestId: Long) {
         val state = synchronized(lock) {
+            if (requestSeq != requestId) return@synchronized null
             val current = states[key] ?: return@synchronized null
             if (current.state != State.PENDING) return@synchronized null
             current.state = State.PREPARING
             current.token = VodPreparationToken()
             current
         } ?: return
-        val ref = synchronized(lock) { episodeRef } ?: return
-        val stamp = synchronized(lock) { policyStamp }
+        val (ref, stamp, requestGeneration) = synchronized(lock) {
+            val currentRef = episodeRef
+            if (requestSeq != requestId || currentRef == null) return@synchronized null
+            RequestSnapshot(currentRef, policyStamp, generation)
+        } ?: return
         val request = VodPreparationRequest(
             siteKey = state.key.siteKey,
             episodeRef = ref,
             candidate = state.candidate,
-            generation = generation,
+            generation = requestGeneration,
             sessionKey = VodKeys.sessionKey(ref, state.candidate.providerId, stamp),
             policyStamp = stamp,
         )
         val token = state.token ?: return
         scheduler.execute {
-            if (token.isCancelled || !generationTracker.isCurrent(state.key.siteKey, generation)) {
+            if (token.isCancelled || requestSeq != requestId ||
+                !generationTracker.isCurrent(state.key.siteKey, requestGeneration)
+            ) {
                 return@execute
             }
-            onPrepared(key, preparer.prepare(request, token))
+            onPrepared(requestId, key, token, preparer.prepare(request, token))
         }
     }
 
-    private fun onPrepared(key: CandidateKey, result: VodPreparationResult?) {
+    private fun onPrepared(
+        requestId: Long,
+        key: CandidateKey,
+        token: VodPreparationToken,
+        result: VodPreparationResult?,
+    ) {
         val now = clockMs()
         val shouldProcess = synchronized(lock) {
-            !finished &&
+            requestSeq == requestId &&
+                !finished &&
                 generationTracker.isCurrent(siteKey, generation) &&
-                states[key]?.state == State.PREPARING
+                states[key]?.state == State.PREPARING &&
+                states[key]?.token === token
         }
         if (!shouldProcess) return
 
         if (result == null) {
             synchronized(lock) { states[key]?.state = State.FAILED }
+            recordPrepareFailure(key, "prepare_failed", now - startedAtMs)
             val next = synchronized(lock) { nextPendingKeyLocked() }
             if (next != null) {
-                startCandidate(next)
+                startCandidate(next, requestId)
                 return
             }
         } else {
@@ -262,42 +293,82 @@ class VodCandidatePreparationCoordinator(
                         ),
                     )
                 }
+                VodTraceRecorder.record(
+                    stage = VodTraceStage.C,
+                    siteKey = key.siteKey,
+                    durationMs = (now - startedAtMs).coerceAtLeast(0L),
+                    droppedReason = "prepared",
+                )
             }
             if (!safe) {
+                recordPrepareFailure(key, "unsafe_url", now - startedAtMs)
                 val next = synchronized(lock) { nextPendingKeyLocked() }
                 if (next != null) {
-                    startCandidate(next)
+                    startCandidate(next, requestId)
                     return
                 }
             }
         }
-        decideAndCommit(now)
+        decideAndCommit(requestId, now)
     }
 
-    private fun finishAt(nowMs: Long) {
-        if (!generationTracker.isCurrent(siteKey, generation)) {
-            discard()
+    private fun recordPrepareFailure(key: CandidateKey, reason: String, elapsedMs: Long) {
+        VodTraceRecorder.record(
+            stage = VodTraceStage.C,
+            siteKey = key.siteKey,
+            droppedReason = reason,
+            durationMs = elapsedMs.coerceAtLeast(0L),
+        )
+    }
+
+    private fun finishAt(requestId: Long, nowMs: Long) {
+        val requestSite: String
+        val requestGeneration: Long
+        synchronized(lock) {
+            if (requestSeq != requestId || finished) return
+            requestSite = siteKey
+            requestGeneration = generation
+        }
+        if (!generationTracker.isCurrent(requestSite, requestGeneration)) {
+            discard(requestId)
             return
         }
-        decideAndCommit(nowMs)
+        decideAndCommit(requestId, nowMs)
     }
 
-    private fun decideAndCommit(nowMs: Long) {
+    private fun decideAndCommit(requestId: Long, nowMs: Long) {
+        synchronized(lock) {
+            if (requestSeq != requestId || finished) return
+        }
         val decision = selector.decide(candidateSnapshot(), startedAtMs, nowMs)
         if (decision.status == VodAutoDecisionStatus.WAIT) {
             val deadline = decision.deadlineAtMs ?: return
             val delay = deadline - nowMs
             upgradeTimer?.cancel()
             if (delay <= 0L) return
-            upgradeTimer = scheduler.schedule(delay) { finishAt(clockMs()) }
+            val scheduled = scheduler.schedule(delay) { finishAt(requestId, clockMs()) }
+            synchronized(lock) {
+                if (requestSeq == requestId && !finished) {
+                    upgradeTimer = scheduled
+                } else {
+                    scheduled.cancel()
+                }
+            }
             return
         }
 
         val selected = decision.selected
         if (decision.status == VodAutoDecisionStatus.PLAY && selected != null) {
             val session = synchronized(lock) { sessions[selected.key()] }
-            if (session != null && markFinished()) {
+            if (session != null && markFinished(requestId)) {
                 cancelAllLocked()
+                val elapsed = (nowMs - startedAtMs).coerceAtLeast(0L)
+                VodTraceRecorder.record(
+                    stage = VodTraceStage.C,
+                    siteKey = selected.key().siteKey,
+                    droppedReason = "winner",
+                    durationMs = elapsed,
+                )
                 onOutcome(
                     VodPreparationOutcome.Success(
                         session = session,
@@ -310,8 +381,14 @@ class VodCandidatePreparationCoordinator(
                 return
             }
         }
-        if (decision.status == VodAutoDecisionStatus.FAILED && markFinished()) {
+        if (decision.status == VodAutoDecisionStatus.FAILED && markFinished(requestId)) {
             cancelAllLocked()
+            VodTraceRecorder.record(
+                stage = VodTraceStage.C,
+                siteKey = siteKey,
+                droppedReason = decision.reason.name.lowercase(),
+                durationMs = (nowMs - startedAtMs).coerceAtLeast(0L),
+            )
             onOutcome(VodPreparationOutcome.Failure(decision.reason, generation))
         }
     }
@@ -358,18 +435,27 @@ class VodCandidatePreparationCoordinator(
         )
     }
 
-    private fun discard() {
-        val gen = synchronized(lock) { generation }
-        if (markFinished()) {
+    private fun discard(requestId: Long) {
+        val gen = synchronized(lock) {
+            if (requestSeq != requestId) return
+            generation
+        }
+        if (markFinished(requestId)) {
             cancelAllLocked()
             // 只清理本次请求的世代；更新世代的 handoff 不得被迟到取消误删。
             handoff.clearGeneration(gen)
+            VodTraceRecorder.record(
+                stage = VodTraceStage.C,
+                siteKey = siteKey,
+                droppedReason = "cancelled",
+                durationMs = (clockMs() - startedAtMs).coerceAtLeast(0L),
+            )
             onOutcome(VodPreparationOutcome.Discarded(gen))
         }
     }
 
-    private fun markFinished(): Boolean = synchronized(lock) {
-        if (finished) false else {
+    private fun markFinished(requestId: Long): Boolean = synchronized(lock) {
+        if (requestSeq != requestId || finished) false else {
             finished = true
             true
         }
@@ -383,6 +469,12 @@ class VodCandidatePreparationCoordinator(
 
     private fun VodAutoSourceCandidate.key(): CandidateKey =
         CandidateKey(siteKey, providerId, sourceId)
+
+    private data class RequestSnapshot(
+        val ref: VodEpisodeRef,
+        val policyStamp: String,
+        val generation: Long,
+    )
 
     companion object {
         const val DEFAULT_PREPARATION_DEADLINE_MS: Long = 5_000L

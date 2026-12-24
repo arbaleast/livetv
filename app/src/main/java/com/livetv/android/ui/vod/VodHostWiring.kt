@@ -58,6 +58,8 @@ import com.livetv.android.domain.vod.VodSiteRegistration
 import com.livetv.android.domain.vod.VodSiteRegistry
 import com.livetv.android.domain.vod.VodSourceQualityStore
 import com.livetv.android.domain.vod.VodSourceResolver
+import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -398,11 +400,36 @@ object VodHostWiring {
         )
         val session = when (val resolved = resolverFor(targetRef.siteKey).resolve(targetRef)) {
             is VodResolveResult.Success -> resolved.session
-            is VodResolveResult.Failure -> return@VodCandidatePreparer null
+            is VodResolveResult.Failure -> {
+                VodTraceRecorder.record(
+                    stage = VodTraceStage.C,
+                    siteKey = targetRef.siteKey,
+                    errorClass = resolved.error.traceErrorClass(),
+                    droppedReason = "resolve_failed",
+                    durationMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
+                )
+                return@VodCandidatePreparer null
+            }
         }
-        if (token.isCancelled) return@VodCandidatePreparer null
+        if (token.isCancelled) {
+            VodTraceRecorder.record(
+                stage = VodTraceStage.C,
+                siteKey = targetRef.siteKey,
+                droppedReason = "cancelled",
+                durationMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
+            )
+            return@VodCandidatePreparer null
+        }
         val mediaUrl = session.candidates.firstOrNull()?.url.orEmpty()
-        if (!VodUrlSafetyPolicy.isAllowed(mediaUrl)) return@VodCandidatePreparer null
+        if (!VodUrlSafetyPolicy.isAllowed(mediaUrl)) {
+            VodTraceRecorder.record(
+                stage = VodTraceStage.C,
+                siteKey = targetRef.siteKey,
+                droppedReason = "unsafe_url",
+                durationMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
+            )
+            return@VodCandidatePreparer null
+        }
         val prefetched = prefetchManifest(mediaUrl, token)
         if (token.isCancelled) return@VodCandidatePreparer null
         VodPreparationResult(
@@ -411,6 +438,16 @@ object VodHostWiring {
             finalPlaylistUrl = prefetched?.second,
             resolveLatencyMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
         )
+    }
+
+    private fun StreamResolveError.traceErrorClass(): String = when (this) {
+        StreamResolveError.UNSUPPORTED_SOURCE -> "unsupported_source"
+        StreamResolveError.HTTP_FORBIDDEN -> "http_forbidden"
+        StreamResolveError.HTTP_NOT_FOUND -> "http_not_found"
+        StreamResolveError.HTTP_RATE_LIMITED -> "http_rate_limited"
+        StreamResolveError.PARSE_ERROR -> "parse_error"
+        StreamResolveError.NETWORK_ERROR -> "network_error"
+        StreamResolveError.AUTH_UNAVAILABLE -> "auth_unavailable"
     }
 
     /** 生产候选准备协调器；宿主在自动起播/跨源准备时复用同一实例。 */

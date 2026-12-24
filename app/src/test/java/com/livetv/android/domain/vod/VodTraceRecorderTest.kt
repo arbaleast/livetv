@@ -1,0 +1,263 @@
+package com.livetv.android.domain.vod
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class VodTraceRecorderTest {
+
+    @After
+    fun cleanup() {
+        VodTraceRecorder.clear()
+    }
+
+    @Test
+    fun `records A to E events and formats sanitized fields`() {
+        val sessionId = VodTraceRecorder.beginSession(generation = 7, startedAtMs = 1_000)
+        assertNotNull(sessionId)
+        assertTrue(sessionId.matches(Regex("s\\d+")))
+        assertEquals(sessionId, VodTraceRecorder.activeSessionId())
+
+        VodTraceRecorder.record(
+            stage = VodTraceStage.A,
+            generation = 7,
+            siteKey = "xingfan",
+            hostClass = "xingfan",
+            httpCode = 200,
+            errorClass = "ok",
+            droppedReason = "metadata_entry",
+            durationMs = 12,
+            timestampMs = 1_000,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.B,
+            siteKey = "xingfan",
+            droppedReason = "title_mismatch",
+            timestampMs = 1_010,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.C,
+            siteKey = "xingfan",
+            httpCode = 404,
+            errorClass = "http_404",
+            durationMs = 30,
+            timestampMs = 1_020,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.D,
+            hostClass = "xingfan",
+            ipFamily = "ipv4",
+            dnsV4 = 2,
+            dnsV6 = 0,
+            ipTier = "FRESH",
+            attempt = 2,
+            httpCode = 200,
+            errorClass = "ok",
+            droppedReason = "first_frame",
+            redirect = "same",
+            durationMs = 80,
+            timestampMs = 1_100,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            siteKey = "xingfan",
+            droppedReason = "winner",
+            durationMs = 1,
+            timestampMs = 1_101,
+        )
+
+        val snapshot = VodTraceRecorder.snapshot().single()
+        assertEquals(7, snapshot.generation)
+        assertEquals(5, snapshot.events.size)
+        assertEquals(listOf("A", "B", "C", "D", "E"), snapshot.events.map { it.stage.name })
+        assertEquals("ok", snapshot.outcomeSummary)
+        assertEquals("xingfan", snapshot.winningSiteKey)
+        assertEquals(101, snapshot.totalDurationMs)
+
+        val report = VodTraceRecorder.formatSanitizedReport()
+        assertTrue(report.contains("会话总时长=101ms"))
+        assertTrue(report.contains("A elapsedMs=0"))
+        assertTrue(report.contains("E elapsedMs=101"))
+        assertTrue(report.contains("dnsV4=2 dnsV6=0"))
+        assertTrue(report.contains("ipTier=FRESH"))
+        assertTrue(report.contains("attempt=2"))
+        assertTrue(report.contains("redirect=same"))
+        assertTrue(report.contains("event=metadata_entry"))
+        assertTrue(report.contains("event=winner"))
+        assertFalse(report.contains("dropped=winner"))
+
+        val bLine = report.lineSequence().first { it.trimStart().startsWith("B ") }
+        assertTrue(bLine.contains("elapsedMs=10"))
+        assertTrue(bLine.contains("dropped=title_mismatch"))
+
+        val dLine = report.lineSequence().first { it.trimStart().startsWith("D ") }
+        assertTrue(dLine.contains("elapsedMs=100"))
+        assertTrue(dLine.contains("event=first_frame"))
+        assertTrue(dLine.contains("durationMs=80"))
+        assertFalse(report.contains("耗时="))
+    }
+
+    @Test
+    fun `host stopped is idempotent per session and resets for the next session`() {
+        val first = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 10)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = first,
+            droppedReason = "host_stopped",
+            timestampMs = 11,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = first,
+            droppedReason = "host_stopped",
+            timestampMs = 12,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = first,
+            droppedReason = "session_released",
+            timestampMs = 13,
+        )
+        assertEquals(
+            listOf("host_stopped", "session_released"),
+            VodTraceRecorder.snapshot().single { it.sessionId == first }
+                .events.map { it.droppedReason },
+        )
+
+        val second = VodTraceRecorder.beginSession(generation = 2, startedAtMs = 20)
+        repeat(2) {
+            VodTraceRecorder.record(
+                stage = VodTraceStage.E,
+                sessionId = second,
+                droppedReason = "host_stopped",
+                timestampMs = 21L + it,
+            )
+        }
+        assertEquals(
+            listOf("host_stopped"),
+            VodTraceRecorder.snapshot().single { it.sessionId == second }
+                .events.map { it.droppedReason },
+        )
+    }
+
+    @Test
+    fun `rejects unsafe identifiers and never emits URLs domains or secrets`() {
+        val sessionId = VodTraceRecorder.beginSession()
+        val unsafe =
+            "https://api.example.test/vod?token=secret#cookie=sessionid"
+        val report = run {
+            VodTraceRecorder.record(
+                stage = VodTraceStage.C,
+                siteKey = unsafe,
+                hostClass = "xingfan.example.test",
+                ipFamily = "10.0.0.8",
+                ipTier = "Bearer secret-token",
+                errorClass = "token=abc123",
+                droppedReason = unsafe,
+                redirect = unsafe,
+                timestampMs = 5,
+            )
+            VodTraceRecorder.record(
+                stage = VodTraceStage.D,
+                sessionId = "bad/session?x=1",
+                errorClass = "ok",
+                timestampMs = 6,
+            )
+            VodTraceRecorder.formatSanitizedReport()
+        }
+
+        assertNull(VodTraceRecorder.snapshot().single().events.single().siteKey)
+        assertFalse(report.contains("example"))
+        assertFalse(report.contains("secret"))
+        assertFalse(report.contains("token"))
+        assertFalse(report.contains("https"))
+        assertFalse(report.contains("10.0.0.8"))
+        assertFalse(report.contains("cookie"))
+        assertTrue(report.contains(sessionId))
+    }
+
+    @Test
+    fun `explicit unknown session does not fall back to active session`() {
+        val active = VodTraceRecorder.beginSession(generation = 1)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.A,
+            sessionId = "missing-session",
+            errorClass = "ok",
+        )
+        assertTrue(VodTraceRecorder.snapshot().single().events.isEmpty())
+        VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = active, droppedReason = "empty")
+        assertEquals(1, VodTraceRecorder.snapshot().single().events.size)
+    }
+
+    @Test
+    fun `bounds sessions and total event memory`() {
+        repeat(VodTraceRecorder.MAX_SESSIONS + 5) { index ->
+            val sessionId = VodTraceRecorder.beginSession(generation = index)
+            repeat(VodTraceRecorder.MAX_EVENTS_PER_SESSION + 3) { event ->
+                VodTraceRecorder.record(
+                    stage = VodTraceStage.B,
+                    sessionId = sessionId,
+                    siteKey = "site",
+                    droppedReason = "empty",
+                    timestampMs = event.toLong(),
+                )
+            }
+        }
+
+        val snapshots = VodTraceRecorder.snapshot()
+        assertEquals(VodTraceRecorder.MAX_SESSIONS, snapshots.size)
+        assertTrue(snapshots.sumOf { it.events.size } <= VodTraceRecorder.MAX_TOTAL_EVENTS)
+        assertTrue(snapshots.all { it.events.size <= VodTraceRecorder.MAX_EVENTS_PER_SESSION })
+        assertTrue(snapshots.none { it.sessionId == "s1" })
+
+        VodTraceRecorder.clear()
+        assertTrue(VodTraceRecorder.snapshot().isEmpty())
+        assertNull(VodTraceRecorder.activeSessionId())
+        assertTrue(VodTraceRecorder.formatSanitizedReport().startsWith("LiveTV 播放诊断（脱敏）"))
+    }
+
+    @Test
+    fun `concurrent writers keep snapshots consistent`() {
+        val sessionId = VodTraceRecorder.beginSession()
+        val threads = 4
+        val perThread = 50
+        val ready = CountDownLatch(threads)
+        val start = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(threads)
+        try {
+            repeat(threads) { thread ->
+                pool.execute {
+                    ready.countDown()
+                    start.await()
+                    repeat(perThread) { index ->
+                        VodTraceRecorder.record(
+                            stage = if ((thread + index) % 2 == 0) VodTraceStage.B else VodTraceStage.C,
+                            sessionId = sessionId,
+                            siteKey = "xingfan",
+                            errorClass = "ok",
+                            timestampMs = index.toLong(),
+                        )
+                    }
+                }
+            }
+            assertTrue(ready.await(5, TimeUnit.SECONDS))
+            start.countDown()
+            pool.shutdown()
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+
+        val snapshot = VodTraceRecorder.snapshot().single()
+        assertEquals(VodTraceRecorder.MAX_EVENTS_PER_SESSION, snapshot.events.size)
+        assertTrue(snapshot.events.all { it.sessionId == sessionId })
+        assertTrue(VodTraceRecorder.formatSanitizedReport().contains("xingfan"))
+    }
+}

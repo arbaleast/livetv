@@ -341,11 +341,12 @@ class VodPlaybackFailoverController(
         if (isExplicitPermissionOrGeoBlock(context)) {
             val currentKey = current.negativeKey()
             attemptedKeys.add(currentKey)
-            negativeCache.recordFailure(
+            val cached = negativeCache.recordFailure(
                 currentKey,
                 VodSiteError.GeoOrRoleBlocked,
                 userCancelled = context.userCancelled,
             )
+            recordStageE(current, cached, context.userCancelled)
             surface.cancelPendingPreparations()
             return fatal(GEO_OR_PERMISSION_BLOCKED_REASON)
         }
@@ -355,6 +356,11 @@ class VodPlaybackFailoverController(
         if (classified is VodSiteError.SignedUrlExpired && reResolveBudget > 0 && !alreadyRefetched) {
             reResolveBudget -= 1
             alreadyRefetched = true
+            VodTraceRecorder.record(
+                stage = VodTraceStage.E,
+                siteKey = current.siteKey,
+                droppedReason = "signed_url_refetch",
+            )
             surface.cancelPendingPreparations()
             val generation = surface.refetchCurrentSource()
             if (generation < 0L) {
@@ -369,6 +375,12 @@ class VodPlaybackFailoverController(
         //    仅当所有独立提供者均不可用或处于冷却期时进入终态。
         if (classified is VodSiteError.HttpStatus && classified.code == 429) {
             providerCooldownUntilMs[current.siteKey] = nowMs + rateLimitCooldownMs.coerceAtLeast(1L)
+            VodTraceRecorder.record(
+                stage = VodTraceStage.E,
+                siteKey = current.siteKey,
+                errorClass = "http_rate_limited",
+                droppedReason = "rate_limited_cooldown",
+            )
             val target = nextExactMatchCandidate(current, nowMs)
                 ?: return fatal(ALL_PROVIDERS_RATE_LIMITED_REASON)
             return applyContinuityDecision(target, context)
@@ -380,6 +392,14 @@ class VodPlaybackFailoverController(
                 serverErrorRetryBudget -= 1
                 serverErrorRetryAttempt += 1
                 val delayMs = serverErrorBackoffMs * serverErrorRetryAttempt
+                VodTraceRecorder.record(
+                    stage = VodTraceStage.E,
+                    siteKey = current.siteKey,
+                    errorClass = "http_server",
+                    droppedReason = "retry_backoff",
+                    attempt = serverErrorRetryAttempt,
+                    durationMs = delayMs.coerceAtLeast(0L),
+                )
                 emitNotice("当前线路服务暂时异常，正在重试")
                 return VodFailoverDecision.RetryWithBackoff(
                     delayMs = delayMs,
@@ -391,7 +411,8 @@ class VodPlaybackFailoverController(
         // 5. 当前线路确定性失效时记入短期负缓存；无网/DNS/瞬时超时/用户取消由负缓存自动忽略。
         val currentKey = current.negativeKey()
         attemptedKeys.add(currentKey)
-        negativeCache.recordFailure(currentKey, classified, userCancelled = context.userCancelled)
+        val cached = negativeCache.recordFailure(currentKey, classified, userCancelled = context.userCancelled)
+        recordStageE(current, cached, context.userCancelled, classified)
 
         // 6. 三级回退链：同源换线 → 跨源换命中（ikanbot → ncat22）→ 兜底回退 xingfan。
         val target = nextExactMatchCandidate(current, nowMs)
@@ -517,7 +538,7 @@ class VodPlaybackFailoverController(
     fun commitObservation(outcome: VodQualityOutcome) {
         val key = active?.qualityKey ?: return
         val observationCopy = observation
-        runCatching {
+        val recorded = runCatching {
             qualityStore.record(
                 VodQualityObservation(
                     key = key,
@@ -533,6 +554,17 @@ class VodPlaybackFailoverController(
                 ),
             )
         }
+        val accepted = recorded.isSuccess && outcome in setOf(
+            VodQualityOutcome.SUCCESS,
+            VodQualityOutcome.FAILURE,
+            VodQualityOutcome.CONTROL_PLANE,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            siteKey = key.siteKey,
+            errorClass = outcome.name.lowercase(),
+            droppedReason = if (accepted) "quality_written" else "quality_skip",
+        )
         observation = Observation()
         refreshStatusMetadata()
         emitStatus()
@@ -579,6 +611,38 @@ class VodPlaybackFailoverController(
         if (notice == null) return
         notice = null
         emitStatus()
+    }
+
+    private fun recordStageE(
+        candidate: VodAutoSourceCandidate,
+        cached: Boolean,
+        userCancelled: Boolean,
+        error: VodSiteError? = null,
+    ) {
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            siteKey = candidate.siteKey,
+            errorClass = error?.let(::traceErrorClass),
+            droppedReason = when {
+                userCancelled -> "user_cancelled"
+                cached -> "negative_cached"
+                else -> "quality_skip"
+            },
+            durationMs = null,
+        )
+    }
+
+    private fun traceErrorClass(error: VodSiteError): String = when (error) {
+        VodSiteError.NetworkUnavailable -> "network_error"
+        is VodSiteError.Timeout -> "timeout"
+        VodSiteError.SignedUrlExpired -> "signed_url_expired"
+        is VodSiteError.HttpStatus -> "http_${error.code}"
+        is VodSiteError.AmbiguousMatch -> "ambiguous_match"
+        VodSiteError.NoTrustedMatch -> "no_trusted_match"
+        is VodSiteError.ContractMismatch -> "contract_mismatch"
+        VodSiteError.GeoOrRoleBlocked -> "geo_blocked"
+        is VodSiteError.TlsOrSafetyReject -> "tls_safety_reject"
+        VodSiteError.EmptyPlayableSources -> "empty_source"
     }
 
     private fun applyContinuityDecision(

@@ -257,6 +257,8 @@ class B1FailoverControllerTest {
         val (controller, _, store) = fixture()
         val key = VodQualityKey("site-a", "p1")
         val current = candidate("site-a", "p1", displayName = "高清线路")
+        VodTraceRecorder.clear()
+        VodTraceRecorder.beginSession()
         controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
 
         controller.observeTimeToFirstByte(120L)
@@ -268,6 +270,10 @@ class B1FailoverControllerTest {
         controller.observePlayedDuration(30_000L)
         controller.observePlayedDuration(60_000L)
         controller.commitObservation(VodQualityOutcome.SUCCESS)
+        assertEquals(
+            "quality_written",
+            VodTraceRecorder.snapshot().last().events.last().droppedReason,
+        )
 
         val stats = store.get(key)!!
         assertEquals(900L, stats.ttffMs)
@@ -289,10 +295,16 @@ class B1FailoverControllerTest {
             controller.beginPlayback(current, listOf(current))
             repeat(4) { controller.observeRebuffer(false) }
             controller.commitObservation(polluted)
+            assertEquals(
+                "污染 outcome 不得标记为已写入质量库",
+                "quality_skip",
+                VodTraceRecorder.snapshot().last().events.last().droppedReason,
+            )
             val after = store.get(key)!!
             assertEquals("污染 outcome 不得增加重缓冲 $polluted", 1, after.rebufferCount)
             assertEquals(1.0, after.successRate, 0.0001)
         }
+        VodTraceRecorder.clear()
     }
 
     @Test

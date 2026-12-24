@@ -68,6 +68,17 @@
     <color name="stage_hairline">@color/palette_white_26</color>
     <color name="stage_hairline_subtle">@color/palette_white_1f</color>
     <color name="stage_overlay_panel_bg">@color/palette_panel_cc181818</color>
+    <!-- 播放诊断状态语义色：只做资源映射，不引入新的十六进制值。 -->
+    <color name="vod_diag_ok">@color/stage_accent</color>
+    <color name="vod_diag_timeout">@color/stage_accent_gold</color>
+    <color name="vod_diag_dropped">@color/stage_text_secondary</color>
+    <color name="vod_diag_failed">@color/stage_text_primary</color>
+    <color name="vod_diag_window_bg">@color/cb_canvas</color>
+    <color name="vod_diag_card_surface">@color/palette_surface</color>
+    <color name="vod_diag_focus_surface">@color/palette_surface_elevated</color>
+    <color name="vod_diag_selected_surface">@color/palette_accent_1f</color>
+    <color name="vod_diag_selected_outline">@color/palette_accent_59</color>
+    <color name="vod_diag_action_surface">@color/palette_white_1a</color>
     <color name="stage_drawer_item_selected">@color/palette_accent_1f</color>
     <color name="stage_drawer_item_selected_stroke">@color/palette_accent_59</color>
     <color name="stage_drawer_item_text">@color/palette_text_white_e6</color>

@@ -178,6 +178,18 @@ aliases: ["/docs/develop/parameters"]
 | `POSTER_IO_THREADS` / 海报尺寸规格 | `6` 线程；网格 `w342` / 详情 `w500` | `ui/vod/VodHostWiring` / `data/vod/VodDiscoveryProvider` | 海报复用连接池并发拉取；L1/L1.5 网格降级 `w342` 减小传输体积，L2 详情保留 `w500` |
 {#vod-cache-param-table .wide}
 
+### 点播播放诊断内存采集
+
+> 本表参数来自[点播数据架构]({{< relref "/docs/develop/data/vod" >}})的播放诊断事件模型，归属 `domain/vod/VodTraceRecorder` 与双端设置弹窗；仅驻留内存，不落盘。
+
+| 参数常量 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| `MAX_SESSIONS` | `20` 次 | `domain/vod/VodTraceRecorder` | 最近滚动保留的播放会话上限，超过后淘汰最旧会话及其事件 |
+| `MAX_EVENTS` | `256` 条 | `domain/vod/VodTraceRecorder` | 所有会话共享的事件环形缓冲上限，写入与快照均受限 |
+| 事件字段边界 | 归一化标识与枚举 | `domain/vod/VodTraceEvent` | 只允许阶段、站点 / 主机类别、地址族、DNS 数量、节点层级、尝试、状态码、错误与丢弃原因、耗时与重定向类别 |
+| 报告字段口径 | `event=` / `dropped=`；`elapsedMs=` / `durationMs=` / `会话总时长=` | `domain/vod/VodTraceRecorder`、`domain/vod/VodTraceStatus` | 生命周期、重试与成功里程碑导出 `event=`，仅淘汰/失败导出 `dropped=`；事件相对时间为 `elapsedMs`，单次操作耗时为 `durationMs`，会话总时长为最后事件时间减 `t=0` |
+{#vod-trace-param-table .wide}
+
 ### 播放性能监测与 Debug 工具（仅 Debug 包）
 
 > 本表参数来自[播放性能监测与 Debug 工具设计]({{< relref "/docs/develop/player/playback-perf-debug" >}})的编码落地，仅 Debug 包生效；Release 包桥接恒为 `NONE`、无 HUD、无日志环形缓冲，零调试残留。
