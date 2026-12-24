@@ -32,11 +32,21 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 **处理**。TMDB 负责发现目录、作品基础身份与图片资料，豆瓣补充中文标题、中文简介与独立评分；`ikanbot`、`ncat22`、`xingfan` 三个播放站点只在后台按元数据反查，为具体剧集提供播放候选，`pomo` 处于观察期且默认关闭。点播入口由元数据服务配置与本地缓存状态决定：未配置时隐藏；网络暂不可用但有缓存时优先展示缓存；无缓存且请求失败时显示错误与重试。用户点击剧集后按需解析候选，`VodSessionController` 持有播放会话与候选顺序，界面不保存第二份候选状态。
 
-**存储**。点播存储按内存运行态与私有磁盘缓存分离：`VodMetadataDiskCache` 缓存元数据，`VodMetadataConfigStore` 保存元数据服务配置，`VodLocalLibraryStore` 保存本地收藏与观看历史；`VodPosterDiskCache`、`VodSearchHistoryStore` 与 `FileVodSourceQualityStore` 保存海报字节、搜索历史与聚合质量统计。`VodSessionController`、`VodSessionCacheResolver`、`VodOneShotManifestHandoff` 与 `VodLineNegativeCache` 只驻留进程内存，进程结束即释放。严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 或原始 HTML，具体明细见下方[存储边界总表](#storage-boundary-table)。
+**存储**。点播存储按内存运行态与私有磁盘缓存分离：`VodMetadataDiskCache` 缓存元数据，`VodMetadataConfigStore` 保存元数据服务配置，`VodLocalLibraryStore` 保存本地收藏与观看历史；`VodPosterDiskCache`、`VodSearchHistoryStore` 与 `FileVodSourceQualityStore` 保存海报字节、搜索历史与聚合质量统计。`VodSessionController`、`VodSessionCacheResolver`、`VodOneShotManifestHandoff` 与 `VodLineNegativeCache` 只驻留进程内存，进程结束即释放。严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 或原始 HTML，具体明细见下方[存储边界总表](#storage-boundary-table)。弹幕关联配置、绑定历史与轨道缓存作为点播附属数据独立管理，见[弹幕关联与缓存数据](#弹幕关联与缓存数据)。
 
 ## 点播元数据持久化 SWR
 
 元数据读取采用持久化 stale-while-revalidate（SWR），先返回本地缓存并标注 fresh 或 stale；fresh 命中不发网络请求，stale 命中立即展示并在后台合并并发刷新（Single-flight），成功时原子更新缓存与界面（按世代校验防旧回包覆盖），失败时保留旧值并显示非阻断提示，主动刷新可忽略 fresh 窗口强制拉取。缓存最长保留 30 天，条目数超过上限时按最近访问时间淘汰最旧条目；无缓存时进入正常加载、成功或失败态，元数据服务未配置时仍隐藏入口。存储位置为 `VodMetadataDiskCache` 的 `filesDir/vod_metadata/`（静默清理旧 `cacheDir/vod_metadata/`），落盘强拦截凭据与签名参数，详见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})与[存储边界总表](#storage-boundary-table)。
+
+## 弹幕关联与缓存数据
+
+弹幕是点播的附属数据，全部条款规划中未实现，设计基线见[点播弹幕系统设计]({{< relref "/docs/develop/ui/danmaku" >}})。配置、绑定历史与轨道缓存不进入现有元数据缓存目录，独立落在私有偏好与私有目录中。
+
+身份分三层：TMDB 跨站点作品身份以 `tmdb:{mediaType}:{id}` 加剧集或电影标识表达；LiveTV 复合逻辑身份以 `VodKeys.contentId(siteKey, workId, VodEpisodeKey)` 确定性投影，有 TMDB ID 时并入 TMDB 作品身份，作为剧集绑定与 `enabledOverride` 的主键；远端轨道按 `dandanplay:{episodeId}:v{parserVersion}` 归属，与 LiveTV 绑定解耦。绑定键不依赖 `sourceId`、`episodeId` 与播放 URL，不另造 ID。换源自动复用剧集绑定关系与 `enabledOverride`，`timeOffsetMs` 绑定到具体播放源 / 视频版本，不随换源无条件复用。
+
+处理按三层分离：作品身份匹配、剧集身份匹配与弹幕可用性检查互相独立。绑定版本状态、确认来源与匹配过程状态分别维护，可用性拆为远端检查结果与本地缓存状态两个正交维度；完整保留历史绑定版本，每个版本独立持有一份最小结构化证据快照，不永久保存完整原始 API 响应。`AUTO` 写入前二次校验当前绑定状态与确认来源，`USER` 确认来源优先级最高，自动算法绝不覆盖；未确认候选不覆写已有历史绑定，解除绑定不级联删除轨道缓存。磁盘写入沿用 `synchronized(lock)`、临时文件、`fsync` 与 `renameTo` 原子替换，不引入 Room、SQLite 或 DataStore。
+
+严禁落盘播放 URL、签名参数、播放会话 Token、Cookie、AppSecret 与完整原始 API 响应。默认阈值与缓存参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ## 频道目录数据
 
@@ -176,6 +186,7 @@ flowchart TD
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
 | 点播内容 | 会话控制、候选准备、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存缓存 | 私有持久化目录 `filesDir/vod_metadata/`（`VodMetadataDiskCache`，SWR）、私有缓存 `cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立偏好 `vod_metadata_config_prefs`（`VodMetadataConfigStore`）与 `vod_local_library_prefs`（`VodLocalLibraryStore`）、搜索历史（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 与原始 HTML | `VodMetadataDiskCache` / `VodMetadataConfigStore` / `VodLocalLibraryStore` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodSessionController` / `VodSessionCacheResolver` / `VodCandidatePreparationCoordinator` / `VodOneShotManifestHandoff` / `VodLineNegativeCache` | 元数据缓存、配置、本地收藏与历史、海报字节、搜索历史与质量统计保留；会话缓存、一次性清单与负缓存不保留 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；元数据缓存按 fresh / stale / expired 三态 SWR 刷新、30 天保留期与有界 LRU 容量淘汰，本地收藏与历史按用户清理，海报按写入时间 FIFO 与 TTL 淘汰，质量统计按 schema 清理 |
+| 弹幕关联与缓存（规划中） | `InFlightRequests` 在途请求去重表；正在播放、下载与写入轨道的保护标记；渲染离屏 `Bitmap` 缓存 | 独立偏好 `danmaku_prefs` 保存全局开关、`contentId` 级 `enabledOverride`、按播放源 / 视频版本保存的 `timeOffsetMs`、绑定版本状态 / 确认来源 / 匹配过程状态、远端检查结果与本地缓存状态、完整历史绑定版本与最小证据快照；私有目录 `filesDir/danmaku/` 按 `dandanplay:{episodeId}:v{parserVersion}` 归属弹幕轨道缓存 | `DanmakuSettingsStore` / `DanmakuAssociationStore` / `DanmakuTrackCache` / `InFlightRequests` | 设置、完整绑定版本历史与最小证据快照、轨道缓存保留；在途去重、保护标记与渲染内存态不保留 | 历史绑定版本完整保留，`USER` 确认来源不被失败与过期清除，远端身份失效只标记 `INVALID`；缓存按获取时间 TTL、解析格式版本 `parserVersion`、LRU、容量上限与原子替换清理，正在播放、下载与写入中的轨道不可清理，临时文件写入完成前不可读，解除绑定后下载完成仍允许安全写入 |
 {#storage-boundary-table .wide}
 
 ## 改完跑哪些单测

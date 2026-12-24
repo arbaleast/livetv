@@ -206,6 +206,23 @@ aliases: ["/docs/develop/parameters"]
 | HUD 默认状态 | 冷启动关闭、不持久化 | `debug/perfbridge/DebugPerfBridge` | 调试态不带入下一轮，需菜单显式开启 |
 {#perf-debug-param-table .wide}
 
+### 弹幕规划默认阈值与缓存参数（规划中，未实现）
+
+> 本表为[点播弹幕系统设计]({{< relref "/docs/develop/ui/danmaku" >}})的规划数值基线，全部条款尚未实现；审核前仅以测试 Fixture 验证本地存储、状态机与渲染内核，不发起正式接口请求。编码落地后按实测校准并原地更新本表，不另建数值口径。
+
+| 参数项 | 规划设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| 历史绑定版本保留 | 完整保留，不设条数上限 | `DanmakuAssociationStore` | 每个绑定版本独立持有一份最小结构化证据快照；`USER` 确认来源优先级最高，不被失败与过期清除，自动算法绝不覆盖 |
+| 单集弹幕设置 | `enabledOverride` 按 `contentId`；`timeOffsetMs` 按 `contentId` 加当前播放源 / 视频版本，无偏移为 `0 ms` | `DanmakuSettingsStore`、`DanmakuOverlayView` | 换源自动复用剧集绑定关系与 `enabledOverride`；`timeOffsetMs` 绑定到具体 `sourceId` 与上游 `episodeId`，不随换源无条件复用 |
+| 时间权威 | Media3 `currentPosition` 为唯一权威 | `DanmakuOverlayView` | 由 `Player.Listener` 读取并驱动每帧位置计算；单调时钟插值仅作为真机性能验证出现抖动时的可选优化，不设基线周期 |
+| 轨道缓存 TTL | `7 天` | `DanmakuTrackCache` | 按 `dandanplay:{episodeId}:v{parserVersion}` 归属远端剧集，数据新鲜度按远端获取时间与 TTL 判定，与解析格式版本 `parserVersion` 正交；过期对应本地缓存 `EXPIRED`，不失效已有绑定版本 |
+| 轨道缓存磁盘容量上限 | `64 MB`，LRU 淘汰至 `80%` | `DanmakuTrackCache` | 对齐海报磁盘缓存水位；原子替换写入，正在播放、下载与写入中的轨道不可清理，临时文件写入完成前不可读，绑定解除后下载完成仍允许安全写入 |
+| 离屏 `Bitmap` 内存缓存 | `256` 条，有界 LRU | `DanmakuOverlayView` | 对齐海报内存水位；无活动弹幕时停止 `Choreographer` 帧回调并释放离屏缓存 |
+| 底部字幕安全带 | `18%` 视口高度 | `DanmakuOverlayView` | 对齐 `cb_scrim_bottom_max_fraction` 上限，底部安全带内不排布弹幕，避免遮挡内嵌字幕 |
+| 在途请求去重 | `InFlightRequests`，按远端缓存键去重 | `InFlightRequests` | 仅进程内存态，防止并发切集或换源重复拉取同一远端弹幕轨道 |
+| 正式接口门禁 | 不硬编码 `AppSecret` | 审核门禁 | 官方应用审核与客户端凭据安全方案闭环前不发起正式接口请求，避免审核阻塞 |
+{#danmaku-param-table .wide}
+
 ## 存储边界
 
 各类数据的进程内存态、磁盘落点、归属类与“进程重启后是否保留”统一收在[数据架构的存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，本页不再重复，只保留纯数值常量与版本基线。
