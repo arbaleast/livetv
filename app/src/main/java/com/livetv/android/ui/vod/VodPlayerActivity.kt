@@ -886,6 +886,11 @@ class VodPlayerActivity : AppCompatActivity() {
                 rawTitle = nextEp.title,
             )
             binding.vodUpNextProgress.progress = (upNext.progress * 1000f).toInt().coerceIn(0, 1000)
+            binding.vodUpNextCard.translationY =
+                com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.computeLiftTranslationY(
+                    bottomControlsVisible = chrome.isBottomControlsVisible(),
+                    bottomControlsHeightPx = chrome.bottomControlsHeightPx(),
+                )
             binding.vodUpNextCard.visibility = View.VISIBLE
         } else {
             binding.vodUpNextCard.visibility = View.GONE

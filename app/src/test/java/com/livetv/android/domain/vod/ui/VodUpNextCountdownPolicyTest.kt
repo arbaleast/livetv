@@ -107,4 +107,11 @@ class VodUpNextCountdownPolicyTest {
         assertTrue(VodUpNextCountdownPolicy.shouldDisplayCard(visibleState, obstructed = false))
         assertFalse(VodUpNextCountdownPolicy.shouldDisplayCard(visibleState, obstructed = true))
     }
+
+    @Test
+    fun `computeLiftTranslationY lifts card above bottom controls and resets when hidden`() {
+        assertEquals(-160f, VodUpNextCountdownPolicy.computeLiftTranslationY(true, 160), 0.001f)
+        assertEquals(0f, VodUpNextCountdownPolicy.computeLiftTranslationY(false, 160), 0.001f)
+        assertEquals(0f, VodUpNextCountdownPolicy.computeLiftTranslationY(true, 0), 0.001f)
+    }
 }

@@ -51,9 +51,13 @@ object VodUpNextCountdownPolicy {
         )
     }
 
-    /** 仅当策略允许展示且当前未被外层播控/抽屉/锁屏遮挡时才显示浮卡。 */
+    /** 仅当策略允许展示且当前未被抽屉/面板/锁屏遮挡时才显示浮卡。 */
     fun shouldDisplayCard(state: VodUpNextState, obstructed: Boolean): Boolean =
         state.visible && !obstructed
+
+    /** 底部播控条展开时计算向上避让位移（px），隐藏后回落 0f。 */
+    fun computeLiftTranslationY(bottomControlsVisible: Boolean, bottomControlsHeightPx: Int): Float =
+        if (bottomControlsVisible && bottomControlsHeightPx > 0) -bottomControlsHeightPx.toFloat() else 0f
 
     fun formatNextEpisodeTitle(
         seasonNumber: Int,
