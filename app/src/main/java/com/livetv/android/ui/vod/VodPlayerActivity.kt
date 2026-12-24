@@ -64,6 +64,7 @@ import com.livetv.android.util.PlayerTouchGestureMath
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
 import com.livetv.android.util.VideoEnhanceRuntimeState
+import com.livetv.android.util.VideoEnhanceRuntimeStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -109,6 +110,7 @@ class VodPlayerActivity : AppCompatActivity() {
     private var titleLogoUrl: String? = null
     private var videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
     private var videoInfoVisible: Boolean = false
+    private var pendingVideoEnhanceHud: Boolean = false
     private lateinit var logoLoader: VodPosterLoader
     private val diagnosticBuffer = com.livetv.android.domain.vod.ui.VodStartupDiagnosticBuffer()
     private var hlsTelemetryReqId: Long = 0L
@@ -238,7 +240,15 @@ class VodPlayerActivity : AppCompatActivity() {
             if (videoEnhanceMode != state.videoEnhanceMode) {
                 videoEnhanceMode = state.videoEnhanceMode
             }
-            updateVideoEnhanceUi(showHud = false)
+            val runtime = playerManager.getVideoInfoSnapshot()?.enhanceRuntime
+            if (pendingVideoEnhanceHud && runtime != null &&
+                runtime.status != VideoEnhanceRuntimeStatus.INITIALIZING
+            ) {
+                pendingVideoEnhanceHud = false
+                updateVideoEnhanceUi(showHud = true)
+            } else {
+                updateVideoEnhanceUi(showHud = false)
+            }
             refreshVideoInfoOverlay()
             when (val playback = state.playbackState) {
                 is PlaybackState.Loading, PlaybackState.Idle -> Unit
@@ -558,8 +568,10 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private var lastUpNextTranslationY: Float = 0f
+    private var isGestureSeeking: Boolean = false
 
     private fun bindEndedActions() {
+        chrome.onVodScrubbingChanged = { renderUpNextCard() }
         binding.vodUpNextCard.setOnClickListener {
             advanceToNextEpisodeViaStandardEntry()
         }
@@ -588,6 +600,7 @@ class VodPlayerActivity : AppCompatActivity() {
         upNextAutoAdvanceTriggered = false
         upNextCardShown = false
         lastUpNextTranslationY = 0f
+        isGestureSeeking = false
         if (::binding.isInitialized) {
             binding.vodUpNextCard.animate().setListener(null).cancel()
             binding.vodUpNextCard.visibility = View.GONE
@@ -653,18 +666,28 @@ class VodPlayerActivity : AppCompatActivity() {
                     durationMs: Long,
                     deltaMs: Long,
                     formattedLabel: String,
-                ) = chrome.showSeekPreviewHud(targetPositionMs, durationMs, deltaMs)
+                ) {
+                    isGestureSeeking = true
+                    chrome.showSeekPreviewHud(targetPositionMs, durationMs, deltaMs)
+                    renderUpNextCard()
+                }
 
                 override fun onSeekCommitted(targetPositionMs: Long) {
+                    isGestureSeeking = false
                     val clamped = VodPlaybackUiReducer.clampSeek(targetPositionMs, durationMs())
                     if (clamped != null) {
                         coordinator.onSeekStarted()
                         (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                     }
                     chrome.hideHudDelayed(MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS)
+                    renderUpNextCard()
                 }
 
-                override fun onSeekCancelled() = chrome.hideHudDelayed(MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS)
+                override fun onSeekCancelled() {
+                    isGestureSeeking = false
+                    chrome.hideHudDelayed(MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS)
+                    renderUpNextCard()
+                }
 
                 override fun onSpeedStarted(speed: Float) {
                     (binding.vodPlayerView.player as? ExoPlayer)?.setPlaybackSpeed(speed)
@@ -717,6 +740,9 @@ class VodPlayerActivity : AppCompatActivity() {
         videoEnhanceMode = mode
         PlayerUiPreferences.setVodVideoEnhanceMode(this, mode)
         playerManager.setVideoEnhanceMode(mode)
+        val runtime = playerManager.getVideoInfoSnapshot()?.enhanceRuntime
+        pendingVideoEnhanceHud = mode != VideoEnhanceMode.OFF &&
+            (runtime == null || runtime.status == VideoEnhanceRuntimeStatus.INITIALIZING)
         updateVideoEnhanceUi(showHud = true)
         refreshVideoInfoOverlay()
     }
@@ -1002,7 +1028,7 @@ class VodPlayerActivity : AppCompatActivity() {
             durationMs = state.durationMs,
             positionMs = state.positionMs ?: 0L,
             isNormalPlaying = isNormalPlaying,
-            isScrubbing = false,
+            isScrubbing = chrome.isVodScrubbing() || isGestureSeeking,
             isEnded = false,
             autoAdvanceCancelled = upNextAutoAdvanceCancelled,
             entryDismissed = upNextEntryDismissed,

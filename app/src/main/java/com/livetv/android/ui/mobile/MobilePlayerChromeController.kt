@@ -163,6 +163,7 @@ internal class MobilePlayerChromeController(
 
     /** VOD 模式运行态（轻量展示数据，零领域耦合）。 */
     private val vodSeekState = MobilePlayerVodSeekState()
+    var onVodScrubbingChanged: ((Boolean) -> Unit)? = null
     private var vodDurationMs: Long? = null
     private var vodErrorSecondaryVisible: Boolean = false
     private var vodErrorSecondaryTabIndex: Int = 1
@@ -558,6 +559,7 @@ internal class MobilePlayerChromeController(
                     return
                 }
                 vodSeekState.beginUserSeek()
+                onVodScrubbingChanged?.invoke(true)
                 seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
                 stateMachine.enterBrowsing()
                 rescheduleAutoHideIfNeeded()
@@ -584,6 +586,7 @@ internal class MobilePlayerChromeController(
                     vodSeekState.reset()
                 }
                 stateMachine.exitBrowsing()
+                onVodScrubbingChanged?.invoke(false)
                 if (target != null) {
                     vodCallbacks?.onSeekTo(target)
                 }
@@ -1378,6 +1381,9 @@ internal class MobilePlayerChromeController(
             isMorePanelOpen ||
             isPanelVisible() ||
             binding.chromeLock.isSelected
+
+    /** 底部进度条是否处于用户拖动中（供点播片尾倒计时冻结复用）。 */
+    fun isVodScrubbing(): Boolean = vodSeekState.userSeeking
 
     /** 底部播控条当前是否处于展开态。 */
     fun isBottomControlsVisible(): Boolean =
