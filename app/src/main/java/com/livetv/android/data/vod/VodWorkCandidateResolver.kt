@@ -104,6 +104,7 @@ class VodWorkCandidateResolver(
     private data class SeasonQueryOutcome(
         val playableIndex: VodEpisodePlayableIndex,
         val snapshot: SeasonProgressSnapshot,
+        val siteDroppedReasons: Map<String, String> = emptyMap(),
     )
 
     private data class SeasonCacheEntry(
@@ -454,7 +455,14 @@ class VodWorkCandidateResolver(
                         progressToEmit = snapshot
                     } else {
                         val index = VodEpisodePlayableIndex.build(allEntries, sitePriority)
-                        finalOutcome = SeasonQueryOutcome(playableIndex = index, snapshot = snapshot)
+                        val reasons = created.siteResults.associate { r ->
+                            r.siteKey to (r.droppedReason ?: if (r.succeeded) "lookup_ok" else "lookup_failed")
+                        }
+                        finalOutcome = SeasonQueryOutcome(
+                            playableIndex = index,
+                            snapshot = snapshot,
+                            siteDroppedReasons = reasons,
+                        )
                     }
                 }
 
@@ -836,6 +844,15 @@ class VodWorkCandidateResolver(
             getCachedOutcome(cacheKey)?.let { cached ->
                 val cachedCandidates = candidatesForIndex(cached.playableIndex, targetKey, fallbackKey)
                 if (cachedCandidates.isNotEmpty()) {
+                    // 回放缓存中各站点的淘汰/命中摘要到当前 L3 诊断会话，避免诊断面板缺失。
+                    cached.siteDroppedReasons.forEach { (siteKey, reason) ->
+                        VodTraceRecorder.record(
+                            stage = VodTraceStage.B,
+                            siteKey = siteKey,
+                            durationMs = 0L,
+                            droppedReason = "${reason}_cache_hit",
+                        )
+                    }
                     // 命中有效候选缓存：同步回调缓存候选立即起播。
                     cachedCandidates.forEach { emit(it, fromCache = true) }
                     val summary = summaryFor(cached, cachedCandidates, cacheHit = true)

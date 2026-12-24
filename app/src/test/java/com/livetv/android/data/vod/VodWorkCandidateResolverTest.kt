@@ -647,4 +647,64 @@ class VodWorkCandidateResolverTest {
             l2Result.get().episodeStatuses[3],
         )
     }
+
+    @Test
+    fun `l3 cache hit replays cached site droppedReason to trace recorder`() {
+        val goodLoader = FakeCatalogLoader(
+            searchResults = listOf(work("ikanbot", "w-1", "回放剧", 2024)),
+            detailByWorkId = mapOf("w-1" to detailWithGroup("ikanbot", "w-1", "src-1", "优选线路", 1)),
+        )
+        val mismatchLoader = FakeCatalogLoader(
+            searchResults = listOf(work("ncat22", "n-1", "回放剧剧场版", 2020)),
+            detailByWorkId = emptyMap(),
+        )
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot", "ncat22"),
+            catalogLoaderProvider = {
+                when (it) {
+                    "ikanbot" -> goodLoader
+                    "ncat22" -> mismatchLoader
+                    else -> null
+                }
+            },
+        )
+
+        // L2 写入 seasonCache（ikanbot 命中、ncat22 因 title_year_mismatch 淘汰）
+        resolver.inspectSeasonAvailability(
+            VodSeasonAvailabilityRequest(
+                workId = "tmdb-replay-1",
+                titleZh = "回放剧",
+                year = 2024,
+                mediaType = "tv",
+                seasonNumber = 1,
+                expectedEpisodeNumbers = listOf(1),
+            ),
+        )
+
+        // L3 开启新诊断会话并命中缓存
+        com.livetv.android.domain.vod.VodTraceRecorder.clear()
+        com.livetv.android.domain.vod.VodTraceRecorder.beginSession(generation = 1)
+        val done = CountDownLatch(1)
+        resolver.resolveProgressive(
+            request = VodWorkLookupRequest(
+                titleZh = "回放剧",
+                year = 2024,
+                mediaType = "tv",
+                seasonNumber = 1,
+                episodeNumber = 1,
+                workId = "tmdb-replay-1",
+            ),
+            onCandidateReady = { _, _ -> },
+            onAllCompleted = { done.countDown() },
+        )
+        assertTrue(done.await(2, TimeUnit.SECONDS))
+
+        val events = com.livetv.android.domain.vod.VodTraceRecorder.snapshot().firstOrNull()?.events.orEmpty()
+        assertTrue(
+            events.any { it.siteKey == "ncat22" && it.droppedReason == "title_year_mismatch_cache_hit" },
+        )
+        assertTrue(
+            events.any { it.siteKey == "ikanbot" && it.droppedReason == "lookup_ok_cache_hit" },
+        )
+    }
 }
