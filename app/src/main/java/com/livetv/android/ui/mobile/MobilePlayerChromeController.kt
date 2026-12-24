@@ -1385,6 +1385,44 @@ internal class MobilePlayerChromeController(
     /** 底部进度条是否处于用户拖动中（供点播片尾倒计时冻结复用）。 */
     fun isVodScrubbing(): Boolean = vodSeekState.userSeeking
 
+    /** 横滑快进预览：自动唤起原生播控条并保持展开，让原生进度条滑块与时间文案实时跟随。 */
+    fun previewGestureSeek(targetPositionMs: Long, durationMs: Long) {
+        if (isInPictureInPicture || mode != ChromeMode.VOD) return
+        if (!isBottomControlsVisible()) {
+            showControls(animate = true)
+        }
+        stateMachine.enterBrowsing()
+        rescheduleAutoHideIfNeeded()
+        if (!vodSeekState.userSeeking) {
+            vodSeekState.beginUserSeek()
+            onVodScrubbingChanged?.invoke(true)
+        }
+        if (durationMs > 0L) {
+            vodDurationMs = durationMs
+            val maxProgress = durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (binding.chromeVodSeekBar.max != maxProgress) {
+                binding.chromeVodSeekBar.max = maxProgress
+            }
+            binding.chromeVodSeekBar.isEnabled = true
+            binding.chromeVodSeekBar.progress = targetPositionMs.coerceIn(0L, maxProgress.toLong()).toInt()
+            setVodPositionText(targetPositionMs.coerceIn(0L, durationMs))
+        }
+    }
+
+    /** 横滑快进松手/取消：钉住目标位置或恢复，退出 browsing 并恢复正常自动隐藏计时。 */
+    fun finishGestureSeek(committedTargetMs: Long?) {
+        if (mode != ChromeMode.VOD) return
+        if (committedTargetMs != null) {
+            vodSeekState.endUserSeek(committedTargetMs, SystemClock.elapsedRealtime())
+            applyVodSeekTarget(committedTargetMs)
+        } else {
+            vodSeekState.reset()
+        }
+        stateMachine.exitBrowsing()
+        onVodScrubbingChanged?.invoke(false)
+        rescheduleAutoHideIfNeeded()
+    }
+
     /** 底部播控条当前是否处于展开态。 */
     fun isBottomControlsVisible(): Boolean =
         binding.chromeTopBar.visibility == View.VISIBLE ||
@@ -1732,7 +1770,6 @@ internal class MobilePlayerChromeController(
         if (isInPictureInPicture) return
         val clamped = percent.coerceIn(0, 100)
         binding.chromeHudText.visibility = View.GONE
-        binding.chromeHudSeek.visibility = View.GONE
         binding.chromeHudMeter.visibility = View.VISIBLE
         binding.chromeHudIcon.setImageResource(
             when (icon) {
@@ -1757,37 +1794,11 @@ internal class MobilePlayerChromeController(
     fun showHudText(text: String) {
         if (isInPictureInPicture) return
         binding.chromeHudMeter.visibility = View.GONE
-        binding.chromeHudSeek.visibility = View.GONE
         binding.chromeHudText.visibility = View.VISIBLE
         binding.chromeHudText.text = text
 
         fadeInView(binding.chromeHud, MobilePlayerChromePolicy.CHROME_FADE_MS)
         hideHudDelayed(MobilePlayerChromePolicy.HUD_AUTO_HIDE_DELAY_MS)
-    }
-
-    /** 滑屏寻址持续拖拽期间的居中预览（目标时间 / 总时长 + 偏移量 + 紧凑进度条）。 */
-    fun showSeekPreviewHud(targetPositionMs: Long, durationMs: Long, deltaMs: Long) {
-        if (isInPictureInPicture) return
-        binding.chromeHudMeter.visibility = View.GONE
-        binding.chromeHudText.visibility = View.GONE
-        binding.chromeHudSeek.visibility = View.VISIBLE
-
-        binding.chromeHudSeekTime.text =
-            "${formatVodTime(targetPositionMs)} / ${formatVodTime(durationMs)}"
-        val deltaSec = deltaMs / 1_000L
-        val sign = if (deltaSec >= 0L) "+" else "-"
-        binding.chromeHudSeekDelta.text = "$sign${kotlin.math.abs(deltaSec)}s"
-        val progress = if (durationMs > 0L) {
-            ((targetPositionMs.coerceIn(0L, durationMs) * 1_000L) / durationMs).toInt()
-        } else {
-            0
-        }
-        binding.chromeHudSeekProgress.progress = progress
-
-        binding.chromeHud.animate().cancel()
-        binding.chromeHud.alpha = 1f
-        binding.chromeHud.visibility = View.VISIBLE
-        handler.removeCallbacks(autoHideHudRunnable)
     }
 
     /** 顶部轻量倍速胶囊显隐（长按临时 2.0x 倍速期间显示，松手/取消立即隐藏）。 */
@@ -2394,7 +2405,6 @@ internal class MobilePlayerChromeController(
         private const val VIDEO_INFO_TOP_MARGIN_DP = 64
         private const val VIDEO_INFO_TITLE_GAP_DP = 10
         private const val SPEED_CAPSULE_TOP_MARGIN_DP = 24
-        const val HUD_SEEK_FADE_DELAY_MS = 300L
         const val HUD_METER_FADE_DELAY_MS = 400L
     }
 }

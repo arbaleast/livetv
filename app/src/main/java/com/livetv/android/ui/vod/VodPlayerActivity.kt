@@ -668,24 +668,24 @@ class VodPlayerActivity : AppCompatActivity() {
                     formattedLabel: String,
                 ) {
                     isGestureSeeking = true
-                    chrome.showSeekPreviewHud(targetPositionMs, durationMs, deltaMs)
+                    chrome.previewGestureSeek(targetPositionMs, durationMs)
                     renderUpNextCard()
                 }
 
                 override fun onSeekCommitted(targetPositionMs: Long) {
                     isGestureSeeking = false
                     val clamped = VodPlaybackUiReducer.clampSeek(targetPositionMs, durationMs())
+                    chrome.finishGestureSeek(clamped)
                     if (clamped != null) {
                         coordinator.onSeekStarted()
                         (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                     }
-                    chrome.hideHudDelayed(MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS)
                     renderUpNextCard()
                 }
 
                 override fun onSeekCancelled() {
                     isGestureSeeking = false
-                    chrome.hideHudDelayed(MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS)
+                    chrome.finishGestureSeek(null)
                     renderUpNextCard()
                 }
 
