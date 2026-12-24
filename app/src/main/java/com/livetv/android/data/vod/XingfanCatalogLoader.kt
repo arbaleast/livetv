@@ -7,10 +7,6 @@ import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.XingfanParser
-import java.io.ByteArrayOutputStream
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 /** 一次原始 HTTP GET 的结果；`headers` 大小写保留原样，供挑战页判定读取 cf-mitigated。 */
@@ -20,58 +16,9 @@ data class XingfanHttpResult(
     val headers: Map<String, String>,
 )
 
-/** HTTP 取数抽象，便于离线单测注入合成响应；生产默认 [XingfanJdkHttpFetcher]。 */
+/** HTTP 取数抽象，便于离线单测注入合成响应；生产默认 [XingfanPinnedHttpFetcher]。 */
 fun interface XingfanHttpFetcher {
     fun get(url: String): XingfanHttpResult
-}
-
-/**
- * 基于 JDK HttpURLConnection 的取数实现（不引入 OkHttp）。
- *
- * - 连接/读取超时与响应体上限均为有限常量；
- * - `instanceFollowRedirects = false`，3xx 一律作为异常重定向交给调用方分级；
- * - 响应流按字节累计，超过上限立即抛 [XingfanBodyTooLargeException]；
- * - 只回传有限的状态/正文/头，不做任何重定向跟随。
- */
-object XingfanJdkHttpFetcher : XingfanHttpFetcher {
-    const val CONNECT_TIMEOUT_MS: Int = 10_000
-    const val READ_TIMEOUT_MS: Int = 10_000
-    const val MAX_BODY_BYTES: Int = 512 * 1024
-    private const val CHUNK_BYTES: Int = 8 * 1024
-
-    override fun get(url: String): XingfanHttpResult {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = CONNECT_TIMEOUT_MS
-        connection.readTimeout = READ_TIMEOUT_MS
-        connection.instanceFollowRedirects = false
-        connection.requestMethod = "GET"
-        return try {
-            val status = connection.responseCode
-            val headers = connection.headerFields
-                .filterKeys { it != null }
-                .mapKeys { it.key!! }
-                .mapValues { it.value.firstOrNull().orEmpty() }
-            val stream: InputStream? = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.use { readCapped(it) }.orEmpty()
-            XingfanHttpResult(status, body, headers)
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun readCapped(input: InputStream): String {
-        val buffer = ByteArrayOutputStream()
-        val chunk = ByteArray(CHUNK_BYTES)
-        var total = 0
-        while (true) {
-            val read = input.read(chunk)
-            if (read < 0) break
-            total += read
-            if (total > MAX_BODY_BYTES) throw XingfanBodyTooLargeException()
-            buffer.write(chunk, 0, read)
-        }
-        return buffer.toString("UTF-8")
-    }
 }
 
 class XingfanBodyTooLargeException : Exception("response body exceeds limit")
@@ -84,7 +31,7 @@ class XingfanBodyTooLargeException : Exception("response body exceeds limit")
  * 转成带 [VodLoadError] 的失败态，不向外泄露完整 URL 或头。
  */
 class XingfanCatalogLoader(
-    private val fetcher: XingfanHttpFetcher = XingfanJdkHttpFetcher,
+    private val fetcher: XingfanHttpFetcher = XingfanPinnedHttpFetcher(),
     private val logSink: LogSink = NoOpLogSink,
 ) {
     fun loadPage(categoryId: String, page: Int): VodPageResult {
@@ -133,6 +80,9 @@ class XingfanCatalogLoader(
     } catch (e: XingfanBodyTooLargeException) {
         lastError = VodLoadError.UPSTREAM
         logSink.w(TAG) { "catalog response too large" }
+        null
+    } catch (e: XingfanControlRejectedException) {
+        lastError = VodLoadError.UPSTREAM
         null
     } catch (e: java.net.SocketTimeoutException) {
         lastError = VodLoadError.TIMEOUT

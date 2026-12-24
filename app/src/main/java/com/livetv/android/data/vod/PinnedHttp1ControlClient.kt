@@ -8,6 +8,8 @@ import com.livetv.android.domain.vod.VodRequestPolicy
 import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -18,8 +20,10 @@ import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.SocketTimeoutException
 import java.net.URI
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.zip.InflaterInputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipException
 
@@ -292,6 +296,35 @@ class PinnedHttp1ControlClient(
             "errorClass=$errorClass ipFamily=$ipFamily dnsV4=$dnsV4 dnsV6=$dnsV6 " +
             "ipTier=$ipTier cooledCount=$cooledCount attempt=$attempt durationMs=$durationMs redirect=$redirect"
         runCatching { android.util.Log.i("LTV.NetDiag", line) }
+        val traceStage = when (stage) {
+            VodRequestStage.CATALOG, VodRequestStage.DETAIL -> VodTraceStage.B
+            VodRequestStage.RESOLVE, VodRequestStage.PLAYBACK_PAGE -> VodTraceStage.C
+            else -> VodTraceStage.B
+        }
+        val traceError = when (result) {
+            is ControlHttpResult.Success -> "ok"
+            is ControlHttpResult.Failure -> when (val err = result.error) {
+                is VodSiteError.Timeout -> "timeout"
+                VodSiteError.NetworkUnavailable -> "network"
+                is VodSiteError.HttpStatus -> "http"
+                is VodSiteError.ContractMismatch -> "contract"
+                is VodSiteError.TlsOrSafetyReject -> "blocked"
+                else -> "blocked"
+            }
+        }
+        VodTraceRecorder.recordControl(
+            stage = traceStage,
+            hostClass = hostClass,
+            ipFamily = ipFamily,
+            dnsV4 = dnsV4,
+            dnsV6 = dnsV6,
+            ipTier = ipTier,
+            attempt = attempt,
+            httpCode = httpCode.toIntOrNull() ?: 0,
+            errorClass = traceError,
+            durationMs = durationMs,
+            redirect = redirect,
+        )
     }
 
     private fun classifyHost(host: String): String = when {
@@ -413,6 +446,9 @@ class PinnedHttp1ControlClient(
                     if (!VodUrlSafetyPolicy.isAllowed(nextUri.toString())) {
                         return ControlHttpResult.Failure(VodSiteError.TlsOrSafetyReject("redirect target rejected"))
                     }
+                    if (!isAllowedRedirectHost(policy, nextUri.host)) {
+                        return ControlHttpResult.Failure(VodSiteError.TlsOrSafetyReject("redirect host rejected"))
+                    }
                     if (redirectCount >= maxRedirects) {
                         throw ControlFramingException("maxRedirects")
                     }
@@ -436,7 +472,7 @@ class PinnedHttp1ControlClient(
                     ControlHttpResponse(
                         status = head.status,
                         headers = head.toMap(),
-                        body = String(bytes, StandardCharsets.UTF_8),
+                        body = String(bytes, parseResponseCharset(head)),
                         finalUrl = currentUrl,
                         redirectCount = redirectCount,
                     ),
@@ -563,6 +599,37 @@ class PinnedHttp1ControlClient(
         }
     }
 
+    private fun isAllowedRedirectHost(policy: VodRequestPolicy, host: String?): Boolean {
+        if (policy.allowedRedirectHosts.isEmpty()) return true
+        val normalized = normalizeHost(host)
+        if (normalized.isEmpty()) return false
+        return policy.allowedRedirectHosts.any { normalizeHost(it) == normalized }
+    }
+
+    private fun normalizeHost(raw: String?): String =
+        raw.orEmpty().trim().removePrefix("[").removeSuffix("]").trimEnd('.').lowercase(Locale.US)
+
+    private fun parseResponseCharset(head: ResponseHead): Charset {
+        val charsetName = head.last("content-type")
+            ?.split(';')
+            ?.drop(1)
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("charset=", ignoreCase = true) }
+            ?.substringAfter('=')
+            ?.trim()
+            ?.trim('"', '\'')
+            ?.takeIf { it.isNotEmpty() }
+            ?: return StandardCharsets.UTF_8
+        return when (charsetName.lowercase(Locale.US)) {
+            "utf-8", "utf8" -> StandardCharsets.UTF_8
+            "gbk" -> Charset.forName("GBK")
+            "gb2312" -> Charset.forName("GB2312")
+            "gb18030" -> Charset.forName("GB18030")
+            "iso-8859-1", "latin1", "latin-1" -> StandardCharsets.ISO_8859_1
+            else -> StandardCharsets.UTF_8
+        }
+    }
+
     private fun requestTarget(uri: URI): String {
         val ascii = try {
             URI(uri.toASCIIString())
@@ -643,23 +710,30 @@ class PinnedHttp1ControlClient(
             }
             else -> LimitedInputStream(input, maxBytes)
         }
-        val bodyStream = if (encodings.contains("gzip")) {
-            try {
+        val encoding = encodings.firstOrNull { it == "gzip" || it == "deflate" }
+        val bodyStream: InputStream = when (encoding) {
+            "gzip" -> try {
                 GZIPInputStream(rawBody)
             } catch (_: ZipException) {
                 throw ControlFramingException("gzip")
             } catch (_: EOFException) {
                 throw ControlFramingException("gzip")
             }
-        } else {
-            rawBody
+            "deflate" -> try {
+                InflaterInputStream(rawBody)
+            } catch (_: ZipException) {
+                throw ControlFramingException("deflate")
+            } catch (_: EOFException) {
+                throw ControlFramingException("deflate")
+            }
+            else -> rawBody
         }
         return try {
             readAllBounded(bodyStream, maxBytes)
         } catch (_: ZipException) {
-            throw ControlFramingException("gzip")
+            throw ControlFramingException(encoding ?: "body")
         } catch (_: EOFException) {
-            throw ControlFramingException("gzip")
+            throw ControlFramingException(encoding ?: "body")
         }
     }
 
@@ -669,7 +743,9 @@ class PinnedHttp1ControlClient(
         val tokens = normalized.split(',').map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return emptySet()
         if (tokens.any { it !in SUPPORTED_ENCODINGS }) return null
-        if (tokens.count { it == "gzip" } > 1) return null
+        val compressed = tokens.filter { it != "identity" }
+        if (compressed.size > 1) return null
+        if (compressed.distinct().size != compressed.size) return null
         return tokens.toSet()
     }
 
@@ -902,7 +978,7 @@ class PinnedHttp1ControlClient(
         const val MAX_LINE_BYTES: Int = 8 * 1024
         const val MAX_HEADER_COUNT: Int = 128
         const val MAX_HEADER_TOTAL_BYTES: Int = 64 * 1024
-        private val SUPPORTED_ENCODINGS = setOf("gzip", "identity")
+        private val SUPPORTED_ENCODINGS = setOf("gzip", "deflate", "identity")
         private val HEADER_NAME_REGEX = Regex("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
         private val STATUS_LINE_REGEX = Regex("^HTTP/1\\.[01]\\s+(\\d{3})(?:\\s.*)?$")
 

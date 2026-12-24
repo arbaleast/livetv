@@ -24,7 +24,7 @@ import org.json.JSONObject
  * HTML 假 200 一律拒绝，日志不输出完整 URL/Header，不把解析接口头盲传到分片域。
  */
 class XingfanSourceAdapter(
-    private val fetcher: XingfanHttpFetcher = XingfanJdkHttpFetcher,
+    private val fetcher: XingfanHttpFetcher = XingfanPinnedHttpFetcher(),
     private val logSink: LogSink = NoOpLogSink,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     /** 服务端无显式过期字段时登记的保守短 TTL（毫秒，由调用方按参数权威表传入）。 */
@@ -128,6 +128,9 @@ class XingfanSourceAdapter(
     } catch (e: XingfanBodyTooLargeException) {
         lastError = StreamResolveError.HTTP_RATE_LIMITED
         logSink.w(TAG) { "source response too large" }
+        null
+    } catch (e: XingfanControlRejectedException) {
+        lastError = StreamResolveError.HTTP_FORBIDDEN
         null
     } catch (e: java.net.SocketTimeoutException) {
         lastError = StreamResolveError.NETWORK_ERROR

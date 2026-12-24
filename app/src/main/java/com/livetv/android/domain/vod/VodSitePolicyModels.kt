@@ -42,6 +42,8 @@ data class VodRequestPolicy(
     val method: VodHttpMethod = VodHttpMethod.GET,
     val siteHeaders: Map<String, String> = emptyMap(),
     val followRedirects: Boolean = false,
+    /** 非空时只允许重定向到这些精确 HTTPS 主机；空集保持既有的逐跳安全校验语义。 */
+    val allowedRedirectHosts: Set<String> = emptySet(),
     val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
     val maxResponseBytes: Long = DEFAULT_MAX_RESPONSE_BYTES,
 ) {

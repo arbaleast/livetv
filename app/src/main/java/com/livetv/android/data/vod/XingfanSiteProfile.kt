@@ -47,6 +47,10 @@ object XingfanSiteProfile {
 
     /** 挑战路径所在主机，指向该主机的 cleanUrl 一律不作首选。 */
     const val CHALLENGE_HOST: String = "back.playerla.com"
+    const val BARE_HOST: String = "xingfan.cc"
+
+    /** 控制面重定向只允许这些精确 HTTPS 主机，避免被带到挑战页或外部站点。 */
+    val REDIRECT_ALLOWED_HOSTS: Set<String> = setOf(SITE_HOST, BARE_HOST, "new.playerla.com")
 
     val CATEGORIES: List<VodCategory> = listOf(
         VodCategory(SITE_KEY, CATEGORY_TV, "电视剧"),
@@ -85,6 +89,7 @@ object XingfanSiteProfile {
             method = VodHttpMethod.GET,
             siteHeaders = siteHeaders,
             followRedirects = true,
+            allowedRedirectHosts = REDIRECT_ALLOWED_HOSTS,
         )
         return VodSiteRequestPolicies(
             catalog = control(VodRequestStage.CATALOG),

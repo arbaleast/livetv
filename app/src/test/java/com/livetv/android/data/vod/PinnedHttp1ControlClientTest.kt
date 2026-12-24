@@ -11,6 +11,8 @@ import java.io.OutputStream
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
+import java.util.zip.Deflater
+import java.util.zip.DeflaterOutputStream
 import java.util.zip.GZIPOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -186,7 +188,7 @@ class PinnedHttp1ControlClientTest {
     fun `unsupported response encodings fail closed for every rejected value`() {
         val server = FakePinnedServer()
         val client = PinnedHttp1ControlClient(server, clockMs = { 0L })
-        val values = listOf("zstd", "br", "deflate", "gzip, br", "identity, zstd")
+        val values = listOf("zstd", "br", "gzip, br", "identity, zstd")
 
         values.forEach { encoding ->
             server.enqueueRaw(
@@ -226,6 +228,29 @@ class PinnedHttp1ControlClientTest {
         assertEquals(
             VodSiteError.ContractMismatch(VodRequestStage.CATALOG, "content-encoding"),
             (duplicateResult as ControlHttpResult.Failure).error,
+        )
+    }
+
+    @Test
+    fun `deflate response is decoded`() {
+        val server = FakePinnedServer()
+        server.enqueueRaw(
+            httpBytes(
+                headers = listOf("Content-Encoding" to "deflate"),
+                body = deflate("hello deflate"),
+            ),
+        )
+        val client = PinnedHttp1ControlClient(server, clockMs = { 0L })
+
+        val result = client.get(
+            url = "https://www2.ikanbot.com/deflate",
+            policy = policy(),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+        )
+
+        assertEquals(
+            "hello deflate",
+            (result as ControlHttpResult.Success).response.body,
         )
     }
 
@@ -710,5 +735,12 @@ internal fun httpBytes(
 internal fun gzip(text: String): ByteArray {
     val out = ByteArrayOutputStream()
     GZIPOutputStream(out).use { it.write(text.toByteArray(StandardCharsets.UTF_8)) }
+    return out.toByteArray()
+}
+
+/** zlib 包装的 deflate 压缩测试正文。 */
+internal fun deflate(text: String): ByteArray {
+    val out = ByteArrayOutputStream()
+    DeflaterOutputStream(out, Deflater()).use { it.write(text.toByteArray(StandardCharsets.UTF_8)) }
     return out.toByteArray()
 }
