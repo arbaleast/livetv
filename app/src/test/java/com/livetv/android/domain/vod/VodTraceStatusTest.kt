@@ -56,6 +56,10 @@ class VodTraceStatusTest {
         )
         assertEquals(
             VodTraceEventTone.OK,
+            classifyVodTraceEvent(event(stage = VodTraceStage.B, droppedReason = "lookup_ok_cache_hit")),
+        )
+        assertEquals(
+            VodTraceEventTone.OK,
             classifyVodTraceEvent(event(stage = VodTraceStage.E, droppedReason = "quality_written")),
         )
         assertEquals(
@@ -69,6 +73,12 @@ class VodTraceStatusTest {
         assertEquals(
             VodTraceEventTone.DROPPED,
             classifyVodTraceEvent(event(droppedReason = "lookup_failed")),
+        )
+        assertEquals(
+            VodTraceEventTone.DROPPED,
+            classifyVodTraceEvent(
+                event(stage = VodTraceStage.B, droppedReason = "title_year_mismatch_cache_hit"),
+            ),
         )
         assertEquals(
             VodTraceEventTone.DROPPED,
@@ -115,6 +125,10 @@ class VodTraceStatusTest {
         assertEquals(
             "event",
             vodTraceReasonFieldName(event(stage = VodTraceStage.B, droppedReason = "lookup_ok")),
+        )
+        assertEquals(
+            "event",
+            vodTraceReasonFieldName(event(stage = VodTraceStage.B, droppedReason = "lookup_ok_cache_hit")),
         )
         assertEquals(
             "event",

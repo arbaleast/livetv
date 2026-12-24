@@ -43,8 +43,15 @@ private val failedReasons = setOf(
     "playback_error",
 )
 
+private val exactReasons = neutralReasons + retryReasons + successReasons + failedReasons
+
 fun classifyVodTraceEvent(event: VodTraceEvent): VodTraceEventTone {
-    val reason = event.droppedReason?.trim()?.lowercase().orEmpty()
+    val rawReason = event.droppedReason?.trim()?.lowercase().orEmpty()
+    val reason = if (rawReason.endsWith("_cache_hit") && rawReason !in exactReasons) {
+        rawReason.removeSuffix("_cache_hit")
+    } else {
+        rawReason
+    }
     val error = event.errorClass?.trim()?.lowercase().orEmpty()
     if (error == "ok" || reason in successReasons) return VodTraceEventTone.OK
     if (error == "timeout" || (event.attempt ?: 1) > 1 || reason in retryReasons) {
