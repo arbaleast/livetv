@@ -58,6 +58,8 @@ flowchart TD
 - **反查门禁**：后台提供者从 `VodWork` 的规范化中文名、原名或别名、年份、`mediaType` 与 `seasonNumber` 反查候选，并用稳定外部 ID 校验作品与季集身份；缺少稳定身份、返回多个同等候选或季集冲突时拒绝自动匹配，保留待确认或失败状态。搜索页与目录页只作为后台反查入口，不构成前台作品来源。
 - **按集调度**：一集可能没有候选，也可能只有部分提供者命中；映射只覆盖实际命中的集，失败影响该集或该候选，不整站删除其他集的候选。
 - **整季并行检查与 L2 / L3 共享在途查询**：`VodWorkCandidateResolver` 对所有适用源并行执行按季反查并统一复用 `VodEpisodeNumberMatcher` 规范化集号对齐（严禁按数组下标归位），每完成一个源即渐进更新状态；L2 与 L3 共享按 `(workId, seasonNumber, siteGateVersion)` 的在途查询（Single-Flight）与有限 TTL 内存缓存（仅完整覆盖且无网络失败时缓存，严禁将失败或超时产生的 `UNKNOWN` 缓存为 `NO_MATCH`），点击进入 L3 时直接复用在途或缓存结果而不重复发网。最终播放解析、首帧验证与故障转移仍由 L3 执行；Non-Goal：客户端不做后台定时轮询巡检，L1 列表项不触发后台播放提供者探测。
+- **统一控制面与 xingfan 收编**：后台提供者的目录、搜索、详情、解析与播放页请求统一经 `PinnedHttp1ControlClient` 与 `DnsPinnedSocketConnector`，每跳重新解析并只按已校验地址建连；`xingfan` 的 `XingfanCatalogLoader` 与 `XingfanSourceAdapter` 默认取数实现使用同一控制面，测试仍通过 `XingfanHttpFetcher` 注入合成响应。重定向只在 `VodRequestPolicy.allowedRedirectHosts` 声明的 HTTPS 主机内跟随，xingfan 只允许 `www.xingfan.cc`、`xingfan.cc` 与 `new.playerla.com`，拒绝 `back.playerla.com` 挑战主机、跨域目标与协议降级；站点请求头仍只发送到 `VodSiteEndpointConfig.exactSiteHeaderHosts` 声明的精确主机。
+- **控制面响应与重试语义**：控制面客户端按响应 `Content-Type` 的 `charset` 解码正文（UTF-8、GBK、GB2312、GB18030、ISO-8859-1，缺失或未知时按 UTF-8），在响应体上限内解压 `gzip` 或 `deflate`，不支持或叠加未知编码时 fail-closed。瞬态 `GET` 只允许一次受总超时预算约束的重试；`4xx`、重定向拒绝、安全拦截与解码/契约错误不重试。控制面每次尝试以 `LTV.NetDiag` 输出同源脱敏字段，`xingfan` 站点与解析端点统一归入 `hostClass=xingfan`。
 
 ## 4. 按集可播候选
 
@@ -75,6 +77,7 @@ flowchart TD
 - **控制面多地址排序与坏节点短期降权**：控制面建连在全量地址安全校验通过后，按四桶保序排列（`健康 V4 → 健康 V6 → 冷却中 V4 → 冷却中 V6`），多地址单跳受分片预算限制以免首个慢节点耗尽整次请求预算；纯内存冷却表按 `(normalizedHost, port, canonicalIp)` 隔离、有界淘汰、默认冷却 90 秒，仅在建连/TLS 或 HTTP 响应读取遇到瞬态超时/握手失败/网络异常时写入冷却（4xx、安全拦截与解析错误不写入），节点一旦成功响应立即清除冷却，单地址冷却时仍兜底尝试；严禁将 IP 落盘或在诊断日志中输出真实 IP。
 - **签名生命周期**：签名地址只存在于当前会话；仅当签名或临时令牌明确过期时按会话预算回源重新解析，重取次数耗尽后按当前候选顺序转移。明确无权限或地区限制时立即停止当前提供者，不重试、不跨站规避，也不尝试绕过。签名地址不写磁盘，也不跨会话复用。
 - **禁止绕过**：不执行页面脚本，不打开 WebView，不绕过挑战页、地区限制、角色校验或人机验证，不接入网盘、磁力、DRM 或私有解密流。
+- **控制面脱敏观测**：控制面请求不输出 URL、域名、查询串、请求头或真实 IP；诊断只保留阶段、归一化主机类别、地址族、DNS 返回数量、节点层级、尝试次数、HTTP 状态码、错误类别、耗时与重定向类别。
 
 ## 6. 缓存、错误与降级
 
@@ -82,7 +85,7 @@ flowchart TD
 - **元数据缓存**：作品与季集元数据按经过验证的外部 ID 持久化缓存在 `filesDir/vod_metadata/`（`VodMetadataDiskCache`），记录来源与更新时间；读取采用 stale-while-revalidate（SWR），先返本地快照再按需后台静默刷新，失败保留旧值，详情见第 7 节。海报与背景图缓存遵循来源授权范围与图片缓存规则。
 - **候选映射缓存**：按集映射只在进程内保留短期结果，键包含作品、季、集与提供者维度；策略版本或提供者停用后相关结果失效。签名 URL 不进入缓存摘要。
 - **控制面解析复用**：`IkanbotCatalogLoader` 由站点装配与播放适配器共享同一进程内单例，对成功解析的播放源列表维护有界 LRU 内存缓存与同作品并发单飞（Single-flight）；采用单调时钟绝对过期（默认 60 秒，命中不续期），失败结果不缓存、严禁落盘与写敏感日志。403/410 触发重解析时，`VodSessionCacheResolver` 将 `forceRefresh = true` 全链路穿透至底层加载器以绕过内存缓存重新发网。
-- **稳定来源身份与跨季边界**：Ikanbot `sourceId` 基于稳定业务身份（`providerId` 与规范化线路 `flag`，同组重名时按原响应顺序序号消歧），与剧集列表内容解耦，避免连载更新导致 `sourceId` 漂移；`FileVodSourceQualityStore` 旧键冷启动自动重建，不影响按 `(workId, seasonNumber, episodeNumber)` 索引的本地播放历史。跨季映射严禁将来源第 1 季静默回退到请求的第 N 季（N > 1）。
+- **稳定来源身份与跨季边界**：Ikanbot `sourceId` 基于稳定业务身份（`providerId` 与规范化线路 `flag`，同组重名时按原响应顺序序号消歧），与剧集列表内容解耦，避免连载更新导致 `sourceId` 漂移；`FileVodSourceQualityStore` 旧键冷启动自动重建，不影响按 `(workId, seasonNumber, episodeNumber)` 索引的本地播放历史。跨站季号与年份匹配遵循：`target=1` 兼容无季号单季剧且优先显式第 1 季；`target>=2` 严格拒绝无季号与异季，严禁将来源第 1 季静默回退到请求的第 N 季（N > 1），且优先使用 TMDB 单季 `airYear`（零额外 HTTP 请求），在季号精确一致前提下允许兼容整剧首播年 `seriesYear` 作为次级命中（同时存在时单季年严格优先）；电影请求（`target=null`）拒绝带季号剧集条目。
 - **检索终态四态区分**：`VodWorkLookupResult` 明确区分确认无匹配（`NotFound`，全部已启用站点均完成有效检查且无匹配）与检索失败/未查明（`Failed`，存在站点超时/网络/403/解析失败且无任何已命中候选），避免上游瞬时故障被误报为无资源；只要任一站点成功命中候选，其余站点失败不覆盖成功结果。
 - **质量记录**：播放层按提供者与来源记录聚合质量统计，用于候选排序；记录不含 URL、Token、Cookie、请求头或用户标识，网络不可用期间的重缓冲不扣分。
 - **错误归一**：元数据错误、提供者反查错误与无候选分别进入元数据失败、映射失败与“暂未找到可播资源”；界面只消费归一后的状态，不读取上游错误文本。
@@ -96,6 +99,24 @@ flowchart TD
 - **先读本地与后台静默刷新**：fresh 命中直接返回且零网络请求；stale 命中立即返回本地数据供首屏渲染，同时在后台 IO 线程发起静默刷新。用户主动点击刷新时以 `forceRefresh = true` 绕过 fresh 窗口强制拉取。
 - **并发合并与失败保旧**：同一缓存键的并发后台刷新合并为一次在途请求（Single-flight）；刷新成功则原子替换本地快照并通知界面无感更新；网络或反代失败时保留本地旧值不覆写，不把已有内容的页面刷成整页错误，仅回传非阻断提示状态；仅当无本地快照且网络失败时展示错误页与重试。
 - **世代与落盘边界**：后台刷新回包按分类/作品详情世代校验，旧世代结果不覆盖当前视图。写入前强拦截 Token、Cookie、`Authorization` 头与签名 URL 查询参数；容量与有效期见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，存储归属见[数据架构存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})。
+
+## 8. 播放诊断事件模型
+
+`VodTraceRecorder` 是纯 Kotlin 的进程内诊断采集器，线程安全，只保留最近 20 次播放会话且总事件数不超过 256 条；记录只驻留内存，不落盘、不持有 Activity、Context 或 View 引用，进程退出即清空。播放层在 A→E 阶段写入结构化事件，控制面网络事件由 `PinnedHttp1ControlClient` 直接写入，并与 `LTV.NetDiag` 使用同一套脱敏字段。
+
+| 阶段 | 采集位置 | 事件重点 |
+|---|---|---|
+| A 元数据与门禁 | 元数据结果、站点门禁与解析器入口 | TMDB / 快照结果、站点被门禁停用或跳过原因 |
+| B 检索与匹配 | `VodWorkCandidateResolver` 的按站查询 | 各站耗时、空结果、标题年份不匹配、集号映射为空、解析失败、超时与安全拦截 |
+| C 候选准备与解析 | `VodCandidatePreparationCoordinator`、`VodSourceResolver` | 候选准备胜负、解析成功或失败原因、解析耗时 |
+| D Media3 首帧拉流 | `PlayerManager`、`VodPlaybackCoordinator` | 首帧 TTFF、403/404 快速切源与失败阶段，不读取媒体分片地址 |
+| E 质量反馈与冷却 | `VodPlaybackFailoverController`、质量库与站点冷却写入点 | 是否写入质量库、跳过错记原因、节点是否进入短期冷却 |
+
+- **事件字段**：每条事件只允许 `sessionId`、`generation`、`timestampMs`、`stage`、`siteKey` / `hostClass`、`ipFamily`、`dnsV4` / `dnsV6`、`ipTier`、`attempt`、`httpCode`、`errorClass`、`droppedReason`、`durationMs` 与 `redirect`（`none` / `same` / `cross`）。`siteKey` 与 `hostClass` 只保留归一化标识，不接收 URL、域名、路径、查询串或任意异常文本。B 阶段按站查询成功时写入原因码 `lookup_ok`。
+- **脱敏报告**：`formatSanitizedReport()` 由内存快照生成只读文本，禁止出现完整 URL、域名、查询参数、Token、Cookie、API Key、请求头或真实 IP；裁剪与转义在写入和格式化两处同时生效，测试用恶意输入覆盖这些串。报告按事件语义导出原因字段：生命周期标记（`metadata_entry`、`metadata_cache_hit`、`host_stopped`、`session_released` 等）、超时重试与成功里程碑（`lookup_ok`、`winner`、`prepared`、`first_frame`、`quality_written`）使用 `event=`；仅淘汰或失败原因（如 `gate_closed`、`no_result`、`title_year_mismatch`、`detail_failed`、`unsafe_url`、`playback_error`）使用 `dropped=`。
+- **时间口径与幂等**：事件行的 `elapsedMs=` 是事件时间相对会话起点 `t=0` 的毫秒数，`first_frame` 等里程碑直接使用该值；`durationMs=` 保留单次解析或网络请求耗时；会话行的 `会话总时长=` 按最后事件时间减会话起点计算。同一 `sessionId` 的 `host_stopped` 只记录一条，重复回调不再追加事件。
+- **A/B 归因边界**：A 阶段记录本次播放入口站点与元数据结果；详情页的 TMDB 元数据请求发生在播放会话创建前，不归属该次 `s1` 的 A→E 事件。默认 B 阶段优先级为 `ikanbot`、`ncat22`、`xingfan`；生产站点门禁默认关闭 `pomo`，默认运行不发出 `pomo` 的 B 事件。`ncat22` 处于默认优先级与门禁白名单内，其 B 事件缺失时按加载器可用性、该季查询是否覆盖、会话录制状态与事件环形缓冲淘汰顺序排查。
+- **错记边界**：用户主动取消、退后台、手动切源、整机断网与本地 DNS 故障不写入质量失败，也不触发站点冷却；Stage E 只记录实际质量库写入结果、跳过原因与真实坏节点冷却。控制面冷却只由瞬态建连/TLS/读取超时或网络异常触发，`4xx`、安全拦截与解析错误不进入冷却。
 
 ## 相关文档
 

@@ -25,6 +25,7 @@ data class VodCrossSiteRequest(
     val episode: Int? = null,
     val area: String? = null,
     val genres: List<String> = emptyList(),
+    val seriesYear: Int? = null,
 )
 
 /**
@@ -90,14 +91,16 @@ object VodCrossSiteMatcher {
             return insufficientMetadata()
         }
 
+        val targetSeason = request.season ?: targetFacts.season
         val evaluated = candidates.mapNotNull { candidate ->
             val facts = titleFacts(candidate.title, candidate.subtitle)
+            val candidateSeason = candidate.season ?: facts.season
             if (facts.baseTitle.isEmpty() ||
                 facts.baseTitle != targetFacts.baseTitle ||
-                candidate.year != request.year ||
+                !yearCompatible(request.year, request.seriesYear, targetSeason, candidate.year, candidateSeason) ||
                 !mediaTypeCompatible(request.mediaType, candidate.mediaType) ||
                 !markersCompatible(targetFacts, facts) ||
-                !seasonCompatible(request.season ?: targetFacts.season, candidate.season ?: facts.season) ||
+                !seasonCompatible(targetSeason, candidateSeason) ||
                 !episodeCompatible(request.episode, candidate.episode)
             ) {
                 null
@@ -105,7 +108,7 @@ object VodCrossSiteMatcher {
                 Evaluated(
                     candidate = candidate,
                     facts = facts,
-                    season = request.season ?: candidate.season ?: facts.season,
+                    season = request.season ?: candidateSeason,
                     episode = request.episode ?: candidate.episode,
                 )
             }
@@ -113,6 +116,14 @@ object VodCrossSiteMatcher {
         if (evaluated.isEmpty()) return notFound()
 
         var narrowed = evaluated
+        if (targetSeason == 1) {
+            val explicitFirstSeason = narrowed.filter { (it.candidate.season ?: it.facts.season) == 1 }
+            if (explicitFirstSeason.isNotEmpty()) narrowed = explicitFirstSeason
+        }
+        if (targetSeason != null && targetSeason >= 2 && request.seriesYear != null) {
+            val exactSeasonYear = narrowed.filter { it.candidate.year == request.year }
+            if (exactSeasonYear.isNotEmpty()) narrowed = exactSeasonYear
+        }
         val targetArea = normalizeArea(request.area)
         if (targetArea.isNotEmpty()) {
             val byArea = narrowed.filter { normalizeArea(it.candidate.area) == targetArea }
@@ -260,12 +271,27 @@ object VodCrossSiteMatcher {
     private fun markersCompatible(target: TitleFacts, candidate: TitleFacts): Boolean =
         target.markers == candidate.markers
 
-    private fun seasonCompatible(target: Int?, candidate: Int?): Boolean =
-        if (target == null && candidate == null) {
-            true
-        } else {
-            target != null && candidate != null && target == candidate
-        }
+    private fun yearCompatible(
+        requestYear: Int?,
+        seriesYear: Int?,
+        targetSeason: Int?,
+        candidateYear: Int?,
+        candidateSeason: Int?,
+    ): Boolean {
+        if (candidateYear == null || requestYear == null) return false
+        if (candidateYear == requestYear) return true
+        return targetSeason != null &&
+            targetSeason >= 2 &&
+            candidateSeason == targetSeason &&
+            seriesYear != null &&
+            candidateYear == seriesYear
+    }
+
+    private fun seasonCompatible(target: Int?, candidate: Int?): Boolean = when {
+        target == null -> candidate == null
+        target == 1 -> candidate == 1 || candidate == null
+        else -> candidate == target
+    }
 
     private fun episodeCompatible(target: Int?, candidate: Int?): Boolean =
         if (target == null && candidate == null) {

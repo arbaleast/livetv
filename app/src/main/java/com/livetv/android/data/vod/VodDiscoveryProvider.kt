@@ -578,11 +578,13 @@ class TmdbMetadataClient(
                     ?.takeIf { it.startsWith("/") }
                     ?.let { "$imageBase/w500$it" }
                     .orEmpty()
+                val airYear = parseAirYear(optCleanString(s, "air_date"))
                 seasons += VodSeason(
                     seasonNumber = num,
                     title = name,
                     posterUrl = poster,
                     isSpecial = num == 0,
+                    airYear = airYear,
                 )
             }
         }
@@ -626,13 +628,24 @@ class TmdbMetadataClient(
                 )
             }
         }
+        val airYear = parseAirYear(optCleanString(obj, "air_date"))
         return VodSeason(
             seasonNumber = seasonNumber,
             title = title,
             posterUrl = poster,
             isSpecial = seasonNumber == 0,
             episodes = episodes,
+            airYear = airYear,
         )
+    }
+
+    internal fun parseAirYear(airDate: String?): Int? {
+        val raw = airDate?.trim().orEmpty()
+        if (raw.length < 4) return null
+        val prefix = raw.substring(0, 4)
+        if (!prefix.all { it.isDigit() }) return null
+        val year = prefix.toIntOrNull() ?: return null
+        return year.takeIf { it in 1900..2100 }
     }
 
     private fun toMetadataSource(obj: JSONObject, mediaType: String, imageBase: String): VodMetadataSource {

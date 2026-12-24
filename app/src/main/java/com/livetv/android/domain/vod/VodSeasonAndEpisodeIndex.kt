@@ -25,6 +25,7 @@ data class VodSeason(
     val posterUrl: String = "",
     val isSpecial: Boolean = seasonNumber == 0,
     val episodes: List<VodEpisode> = emptyList(),
+    val airYear: Int? = null,
 ) {
     init {
         require(seasonNumber >= 0) { "seasonNumber must be >= 0" }

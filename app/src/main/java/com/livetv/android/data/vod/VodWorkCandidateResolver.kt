@@ -17,6 +17,8 @@ import com.livetv.android.domain.vod.VodPlayCandidate
 import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSeasonAvailabilityResult
 import com.livetv.android.domain.vod.VodSourceAvailability
+import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.VodWorkLookupSummary
 import java.util.concurrent.CompletableFuture
@@ -37,6 +39,7 @@ data class VodWorkLookupRequest(
     val workId: String = "",
     val siteGateVersion: String = "default",
     val forceRefresh: Boolean = false,
+    val seriesYear: Int? = null,
 )
 
 /** L2 后台按季播放源存在性检查请求（复用按作品反查，禁止逐集独立发网）。 */
@@ -51,6 +54,7 @@ data class VodSeasonAvailabilityRequest(
     val expectedTitleByNumber: Map<Int, String> = emptyMap(),
     val siteGateVersion: String = "default",
     val forceRefresh: Boolean = false,
+    val seriesYear: Int? = null,
 )
 
 /** L3 后台反查三站结果：严格区分确认无匹配 [NotFound] 与站点失败/超时 [Failed]。 */
@@ -128,8 +132,8 @@ class VodWorkCandidateResolver(
 
     private sealed interface ExactWorkLookup {
         data class Found(val work: VodWorkSummary) : ExactWorkLookup
-        data object NoMatch : ExactWorkLookup
-        data object Failed : ExactWorkLookup
+        data class NoMatch(val reason: String) : ExactWorkLookup
+        data class Failed(val reason: String) : ExactWorkLookup
     }
 
     private data class SiteQueryResult(
@@ -138,6 +142,7 @@ class VodWorkCandidateResolver(
         val availableEpisodes: Set<Int> = emptySet(),
         val entries: List<Pair<VodEpisodeKey, VodPlayCandidate>> = emptyList(),
         val hasUnmappedSourceEntries: Boolean = false,
+        val droppedReason: String? = null,
     )
 
     private val seasonCache = ConcurrentHashMap<SeasonCacheKey, SeasonCacheEntry>()
@@ -313,6 +318,7 @@ class VodWorkCandidateResolver(
             cacheKey = cacheKey,
             queries = queries,
             year = request.year,
+            seriesYear = request.seriesYear,
             mediaType = mediaType,
             seasonNumber = seasonNum,
             expectedTitleByNumber = request.expectedTitleByNumber,
@@ -348,6 +354,7 @@ class VodWorkCandidateResolver(
         cacheKey: SeasonCacheKey,
         queries: List<String>,
         year: Int?,
+        seriesYear: Int? = null,
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         expectedTitleByNumber: Map<Int, String>,
@@ -394,6 +401,7 @@ class VodWorkCandidateResolver(
 
         for ((siteIdx, siteKey, loader) in applicableSites) {
             siteExecutor.execute {
+                val siteStartedMs = clockMs()
                 val siteResult = try {
                     querySingleSite(
                         siteIdx = siteIdx,
@@ -401,13 +409,21 @@ class VodWorkCandidateResolver(
                         loader = loader,
                         queries = queries,
                         year = year,
+                        seriesYear = seriesYear,
                         mediaType = mediaType,
                         seasonNumber = seasonNumber,
                         expectedTitleByNumber = expectedTitleByNumber,
                     )
                 } catch (_: Throwable) {
-                    SiteQueryResult(siteKey = siteKey, succeeded = false)
+                    SiteQueryResult(siteKey = siteKey, succeeded = false, droppedReason = "exception")
                 }
+                VodTraceRecorder.record(
+                    stage = VodTraceStage.B,
+                    siteKey = siteKey,
+                    durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
+                    droppedReason = siteResult.droppedReason
+                        ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
+                )
                 var progressToEmit: SeasonProgressSnapshot? = null
                 var finalOutcome: SeasonQueryOutcome? = null
 
@@ -449,7 +465,9 @@ class VodWorkCandidateResolver(
                 }
                 finalOutcome?.let { outcome ->
                     try {
-                        if (outcome.snapshot.isComplete || outcome.snapshot.availableEpisodes.isNotEmpty()) {
+                        if ((outcome.snapshot.isComplete || outcome.snapshot.availableEpisodes.isNotEmpty()) &&
+                            inFlightQueries[cacheKey] === created
+                        ) {
                             seasonCache[cacheKey] = SeasonCacheEntry(outcome, clockMs())
                         }
                     } finally {
@@ -468,19 +486,32 @@ class VodWorkCandidateResolver(
         loader: VodCatalogLoader,
         queries: List<String>,
         year: Int?,
+        seriesYear: Int?,
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         expectedTitleByNumber: Map<Int, String>,
     ): SiteQueryResult {
-        return when (val lookup = findExactWorkDetailed(loader, queries, year, mediaType)) {
-            is ExactWorkLookup.Failed -> SiteQueryResult(siteKey = siteKey, succeeded = false)
-            is ExactWorkLookup.NoMatch -> SiteQueryResult(siteKey = siteKey, succeeded = true)
+        return when (val lookup = findExactWorkDetailed(loader, queries, year, mediaType, seasonNumber, seriesYear)) {
+            is ExactWorkLookup.Failed -> SiteQueryResult(
+                siteKey = siteKey,
+                succeeded = false,
+                droppedReason = lookup.reason,
+            )
+            is ExactWorkLookup.NoMatch -> SiteQueryResult(
+                siteKey = siteKey,
+                succeeded = true,
+                droppedReason = lookup.reason,
+            )
             is ExactWorkLookup.Found -> {
                 val detailResult = runCatching {
                     loader.loadDetail(lookup.work.workId, lookup.work.detailPageUrl)
                 }.getOrNull()
                 if (detailResult !is VodDetailResult.Success) {
-                    return SiteQueryResult(siteKey = siteKey, succeeded = false)
+                    return SiteQueryResult(
+                        siteKey = siteKey,
+                        succeeded = false,
+                        droppedReason = "detail_failed",
+                    )
                 }
                 val detail = detailResult.detail
                 val groups = (detail.sourcesState as? VodAsyncSourcesState.Loaded)
@@ -491,6 +522,7 @@ class VodWorkCandidateResolver(
                 val available = LinkedHashSet<Int>()
                 val entries = ArrayList<Pair<VodEpisodeKey, VodPlayCandidate>>()
                 var hasUnmapped = false
+                var sawEpisodeRows = false
 
                 if (groups.isNotEmpty()) {
                     groups.forEachIndexed { groupIdx, group ->
@@ -498,6 +530,7 @@ class VodWorkCandidateResolver(
                         val priority = (sitePriority.size - siteIdx) * 100 - groupIdx
                         val singleMovieFallback = mediaType == VodCrossSiteMediaType.MOVIE && group.episodes.size == 1
                         for (episode in group.episodes) {
+                            sawEpisodeRows = true
                             val resolvedNum = VodEpisodeNumberMatcher.resolveEpisodeNumber(
                                 rawTitle = episode.title,
                                 expectedSeasonNumber = seasonNumber,
@@ -530,6 +563,7 @@ class VodWorkCandidateResolver(
                     val priority = (sitePriority.size - siteIdx) * 100
                     val singleMovieFallback = mediaType == VodCrossSiteMediaType.MOVIE && seasonEpisodes.size == 1
                     for (episode in seasonEpisodes) {
+                        sawEpisodeRows = true
                         val resolvedNum = VodEpisodeNumberMatcher.resolveEpisodeNumber(
                             rawTitle = episode.title,
                             expectedSeasonNumber = seasonNumber,
@@ -557,6 +591,14 @@ class VodWorkCandidateResolver(
                     availableEpisodes = available,
                     entries = entries,
                     hasUnmappedSourceEntries = hasUnmapped,
+                    droppedReason = when {
+                        entries.isNotEmpty() && hasUnmapped -> "partial_unmapped"
+                        entries.isNotEmpty() -> null
+                        hasUnmapped -> "unmapped_episode"
+                        groups.isEmpty() && !sawEpisodeRows -> "empty_source"
+                        !sawEpisodeRows -> "empty_episode"
+                        else -> "no_candidates"
+                    },
                 )
             }
         }
@@ -567,8 +609,16 @@ class VodWorkCandidateResolver(
         queries: List<String>,
         year: Int?,
         mediaType: VodCrossSiteMediaType,
+        seasonNumber: Int,
+        seriesYear: Int? = null,
     ): ExactWorkLookup {
         var anyFailed = false
+        var sawWorks = false
+        val targetSeason = if (mediaType == VodCrossSiteMediaType.SERIES && seasonNumber > 0) {
+            seasonNumber
+        } else {
+            null
+        }
         for (query in queries) {
             val searchResult = runCatching { loader.searchPage(query, 1) }.getOrNull()
             if (searchResult !is VodSearchPageResult.Success) {
@@ -577,6 +627,7 @@ class VodWorkCandidateResolver(
             }
             val works = searchResult.works
             if (works.isEmpty()) continue
+            sawWorks = true
             val candidates = works.map { work ->
                 VodCrossSiteCandidate(
                     siteKey = work.siteKey,
@@ -594,6 +645,8 @@ class VodWorkCandidateResolver(
                     title = query,
                     year = year,
                     mediaType = mediaType,
+                    season = targetSeason,
+                    seriesYear = seriesYear,
                 ),
                 candidates = candidates,
             )
@@ -601,7 +654,11 @@ class VodWorkCandidateResolver(
                 return ExactWorkLookup.Found(decision.selected.payload)
             }
         }
-        return if (anyFailed) ExactWorkLookup.Failed else ExactWorkLookup.NoMatch
+        return when {
+            anyFailed -> ExactWorkLookup.Failed("lookup_failed")
+            sawWorks -> ExactWorkLookup.NoMatch("title_year_mismatch")
+            else -> ExactWorkLookup.NoMatch("no_result")
+        }
     }
 
     fun resolve(request: VodWorkLookupRequest): VodWorkLookupResult {
@@ -621,15 +678,20 @@ class VodWorkCandidateResolver(
             siteGateVersion = request.siteGateVersion,
         )
 
+        if (request.forceRefresh) {
+            seasonCache.remove(cacheKey)
+        }
+
         val outcome = try {
-            getCachedOutcome(cacheKey) ?: getOrStartSeasonQuery(
+            (if (request.forceRefresh) null else getCachedOutcome(cacheKey)) ?: getOrStartSeasonQuery(
                 cacheKey = cacheKey,
                 queries = queries,
                 year = request.year,
+                seriesYear = request.seriesYear,
                 mediaType = mediaType,
                 seasonNumber = seasonNum,
                 expectedTitleByNumber = emptyMap(),
-                forceRefresh = false,
+                forceRefresh = request.forceRefresh,
             ).future.get(stageBTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         } catch (_: java.util.concurrent.TimeoutException) {
             return VodWorkLookupResult.Failed(LOOKUP_TIMEOUT_REASON)
@@ -709,6 +771,15 @@ class VodWorkCandidateResolver(
         var firstDelivered = false
 
         val activeSites = sitePriority.filter { catalogLoaderProvider(it) != null }
+        if (generation > 0L) {
+            for (skippedSite in sitePriority.filterNot { it in activeSites }) {
+                VodTraceRecorder.record(
+                    stage = VodTraceStage.A,
+                    siteKey = skippedSite,
+                    droppedReason = "site_skipped",
+                )
+            }
+        }
         if (onStartupEvent != null && generation > 0L) {
             runCatching {
                 onStartupEvent(
@@ -774,6 +845,7 @@ class VodWorkCandidateResolver(
                         cacheKey = cacheKey,
                         queries = queries,
                         year = request.year,
+                        seriesYear = request.seriesYear,
                         mediaType = mediaType,
                         seasonNumber = seasonNum,
                         expectedTitleByNumber = emptyMap(),
@@ -795,6 +867,7 @@ class VodWorkCandidateResolver(
             cacheKey = cacheKey,
             queries = queries,
             year = request.year,
+            seriesYear = request.seriesYear,
             mediaType = mediaType,
             seasonNumber = seasonNum,
             expectedTitleByNumber = emptyMap(),

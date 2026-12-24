@@ -513,15 +513,19 @@ class VodDetailActivity : AppCompatActivity() {
         updateEpisodeSummaryLine(episodes.size)
 
         val detail = state.detail
+        val seriesYear = detail?.year ?: work.year
+        val seasonAirYear = detail?.seasons?.firstOrNull { it.seasonNumber == seasonNumber }?.airYear
+        val effectiveYear = if (seasonNumber >= 2 && seasonAirYear != null) seasonAirYear else seriesYear
         val req = VodSeasonAvailabilityRequest(
             workId = work.workId,
             titleZh = detail?.title?.ifBlank { work.title } ?: work.title,
-            year = detail?.year ?: work.year,
+            year = effectiveYear,
             mediaType = resolveMediaType(work.categoryId),
             seasonNumber = seasonNumber,
             expectedEpisodeNumbers = expectedNumbers,
             expectedTitleByNumber = expectedTitles,
             forceRefresh = forceRefresh,
+            seriesYear = if (seasonNumber >= 2 && seasonAirYear != null) seriesYear else null,
         )
         availabilityJob = lifecycleScope.launch {
             withContext(Dispatchers.IO) {
@@ -579,6 +583,9 @@ class VodDetailActivity : AppCompatActivity() {
             )
         } ?: work
         val activeSeason = state.activeSeasonNumber ?: 1
+        val activeSeasonAirYear = state.detail?.seasons
+            ?.firstOrNull { it.seasonNumber == activeSeason }
+            ?.airYear
         val token = VodNavigationHolder.storePlayer(
             effectiveWork,
             ordered,
@@ -586,6 +593,7 @@ class VodDetailActivity : AppCompatActivity() {
             activeSeason,
             clickAtMs = SystemClock.elapsedRealtime(),
             titleLogoUrl = state.detail?.titleLogoUrl,
+            seasonAirYear = activeSeasonAirYear,
         )
         startActivity(VodPlayerActivity.createIntent(this, token))
     }

@@ -11,6 +11,8 @@ import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodSourceGroup
+import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodWorkDetail
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodDetailEvent
@@ -28,6 +30,77 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** L2 按季拉集缓存与 L3 后台三站反查桥接纯 JVM 单测（零网络、零个人域名）。 */
 class VodWorkCandidateResolverTest {
+
+    @Test
+    fun `progressive resolve records skipped sites for Stage A diagnostics without network`() {
+        VodTraceRecorder.clear()
+        try {
+            VodTraceRecorder.beginSession(generation = 3, startedAtMs = 1_000)
+            val resolver = VodWorkCandidateResolver(
+                sitePriority = listOf("ikanbot", "ncat22", "xingfan"),
+                catalogLoaderProvider = { null },
+            )
+            val done = CountDownLatch(1)
+            resolver.resolveProgressive(
+                request = VodWorkLookupRequest(
+                    titleZh = "门禁剧",
+                    year = 2024,
+                    mediaType = "tv",
+                    seasonNumber = 1,
+                    episodeNumber = 1,
+                ),
+                onCandidateReady = { _, _ -> },
+                onAllCompleted = { done.countDown() },
+                generation = 3L,
+            )
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            val skipped = VodTraceRecorder.snapshot()
+                .flatMap { it.events }
+                .filter { it.stage == VodTraceStage.A && it.droppedReason == "site_skipped" }
+            assertEquals(setOf("ikanbot", "ncat22", "xingfan"), skipped.mapNotNull { it.siteKey }.toSet())
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun `successful site query records lookup_ok as an event instead of a bare B line`() {
+        VodTraceRecorder.clear()
+        try {
+            VodTraceRecorder.beginSession(generation = 4, startedAtMs = 2_000)
+            val loader = FakeCatalogLoader(
+                searchResults = listOf(work("ikanbot", "ik-ok", "测试剧集", 2024)),
+                detailByWorkId = mapOf(
+                    "ik-ok" to detailWithGroup("ikanbot", "ik-ok", "s1", "高速云", 12),
+                ),
+            )
+            val resolver = VodWorkCandidateResolver(
+                sitePriority = listOf("ikanbot"),
+                catalogLoaderProvider = { if (it == "ikanbot") loader else null },
+            )
+
+            val result = resolver.resolve(
+                VodWorkLookupRequest(
+                    titleZh = "测试剧集",
+                    year = 2024,
+                    mediaType = "tv",
+                    seasonNumber = 1,
+                    episodeNumber = 1,
+                ),
+            )
+
+            assertTrue(result is VodWorkLookupResult.Success)
+            val bEvent = VodTraceRecorder.snapshot().single().events
+                .single { it.stage == VodTraceStage.B }
+            assertEquals("ikanbot", bEvent.siteKey)
+            assertEquals("lookup_ok", bEvent.droppedReason)
+            val report = VodTraceRecorder.formatSanitizedReport()
+            assertTrue(report.contains("event=lookup_ok"))
+            assertFalse(report.contains("dropped=lookup_ok"))
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
 
     private class FakeCatalogLoader(
         private val searchResults: List<VodWorkSummary>,

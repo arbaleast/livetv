@@ -255,4 +255,255 @@ class VodCrossSiteMatcherTest {
             VodCrossSiteMatcher.cacheKey("pomo", "a", "b|c"),
         )
     }
+
+    @Test
+    fun `season 1 matches explicit first season card`() {
+        val result = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "权力的游戏",
+                year = 2011,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 1,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "quanlideyouxidiyiji",
+                    title = "权力的游戏第一季",
+                    year = 2011,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s1",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.EXACT_MATCH, result.status)
+        assertEquals("s1", result.selected?.payload)
+    }
+
+    @Test
+    fun `season 1 remains compatible with untagged single season series`() {
+        val result = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "花千骨",
+                year = 2015,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 1,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "huaqiangu",
+                    title = "花千骨",
+                    year = 2015,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "single",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.EXACT_MATCH, result.status)
+        assertEquals("single", result.selected?.payload)
+    }
+
+    @Test
+    fun `season 1 prefers explicit first season over untagged candidate`() {
+        val result = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "权力的游戏",
+                year = 2011,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 1,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "untagged",
+                    title = "权力的游戏",
+                    year = 2011,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "untagged",
+                ),
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s1",
+                    title = "权力的游戏第一季",
+                    year = 2011,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "explicit-s1",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.EXACT_MATCH, result.status)
+        assertEquals("explicit-s1", result.selected?.payload)
+    }
+
+    @Test
+    fun `season 2 rejects first season and untagged candidates`() {
+        val result = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "权力的游戏",
+                year = 2011,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 2,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s1",
+                    title = "权力的游戏第一季",
+                    year = 2011,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s1",
+                ),
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "untagged",
+                    title = "权力的游戏",
+                    year = 2011,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "untagged",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, result.status)
+    }
+
+    @Test
+    fun `movie request with null season rejects tagged season 1 series`() {
+        val result = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "权力的游戏",
+                year = 2011,
+                mediaType = VodCrossSiteMediaType.MOVIE,
+                season = null,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s1",
+                    title = "权力的游戏第一季",
+                    year = 2011,
+                    mediaType = VodCrossSiteMediaType.UNKNOWN,
+                    payload = "s1",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, result.status)
+    }
+
+    @Test
+    fun `season 33 matches single season airYear and accepts seriesYear as secondary fallback`() {
+        val exactAirYear = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "辛普森一家",
+                year = 2021,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 33,
+                seriesYear = 1989,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s33-2021",
+                    title = "辛普森一家第三十三季",
+                    year = 2021,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s33-2021",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.EXACT_MATCH, exactAirYear.status)
+        assertEquals("s33-2021", exactAirYear.selected?.payload)
+
+        val fallbackSeriesYear = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "辛普森一家",
+                year = 2021,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 33,
+                seriesYear = 1989,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s33-1989",
+                    title = "辛普森一家第三十三季",
+                    year = 1989,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s33-1989",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.EXACT_MATCH, fallbackSeriesYear.status)
+        assertEquals("s33-1989", fallbackSeriesYear.selected?.payload)
+
+        val prefersAirYear = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "辛普森一家",
+                year = 2021,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 33,
+                seriesYear = 1989,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s33-1989",
+                    title = "辛普森一家第三十三季",
+                    year = 1989,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s33-1989",
+                ),
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s33-2021",
+                    title = "辛普森一家第三十三季",
+                    year = 2021,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s33-2021",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.EXACT_MATCH, prefersAirYear.status)
+        assertEquals("s33-2021", prefersAirYear.selected?.payload)
+    }
+
+    @Test
+    fun `season 33 rejects wrong season, wrong year, and untagged candidates`() {
+        val result = VodCrossSiteMatcher.match(
+            VodCrossSiteRequest(
+                title = "辛普森一家",
+                year = 2021,
+                mediaType = VodCrossSiteMediaType.SERIES,
+                season = 33,
+                seriesYear = 1989,
+            ),
+            listOf(
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s32",
+                    title = "辛普森一家第三十二季",
+                    year = 2020,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s32",
+                ),
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "s33-2015",
+                    title = "辛普森一家第三十三季",
+                    year = 2015,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "s33-2015",
+                ),
+                VodCrossSiteCandidate(
+                    siteKey = "xingfan",
+                    workId = "untagged",
+                    title = "辛普森一家",
+                    year = 1989,
+                    mediaType = VodCrossSiteMediaType.SERIES,
+                    payload = "untagged",
+                ),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, result.status)
+    }
 }
