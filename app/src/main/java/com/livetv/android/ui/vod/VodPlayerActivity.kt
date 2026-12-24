@@ -872,8 +872,8 @@ class VodPlayerActivity : AppCompatActivity() {
             previousProgress = lastUpNextProgress,
         )
         lastUpNextProgress = upNext.progress
-        val hideForOverlay = state.controlsVisible || binding.vodChrome.chromeBottomBar.visibility == View.VISIBLE
-        if (upNext.visible && !hideForOverlay && hasNext) {
+        val hideForOverlay = chrome.isUpNextObstructed()
+        if (com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.shouldDisplayCard(upNext, hideForOverlay) && hasNext) {
             val nextEp = ordered[nextIndex]
             val seasonNum = if (::coordinator.isInitialized) {
                 intent.getLongExtra(EXTRA_NAV_TOKEN, -1L).let { VodNavigationHolder.peekPlayer(it)?.seasonNumber ?: 1 }

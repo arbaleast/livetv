@@ -51,6 +51,10 @@ object VodUpNextCountdownPolicy {
         )
     }
 
+    /** 仅当策略允许展示且当前未被外层播控/抽屉/锁屏遮挡时才显示浮卡。 */
+    fun shouldDisplayCard(state: VodUpNextState, obstructed: Boolean): Boolean =
+        state.visible && !obstructed
+
     fun formatNextEpisodeTitle(
         seasonNumber: Int,
         nextEpisodeNumber: Int,

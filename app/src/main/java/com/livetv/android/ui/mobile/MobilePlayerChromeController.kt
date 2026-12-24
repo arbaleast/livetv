@@ -1371,6 +1371,15 @@ internal class MobilePlayerChromeController(
     /** 面板当前是否实际可见。 */
     private fun isPanelVisible(): Boolean = binding.chromeEpgPanel.visibility == View.VISIBLE
 
+    /** 播控外层容器、抽屉/遮罩或锁屏态是否正在遮挡右下角片尾浮卡（不读取恒为 VISIBLE 的子 View chromeBottomBar）。 */
+    fun isUpNextObstructed(): Boolean =
+        binding.chromeBottomStack.visibility == View.VISIBLE ||
+            binding.chromeTopBar.visibility == View.VISIBLE ||
+            binding.chromeDrawerScrim.visibility == View.VISIBLE ||
+            isDrawerOpen ||
+            isPanelVisible() ||
+            binding.chromeLock.isSelected
+
     /** 1000ms 局部 tick 是否该运行：相位允许 tick + 信息条或节目单抽屉可见 + 前台。 */
     private fun isClockRunning(): Boolean =
         stateMachine.isClockEligible() &&

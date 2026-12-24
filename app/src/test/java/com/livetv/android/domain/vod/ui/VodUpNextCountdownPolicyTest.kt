@@ -100,4 +100,11 @@ class VodUpNextCountdownPolicyTest {
         assertEquals("S1E2", VodUpNextCountdownPolicy.formatNextEpisodeTitle(1, 2, ""))
         assertEquals("第 2 集：大结局", VodUpNextCountdownPolicy.formatNextEpisodeTitle(0, 2, "大结局"))
     }
+
+    @Test
+    fun `shouldDisplayCard hides when outer chrome or drawer or lock obstructs and shows when clear`() {
+        val visibleState = VodUpNextCountdownPolicy.evaluate(true, 120_000L, 110_000L, true, false, false)
+        assertTrue(VodUpNextCountdownPolicy.shouldDisplayCard(visibleState, obstructed = false))
+        assertFalse(VodUpNextCountdownPolicy.shouldDisplayCard(visibleState, obstructed = true))
+    }
 }
