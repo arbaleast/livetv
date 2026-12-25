@@ -200,6 +200,20 @@ class HeroFrameCache(
         runCatching { File(directory, policy.metaFileName(fileName)).delete() }
     }
 
+    /** 清理全部首页 Hero 尾帧磁盘缓存（严格跳过 `.tmp` 原子写入文件）并同步清空两个内存 LRU。 */
+    fun clearAll() {
+        memory.evictAll()
+        ambientMemory.evictAll()
+        if (!directory.isDirectory) return
+        runCatching {
+            directory.listFiles()?.forEach { file ->
+                if (file.isFile && !file.name.endsWith(".tmp")) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
     private suspend fun pruneLocked() = withContext(io) {
         if (!directory.exists()) return@withContext
         val files = runCatching { directory.listFiles()?.filter { it.isFile } }

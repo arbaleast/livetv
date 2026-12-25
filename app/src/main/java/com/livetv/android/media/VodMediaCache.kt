@@ -25,6 +25,28 @@ data class VodCachedSegmentQuery(
 )
 
 /**
+ * 单个点播来源的磁盘媒体缓存统计（不可变，不含任何明文 URL 或底层 Cache 实例）。
+ */
+data class VodCacheSourceStats(
+    val siteKey: String,
+    val displayName: String,
+    val totalBytes: Long,
+    val activeBytes: Long,
+    val reclaimableBytes: Long,
+)
+
+/**
+ * 点播媒体缓存只读分组统计快照（恒满足 `totalBytes == activeBytes + reclaimableBytes`）。
+ */
+data class VodCacheBreakdownSnapshot(
+    val totalBytes: Long,
+    val activeBytes: Long,
+    val reclaimableBytes: Long,
+    val maxBytes: Long,
+    val sources: List<VodCacheSourceStats>,
+)
+
+/**
  * 点播媒体缓存占用与清理结果。
  *
  * [bytesBefore] / [bytesAfter] 为清理前后的磁盘占用字节数，
@@ -235,6 +257,144 @@ class VodMediaCache internal constructor(
         }
     }
 
+    /**
+     * 只读统计点播媒体缓存按来源分组占用，并精确切分活跃占用与可回收占用。
+     * 绝不暴露 `SimpleCache` / `CacheSpan` 或明文签名 URL，异常时返回空快照。
+     */
+    fun queryBreakdownSnapshot(): VodCacheBreakdownSnapshot {
+        val current = getCacheOrNull() ?: return VodCacheBreakdownSnapshot(0L, 0L, 0L, maxBytes, emptyList())
+        return try {
+            val activeKeys = synchronized(lock) {
+                activeSessions.values.flatten().toSet()
+            }
+            val keys = current.keys.toList()
+            val bySource = LinkedHashMap<String, LongArray>() // [activeBytes, reclaimableBytes]
+            var totalActive = 0L
+            var totalReclaimable = 0L
+            for (key in keys) {
+                val keyBytes = keyCachedBytes(current, key)
+                if (keyBytes <= 0L) continue
+                val siteKey = extractSiteKey(key)
+                val bucket = bySource.getOrPut(siteKey) { LongArray(2) }
+                if (key in activeKeys) {
+                    bucket[0] += keyBytes
+                    totalActive += keyBytes
+                } else {
+                    bucket[1] += keyBytes
+                    totalReclaimable += keyBytes
+                }
+            }
+            val sources = bySource.entries.map { (siteKey, bucket) ->
+                val active = bucket[0]
+                val reclaimable = bucket[1]
+                VodCacheSourceStats(
+                    siteKey = siteKey,
+                    displayName = displayNameForSiteKey(siteKey),
+                    totalBytes = active + reclaimable,
+                    activeBytes = active,
+                    reclaimableBytes = reclaimable,
+                )
+            }.sortedByDescending { it.totalBytes }
+            VodCacheBreakdownSnapshot(
+                totalBytes = totalActive + totalReclaimable,
+                activeBytes = totalActive,
+                reclaimableBytes = totalReclaimable,
+                maxBytes = maxBytes,
+                sources = sources,
+            )
+        } catch (_: Throwable) {
+            VodCacheBreakdownSnapshot(0L, 0L, 0L, maxBytes, emptyList())
+        }
+    }
+
+    /**
+     * 按单来源清理非活跃缓存，严格跳过活跃播放 key 与其他来源 key；返回释放字节数。
+     */
+    fun clearUnusedResourcesBySource(siteKey: String): Long {
+        val current = getCacheOrNull() ?: return 0L
+        return try {
+            val targetSite = siteKey.trim().lowercase().ifEmpty { UNKNOWN_SITE_KEY }
+            val activeKeys = synchronized(lock) {
+                activeSessions.values.flatten().toSet()
+            }
+            var freed = 0L
+            for (key in current.keys.toList()) {
+                if (key in activeKeys) continue
+                if (extractSiteKey(key) != targetSite) continue
+                val bytes = keyCachedBytes(current, key)
+                try {
+                    current.removeResource(key)
+                    freed += bytes
+                } catch (_: Throwable) {
+                    // 单个 key 清理失败不影响其余条目。
+                }
+            }
+            freed
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    /**
+     * 运行期调小上限时的安全 LRU 裁切：绝不 `release()` 或重建活跃 `SimpleCache`，
+     * 按非活跃 key 的最大 `lastTouchTimestamp` 升序（最久未访问优先）逐 key 移除，
+     * 直到总占用 `<= newMaxBytes` 或无非活跃 key 可回收；返回释放字节数。
+     */
+    fun trimUnusedResourcesToMaxBytes(newMaxBytes: Long): Long {
+        val targetMax = newMaxBytes.coerceAtLeast(0L)
+        val current = getCacheOrNull() ?: return 0L
+        return try {
+            val activeKeys = synchronized(lock) {
+                activeSessions.values.flatten().toSet()
+            }
+            val allKeys = current.keys.toList()
+            var totalBytes = 0L
+            val candidates = ArrayList<Triple<String, Long, Long>>() // (key, lastTouch, bytes)
+            for (key in allKeys) {
+                val spans = current.getCachedSpans(key)
+                var keyBytes = 0L
+                var latestTouch = Long.MIN_VALUE
+                for (span in spans) {
+                    if (!span.isCached || span.length <= 0L) continue
+                    keyBytes += span.length
+                    if (span.lastTouchTimestamp > latestTouch) {
+                        latestTouch = span.lastTouchTimestamp
+                    }
+                }
+                if (keyBytes <= 0L) continue
+                totalBytes += keyBytes
+                if (key !in activeKeys) {
+                    candidates.add(Triple(key, latestTouch, keyBytes))
+                }
+            }
+            if (totalBytes <= targetMax || candidates.isEmpty()) return 0L
+            candidates.sortBy { it.second } // 最久未访问优先
+            var freed = 0L
+            for ((key, _, bytes) in candidates) {
+                if (totalBytes - freed <= targetMax) break
+                try {
+                    current.removeResource(key)
+                    freed += bytes
+                } catch (_: Throwable) {
+                    // 单个 key 移除失败不影响其余条目。
+                }
+            }
+            freed
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    private fun keyCachedBytes(current: Cache, key: String): Long {
+        var sum = 0L
+        for (span in current.getCachedSpans(key)) {
+            if (span.isCached && span.length > 0L) {
+                sum += span.length
+            }
+        }
+        return sum
+    }
+
     private fun ensureWritableDirectory(dir: File): Boolean {
         if (dir.exists()) return dir.isDirectory && dir.canWrite()
         return dir.mkdirs() || (dir.exists() && dir.isDirectory && dir.canWrite())
@@ -242,6 +402,7 @@ class VodMediaCache internal constructor(
 
     companion object {
         private const val SUBDIR_NAME = "vod_media_cache"
+        private const val UNKNOWN_SITE_KEY = "unknown"
         private const val HLS_SEGMENT_MERGE_GAP_MS = 150L
         const val DEFAULT_MOBILE_MAX_BYTES = 384L * 1024L * 1024L
         const val DEFAULT_TV_MAX_BYTES = 192L * 1024L * 1024L
@@ -252,16 +413,36 @@ class VodMediaCache internal constructor(
         fun defaultMaxBytes(isTv: Boolean): Long =
             if (isTv) DEFAULT_TV_MAX_BYTES else DEFAULT_MOBILE_MAX_BYTES
 
+        /** 从 `vod:v1:<kind>:<sanitizedSiteKey>:<hash>` 提取来源标识，异常格式回落 `"unknown"`。 */
+        internal fun extractSiteKey(cacheKey: String): String {
+            val parts = cacheKey.split(':')
+            if (parts.size != 5 || parts[0] != "vod" || parts[1] != "v1") return UNKNOWN_SITE_KEY
+            val raw = parts[3].trim().lowercase()
+            return raw.ifEmpty { UNKNOWN_SITE_KEY }
+        }
+
+        internal fun displayNameForSiteKey(siteKey: String): String =
+            if (siteKey == UNKNOWN_SITE_KEY) {
+                "其他来源"
+            } else {
+                com.livetv.android.data.vod.VodWorkCandidateResolver.readableSourceDisplayName(siteKey, null)
+            }
+
         fun getInstance(context: Context): VodMediaCache {
             instance?.let { return it }
             synchronized(this) {
                 instance?.let { return it }
                 val appContext = context.applicationContext
                 val isTv = runCatching { DeviceUtils.isTvDevice(appContext) }.getOrDefault(false)
+                val configuredMaxBytes = if (isTv) {
+                    DEFAULT_TV_MAX_BYTES
+                } else {
+                    com.livetv.android.ui.shared.PlayerUiPreferences.getVodMediaCacheMaxBytes(appContext)
+                }
                 return VodMediaCache(
                     appContext = appContext,
                     cacheDir = File(appContext.cacheDir, SUBDIR_NAME),
-                    maxBytes = defaultMaxBytes(isTv),
+                    maxBytes = configuredMaxBytes,
                 ).also { instance = it }
             }
         }

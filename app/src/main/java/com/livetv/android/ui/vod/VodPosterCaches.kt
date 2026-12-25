@@ -39,6 +39,22 @@ class VodPosterCaches private constructor(context: Context) {
     /** 内存 / 磁盘 / 冷却三层共用的站点隔离键，避免调用方各自拼出不一致的键。 */
     fun cacheKey(siteKey: String, url: String): String = VodPosterCacheKey.cacheKey(siteKey, url)
 
+    /** 清理全部海报磁盘缓存（跳过 `.tmp`）并同步清空内存 LRU，避免展示已删旧图。 */
+    fun clearAll() {
+        memory.clear()
+        val dir = File(diskDirPath)
+        if (!dir.isDirectory) return
+        runCatching {
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && !file.name.endsWith(".tmp")) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    private val diskDirPath: String = File(context.cacheDir, VodHostWiring.POSTER_CACHE_DIR).absolutePath
+
     init {
         context.registerComponentCallbacks(object : ComponentCallbacks2 {
             override fun onTrimMemory(level: Int) {

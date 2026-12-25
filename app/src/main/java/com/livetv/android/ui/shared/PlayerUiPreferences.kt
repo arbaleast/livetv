@@ -117,6 +117,25 @@ internal class PlayerUiPreferenceStore(
     fun getCctvChannelTransitions(): Map<String, Int> =
         parseCountMap(backend.getString(KEY_CCTV_CHANNEL_TRANSITIONS, null))
 
+    /** 手机端点播媒体缓存上限（字节），非法值自动回落默认 384 MiB。 */
+    fun getVodMediaCacheMaxBytes(): Long {
+        val raw = backend.getString(KEY_VOD_MEDIA_CACHE_MAX_BYTES, null)?.toLongOrNull()
+        return if (raw != null && raw in MOBILE_VOD_CACHE_QUOTA_OPTIONS) {
+            raw
+        } else {
+            DEFAULT_MOBILE_VOD_CACHE_MAX_BYTES
+        }
+    }
+
+    fun setVodMediaCacheMaxBytes(maxBytes: Long) {
+        val valid = if (maxBytes in MOBILE_VOD_CACHE_QUOTA_OPTIONS) {
+            maxBytes
+        } else {
+            DEFAULT_MOBILE_VOD_CACHE_MAX_BYTES
+        }
+        backend.putString(KEY_VOD_MEDIA_CACHE_MAX_BYTES, valid.toString())
+    }
+
     fun getLoadingCopyOverrideUrl(): String? =
         backend.getString(KEY_LOADING_COPY_OVERRIDE_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -178,6 +197,19 @@ internal class PlayerUiPreferenceStore(
             .joinToString(",") { "${it.key}=${it.value}" }
 
     companion object {
+        const val KEY_VOD_MEDIA_CACHE_MAX_BYTES = "vod_media_cache_max_bytes"
+        const val QUOTA_256_MIB: Long = 256L * 1024L * 1024L
+        const val QUOTA_384_MIB: Long = 384L * 1024L * 1024L
+        const val QUOTA_512_MIB: Long = 512L * 1024L * 1024L
+        const val QUOTA_1_GIB: Long = 1024L * 1024L * 1024L
+        const val DEFAULT_MOBILE_VOD_CACHE_MAX_BYTES: Long = QUOTA_384_MIB
+        val MOBILE_VOD_CACHE_QUOTA_OPTIONS: List<Long> = listOf(
+            QUOTA_256_MIB,
+            QUOTA_384_MIB,
+            QUOTA_512_MIB,
+            QUOTA_1_GIB,
+        )
+
         const val KEY_LAST_PLAYED = "last_played_channel_id"
         const val KEY_FAVORITES = "favorite_channel_ids"
         const val KEY_CCTV_WEB_CONTROLS_VISIBLE = "cctv_web_controls_visible"
@@ -318,6 +350,17 @@ object PlayerUiPreferences {
 
     fun setIgnoredUpdateVersionCode(context: Context, versionCode: Int) {
         store(context).setIgnoredUpdateVersionCode(versionCode)
+    }
+
+    /** 手机端点播媒体缓存容量可选档位（256 MiB / 384 MiB / 512 MiB / 1 GiB）。 */
+    val MOBILE_VOD_CACHE_QUOTA_OPTIONS: List<Long>
+        get() = PlayerUiPreferenceStore.MOBILE_VOD_CACHE_QUOTA_OPTIONS
+
+    fun getVodMediaCacheMaxBytes(context: Context): Long =
+        store(context).getVodMediaCacheMaxBytes()
+
+    fun setVodMediaCacheMaxBytes(context: Context, maxBytes: Long) {
+        store(context).setVodMediaCacheMaxBytes(maxBytes)
     }
 
     /** Debug 专属：读取 `update.json` 覆盖 URL。 */
