@@ -9,12 +9,13 @@ import android.view.ViewGroup
  * 零依赖的轻量流式换行容器，专用于搜索历史胶囊。
  *
  * - 按可用宽度逐行排列子 View，行内与行间间距由 [horizontalSpacing] / [verticalSpacing] 指定；
- * - [maxLines] 限制展示行数（<= 0 视为不限）；折叠隐藏的胶囊不参与测量布局，也不参与焦点遍历；
+ * - [maxLines] 限制展示行数（<= 0 视为不限）；折叠隐藏的胶囊仍参与测量以保证溢出判断，
+ *   但不参与布局、绘制与焦点遍历；
  * - [hasOverflow] 以「自然总行数 > [collapseLineCount]」推导，与当前是否展开无关；
  * - 溢出状态变化通过 [onOverflowChanged] 异步回调，避免在测量阶段触发父布局重新 requestLayout。
  *
- * 折叠时不会修改子 View 的 visibility（避免测量中触发二次布局），而是把隐藏项布局为 0 尺寸；
- * ViewGroup 默认 clipChildren 会裁剪其绘制，0 尺寸也天然不接收触摸。
+ * 折叠时隐藏项仍参与 onMeasure，但在 onLayout 中设为 INVISIBLE 并布局为 0 尺寸
+ * （不改为 GONE，避免触发布局循环）；可见行中的 INVISIBLE 子 View 会在 onLayout 中恢复为 VISIBLE。
  */
 class VodSearchFlowLayout @JvmOverloads constructor(
     context: Context,
@@ -198,9 +199,19 @@ class VodSearchFlowLayout @JvmOverloads constructor(
         for (i in 0 until childCount) {
             val child = getChildAt(i)
             val row = rowOfChild.getOrNull(i) ?: -1
-            if (row < 0 || row >= visibleRows) {
+            if (row >= visibleRows) {
+                if (child.visibility != INVISIBLE) {
+                    child.visibility = INVISIBLE
+                }
                 child.layout(0, 0, 0, 0)
                 continue
+            }
+            if (row < 0) {
+                child.layout(0, 0, 0, 0)
+                continue
+            }
+            if (child.visibility == INVISIBLE) {
+                child.visibility = VISIBLE
             }
             val gap = if (rowPlacedCount[row] > 0) horizontalSpacing else 0
             val left = paddingLeft + rowUsedWidth[row] + gap

@@ -255,10 +255,15 @@ class VodSearchActivity : AppCompatActivity() {
     }
 
     private fun clearInputAndReset() {
+        if (state.view != VodSearchViewState.IDLE) {
+            searchJob?.cancel()
+            searchJob = null
+            activeGeneration++
+            state = VodSearchUiReducer.reduce(state, VodSearchEvent.Clear)
+                .copy(generation = activeGeneration)
+            historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
+        }
         binding.vodSearchInput.setText("")
-        searchJob?.cancel()
-        state = VodSearchUiReducer.reduce(state, VodSearchEvent.Clear)
-        activeGeneration = state.generation
         render()
         binding.vodSearchInput.requestFocus()
         showKeyboard()
@@ -291,6 +296,7 @@ class VodSearchActivity : AppCompatActivity() {
         binding.vodSearchInput.setText("")
         render()
         binding.vodSearchInput.requestFocus()
+        hideKeyboard()
     }
 
     private fun submitSearch(rawQuery: String) {
@@ -636,6 +642,7 @@ class VodSearchActivity : AppCompatActivity() {
 
     /** TV 端标准确认弹窗：按钮可经 D-Pad 左右焦点直达，默认焦点落在「取消」。 */
     private fun showTvClearHistoryConfirm() {
+        var confirmed = false
         val dialog = AlertDialog.Builder(this)
             .setTitle("清空搜索历史")
             .setMessage("确定清空全部最近搜索记录吗？")
@@ -644,10 +651,27 @@ class VodSearchActivity : AppCompatActivity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setOnClickListener {
+                confirmed = true
                 dialog.dismiss()
                 clearHistoryConfirmed()
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
+        }
+        dialog.setOnDismissListener {
+            if (!confirmed && !isFinishing && !isDestroyed) {
+                binding.root.post {
+                    if (!isFinishing && !isDestroyed) {
+                        val target = if (historyUi.editing) {
+                            binding.vodSearchHistoryClearAll.takeIf { it.visibility == View.VISIBLE }
+                                ?: binding.vodSearchHistoryDone.takeIf { it.visibility == View.VISIBLE }
+                                ?: binding.vodSearchInput
+                        } else {
+                            binding.vodSearchInput
+                        }
+                        target.requestFocus()
+                    }
+                }
+            }
         }
         dialog.show()
     }
