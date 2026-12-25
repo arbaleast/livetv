@@ -36,7 +36,7 @@ class SettingsBackupCodecTest {
     }
 
     @Test
-    fun `export then import round-trip preserves all 10 whitelisted settings`() {
+    fun `export then import round-trip preserves all 11 whitelisted settings`() {
         val srcUi = PlayerUiPreferenceStore(FakeUiBackend()).apply {
             setVideoEnhanceModeStorageValue("strong")
             setVodVideoEnhanceModeStorageValue("standard")

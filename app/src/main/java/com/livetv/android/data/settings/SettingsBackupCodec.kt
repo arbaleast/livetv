@@ -71,7 +71,7 @@ data class SettingsBackupApplyResult(
 /**
  * 纯 Kotlin 设置配置编解码与校验器（零 Android 依赖，仅使用 `org.json`）。
  *
- * 白名单仅覆盖 10 项纯用户设置（7 项 `playerUi` + 3 项 `vodMetadata`）；
+ * 白名单仅覆盖 11 项纯用户设置（8 项 `playerUi` + 3 项 `vodMetadata`）；
  * 用户资产、运行态、调试态与设备标识严格排除。
  */
 internal object SettingsBackupCodec {
