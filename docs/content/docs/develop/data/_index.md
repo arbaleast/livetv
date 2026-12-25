@@ -205,6 +205,14 @@ flowchart TD
 
 双页界面与视觉口径见[视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})。
 
+## 纯设置配置导入导出边界 {#settings-backup-boundary}
+
+手机设置页通过 `SettingsBackupCodec` 与 `MobileSettingsBackupController`（系统 SAF `CreateDocument` / `OpenDocument`，零存储权限）提供纯设置配置 JSON 导入导出：
+
+- **JSON 信封与白名单**：顶层包含 `schemaVersion`（当前 `1`）、`exportedAtMs`、`appVersionName`、`playerUi`（`video_enhance_mode`、`vod_video_enhance_mode`、`ad_auto_mute_enabled`、`loading_character_style`、`vod_media_cache_max_bytes`、`video_info_visible`、`cctv_web_controls_visible`、`auto_check_update_enabled`）与 `vodMetadata`（`tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`）。
+- **严格黑名单**：用户资产（`favorite_channel_ids`、`VodLocalLibraryStore`、`VodSearchHistoryStore`）、运行态（`last_played_channel_id`、`cctv_channel_freq`、`cctv_channel_transitions`、`last_update_check_ms`、`ignored_update_version_code`）、调试态（`debug_loading_copy_override_url`、`debug_update_manifest_override_url`）与设备标识（`MgtvDeviceId`）绝不导出，导入时出现亦静默忽略并计入跳过。
+- **体积上限与两阶段校验**：导入流式读取上限 `256 KiB`（262,144 字节）；非法 JSON 或不支持的 `schemaVersion` 整体拒绝且零写入；单字段类型/枚举/URL 安全校验失败仅跳过该字段并计数；省略键保持原值不变，`vodMetadata` 显式 `null`/空串清空对应项；先生成预览摘要经 `MobileAppDialogs.showConfirm` 确认后才写入，严禁将 JSON 原文或 TMDB 密钥打印到日志或诊断面板。
+
 ## 改完跑哪些单测
 
 按改动所属的数据类别跑对应的定向单测，代表性测试类如下（完整分组、守卫覆盖面与真机回归项见[测试体系与真机回归]({{< relref "/docs/develop/testing" >}})）：

@@ -60,6 +60,7 @@ import kotlin.math.roundToInt
 class MobileSettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMobileSettingsBinding
+    private lateinit var backupController: MobileSettingsBackupController
     private val summaryRefreshers = mutableListOf<() -> Unit>()
     private val cacheIoExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "livetv-settings-cache-io").apply { isDaemon = true }
@@ -118,6 +119,10 @@ class MobileSettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMobileSettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        backupController = MobileSettingsBackupController(this) { tmdbChanged ->
+            summaryRefreshers.forEach { it() }
+            if (tmdbChanged) notifyTmdbConfigChanged()
+        }
         applyEdgeToEdgeInsets()
         binding.btnSettingsBack.setOnClickListener { finish() }
         buildSettings()
@@ -131,6 +136,7 @@ class MobileSettingsActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        backupController.release()
         cacheIoExecutor.shutdownNow()
         updateFlow.onHostDestroyed()
         super.onDestroy()
@@ -244,6 +250,20 @@ class MobileSettingsActivity : AppCompatActivity() {
                 titleRes = R.string.mobile_cache_mgmt_title,
                 subtitle = { VodCacheSettingsUi.formatSpace(vodCacheBytes) },
                 onClick = { startActivity(MobileCacheManagementActivity.createIntent(this)) },
+            )
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_home_settings,
+                titleRes = R.string.mobile_settings_backup_export_title,
+                subtitle = { getString(R.string.mobile_settings_backup_export_desc) },
+                onClick = { backupController.launchExport() },
+            )
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_home_settings,
+                titleRes = R.string.mobile_settings_backup_import_title,
+                subtitle = { getString(R.string.mobile_settings_backup_import_desc) },
+                onClick = { backupController.launchImport() },
             )
         }
 
@@ -373,6 +393,7 @@ class MobileSettingsActivity : AppCompatActivity() {
         row.findViewById<TextView>(R.id.settingsSwitchDescription).text = description
         val switch = row.findViewById<SwitchCompat>(R.id.settingsSwitch)
         switch.isChecked = isChecked()
+        summaryRefreshers += { switch.isChecked = isChecked() }
         row.setOnClickListener {
             val next = !switch.isChecked
             switch.isChecked = next

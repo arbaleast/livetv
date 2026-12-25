@@ -241,7 +241,7 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 `ui/mobile/MobileAppDialogs.kt` 以 `MobileUpdateDialog` 的透明窗口与深炭圆角卡片（与 `bg_settings_card`、`bg_mobile_update_dialog` 同源表面与描边）为视觉基准，基于 `material:1.12.0` 与 `AppCompat`，统一替代手机端分散调用的 `android.app.AlertDialog` 与 `androidx.appcompat.app.AlertDialog`：
 
 - **单选列表（`showSingleChoiceSheet`）**：用于 `MobileSettingsActivity` 的“加载动图样式”“直播画质增强”“点播画质增强”等单选场景；使用 `bg_mobile_bottom_sheet.xml`，包含顶部抓手条、标题、选项高亮选中态与右侧勾选标记，点选即生效并自动收起。
-- **二次确认（`showConfirm`）**：用于 `MobileCacheManagementActivity` 与 `MobileVodCacheDetailActivity` 的全部清理、单来源清理与调小上限确认弹窗；使用居中深炭卡片 `bg_mobile_dialog_card.xml`，包含标题、说明文案与底部等宽双胶囊按钮（次操作 `bg_mobile_dialog_btn_secondary.xml` + 主操作 `bg_mobile_dialog_btn_primary.xml` 或危险操作 `bg_mobile_dialog_btn_danger.xml`）。
+- **二次确认（`showConfirm`）**：用于 `MobileCacheManagementActivity` 与 `MobileVodCacheDetailActivity` 的清理与调小上限确认弹窗，以及 `MobileSettingsActivity`「工具与诊断」分组中“导入设置配置”的两阶段预览确认弹窗；使用居中深炭卡片 `bg_mobile_dialog_card.xml`，包含标题、说明文案与底部等宽双胶囊按钮（次操作 `bg_mobile_dialog_btn_secondary.xml` + 主操作 `bg_mobile_dialog_btn_primary.xml` 或危险操作 `bg_mobile_dialog_btn_danger.xml`）。
 - **表单输入（`showForm` / `createRoundedInput`）**：用于 `MobileSettingsActivity` 的“TMDB 数据源”配置编辑器；以深色圆角输入框（`bg_mobile_dialog_input.xml`）替代系统默认下划线 `EditText`，内置 `ScrollView` 与 `SOFT_INPUT_ADJUST_RESIZE` 适配，保留提交前输入校验拦截与错误提示。
 - **清理冗余入口**：已移除 `MobileSettingsActivity` 中未再使用的 `showVodCacheClearDialog()` 与 `clearVodCache()` 死代码。
 

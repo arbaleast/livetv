@@ -138,4 +138,19 @@ class MobileSettingsActivityTest {
         assertTrue(activity.contains("AppUpdateFlowController"))
         assertTrue(activity.contains("MobileUpdateDialog"))
     }
+
+    @Test
+    fun `settings page wires backup controller and switch row in-place refresh`() {
+        val activity = source("MobileSettingsActivity.kt")
+        assertTrue(activity.contains("MobileSettingsBackupController(this)"))
+        assertTrue(activity.contains("backupController.launchExport()"))
+        assertTrue(activity.contains("backupController.launchImport()"))
+        assertTrue(activity.contains("backupController.release()"))
+        assertTrue(activity.contains("summaryRefreshers += { switch.isChecked = isChecked() }"))
+        val controller = source("MobileSettingsBackupController.kt")
+        assertTrue(controller.contains("ActivityResultContracts.CreateDocument(\"application/json\")"))
+        assertTrue(controller.contains("ActivityResultContracts.OpenDocument()"))
+        assertTrue(controller.contains("ActivityNotFoundException"))
+        assertTrue(controller.contains("MobileAppDialogs.showConfirm"))
+    }
 }

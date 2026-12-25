@@ -215,6 +215,7 @@ aliases: ["/docs/develop/parameters"]
 | **缓存独占目录** | `cacheDir/vod_media_cache/` | `media/VodMediaCache` | 聚合点播 HLS / Progressive 媒体字节私有缓存目录，不存清单、AES Key、直播流与 `exo_redir` |
 | **容量上限** | 手机默认 `384 MiB`（可选 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB`）；TV 固定只读 `192 MiB` | `media/VodMediaCache`、`util/PlayerUiPreferences` | 手机端四档上限持久化于 `PlayerUiPreferences`（非法值回落 `384 MiB`），调小上限时运行期按 LRU 逐 key 裁切非活跃项、不重建活跃 `SimpleCache` |
 | **应用级缓存管理边界** | 3 类 5 自有目录；总览占比条最小可见段宽 `4%`（`0.04f`） | `data/AppCacheManager`、`ui/mobile/CacheUsageBarView` | 仅统计与清理点播媒体缓存、海报与首帧、目录与元数据；严格排除 `cacheDir/updates/`、偏好设置、持久化配置/日志与 `app_webview/` |
+| **设置配置导入导出基线** | `SCHEMA_VERSION = 1`；导入体积上限 `256 KiB`（`262,144` 字节） | `data/settings/SettingsBackupCodec`、`ui/mobile/MobileSettingsBackupController` | 纯 `org.json` 编解码与 SAF 读写，白名单覆盖 11 项纯设置（8 项 `playerUi` + 3 项 `vodMetadata`），超限即中止防 OOM |
 | **分片淘汰粒度** | `5 MiB`（`5242880` 字节） | `CacheDataSink.DEFAULT_FRAGMENT_SIZE` | `CacheSpan` 最小淘汰粒度；用户清理采用逐 key `removeResource(key)` 并跳过活跃播放 key |
 | **Media3 缓存依赖** | `media3-database:1.4.1`、`media3-datasource:1.4.1` | `app/build.gradle.kts` | 使用 `StandaloneDatabaseProvider` 持久化 `CachedContentIndex` 索引，支持跨进程重启复用 |
 | **缓存区间投影节流** | `2000 ms`（可见性门控，PKG110 645 分片热刷中位数 `0 ms` / P95 `1 ms`） | `ui/vod/VodPlayerActivity`、`media/VodCachedRangeProjector` | 仅在完整控制栏或极简底轨可见时后台投影，隐藏即停；Manifest 引用复用零重复 SHA-256 |
