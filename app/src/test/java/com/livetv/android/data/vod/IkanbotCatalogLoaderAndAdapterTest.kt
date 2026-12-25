@@ -385,6 +385,15 @@ class IkanbotCatalogLoaderAndAdapterTest {
             server.enqueueRaw(httpBytes(statusLine = "$code Error", body = "sensitive-upstream".toByteArray(StandardCharsets.UTF_8)))
             val result = adapter(server, 1_000L, 30_000L).resolve(parsedRef()) as VodResolveResult.Failure
             assertEquals("http $code", expected, result.error)
+            assertEquals("http $code", code, result.httpCode)
+            val expectedDetail = when (code) {
+                401 -> "auth_unavailable"
+                403 -> "http_forbidden"
+                404 -> "http_not_found"
+                429 -> "http_429"
+                else -> "http_5xx"
+            }
+            assertEquals("http $code", expectedDetail, result.detailCode)
             assertFalse(result.message.contains("sensitive-upstream"))
             assertEquals(1, server.openCalls)
         }

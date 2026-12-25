@@ -11,6 +11,8 @@ import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSourceAdapter
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import com.livetv.android.domain.vod.classifyHttp403
+import com.livetv.android.domain.vod.httpCodeOrNull
+import com.livetv.android.domain.vod.traceErrorClass
 import java.net.URI
 
 /**
@@ -61,6 +63,8 @@ class IkanbotSourceAdapter(
             is IkanbotResolveParseResult.Failure -> failure(
                 resolved.error.toResolveError(),
                 resolved.error.toSafeMessage(),
+                httpCode = resolved.error.httpCodeOrNull(),
+                detailCode = resolved.error.traceErrorClass(),
             )
             is IkanbotResolveParseResult.Success -> {
                 val group = resolved.groups.firstOrNull { it.sourceId == ref.sourceId }
@@ -128,8 +132,17 @@ class IkanbotSourceAdapter(
         return uri.rawPath == canonicalPath
     }
 
-    private fun failure(error: StreamResolveError, message: String): VodResolveResult.Failure =
-        VodResolveResult.Failure(error = error, message = message)
+    private fun failure(
+        error: StreamResolveError,
+        message: String,
+        httpCode: Int? = null,
+        detailCode: String? = null,
+    ): VodResolveResult.Failure = VodResolveResult.Failure(
+        error = error,
+        message = message,
+        httpCode = httpCode,
+        detailCode = detailCode,
+    )
 
     private fun VodSiteError.toResolveError(): StreamResolveError = when (this) {
         is VodSiteError.HttpStatus -> when (code) {

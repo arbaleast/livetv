@@ -38,6 +38,8 @@ import com.livetv.android.data.vod.XingfanCatalogLoaderAdapter
 import com.livetv.android.data.vod.XingfanSiteProfile
 import com.livetv.android.data.vod.XingfanSourceAdapter
 import com.livetv.android.domain.vod.VodSourceAdapter
+import com.livetv.android.domain.vod.httpCodeOrNull
+import com.livetv.android.domain.vod.traceErrorClass
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.FileVodSourceQualityStore
@@ -409,7 +411,8 @@ object VodHostWiring {
                 VodTraceRecorder.record(
                     stage = VodTraceStage.C,
                     siteKey = targetRef.siteKey,
-                    errorClass = resolved.error.traceErrorClass(),
+                    httpCode = resolved.httpCodeOrNull(),
+                    errorClass = resolved.traceErrorClass(),
                     droppedReason = "resolve_failed",
                     durationMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
                     sessionId = trace?.sessionId,
@@ -450,16 +453,6 @@ object VodHostWiring {
             resolveLatencyMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
         )
         }
-    }
-
-    private fun StreamResolveError.traceErrorClass(): String = when (this) {
-        StreamResolveError.UNSUPPORTED_SOURCE -> "unsupported_source"
-        StreamResolveError.HTTP_FORBIDDEN -> "http_forbidden"
-        StreamResolveError.HTTP_NOT_FOUND -> "http_not_found"
-        StreamResolveError.HTTP_RATE_LIMITED -> "http_rate_limited"
-        StreamResolveError.PARSE_ERROR -> "parse_error"
-        StreamResolveError.NETWORK_ERROR -> "network_error"
-        StreamResolveError.AUTH_UNAVAILABLE -> "auth_unavailable"
     }
 
     /** 生产候选准备协调器；宿主在自动起播/跨源准备时复用同一实例。 */

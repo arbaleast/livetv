@@ -518,6 +518,87 @@ class PomoCatalogLoaderAndAdapterTest {
     }
 
     @Test
+    fun `xigua missing inline page with aggregate requirement is unsupported without parse or cooldown`() {
+        val breaker = VodCircuitBreaker(1)
+        val server = FakePinnedServer(
+            listOf(
+                json("search_xigua.json"),
+                json("auto_detail_xigua.json"),
+                html("play_missing_source.html"),
+            ),
+        )
+        val loader = loader(server, breaker = breaker)
+        val state = loader.loadSecondarySourcesNow(request("1001")) as VodAsyncSourcesState.Loaded
+        val ref = xiguaAdapterRef(state)
+        val adapter = PomoSourceAdapter(loader)
+
+        val result = adapter.resolve(ref) as VodResolveResult.Failure
+        assertEquals(StreamResolveError.UNSUPPORTED_SOURCE, result.error)
+        assertEquals("playback page requires aggregate sources", result.message)
+        assertEquals("aggregate_required", result.detailCode)
+        assertEquals(1, server.requests.count { it.contains("plugin=plyr_player") })
+        assertTrue(server.requests.none { it.contains("type=parse") })
+        assertFalse(breaker.isOpen(VodCircuitLayer.PLAYBACK_PROVIDER, PomoSiteProfile.PROVIDER_XIGUA))
+    }
+
+    @Test
+    fun `xigua 429 and 5xx keep rate limit and network semantics`() {
+        for ((statusLine, expectedError, expectedDetail) in listOf(
+            Triple("429 Too Many Requests", StreamResolveError.HTTP_RATE_LIMITED, "http_429"),
+            Triple("500 Internal Server Error", StreamResolveError.NETWORK_ERROR, "http_5xx"),
+            Triple("503 Service Unavailable", StreamResolveError.NETWORK_ERROR, "http_5xx"),
+        )) {
+            val server = FakePinnedServer(
+                listOf(
+                    json("search_xigua.json"),
+                    json("auto_detail_xigua.json"),
+                    httpBytes(statusLine = statusLine),
+                ),
+            )
+            val loader = loader(server)
+            val state = loader.loadSecondarySourcesNow(request("1001")) as VodAsyncSourcesState.Loaded
+            val ref = xiguaAdapterRef(state)
+            val result = PomoSourceAdapter(loader).resolve(ref) as VodResolveResult.Failure
+            assertEquals(statusLine, expectedError, result.error)
+            assertEquals(statusLine, expectedDetail, result.detailCode)
+            assertEquals(statusLine, 1, server.requests.count { it.contains("plugin=plyr_player") })
+            assertTrue(server.requests.none { it.contains("type=parse") })
+        }
+    }
+
+    @Test
+    fun `fengbao failures pass through site error and diagnostics`() {
+        val sourceId = PomoParser.sourceId(
+            providerId = PomoSiteProfile.PROVIDER_FENGBAO,
+            sourceName = "fengbao",
+            recordId = "f1001",
+            routeKey = "route",
+        )
+        val ref = VodEpisodeRef(
+            siteKey = PomoSiteProfile.SITE_KEY,
+            workId = "1001",
+            sourceId = sourceId,
+            episodeId = "f1001-ep1",
+            playPageUrl = null,
+            providerId = PomoSiteProfile.PROVIDER_FENGBAO,
+        )
+        val cases = listOf(
+            Triple(httpBytes(statusLine = "403 Forbidden"), StreamResolveError.HTTP_FORBIDDEN, "http_forbidden"),
+            Triple(httpBytes(statusLine = "429 Too Many Requests"), StreamResolveError.HTTP_RATE_LIMITED, "http_429"),
+            Triple(httpBytes(statusLine = "500 Internal Server Error"), StreamResolveError.NETWORK_ERROR, "http_5xx"),
+            Triple(VodSiteError.Timeout(VodRequestStage.RESOLVE), StreamResolveError.NETWORK_ERROR, "timeout"),
+        )
+        for ((failureResponse, expectedError, expectedDetail) in cases) {
+            val server = FakePinnedServer(listOf(failureResponse))
+            val loader = loader(server)
+            val result = PomoSourceAdapter(loader).resolve(ref) as VodResolveResult.Failure
+            assertEquals(expectedError, result.error)
+            assertEquals(expectedDetail, result.detailCode)
+            assertTrue(server.requests.none { it.contains("type=parse") })
+        }
+    }
+
+    @Test
     fun `fengbao direct media cache expires and refetches after ttl`() {
         var now = 0L
         val server = FakePinnedServer(

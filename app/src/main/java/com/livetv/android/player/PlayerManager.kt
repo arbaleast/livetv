@@ -212,6 +212,10 @@ class PlayerManager(
 
     /** 播放源解析完成、真正进入 [prepareVod] 时回调，携带 VOD 会话世代号；用于首帧看门狗起算。 */
     var onVodPrepareStarted: ((Long) -> Unit)? = null
+
+    /** VOD 来源解析失败时回调，携带 VOD 会话世代号、失败结果与解析耗时；用于 C 阶段诊断。 */
+    var onVodResolveFailed: ((Long, VodResolveResult.Failure, Long) -> Unit)? = null
+
     @Volatile
     private var vodStartupGeneration: Long = 0L
     @Volatile
@@ -1208,10 +1212,14 @@ class PlayerManager(
             postPlaybackTask {
                 if (!generationGate.isCurrent(generation) || vodResolver !== resolver) return@postPlaybackTask
                 when (result) {
-                    is VodResolveResult.Failure ->
+                    is VodResolveResult.Failure -> {
+                        if (startupGen > 0L) {
+                            onVodResolveFailed?.invoke(startupGen, result, resolveElapsedMs)
+                        }
                         dispatch(PlaybackEvent.Fatal(mapResolveError(
                             com.livetv.android.domain.stream.StreamResolveResult.Failure(result.error, result.message)
                         )))
+                    }
 
                     is VodResolveResult.Success -> {
                         if (startupGen > 0L) {

@@ -50,9 +50,15 @@ data class VodResolvedSession(
 /** 解析结果。错误类型沿用直播的七类 [StreamResolveError]，不另建枚举。 */
 sealed interface VodResolveResult {
     data class Success(val session: VodResolvedSession) : VodResolveResult
+    /**
+     * 解析失败。[httpCode] 为控制面真实响应码（无响应时为 null），[detailCode] 为
+     * C 阶段归因码，二者只用于诊断，不携带 URL、查询串、Token 或上游正文。
+     */
     data class Failure(
         val error: StreamResolveError,
         val message: String = "",
+        val httpCode: Int? = null,
+        val detailCode: String? = null,
     ) : VodResolveResult
 }
 

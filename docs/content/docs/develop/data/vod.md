@@ -122,6 +122,7 @@ flowchart TD
 - **脱敏报告**：`formatSanitizedReport()` 由内存快照生成只读文本，禁止出现完整 URL、域名、查询参数、Token、Cookie、API Key、请求头或真实 IP；裁剪与转义在写入和格式化两处同时生效，测试用恶意输入覆盖这些串。报告按事件语义导出原因字段：生命周期标记（`metadata_entry`、`metadata_cache_hit`、`host_stopped`、`session_released` 等）、超时重试与成功里程碑（`lookup_ok`、`winner`、`prepared`、`first_frame`、`quality_written`）使用 `event=`；仅淘汰或失败原因（如 `gate_closed`、`no_result`、`title_year_mismatch`、`detail_failed`、`unsafe_url`、`playback_error`）使用 `dropped=`。
 - **时间口径与幂等**：事件行的 `elapsedMs=` 是事件时间相对会话起点 `t=0` 的毫秒数，`first_frame` 等里程碑直接使用该值；`durationMs=` 保留单次解析或网络请求耗时；会话行的 `会话总时长=` 按最后事件时间减会话起点计算。同一 `sessionId` 的 `host_stopped` 只记录一条，重复回调不再追加事件。
 - **A/B 归因边界**：A 阶段记录本次播放入口站点与元数据结果；详情页的 TMDB 元数据请求发生在播放会话创建前，不归属该次 `s1` 的 A→E 事件。默认 B 阶段优先级为 `ikanbot`、`ncat22`、`xingfan`；生产站点门禁默认关闭 `pomo`，默认运行不发出 `pomo` 的 B 事件。`ncat22` 处于默认优先级与门禁白名单内，其 B 事件缺失时按加载器可用性、该季查询是否覆盖、会话录制状态与事件环形缓冲淘汰顺序排查。
+- **C/D 归因分离**：C 阶段解析失败记录真实 `httpCode` 与细化 `errorClass`（白名单码，如 `contract_mismatch`、`geo_or_role_blocked`、`safety_rejected`、`aggregate_required`、`http_429`、`http_5xx`）；`VodResolveResult.Failure` 可携带可选的 `httpCode` 与 `detailCode`，沿用同一码形约束，不写 URL、查询串、Token、Cookie 或上游正文。D 阶段只记录媒体清单加载与播放器失败。`direct_entry` 首次解析失败归入 C 阶段，不写入 D 阶段 `playlist` 错误；`activeEpisodeRef` 赋值前的早失败路径沿用已知 `siteKey`，D/E 事件不出现空站点归因。
 - **错记边界**：用户主动取消、退后台、手动切源、整机断网与本地 DNS 故障不写入质量失败，也不触发站点冷却；Stage E 只记录实际质量库写入结果、跳过原因与真实坏节点冷却。控制面冷却只由瞬态建连/TLS/读取超时或网络异常触发，`4xx`、安全拦截与解析错误不进入冷却。
 
 ## 9. 规划中（未实现）

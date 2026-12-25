@@ -36,30 +36,51 @@ class XingfanSourceAdapter(
     override fun resolve(ref: VodEpisodeRef): VodResolveResult {
         val pageUrl = ref.playPageUrl
         if (pageUrl.isNullOrBlank()) {
-            return VodResolveResult.Failure(StreamResolveError.UNSUPPORTED_SOURCE, "empty play page")
+            return VodResolveResult.Failure(
+                StreamResolveError.UNSUPPORTED_SOURCE,
+                "empty play page",
+                detailCode = "contract_mismatch",
+            )
         }
         if (ref.providerId.isBlank()) {
-            return VodResolveResult.Failure(StreamResolveError.PARSE_ERROR, "providerId missing")
+            return VodResolveResult.Failure(
+                StreamResolveError.PARSE_ERROR,
+                "providerId missing",
+                detailCode = "contract_mismatch",
+            )
         }
-        val page = safeGet(pageUrl) ?: return VodResolveResult.Failure(lastError, "play page fetch")
-        if (page.status !in 200..299 || isChallenge(page)) {
-            return VodResolveResult.Failure(StreamResolveError.HTTP_FORBIDDEN, "play page blocked")
+        val page = when (val fetched = safeGet(pageUrl)) {
+            is FetchResult.Failure -> return fetched.toResolveFailure("play page fetch")
+            is FetchResult.Response -> fetched.response
         }
+        failureFromResponse(page, "play page")?.let { return it }
         val aggregateId = XingfanParser.parseAggregateId(page.body)
-            ?: return VodResolveResult.Failure(StreamResolveError.PARSE_ERROR, "missing aggregate id")
+            ?: return VodResolveResult.Failure(
+                StreamResolveError.PARSE_ERROR,
+                "missing aggregate id",
+                detailCode = "contract_mismatch",
+            )
 
         val resolveUrl = XingfanSiteProfile.RESOLVE_ENDPOINT + "?id=" + encodeQueryParam(aggregateId)
-        val resolved = safeGet(resolveUrl)
-            ?: return VodResolveResult.Failure(lastError, "resolve fetch")
-        if (resolved.status !in 200..299 || isChallenge(resolved)) {
-            return VodResolveResult.Failure(StreamResolveError.HTTP_FORBIDDEN, "resolve blocked")
+        val resolved = when (val fetched = safeGet(resolveUrl)) {
+            is FetchResult.Failure -> return fetched.toResolveFailure("resolve fetch")
+            is FetchResult.Response -> fetched.response
         }
+        failureFromResponse(resolved, "resolve")?.let { return it }
         val entries = parseResolveLines(resolved.body)
-            ?: return VodResolveResult.Failure(StreamResolveError.PARSE_ERROR, "resolve json invalid")
+            ?: return VodResolveResult.Failure(
+                StreamResolveError.PARSE_ERROR,
+                "resolve json invalid",
+                detailCode = "contract_mismatch",
+            )
 
         val candidates = XingfanParser.selectLines(entries)
         if (candidates.isEmpty()) {
-            return VodResolveResult.Failure(StreamResolveError.UNSUPPORTED_SOURCE, "no direct line")
+            return VodResolveResult.Failure(
+                StreamResolveError.UNSUPPORTED_SOURCE,
+                "no direct line",
+                detailCode = "empty_source",
+            )
         }
         val expiresAtMs = parseExpiresAtMs(resolved.body) ?: (clockMs() + fallbackTtlMs)
         return VodResolveResult.Success(
@@ -121,26 +142,73 @@ class XingfanSourceAdapter(
         return null
     }
 
-    private var lastError: StreamResolveError = StreamResolveError.NETWORK_ERROR
+    private sealed interface FetchResult {
+        data class Response(val response: XingfanHttpResult) : FetchResult
+        data class Failure(
+            val error: StreamResolveError,
+            val detailCode: String,
+            val message: String,
+        ) : FetchResult
+    }
 
-    private fun safeGet(url: String): XingfanHttpResult? = try {
-        fetcher.get(url)
+    /** 每次调用返回局部结果，不写入实例字段，实例可被并发解析复用。 */
+    private fun safeGet(url: String): FetchResult = try {
+        FetchResult.Response(fetcher.get(url))
     } catch (e: XingfanBodyTooLargeException) {
-        lastError = StreamResolveError.HTTP_RATE_LIMITED
         logSink.w(TAG) { "source response too large" }
-        null
+        FetchResult.Failure(StreamResolveError.PARSE_ERROR, "body_too_large", "source response too large")
     } catch (e: XingfanControlRejectedException) {
-        lastError = StreamResolveError.HTTP_FORBIDDEN
-        null
+        FetchResult.Failure(StreamResolveError.HTTP_FORBIDDEN, "safety_rejected", "source request rejected")
     } catch (e: java.net.SocketTimeoutException) {
-        lastError = StreamResolveError.NETWORK_ERROR
-        null
+        FetchResult.Failure(StreamResolveError.NETWORK_ERROR, "timeout", "source request timeout")
     } catch (e: java.io.IOException) {
-        lastError = StreamResolveError.NETWORK_ERROR
-        null
+        FetchResult.Failure(StreamResolveError.NETWORK_ERROR, "network_error", "source network failure")
     } catch (e: Exception) {
-        lastError = StreamResolveError.PARSE_ERROR
-        null
+        FetchResult.Failure(StreamResolveError.PARSE_ERROR, "parse_error", "source parse failure")
+    }
+
+    private fun FetchResult.Failure.toResolveFailure(message: String): VodResolveResult.Failure =
+        VodResolveResult.Failure(
+            error = error,
+            message = message,
+            detailCode = detailCode,
+        )
+
+    /** 非 2xx 与挑战页统一归一；2xx 正常响应返回 null。 */
+    private fun failureFromResponse(
+        response: XingfanHttpResult,
+        label: String,
+    ): VodResolveResult.Failure? {
+        val challenge = isChallenge(response)
+        if (response.status in 200..299 && !challenge) return null
+        val status = response.status
+        val (error, detail, message) = when {
+            challenge -> Triple(
+                StreamResolveError.HTTP_FORBIDDEN,
+                "safety_rejected",
+                "$label blocked",
+            )
+            status == 401 -> Triple(
+                StreamResolveError.AUTH_UNAVAILABLE,
+                "auth_unavailable",
+                "$label unauthorized",
+            )
+            status == 403 -> Triple(StreamResolveError.HTTP_FORBIDDEN, "http_forbidden", "$label blocked")
+            status == 404 -> Triple(StreamResolveError.HTTP_NOT_FOUND, "http_not_found", "$label not found")
+            status == 429 -> Triple(
+                StreamResolveError.HTTP_RATE_LIMITED,
+                "http_429",
+                "$label rate limited",
+            )
+            status in 500..599 -> Triple(StreamResolveError.NETWORK_ERROR, "http_5xx", "$label server error")
+            else -> Triple(StreamResolveError.NETWORK_ERROR, "http_error", "$label rejected")
+        }
+        return VodResolveResult.Failure(
+            error = error,
+            message = message,
+            httpCode = status.takeIf { it in 100..599 },
+            detailCode = detail,
+        )
     }
 
     private fun isChallenge(result: XingfanHttpResult): Boolean {

@@ -30,6 +30,12 @@ sealed interface PomoCatalogLoadResult {
     ) : PomoCatalogLoadResult
 }
 
+/** `fengbao` 直链解析结果；保留站点侧具体失败原因供适配器透传与诊断。 */
+sealed interface PomoDirectMediaResult {
+    data class Success(val mediaUrl: String) : PomoDirectMediaResult
+    data class Failure(val error: VodSiteError) : PomoDirectMediaResult
+}
+
 /** 异步来源请求的取消句柄。 */
 fun interface PomoSecondaryHandle {
     fun cancel()
@@ -520,11 +526,26 @@ class PomoCatalogLoader(
      * `fengbao` 的直链只从此加载器的内存索引读取；索引缺失时按引用里的稳定句柄重取一次
      * `auto_detail`，绝不把直链写回逻辑引用。
      */
-    fun resolveDirectMedia(ref: VodEpisodeRef): String? {
-        if (ref.siteKey != PomoSiteProfile.SITE_KEY) return null
-        if (ref.playPageUrl != null) return null
-        val handle = PomoParser.parseSourceId(ref.sourceId) ?: return null
-        if (handle.providerId != PomoSiteProfile.PROVIDER_FENGBAO) return null
+    fun resolveDirectMedia(ref: VodEpisodeRef): PomoDirectMediaResult {
+        if (ref.siteKey != PomoSiteProfile.SITE_KEY) {
+            return PomoDirectMediaResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "site"),
+            )
+        }
+        if (ref.playPageUrl != null) {
+            return PomoDirectMediaResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "directMedia"),
+            )
+        }
+        val handle = PomoParser.parseSourceId(ref.sourceId)
+            ?: return PomoDirectMediaResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "sourceId"),
+            )
+        if (handle.providerId != PomoSiteProfile.PROVIDER_FENGBAO) {
+            return PomoDirectMediaResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "provider"),
+            )
+        }
         val key = PomoParser.mediaKey(ref.sourceId, ref.episodeId)
         val cached = synchronized(lock) {
             val now = clockMs()
@@ -540,7 +561,15 @@ class PomoCatalogLoader(
             ?.asSequence()
             ?.mapNotNull { it.directMediaByEpisode[key] }
             ?.firstOrNull()
-        if (cachedMedia != null) return cachedMedia.takeIf(PomoSiteProfile::isDirectHlsUrl)
+        if (cachedMedia != null) {
+            return if (PomoSiteProfile.isDirectHlsUrl(cachedMedia)) {
+                PomoDirectMediaResult.Success(cachedMedia)
+            } else {
+                PomoDirectMediaResult.Failure(
+                    VodSiteError.TlsOrSafetyReject("direct media"),
+                )
+            }
+        }
 
         val result = loadAutoDetailInternal(
             workId = ref.workId,
@@ -549,12 +578,20 @@ class PomoCatalogLoader(
             providerId = handle.providerId,
             allowHalfOpenProbe = false,
         )
-        if (result !is PomoAutoDetailParseResult.Success) return null
-        return result.page.sources
+        if (result !is PomoAutoDetailParseResult.Success) {
+            return PomoDirectMediaResult.Failure(
+                (result as PomoAutoDetailParseResult.Failure).error,
+            )
+        }
+        val mediaUrl = result.page.sources
             .asSequence()
             .mapNotNull { it.directMediaByEpisode[key] }
             .firstOrNull()
-            ?.takeIf(PomoSiteProfile::isDirectHlsUrl)
+            ?: return PomoDirectMediaResult.Failure(VodSiteError.EmptyPlayableSources)
+        if (!PomoSiteProfile.isDirectHlsUrl(mediaUrl)) {
+            return PomoDirectMediaResult.Failure(VodSiteError.TlsOrSafetyReject("direct media"))
+        }
+        return PomoDirectMediaResult.Success(mediaUrl)
     }
 
     /** 静态解析播放页；xigua 的内联媒体由适配器二次提取再返回会话。 */
