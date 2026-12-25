@@ -246,6 +246,8 @@ object PlayerUiPreferences {
 
     private const val PREFS_NAME = "livetv_mobile_ui"
 
+    internal fun storeForBackup(context: Context): PlayerUiPreferenceStore = store(context)
+
     fun getLastPlayedChannelId(context: Context): String? =
         store(context).getLastPlayedChannelId()
 

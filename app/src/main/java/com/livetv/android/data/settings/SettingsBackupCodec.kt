@@ -1,0 +1,430 @@
+package com.livetv.android.data.settings
+
+import com.livetv.android.data.vod.VodMetadataConfigStore
+import com.livetv.android.ui.shared.PlayerUiPreferenceStore
+import com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle
+import com.livetv.android.util.VideoEnhanceMode
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+
+/** 纯设置配置导入预览（两阶段确认的第一阶段产物）。 */
+data class SettingsBackupPreview(
+    val schemaVersion: Int,
+    val exportedAtMs: Long,
+    val appVersionName: String,
+    val videoEnhanceMode: String? = null,
+    val vodVideoEnhanceMode: String? = null,
+    val adAutoMuteEnabled: Boolean? = null,
+    val loadingCharacterStyle: String? = null,
+    val vodMediaCacheMaxBytes: Long? = null,
+    val videoInfoVisible: Boolean? = null,
+    val cctvWebControlsVisible: Boolean? = null,
+    val autoCheckUpdateEnabled: Boolean? = null,
+    val hasTmdbToken: Boolean = false,
+    val tmdbToken: String? = null,
+    val hasCustomApiBaseUrl: Boolean = false,
+    val customApiBaseUrl: String? = null,
+    val hasCustomImageBaseUrl: Boolean = false,
+    val customImageBaseUrl: String? = null,
+    val skippedCount: Int = 0,
+) {
+    val applicableCount: Int
+        get() = listOfNotNull(
+            videoEnhanceMode,
+            vodVideoEnhanceMode,
+            adAutoMuteEnabled,
+            loadingCharacterStyle,
+            vodMediaCacheMaxBytes,
+            videoInfoVisible,
+            cctvWebControlsVisible,
+            autoCheckUpdateEnabled,
+        ).size +
+            (if (hasTmdbToken) 1 else 0) +
+            (if (hasCustomApiBaseUrl) 1 else 0) +
+            (if (hasCustomImageBaseUrl) 1 else 0)
+
+    val includesTmdbConfig: Boolean
+        get() = hasTmdbToken || hasCustomApiBaseUrl || hasCustomImageBaseUrl
+
+    val includesTmdbSecret: Boolean
+        get() = hasTmdbToken && !tmdbToken.isNullOrBlank()
+}
+
+sealed interface SettingsBackupParseResult {
+    data class Success(val preview: SettingsBackupPreview) : SettingsBackupParseResult
+    data class Failure(val reason: Reason) : SettingsBackupParseResult {
+        enum class Reason {
+            FILE_TOO_LARGE,
+            INVALID_JSON,
+            UNSUPPORTED_SCHEMA_VERSION,
+            EMPTY_PAYLOAD,
+        }
+    }
+}
+
+data class SettingsBackupApplyResult(
+    val appliedCount: Int,
+    val tmdbConfigChanged: Boolean,
+)
+
+/**
+ * 纯 Kotlin 设置配置编解码与校验器（零 Android 依赖，仅使用 `org.json`）。
+ *
+ * 白名单仅覆盖 10 项纯用户设置（7 项 `playerUi` + 3 项 `vodMetadata`）；
+ * 用户资产、运行态、调试态与设备标识严格排除。
+ */
+internal object SettingsBackupCodec {
+
+    const val SCHEMA_VERSION: Int = 1
+    const val MAX_IMPORT_BYTES: Int = 256 * 1024
+
+    private const val FIELD_SCHEMA_VERSION = "schemaVersion"
+    private const val FIELD_EXPORTED_AT_MS = "exportedAtMs"
+    private const val FIELD_APP_VERSION_NAME = "appVersionName"
+    private const val FIELD_PLAYER_UI = "playerUi"
+    private const val FIELD_VOD_METADATA = "vodMetadata"
+
+    private const val KEY_TMDB_TOKEN = "tmdb_read_access_token"
+    private const val KEY_CUSTOM_API_BASE_URL = "tmdb_custom_api_base_url"
+    private const val KEY_CUSTOM_IMAGE_BASE_URL = "tmdb_custom_image_base_url"
+
+    private val VALID_ENHANCE_VALUES: Set<String> = VideoEnhanceMode.entries.map { it.storageValue }.toSet()
+    private val VALID_LOADING_STYLES: Set<String> = LoadingCharacterStyle.entries.map { it.storageValue }.toSet()
+
+    fun exportJson(
+        playerUiStore: PlayerUiPreferenceStore,
+        metadataStore: VodMetadataConfigStore,
+        appVersionName: String,
+        nowMs: Long = System.currentTimeMillis(),
+    ): String {
+        val playerUi = JSONObject().apply {
+            put(PlayerUiPreferenceStore.KEY_VIDEO_ENHANCE_MODE, playerUiStore.getVideoEnhanceModeStorageValue())
+            put(PlayerUiPreferenceStore.KEY_VOD_VIDEO_ENHANCE_MODE, playerUiStore.getVodVideoEnhanceModeStorageValue())
+            put(PlayerUiPreferenceStore.KEY_AD_AUTO_MUTE_ENABLED, playerUiStore.isAdAutoMuteEnabled())
+            put(PlayerUiPreferenceStore.KEY_LOADING_CHARACTER_STYLE, playerUiStore.getLoadingCharacterStyleStorageValue())
+            put(PlayerUiPreferenceStore.KEY_VOD_MEDIA_CACHE_MAX_BYTES, playerUiStore.getVodMediaCacheMaxBytes())
+            put(PlayerUiPreferenceStore.KEY_VIDEO_INFO_VISIBLE, playerUiStore.isVideoInfoVisible())
+            put(PlayerUiPreferenceStore.KEY_CCTV_WEB_CONTROLS_VISIBLE, playerUiStore.isCctvWebControlsVisible())
+            put(PlayerUiPreferenceStore.KEY_AUTO_CHECK_UPDATE_ENABLED, playerUiStore.isAutoCheckUpdateEnabled())
+        }
+        val vodMetadata = JSONObject().apply {
+            put(KEY_TMDB_TOKEN, metadataStore.getTmdbReadAccessToken() ?: JSONObject.NULL)
+            put(KEY_CUSTOM_API_BASE_URL, metadataStore.getCustomApiBaseUrl() ?: JSONObject.NULL)
+            put(KEY_CUSTOM_IMAGE_BASE_URL, metadataStore.getCustomImageBaseUrl() ?: JSONObject.NULL)
+        }
+        val root = JSONObject().apply {
+            put(FIELD_SCHEMA_VERSION, SCHEMA_VERSION)
+            put(FIELD_EXPORTED_AT_MS, nowMs)
+            put(FIELD_APP_VERSION_NAME, appVersionName)
+            put(FIELD_PLAYER_UI, playerUi)
+            put(FIELD_VOD_METADATA, vodMetadata)
+        }
+        return root.toString(2)
+    }
+
+    /** 流式读取输入字节，超过 [maxBytes] 立即返回 null，防止 OOM。 */
+    fun readBoundedUtf8(input: InputStream, maxBytes: Int = MAX_IMPORT_BYTES): String? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buf)
+            if (read < 0) break
+            total += read
+            if (total > maxBytes) return null
+            out.write(buf, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    fun parseImport(rawJson: String): SettingsBackupParseResult {
+        if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_IMPORT_BYTES) {
+            return SettingsBackupParseResult.Failure(SettingsBackupParseResult.Failure.Reason.FILE_TOO_LARGE)
+        }
+        val root = try {
+            JSONObject(rawJson)
+        } catch (_: Throwable) {
+            return SettingsBackupParseResult.Failure(SettingsBackupParseResult.Failure.Reason.INVALID_JSON)
+        }
+        val schemaVal = root.opt(FIELD_SCHEMA_VERSION)
+        val schemaVersion = when (schemaVal) {
+            is Int -> schemaVal
+            is Long -> schemaVal.toInt()
+            else -> -1
+        }
+        if (schemaVersion <= 0 || schemaVersion > SCHEMA_VERSION) {
+            return SettingsBackupParseResult.Failure(
+                SettingsBackupParseResult.Failure.Reason.UNSUPPORTED_SCHEMA_VERSION,
+            )
+        }
+
+        val exportedAtMs = (root.opt(FIELD_EXPORTED_AT_MS) as? Number)?.toLong() ?: 0L
+        val appVersionName = (root.opt(FIELD_APP_VERSION_NAME) as? String).orEmpty()
+
+        var skipped = 0
+        var videoEnhanceMode: String? = null
+        var vodVideoEnhanceMode: String? = null
+        var adAutoMuteEnabled: Boolean? = null
+        var loadingCharacterStyle: String? = null
+        var vodMediaCacheMaxBytes: Long? = null
+        var videoInfoVisible: Boolean? = null
+        var cctvWebControlsVisible: Boolean? = null
+        var autoCheckUpdateEnabled: Boolean? = null
+
+        var hasTmdbToken = false
+        var tmdbToken: String? = null
+        var hasCustomApiBaseUrl = false
+        var customApiBaseUrl: String? = null
+        var hasCustomImageBaseUrl = false
+        var customImageBaseUrl: String? = null
+
+        // 顶层未知或黑名单键计入 skipped
+        val topKeys = root.keys()
+        while (topKeys.hasNext()) {
+            val k = topKeys.next()
+            if (k !in setOf(
+                    FIELD_SCHEMA_VERSION,
+                    FIELD_EXPORTED_AT_MS,
+                    FIELD_APP_VERSION_NAME,
+                    FIELD_PLAYER_UI,
+                    FIELD_VOD_METADATA,
+                )
+            ) {
+                skipped += 1
+            }
+        }
+
+        if (root.has(FIELD_PLAYER_UI)) {
+            val uiObj = root.optJSONObject(FIELD_PLAYER_UI)
+            if (uiObj == null) {
+                skipped += 1
+            } else {
+                val keys = uiObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val raw = uiObj.opt(key)
+                    when (key) {
+                        PlayerUiPreferenceStore.KEY_VIDEO_ENHANCE_MODE -> {
+                            val s = raw as? String
+                            if (s != null && s in VALID_ENHANCE_VALUES) {
+                                videoEnhanceMode = s
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        PlayerUiPreferenceStore.KEY_VOD_VIDEO_ENHANCE_MODE -> {
+                            val s = raw as? String
+                            if (s != null && s in VALID_ENHANCE_VALUES) {
+                                vodVideoEnhanceMode = s
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        PlayerUiPreferenceStore.KEY_AD_AUTO_MUTE_ENABLED -> {
+                            if (raw is Boolean) adAutoMuteEnabled = raw else skipped += 1
+                        }
+
+                        PlayerUiPreferenceStore.KEY_LOADING_CHARACTER_STYLE -> {
+                            val s = raw as? String
+                            if (s != null && s in VALID_LOADING_STYLES) {
+                                loadingCharacterStyle = s
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        PlayerUiPreferenceStore.KEY_VOD_MEDIA_CACHE_MAX_BYTES -> {
+                            val num = when (raw) {
+                                is Int -> raw.toLong()
+                                is Long -> raw
+                                else -> null
+                            }
+                            if (num != null && num in PlayerUiPreferenceStore.MOBILE_VOD_CACHE_QUOTA_OPTIONS) {
+                                vodMediaCacheMaxBytes = num
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        PlayerUiPreferenceStore.KEY_VIDEO_INFO_VISIBLE -> {
+                            if (raw is Boolean) videoInfoVisible = raw else skipped += 1
+                        }
+
+                        PlayerUiPreferenceStore.KEY_CCTV_WEB_CONTROLS_VISIBLE -> {
+                            if (raw is Boolean) cctvWebControlsVisible = raw else skipped += 1
+                        }
+
+                        PlayerUiPreferenceStore.KEY_AUTO_CHECK_UPDATE_ENABLED -> {
+                            if (raw is Boolean) autoCheckUpdateEnabled = raw else skipped += 1
+                        }
+
+                        else -> skipped += 1
+                    }
+                }
+            }
+        }
+
+        if (root.has(FIELD_VOD_METADATA)) {
+            val metaObj = root.optJSONObject(FIELD_VOD_METADATA)
+            if (metaObj == null) {
+                skipped += 1
+            } else {
+                val keys = metaObj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val raw = metaObj.opt(key)
+                    when (key) {
+                        KEY_TMDB_TOKEN -> {
+                            if (raw == null || raw === JSONObject.NULL) {
+                                hasTmdbToken = true
+                                tmdbToken = null
+                            } else if (raw is String) {
+                                hasTmdbToken = true
+                                tmdbToken = raw.trim().takeIf { it.isNotEmpty() }
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        KEY_CUSTOM_API_BASE_URL -> {
+                            if (raw == null || raw === JSONObject.NULL) {
+                                hasCustomApiBaseUrl = true
+                                customApiBaseUrl = null
+                            } else if (raw is String) {
+                                val trimmed = raw.trim()
+                                if (trimmed.isEmpty()) {
+                                    hasCustomApiBaseUrl = true
+                                    customApiBaseUrl = null
+                                } else {
+                                    val safe = VodMetadataConfigStore.sanitizeBaseUrl(trimmed)
+                                    if (safe != null) {
+                                        hasCustomApiBaseUrl = true
+                                        customApiBaseUrl = safe
+                                    } else {
+                                        skipped += 1
+                                    }
+                                }
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        KEY_CUSTOM_IMAGE_BASE_URL -> {
+                            if (raw == null || raw === JSONObject.NULL) {
+                                hasCustomImageBaseUrl = true
+                                customImageBaseUrl = null
+                            } else if (raw is String) {
+                                val trimmed = raw.trim()
+                                if (trimmed.isEmpty()) {
+                                    hasCustomImageBaseUrl = true
+                                    customImageBaseUrl = null
+                                } else {
+                                    val safe = VodMetadataConfigStore.sanitizeBaseUrl(trimmed)
+                                    if (safe != null) {
+                                        hasCustomImageBaseUrl = true
+                                        customImageBaseUrl = safe
+                                    } else {
+                                        skipped += 1
+                                    }
+                                }
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        else -> skipped += 1
+                    }
+                }
+            }
+        }
+
+        val preview = SettingsBackupPreview(
+            schemaVersion = schemaVersion,
+            exportedAtMs = exportedAtMs,
+            appVersionName = appVersionName,
+            videoEnhanceMode = videoEnhanceMode,
+            vodVideoEnhanceMode = vodVideoEnhanceMode,
+            adAutoMuteEnabled = adAutoMuteEnabled,
+            loadingCharacterStyle = loadingCharacterStyle,
+            vodMediaCacheMaxBytes = vodMediaCacheMaxBytes,
+            videoInfoVisible = videoInfoVisible,
+            cctvWebControlsVisible = cctvWebControlsVisible,
+            autoCheckUpdateEnabled = autoCheckUpdateEnabled,
+            hasTmdbToken = hasTmdbToken,
+            tmdbToken = tmdbToken,
+            hasCustomApiBaseUrl = hasCustomApiBaseUrl,
+            customApiBaseUrl = customApiBaseUrl,
+            hasCustomImageBaseUrl = hasCustomImageBaseUrl,
+            customImageBaseUrl = customImageBaseUrl,
+            skippedCount = skipped,
+        )
+        if (preview.applicableCount == 0 && skipped == 0) {
+            return SettingsBackupParseResult.Failure(SettingsBackupParseResult.Failure.Reason.EMPTY_PAYLOAD)
+        }
+        return SettingsBackupParseResult.Success(preview)
+    }
+
+    fun applyImport(
+        preview: SettingsBackupPreview,
+        playerUiStore: PlayerUiPreferenceStore,
+        metadataStore: VodMetadataConfigStore,
+    ): SettingsBackupApplyResult {
+        var applied = 0
+        preview.videoEnhanceMode?.let {
+            playerUiStore.setVideoEnhanceModeStorageValue(it)
+            applied += 1
+        }
+        preview.vodVideoEnhanceMode?.let {
+            playerUiStore.setVodVideoEnhanceModeStorageValue(it)
+            applied += 1
+        }
+        preview.adAutoMuteEnabled?.let {
+            playerUiStore.setAdAutoMuteEnabled(it)
+            applied += 1
+        }
+        preview.loadingCharacterStyle?.let {
+            playerUiStore.setLoadingCharacterStyleStorageValue(it)
+            applied += 1
+        }
+        preview.vodMediaCacheMaxBytes?.let {
+            playerUiStore.setVodMediaCacheMaxBytes(it)
+            applied += 1
+        }
+        preview.videoInfoVisible?.let {
+            playerUiStore.setVideoInfoVisible(it)
+            applied += 1
+        }
+        preview.cctvWebControlsVisible?.let {
+            playerUiStore.setCctvWebControlsVisible(it)
+            applied += 1
+        }
+        preview.autoCheckUpdateEnabled?.let {
+            playerUiStore.setAutoCheckUpdateEnabled(it)
+            applied += 1
+        }
+
+        var tmdbChanged = false
+        if (preview.hasTmdbToken) {
+            val before = metadataStore.getTmdbReadAccessToken()
+            metadataStore.setTmdbReadAccessToken(preview.tmdbToken)
+            if (before != metadataStore.getTmdbReadAccessToken()) tmdbChanged = true
+            applied += 1
+        }
+        if (preview.hasCustomApiBaseUrl) {
+            val before = metadataStore.getCustomApiBaseUrl()
+            metadataStore.setCustomApiBaseUrl(preview.customApiBaseUrl)
+            if (before != metadataStore.getCustomApiBaseUrl()) tmdbChanged = true
+            applied += 1
+        }
+        if (preview.hasCustomImageBaseUrl) {
+            val before = metadataStore.getCustomImageBaseUrl()
+            metadataStore.setCustomImageBaseUrl(preview.customImageBaseUrl)
+            if (before != metadataStore.getCustomImageBaseUrl()) tmdbChanged = true
+            applied += 1
+        }
+        return SettingsBackupApplyResult(appliedCount = applied, tmdbConfigChanged = tmdbChanged)
+    }
+}

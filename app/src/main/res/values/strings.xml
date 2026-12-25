@@ -340,6 +340,24 @@
     <string name="vod_seek_release_to_cancel">松手取消</string>
     <!-- 设置 → 缓存管理（一级总览 & 二级详情） -->
     <string name="mobile_cache_mgmt_title">缓存管理</string>
+    <string name="mobile_settings_backup_export_title">导出设置配置</string>
+    <string name="mobile_settings_backup_export_desc">保存纯设置与 TMDB 配置到本地 JSON 文件</string>
+    <string name="mobile_settings_backup_import_title">导入设置配置</string>
+    <string name="mobile_settings_backup_import_desc">从本地 JSON 备份恢复设置（导入前先预览确认）</string>
+    <string name="mobile_settings_backup_no_picker">未找到系统文件选择器，无法操作</string>
+    <string name="mobile_settings_backup_export_success">已导出设置配置（包含 TMDB 密钥，请妥善保管）</string>
+    <string name="mobile_settings_backup_export_failed">导出设置配置失败，请重试</string>
+    <string name="mobile_settings_backup_import_read_failed">读取配置文件失败，请重试</string>
+    <string name="mobile_settings_backup_import_too_large">文件超过 256 KB 上限，已取消导入</string>
+    <string name="mobile_settings_backup_import_invalid_json">配置文件格式无效，未修改当前设置</string>
+    <string name="mobile_settings_backup_import_unsupported_version">不支持的配置文件版本，未修改当前设置</string>
+    <string name="mobile_settings_backup_import_empty">配置文件中没有可应用的有效设置项</string>
+    <string name="mobile_settings_backup_import_tmdb_included">包含 TMDB 配置（含密钥，请妥善保管）</string>
+    <string name="mobile_settings_backup_import_tmdb_omitted">不包含 TMDB 配置（保持当前值不变）</string>
+    <string name="mobile_settings_backup_import_confirm_title">确认导入设置配置？</string>
+    <string name="mobile_settings_backup_import_confirm_message">将应用 %1$d 项设置，跳过 %2$d 项未知或无效字段。\n%3$s</string>
+    <string name="mobile_settings_backup_import_confirm_action">确认导入</string>
+    <string name="mobile_settings_backup_import_success">已导入 %1$d 项设置</string>
     <string name="mobile_cache_current_usage">当前缓存占用</string>
     <string name="mobile_cache_active_hint">其中播放中占用 %1$s，清理时自动跳过</string>
     <string name="mobile_cache_cat_vod">点播媒体缓存</string>

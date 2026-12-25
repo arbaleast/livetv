@@ -280,6 +280,7 @@ class TvThemeGuardTest {
             "${mobileRoot}MobileCacheManagementActivity.kt",
             "${mobileRoot}MobileVodCacheDetailActivity.kt",
             "${mobileRoot}MobileAppDialogs.kt",
+            "${mobileRoot}MobileSettingsBackupController.kt",
         )
         val touchedMobile = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
             .filter { it.startsWith(mobileRoot) && it !in allowedMobile }
