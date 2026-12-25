@@ -379,4 +379,28 @@ class Ncat22CatalogLoaderAndAdapterTest {
             ),
         )
     }
+
+    @Test
+    fun `adapter maps rate limit and server errors with diagnostics`() {
+        for ((code, expectedError) in listOf(
+            401 to StreamResolveError.AUTH_UNAVAILABLE,
+            429 to StreamResolveError.HTTP_RATE_LIMITED,
+            500 to StreamResolveError.NETWORK_ERROR,
+            503 to StreamResolveError.NETWORK_ERROR,
+        )) {
+            val server = FakePinnedServer()
+            server.enqueueRaw(httpBytes(statusLine = "$code Error"))
+            val result = Ncat22SourceAdapter(
+                Ncat22CatalogLoader(PinnedHttp1ControlClient(server)),
+            ).resolve(ref()) as VodResolveResult.Failure
+            assertEquals("http $code", expectedError, result.error)
+            assertEquals("http $code", code, result.httpCode)
+            val expectedDetail = when (code) {
+                401 -> "auth_unavailable"
+                429 -> "http_429"
+                else -> "http_5xx"
+            }
+            assertEquals("http $code", expectedDetail, result.detailCode)
+        }
+    }
 }

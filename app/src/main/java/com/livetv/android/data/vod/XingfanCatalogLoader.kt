@@ -39,7 +39,10 @@ class XingfanCatalogLoader(
             return VodPageResult.PageError(page, VodLoadError.PARSE)
         }
         val url = XingfanSiteProfile.pageUrl(categoryId, page)
-        val result = safeGet(url) ?: return VodPageResult.PageError(page, lastError)
+        val result = when (val fetched = safeGet(url)) {
+            is FetchResult.Failure -> return VodPageResult.PageError(page, fetched.error)
+            is FetchResult.Response -> fetched.response
+        }
         if (result.status !in 200..299 || isChallenge(result)) {
             return VodPageResult.PageError(page, VodLoadError.UPSTREAM)
         }
@@ -47,7 +50,10 @@ class XingfanCatalogLoader(
     }
 
     fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult {
-        val result = safeGet(detailPageUrl) ?: return VodDetailResult.Failure(lastError)
+        val result = when (val fetched = safeGet(detailPageUrl)) {
+            is FetchResult.Failure -> return VodDetailResult.Failure(fetched.error)
+            is FetchResult.Response -> fetched.response
+        }
         if (result.status !in 200..299 || isChallenge(result)) {
             return VodDetailResult.Failure(VodLoadError.UPSTREAM)
         }
@@ -66,33 +72,35 @@ class XingfanCatalogLoader(
             return VodSearchPageResult.PageError(page.coerceAtLeast(1), VodLoadError.PARSE)
         }
         val url = XingfanSiteProfile.searchPageUrl(normalized, page)
-        val result = safeGet(url) ?: return VodSearchPageResult.PageError(page, lastError)
+        val result = when (val fetched = safeGet(url)) {
+            is FetchResult.Failure -> return VodSearchPageResult.PageError(page, fetched.error)
+            is FetchResult.Response -> fetched.response
+        }
         if (result.status !in 200..299 || isChallenge(result)) {
             return VodSearchPageResult.PageError(page, VodLoadError.UPSTREAM)
         }
         return XingfanParser.parseSearchPage(result.body, XingfanSiteProfile.SITE_KEY, page)
     }
 
-    private var lastError: VodLoadError = VodLoadError.NETWORK
+    private sealed interface FetchResult {
+        data class Response(val response: XingfanHttpResult) : FetchResult
+        data class Failure(val error: VodLoadError) : FetchResult
+    }
 
-    private fun safeGet(url: String): XingfanHttpResult? = try {
-        fetcher.get(url)
+    /** 每次调用返回局部结果，不写入实例字段，实例可被并发请求复用。 */
+    private fun safeGet(url: String): FetchResult = try {
+        FetchResult.Response(fetcher.get(url))
     } catch (e: XingfanBodyTooLargeException) {
-        lastError = VodLoadError.UPSTREAM
         logSink.w(TAG) { "catalog response too large" }
-        null
+        FetchResult.Failure(VodLoadError.UPSTREAM)
     } catch (e: XingfanControlRejectedException) {
-        lastError = VodLoadError.UPSTREAM
-        null
+        FetchResult.Failure(VodLoadError.UPSTREAM)
     } catch (e: java.net.SocketTimeoutException) {
-        lastError = VodLoadError.TIMEOUT
-        null
+        FetchResult.Failure(VodLoadError.TIMEOUT)
     } catch (e: java.io.IOException) {
-        lastError = VodLoadError.NETWORK
-        null
+        FetchResult.Failure(VodLoadError.NETWORK)
     } catch (e: Exception) {
-        lastError = VodLoadError.PARSE
-        null
+        FetchResult.Failure(VodLoadError.PARSE)
     }
 
     /** 挑战页：非 2xx 由调用方分级；此处识别 200 假页面（cf-mitigated 头 / Just a moment 正文）。 */

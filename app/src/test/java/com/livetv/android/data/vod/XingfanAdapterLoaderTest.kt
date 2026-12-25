@@ -160,6 +160,97 @@ class XingfanAdapterLoaderTest {
         assertEquals(null, a.parseResolveLines("""{}"""))
     }
 
+    @Test
+    fun `adapter maps http statuses into graded failures with diagnostic codes`() {
+        val expectations = listOf(
+            Triple(401, StreamResolveError.AUTH_UNAVAILABLE, "auth_unavailable"),
+            Triple(403, StreamResolveError.HTTP_FORBIDDEN, "http_forbidden"),
+            Triple(404, StreamResolveError.HTTP_NOT_FOUND, "http_not_found"),
+            Triple(429, StreamResolveError.HTTP_RATE_LIMITED, "http_429"),
+            Triple(500, StreamResolveError.NETWORK_ERROR, "http_5xx"),
+            Triple(502, StreamResolveError.NETWORK_ERROR, "http_5xx"),
+            Triple(503, StreamResolveError.NETWORK_ERROR, "http_5xx"),
+        )
+        for ((status, expectedError, expectedDetail) in expectations) {
+            val result = adapter(
+                fetcherOf(ref().playPageUrl!! to XingfanHttpResult(status, "", emptyMap())),
+            ).resolve(ref())
+            assertTrue("status=$status", result is VodResolveResult.Failure)
+            result as VodResolveResult.Failure
+            assertEquals("status=$status", expectedError, result.error)
+            assertEquals("status=$status", expectedDetail, result.detailCode)
+            assertEquals("status=$status", status, result.httpCode)
+        }
+    }
+
+    @Test
+    fun `adapter maps challenge and transport failures without leaking`() {
+        val ref = ref()
+        val challenge = adapter(
+            fetcherOf(ref.playPageUrl!! to XingfanHttpResult(200, "Just a moment", emptyMap())),
+        ).resolve(ref) as VodResolveResult.Failure
+        assertEquals(StreamResolveError.HTTP_FORBIDDEN, challenge.error)
+        assertEquals("safety_rejected", challenge.detailCode)
+
+        val rejected = adapter(
+            XingfanHttpFetcher { throw XingfanControlRejectedException("blocked") },
+        ).resolve(ref) as VodResolveResult.Failure
+        assertEquals(StreamResolveError.HTTP_FORBIDDEN, rejected.error)
+        assertEquals("safety_rejected", rejected.detailCode)
+        assertEquals(null, rejected.httpCode)
+        assertFalse(rejected.message.contains("blocked"))
+
+        val tooLarge = adapter(
+            XingfanHttpFetcher { throw XingfanBodyTooLargeException() },
+        ).resolve(ref) as VodResolveResult.Failure
+        assertEquals(StreamResolveError.PARSE_ERROR, tooLarge.error)
+        assertEquals("body_too_large", tooLarge.detailCode)
+
+        val timeout = adapter(
+            XingfanHttpFetcher { throw java.net.SocketTimeoutException() },
+        ).resolve(ref) as VodResolveResult.Failure
+        assertEquals(StreamResolveError.NETWORK_ERROR, timeout.error)
+        assertEquals("timeout", timeout.detailCode)
+
+        val io = adapter(
+            XingfanHttpFetcher { throw java.io.IOException() },
+        ).resolve(ref) as VodResolveResult.Failure
+        assertEquals(StreamResolveError.NETWORK_ERROR, io.error)
+        assertEquals("network_error", io.detailCode)
+    }
+
+    @Test
+    fun `concurrent resolves with different statuses never cross contaminate`() {
+        val refA = ref().copy(workId = "a", playPageUrl = "https://www.xingfan.cc/xijupian/a/1-1.html")
+        val refB = ref().copy(workId = "b", playPageUrl = "https://www.xingfan.cc/xijupian/b/1-1.html")
+        val started = java.util.concurrent.CountDownLatch(2)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val fetcher = XingfanHttpFetcher { url ->
+            started.countDown()
+            release.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            if (url.contains("/a/")) XingfanHttpResult(404, "", emptyMap())
+            else XingfanHttpResult(500, "", emptyMap())
+        }
+        val shared = adapter(fetcher)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val futureA = pool.submit(java.util.concurrent.Callable { shared.resolve(refA) })
+            val futureB = pool.submit(java.util.concurrent.Callable { shared.resolve(refB) })
+            assertTrue(started.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            release.countDown()
+            val a = futureA.get(2, java.util.concurrent.TimeUnit.SECONDS) as VodResolveResult.Failure
+            val b = futureB.get(2, java.util.concurrent.TimeUnit.SECONDS) as VodResolveResult.Failure
+            assertEquals(StreamResolveError.HTTP_NOT_FOUND, a.error)
+            assertEquals(404, a.httpCode)
+            assertEquals("http_not_found", a.detailCode)
+            assertEquals(StreamResolveError.NETWORK_ERROR, b.error)
+            assertEquals(500, b.httpCode)
+            assertEquals("http_5xx", b.detailCode)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
     private fun categoryCard(path: String, title: String) =
         """<div class="proto-rim group"><a href="$path" title="$title"><img src="https://post.example.test/a.jpg"/></a></div>"""
 

@@ -1379,19 +1379,6 @@ class VodPlayerActivity : AppCompatActivity() {
             if (VodEndedAction.BACK in actions) View.VISIBLE else View.GONE
     }
 
-    private fun toStreamResolveError(error: PlaybackError): StreamResolveError = when (error) {
-        PlaybackError.Network -> StreamResolveError.NETWORK_ERROR
-        is PlaybackError.HttpStatus -> when (error.code) {
-            403 -> StreamResolveError.HTTP_FORBIDDEN
-            404 -> StreamResolveError.HTTP_NOT_FOUND
-            429 -> StreamResolveError.HTTP_RATE_LIMITED
-            else -> StreamResolveError.UNSUPPORTED_SOURCE
-        }
-        PlaybackError.SourceParsing -> StreamResolveError.PARSE_ERROR
-        PlaybackError.Timeout -> StreamResolveError.NETWORK_ERROR
-        is PlaybackError.Unknown -> StreamResolveError.PARSE_ERROR
-    }
-
     /** 返回键与顶栏返回钮共用：严格按锁屏拦截 > 关抽屉 > 退回 L2 详情页。 */
     private fun handleBack() {
         val result = VodBackStackPolicy.resolve(

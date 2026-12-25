@@ -43,6 +43,8 @@ import com.livetv.android.domain.vod.VodTtffRecorder
 import com.livetv.android.domain.vod.VodTraceRecorder
 import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodTraceStage
+import com.livetv.android.domain.vod.httpCodeOrNull
+import com.livetv.android.domain.vod.traceErrorClass
 import com.livetv.android.domain.vod.VodWorkLookupSummary
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.player.PlaybackError
@@ -214,6 +216,8 @@ internal class VodPlaybackCoordinator(
     private var resolvedPlayableIndex: VodEpisodePlayableIndex? = playableIndex
     private var resolvedEpisodeCandidates: List<VodPlayCandidate> = emptyList()
     private var activeEpisodeRef: VodEpisodeRef? = null
+    private var entrySiteKey: String? = null
+    private var pendingResolveFailureGeneration: Long = 0L
     private var currentIndex: Int = 0
     private var currentEpisodeNumber: Int = 1
     private var activeSession: Long = 0L
@@ -275,6 +279,8 @@ internal class VodPlaybackCoordinator(
             target: VodAutoSourceCandidate,
             startPositionMs: Long,
         ) {
+            pendingResolveFailureGeneration = 0L
+            entrySiteKey = null
             flushPlayedDuration()
             statsTracker.resetForNewPlayback(resetTotal = true)
             callbacks.onStartupEvent(
@@ -375,6 +381,11 @@ internal class VodPlaybackCoordinator(
                 }
             }
         }
+        playerManager.onVodResolveFailed = { generation, failure, elapsedMs ->
+            if (generation > 0L && sessionPlanner.isCurrent(generation) && terminalFailure == null) {
+                recordResolveFailure(generation, failure, elapsedMs)
+            }
+        }
     }
 
     fun currentEpisodeIndex(): Int = currentIndex
@@ -402,6 +413,8 @@ internal class VodPlaybackCoordinator(
         hasRenderedFirstFrame = false
         firstFrameLocked = false
         terminalFailure = null
+        entrySiteKey = null
+        pendingResolveFailureGeneration = 0L
         lineCandidates = emptyList()
         activeLineIndex = -1
         refetchGeneration = 0L
@@ -429,6 +442,7 @@ internal class VodPlaybackCoordinator(
 
         val resolvedRef = resolveEpisodeRefForIndex(episodeNumber, episode.ref)
         val entrySite = resolvedRef.siteKey.trim().lowercase()
+        entrySiteKey = entrySite
         val isMetadataEntry = entrySite == "tmdb"
         val gateOpen = isMetadataEntry || runCatching {
             VodHostWiring.siteRegistry.isEnabled(entrySite)
@@ -472,6 +486,8 @@ internal class VodPlaybackCoordinator(
         session: Long,
         sourceLabel: String,
     ) {
+        pendingResolveFailureGeneration = 0L
+        entrySiteKey = null
         callbacks.onStartupEvent(
             com.livetv.android.domain.vod.ui.VodStartupEvent.LineConnecting(
                 generation = session,
@@ -775,10 +791,12 @@ internal class VodPlaybackCoordinator(
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
             sessionId = traceSessionId,
-            siteKey = activeEpisodeRef?.siteKey,
+            siteKey = traceSiteKey(),
             droppedReason = "session_released",
             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
         )
+        pendingResolveFailureGeneration = 0L
+        entrySiteKey = null
         sessionPlanner.cancelSession()
         activeLookupToken?.cancel()
         activeLookupToken = null
@@ -810,6 +828,26 @@ internal class VodPlaybackCoordinator(
         activeLookupFuture = null
     }
 
+    private fun traceSiteKey(): String? = activeEpisodeRef?.siteKey ?: entrySiteKey
+
+    private fun recordResolveFailure(
+        generation: Long,
+        failure: VodResolveResult.Failure,
+        elapsedMs: Long,
+    ) {
+        pendingResolveFailureGeneration = generation
+        VodTraceRecorder.record(
+            stage = VodTraceStage.C,
+            sessionId = traceSessionId,
+            generation = generation.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+            siteKey = traceSiteKey(),
+            httpCode = failure.httpCodeOrNull(),
+            errorClass = failure.traceErrorClass(),
+            droppedReason = "resolve_failed",
+            durationMs = elapsedMs.coerceAtLeast(0L),
+        )
+    }
+
     /** 严格终态：取消看门狗、取消在途 B/C 准备并停播清列，最后记录真实故障并通知 UI。 */
     private fun terminalCleanup(reason: String, failure: VodFatalFailure) {
         if (terminalFailure != null) return
@@ -822,11 +860,13 @@ internal class VodPlaybackCoordinator(
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
             sessionId = traceSessionId,
-            siteKey = activeEpisodeRef?.siteKey,
+            siteKey = traceSiteKey(),
             errorClass = failure.causeClass ?: "network_error",
             droppedReason = failure.terminalReason,
             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
         )
+        pendingResolveFailureGeneration = 0L
+        entrySiteKey = null
         callbacks.onFatalError(reason, failure)
     }
 
@@ -857,6 +897,7 @@ internal class VodPlaybackCoordinator(
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun skipCurrentLine(): VodFailoverDecision {
         nextEpisodePrefetcher.cancel()
+        pendingResolveFailureGeneration = 0L
         return failoverController.skipCurrentCandidate(
             positionMs = positionProvider(),
             newDurationMs = durationProvider(),
@@ -865,9 +906,10 @@ internal class VodPlaybackCoordinator(
             VodTraceRecorder.record(
                 stage = VodTraceStage.E,
                 sessionId = traceSessionId,
-                siteKey = activeEpisodeRef?.siteKey,
+                siteKey = traceSiteKey(),
                 droppedReason = "skip_line",
             )
+            entrySiteKey = null
         }
     }
 
@@ -913,6 +955,9 @@ internal class VodPlaybackCoordinator(
         if (generation <= 0L || !sessionPlanner.isCurrent(generation) || terminalFailure != null) {
             return false
         }
+        val pendingResolveGeneration = pendingResolveFailureGeneration
+        pendingResolveFailureGeneration = 0L
+        val isResolveFailure = pendingResolveGeneration == generation
         statsTracker.onPlaybackError()
         if (fatal && progressiveSessionActive && !hasRenderedFirstFrame) {
             val session = activeSession
@@ -956,14 +1001,16 @@ internal class VodPlaybackCoordinator(
             PlaybackError.SourceParsing -> "parse_error"
             is PlaybackError.Unknown -> "player_error"
         }
-        VodTraceRecorder.record(
-            stage = VodTraceStage.D,
-            sessionId = traceSessionId,
-            siteKey = activeEpisodeRef?.siteKey,
-            errorClass = traceError,
-            droppedReason = if (fatal) "playback_fatal" else "playback_error",
-            durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
-        )
+        if (!isResolveFailure) {
+            VodTraceRecorder.record(
+                stage = VodTraceStage.D,
+                sessionId = traceSessionId,
+                siteKey = traceSiteKey(),
+                errorClass = traceError,
+                droppedReason = if (fatal) "playback_fatal" else "playback_error",
+                durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
+            )
+        }
         val trigger = when (error) {
             is PlaybackError.HttpStatus, PlaybackError.Network ->
                 VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK
@@ -1008,7 +1055,7 @@ internal class VodPlaybackCoordinator(
         VodTraceRecorder.record(
             stage = VodTraceStage.D,
             sessionId = traceSessionId,
-            siteKey = activeEpisodeRef?.siteKey,
+            siteKey = traceSiteKey(),
             errorClass = "ok",
             droppedReason = "first_frame",
             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
@@ -1056,10 +1103,12 @@ internal class VodPlaybackCoordinator(
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
             sessionId = traceSessionId,
-            siteKey = activeEpisodeRef?.siteKey,
+            siteKey = traceSiteKey(),
             droppedReason = "host_stopped",
             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
         )
+        pendingResolveFailureGeneration = 0L
+        entrySiteKey = null
     }
 
     fun flushPlayedDuration() {

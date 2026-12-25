@@ -9,6 +9,8 @@ import com.livetv.android.domain.vod.VodResolvedSession
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSourceAdapter
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
+import com.livetv.android.domain.vod.httpCodeOrNull
+import com.livetv.android.domain.vod.traceErrorClass
 
 /**
  * pomo 的无状态播放适配器（A3）。
@@ -63,10 +65,24 @@ class PomoSourceAdapter(
                 "fengbao must not carry a play page or media url",
             )
         }
-        val mediaUrl = loader.resolveDirectMedia(ref)
-            ?: return failure(StreamResolveError.UNSUPPORTED_SOURCE, "direct media unavailable")
+        val mediaUrl = when (val resolved = loader.resolveDirectMedia(ref)) {
+            is PomoDirectMediaResult.Failure -> {
+                val error = resolved.error
+                return failure(
+                    error.toResolveError(),
+                    error.toSafeMessage(),
+                    httpCode = error.httpCodeOrNull(),
+                    detailCode = error.traceErrorClass(),
+                )
+            }
+            is PomoDirectMediaResult.Success -> resolved.mediaUrl
+        }
         if (!PomoSiteProfile.isDirectHlsUrl(mediaUrl) || !VodUrlSafetyPolicy.isAllowed(mediaUrl)) {
-            return failure(StreamResolveError.UNSUPPORTED_SOURCE, "unsafe direct media url")
+            return failure(
+                StreamResolveError.UNSUPPORTED_SOURCE,
+                "unsafe direct media url",
+                detailCode = "safety_rejected",
+            )
         }
         return success(
             ref = ref.copy(
@@ -107,22 +123,43 @@ class PomoSourceAdapter(
         ) {
             is PomoPlaybackParseResult.Failure -> {
                 val error = pageResult.error
-                failure(error.toResolveError(), error.toSafeMessage())
+                failure(
+                    error.toResolveError(),
+                    error.toSafeMessage(),
+                    httpCode = error.httpCodeOrNull(),
+                    detailCode = error.traceErrorClass(),
+                )
             }
             is PomoPlaybackParseResult.Success -> {
                 val page = pageResult.page
                 if (page.gid != gid) {
-                    return failure(StreamResolveError.PARSE_ERROR, "playback identity mismatch")
+                    return failure(
+                        StreamResolveError.PARSE_ERROR,
+                        "playback identity mismatch",
+                        detailCode = "contract_mismatch",
+                    )
                 }
                 val inline = page.inlineMediaUrl
-                    ?: return failure(
-                        StreamResolveError.UNSUPPORTED_SOURCE,
-                        "playback page did not expose inline media",
-                    )
+                    ?: if (page.requiresAggregateSources) {
+                        return failure(
+                            StreamResolveError.UNSUPPORTED_SOURCE,
+                            "playback page requires aggregate sources",
+                            detailCode = "aggregate_required",
+                        )
+                    } else {
+                        return failure(
+                            StreamResolveError.UNSUPPORTED_SOURCE,
+                            "playback page did not expose inline media",
+                        )
+                    }
                 if (!PomoSiteProfile.isDirectHlsUrl(inline) ||
                     !VodUrlSafetyPolicy.isAllowed(inline)
                 ) {
-                    return failure(StreamResolveError.UNSUPPORTED_SOURCE, "unsafe inline media url")
+                    return failure(
+                        StreamResolveError.UNSUPPORTED_SOURCE,
+                        "unsafe inline media url",
+                        detailCode = "safety_rejected",
+                    )
                 }
                 success(
                     ref = ref.copy(
@@ -178,8 +215,17 @@ class PomoSourceAdapter(
             .firstOrNull()
     }
 
-    private fun failure(error: StreamResolveError, message: String): VodResolveResult.Failure =
-        VodResolveResult.Failure(error = error, message = message)
+    private fun failure(
+        error: StreamResolveError,
+        message: String,
+        httpCode: Int? = null,
+        detailCode: String? = null,
+    ): VodResolveResult.Failure = VodResolveResult.Failure(
+        error = error,
+        message = message,
+        httpCode = httpCode,
+        detailCode = detailCode,
+    )
 
     private fun VodSiteError.toResolveError(): StreamResolveError = when (this) {
         is VodSiteError.HttpStatus -> when (code) {
