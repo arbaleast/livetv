@@ -30,107 +30,123 @@ class SherpaOnnxAdAudioDetector(
     private val appContext = context.applicationContext
     private val initialized = AtomicBoolean(false)
     private val degraded = AtomicBoolean(false)
+    private val released = AtomicBoolean(false)
+    private val nativeLock = Any()
 
     private var spotter: KeywordSpotter? = null
     private var stream: OnlineStream? = null
 
     override fun processPcm16k(samples: FloatArray): AdAudioSignal? {
-        if (samples.isEmpty() || degraded.get()) return null
-        ensureInitialized()
-        val activeSpotter = spotter ?: return null
-        val activeStream = stream ?: return null
+        if (samples.isEmpty() || degraded.get() || released.get()) return null
+        synchronized(nativeLock) {
+            if (degraded.get() || released.get()) return null
+            ensureInitialized()
+            val activeSpotter = spotter ?: return null
+            val activeStream = stream ?: return null
 
-        return try {
-            val startNs = System.nanoTime()
-            activeStream.acceptWaveform(samples, SAMPLE_RATE_16K)
-            while (activeSpotter.isReady(activeStream)) {
-                activeSpotter.decode(activeStream)
-            }
-            val result = activeSpotter.getResult(activeStream)
-            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
-            if (elapsedMs > SLOW_INFERENCE_MS) {
-                logSink.w(LogTag.AD_KWS) { "KWS inference slow ms=$elapsedMs samples=${samples.size}" }
-            }
-            val keyword = result.keyword.trim()
-            if (keyword.isNotEmpty()) {
-                activeSpotter.reset(activeStream)
-                val isStrong = keyword in STRONG_A_KEYWORDS
-                logSink.i(LogTag.AD_KWS) { "KWS hit keyword=$keyword strong=$isStrong ms=$elapsedMs" }
-                AdAudioSignal(
-                    keyword = keyword,
-                    score = if (isStrong) STRONG_SCORE else WEAK_SCORE,
-                    isSpeech = true,
-                    timestampMs = nowMsProvider(),
-                )
-            } else {
+            return try {
+                val startNs = System.nanoTime()
+                activeStream.acceptWaveform(samples, SAMPLE_RATE_16K)
+                while (activeSpotter.isReady(activeStream)) {
+                    activeSpotter.decode(activeStream)
+                }
+                val result = activeSpotter.getResult(activeStream)
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                if (elapsedMs > SLOW_INFERENCE_MS) {
+                    logSink.w(LogTag.AD_KWS) { "KWS inference slow ms=$elapsedMs samples=${samples.size}" }
+                }
+                val keyword = result.keyword.trim()
+                if (keyword.isNotEmpty()) {
+                    activeSpotter.reset(activeStream)
+                    val isStrong = keyword in STRONG_A_KEYWORDS
+                    logSink.i(LogTag.AD_KWS) { "KWS hit keyword=$keyword strong=$isStrong ms=$elapsedMs" }
+                    AdAudioSignal(
+                        keyword = keyword,
+                        score = if (isStrong) STRONG_SCORE else WEAK_SCORE,
+                        isSpeech = true,
+                        timestampMs = nowMsProvider(),
+                    )
+                } else {
+                    null
+                }
+            } catch (t: Throwable) {
+                logSink.w(LogTag.AD_KWS, t) { "KWS inference failed, degrading silently" }
+                degradeSilently()
                 null
             }
-        } catch (t: Throwable) {
-            logSink.w(LogTag.AD_KWS, t) { "KWS inference failed, degrading silently" }
-            degradeSilently()
-            null
         }
     }
 
     override fun reset() {
-        val activeSpotter = spotter ?: return
-        val activeStream = stream ?: return
-        runCatching { activeSpotter.reset(activeStream) }
+        if (released.get()) return
+        synchronized(nativeLock) {
+            if (released.get() || degraded.get()) return
+            val activeSpotter = spotter ?: return
+            val activeStream = stream ?: return
+            runCatching { activeSpotter.reset(activeStream) }
+        }
     }
 
     override fun release() {
-        degraded.set(true)
-        runCatching { stream?.release() }
-        runCatching { spotter?.release() }
-        stream = null
-        spotter = null
+        if (!released.compareAndSet(false, true)) return
+        synchronized(nativeLock) {
+            degraded.set(true)
+            runCatching { stream?.release() }
+            runCatching { spotter?.release() }
+            stream = null
+            spotter = null
+        }
     }
 
     private fun ensureInitialized() {
-        if (initialized.get() || degraded.get()) return
-        if (!initialized.compareAndSet(false, true)) return
+        synchronized(nativeLock) {
+            if (initialized.get() || degraded.get() || released.get()) return
+            if (!initialized.compareAndSet(false, true)) return
 
-        try {
-            val assetFiles = appContext.assets.list(ASSET_DIR)?.toSet().orEmpty()
-            val required = listOf(ENCODER_FILE, DECODER_FILE, JOINER_FILE, TOKENS_FILE, KEYWORDS_FILE)
-            if (!required.all { it in assetFiles }) {
-                logSink.i(LogTag.AD_KWS) { "ad_kws model assets incomplete, degrading silently to disabled" }
-                degradeSilently()
-                return
-            }
-            val config = KeywordSpotterConfig(
-                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE_16K, featureDim = 80),
-                modelConfig = OnlineModelConfig(
-                    transducer = OnlineTransducerModelConfig(
-                        encoder = "$ASSET_DIR/$ENCODER_FILE",
-                        decoder = "$ASSET_DIR/$DECODER_FILE",
-                        joiner = "$ASSET_DIR/$JOINER_FILE",
+            try {
+                val assetFiles = appContext.assets.list(ASSET_DIR)?.toSet().orEmpty()
+                val required = listOf(ENCODER_FILE, DECODER_FILE, JOINER_FILE, TOKENS_FILE, KEYWORDS_FILE)
+                if (!required.all { it in assetFiles }) {
+                    logSink.i(LogTag.AD_KWS) { "ad_kws model assets incomplete, degrading silently to disabled" }
+                    degradeSilently()
+                    return
+                }
+                val config = KeywordSpotterConfig(
+                    featConfig = FeatureConfig(sampleRate = SAMPLE_RATE_16K, featureDim = 80),
+                    modelConfig = OnlineModelConfig(
+                        transducer = OnlineTransducerModelConfig(
+                            encoder = "$ASSET_DIR/$ENCODER_FILE",
+                            decoder = "$ASSET_DIR/$DECODER_FILE",
+                            joiner = "$ASSET_DIR/$JOINER_FILE",
+                        ),
+                        tokens = "$ASSET_DIR/$TOKENS_FILE",
+                        numThreads = 2,
+                        debug = false,
                     ),
-                    tokens = "$ASSET_DIR/$TOKENS_FILE",
-                    numThreads = 2,
-                    debug = false,
-                ),
-                keywordsFile = "$ASSET_DIR/$KEYWORDS_FILE",
-                keywordsScore = 1.5f,
-                keywordsThreshold = 0.25f,
-            )
-            val createdSpotter = KeywordSpotter(appContext.assets, config)
-            val createdStream = createdSpotter.createStream("")
-            spotter = createdSpotter
-            stream = createdStream
-            logSink.i(LogTag.AD_KWS) { "sherpa-onnx KWS initialized" }
-        } catch (t: Throwable) {
-            logSink.w(LogTag.AD_KWS, t) { "sherpa-onnx KWS init failed, degrading silently" }
-            degradeSilently()
+                    keywordsFile = "$ASSET_DIR/$KEYWORDS_FILE",
+                    keywordsScore = 1.5f,
+                    keywordsThreshold = 0.25f,
+                )
+                val createdSpotter = KeywordSpotter(appContext.assets, config)
+                val createdStream = createdSpotter.createStream("")
+                spotter = createdSpotter
+                stream = createdStream
+                logSink.i(LogTag.AD_KWS) { "sherpa-onnx KWS initialized" }
+            } catch (t: Throwable) {
+                logSink.w(LogTag.AD_KWS, t) { "sherpa-onnx KWS init failed, degrading silently" }
+                degradeSilently()
+            }
         }
     }
 
     private fun degradeSilently() {
-        degraded.set(true)
-        runCatching { stream?.release() }
-        runCatching { spotter?.release() }
-        stream = null
-        spotter = null
+        synchronized(nativeLock) {
+            degraded.set(true)
+            runCatching { stream?.release() }
+            runCatching { spotter?.release() }
+            stream = null
+            spotter = null
+        }
     }
 
     companion object {

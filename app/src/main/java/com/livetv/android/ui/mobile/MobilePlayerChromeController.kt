@@ -1,9 +1,13 @@
 package com.livetv.android.ui.mobile
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
 import android.content.res.ColorStateList
 import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -126,6 +130,10 @@ internal class MobilePlayerChromeController(
 
     private val handler = Handler(Looper.getMainLooper())
     private val stateMachine = MobilePlayerChromeStateMachine(capabilities, initialPlaying)
+    private val hudBoundaryHapticGate = HudBoundaryHapticGate()
+    private var hudEntryAnimating = false
+    private var hudFadingOut = false
+    private var hudAnimationGeneration = 0
     private var adMutedBadgeActive = false
 
     /** 广告自动静音开关的上一次已知状态（点击时取反生成意图）。 */
@@ -223,7 +231,7 @@ internal class MobilePlayerChromeController(
         }
     }
     private val autoHideHudRunnable = Runnable {
-        fadeOutToGone(binding.chromeHud, MobilePlayerChromePolicy.HUD_FADE_MS)
+        fadeOutHud()
     }
 
     // ---------------- 底部完整 EPG 节目流面板（原生页与 CCTV 网页兜底页双端挂接） ----------------
@@ -486,6 +494,7 @@ internal class MobilePlayerChromeController(
             if (mode == ChromeMode.VOD) {
                 vodCallbacks?.onPrevEpisode()
             } else {
+                binding.chromePrev.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 callbacks.onAction(PlayerAction.SwitchChannel(direction = -1))
             }
             rescheduleAutoHideIfNeeded()
@@ -498,6 +507,7 @@ internal class MobilePlayerChromeController(
             if (mode == ChromeMode.VOD) {
                 vodCallbacks?.onNextEpisode()
             } else {
+                binding.chromeNext.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
                 callbacks.onAction(PlayerAction.SwitchChannel(direction = 1))
             }
             rescheduleAutoHideIfNeeded()
@@ -758,6 +768,13 @@ internal class MobilePlayerChromeController(
             if (lp.topMargin != targetTop) {
                 lp.topMargin = targetTop
                 binding.chromeSpeedCapsule.layoutParams = lp
+            }
+        }
+        (binding.chromeHud.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            val targetTop = MobilePlayerChromePolicy.resolveHudTopMarginPx(safeTop, density)
+            if (lp.topMargin != targetTop) {
+                lp.topMargin = targetTop
+                binding.chromeHud.layoutParams = lp
             }
         }
         updateMorePanelBottomMargin()
@@ -1214,7 +1231,7 @@ internal class MobilePlayerChromeController(
             hideViewImmediately(binding.chromeTopBar)
             hideViewImmediately(binding.chromeBottomBar)
             hideViewImmediately(binding.chromeLock)
-            hideViewImmediately(binding.chromeHud)
+            hideHudNow()
             hideViewImmediately(binding.chromeDrawerScrim)
             hideViewImmediately(binding.chromeDrawerPanel)
             hideViewImmediately(binding.chromeEpgDrawerScrim)
@@ -1373,7 +1390,7 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeTopBar)
         hideViewImmediately(binding.chromeBottomBar)
         hideViewImmediately(binding.chromeLock)
-        hideViewImmediately(binding.chromeHud)
+        hideHudNow()
         hideViewImmediately(binding.chromeDrawerScrim)
         hideViewImmediately(binding.chromeDrawerPanel)
         hideViewImmediately(binding.chromeEpgDrawerScrim)
@@ -1499,8 +1516,14 @@ internal class MobilePlayerChromeController(
         if (!isBottomControlsVisible()) {
             showControls(animate = true)
         }
-        stateMachine.enterBrowsing()
-        rescheduleAutoHideIfNeeded()
+        handler.removeCallbacks(hideMinimalRailRunnable)
+        val fullControlsVisible = stateMachine.state.phase != ChromeUiPhase.Hidden
+        if (!fullControlsVisible) {
+            showMinimalSeekRail()
+        } else {
+            stateMachine.enterBrowsing()
+            rescheduleAutoHideIfNeeded()
+        }
         if (!vodSeekState.userSeeking) {
             vodSeekState.beginUserSeek()
             onVodScrubbingChanged?.invoke(true)
@@ -1934,15 +1957,65 @@ internal class MobilePlayerChromeController(
         }
     }
 
+    private var lockShakeAnimator: ObjectAnimator? = null
+
     fun onSingleTapWhileLocked() {
         if (!isScreenLocked) return
         handler.removeCallbacks(autoHideLockRunnable)
         val next = stateMachine.onSingleTapWhileLocked()
         if (next.lockButtonVisible) {
             fadeInView(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
+            playLockShakeAndRejectHaptic()
             handler.postDelayed(autoHideLockRunnable, MobilePlayerChromePolicy.LOCK_BUTTON_AUTO_HIDE_MS)
         } else {
             fadeOutToGone(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        }
+    }
+
+    fun onLockedDragIntercepted() {
+        if (!isScreenLocked) return
+        handler.removeCallbacks(autoHideLockRunnable)
+        stateMachine.showLockButtonTemporarily()
+        fadeInView(binding.chromeLock, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        playLockShakeAndRejectHaptic()
+        handler.postDelayed(autoHideLockRunnable, MobilePlayerChromePolicy.LOCK_BUTTON_AUTO_HIDE_MS)
+    }
+
+    private fun playLockShakeAndRejectHaptic() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            binding.chromeLock.performHapticFeedback(HapticFeedbackConstants.REJECT)
+        }
+        lockShakeAnimator?.cancel()
+        lockShakeAnimator = null
+        binding.chromeLock.translationX = 0f
+        val context = binding.chromeLock.context
+        if (!com.livetv.android.ui.shared.SpringMotionHelper.animationsEnabled(context)) return
+        val amp = MobilePlayerChromePolicy.LOCK_SHAKE_AMPLITUDE_DP * context.resources.displayMetrics.density
+        lockShakeAnimator = ObjectAnimator.ofFloat(
+            binding.chromeLock,
+            View.TRANSLATION_X,
+            0f,
+            -amp,
+            amp,
+            -amp * 0.5f,
+            amp * 0.5f,
+            0f,
+        ).apply {
+            duration = MobilePlayerChromePolicy.LOCK_SHAKE_DURATION_MS
+            addListener(
+                object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        binding.chromeLock.translationX = 0f
+                        if (lockShakeAnimator === animation) lockShakeAnimator = null
+                    }
+
+                    override fun onAnimationCancel(animation: Animator) {
+                        binding.chromeLock.translationX = 0f
+                        if (lockShakeAnimator === animation) lockShakeAnimator = null
+                    }
+                },
+            )
+            start()
         }
     }
 
@@ -1985,46 +2058,164 @@ internal class MobilePlayerChromeController(
         }
     }
 
-    // ---------------- 居中胶囊 HUD ----------------
+    // ---------------- 顶部胶囊 HUD ----------------
 
     fun showHudMeter(icon: HudIcon, percent: Int) {
         if (isInPictureInPicture) return
+        applyHudConflict(PlayerHudRequest.METER)
         val clamped = percent.coerceIn(0, 100)
         binding.chromeHudText.visibility = View.GONE
         binding.chromeHudMeter.visibility = View.VISIBLE
-        binding.chromeHudIcon.setImageResource(
-            when (icon) {
-                HudIcon.BRIGHTNESS -> R.drawable.ic_player_brightness
-                HudIcon.VOLUME -> if (clamped == 0) R.drawable.ic_player_volume_off else R.drawable.ic_player_volume
-            },
-        )
+        val context = binding.chromeRoot.context
+        when (icon) {
+            HudIcon.BRIGHTNESS -> {
+                binding.chromeHudIcon.setImageResource(R.drawable.ic_player_brightness)
+                binding.chromeHudIcon.imageTintList =
+                    ColorStateList.valueOf(ContextCompat.getColor(context, R.color.mobile_player_hud_icon))
+                binding.chromeHudIcon.alpha = MobilePlayerChromePolicy.hudBrightnessAlpha(clamped)
+            }
+
+            HudIcon.VOLUME -> {
+                val tier = MobilePlayerChromePolicy.hudVolumeTier(clamped)
+                binding.chromeHudIcon.setImageResource(
+                    when (tier) {
+                        HudVolumeTier.MUTE -> R.drawable.ic_player_volume_off
+                        HudVolumeTier.LOW -> R.drawable.ic_player_volume_low
+                        HudVolumeTier.HIGH -> R.drawable.ic_player_volume
+                    },
+                )
+                binding.chromeHudIcon.imageTintList = ColorStateList.valueOf(
+                    ContextCompat.getColor(
+                        context,
+                        if (tier == HudVolumeTier.MUTE) {
+                            R.color.mobile_player_hud_icon_muted
+                        } else {
+                            R.color.mobile_player_hud_icon
+                        },
+                    ),
+                )
+                binding.chromeHudIcon.alpha = 1f
+            }
+        }
         binding.chromeHudProgress.progress = clamped
         binding.chromeHudPercent.text = "$clamped%"
-
-        binding.chromeHud.animate().cancel()
-        binding.chromeHud.alpha = 1f
-        binding.chromeHud.visibility = View.VISIBLE
-        handler.removeCallbacks(autoHideHudRunnable)
+        showHudAnimated()
+        if (hudBoundaryHapticGate.observe(clamped)) {
+            binding.chromeRoot.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
     }
 
-    fun hideHudDelayed(delayMs: Long = HUD_METER_FADE_DELAY_MS) {
+    private fun showHudAnimated() {
+        val wasVisible = binding.chromeHud.visibility == View.VISIBLE
+        handler.removeCallbacks(autoHideHudRunnable)
+        // 入场动画进行中时只更新数值，避免每个 MOVE 事件都取消并重启动画，
+        // 否则连续手势期间 HUD 会一直停留在半透明状态。
+        if (wasVisible && hudEntryAnimating) return
+
+        if (wasVisible && hudFadingOut) {
+            // 退场中途再次触发：从当前 alpha/translation 平滑恢复到可读态，不重播完整入场。
+            hudAnimationGeneration += 1
+            val generation = hudAnimationGeneration
+            binding.chromeHud.animate().cancel()
+            hudEntryAnimating = true
+            hudFadingOut = false
+            binding.chromeHud.visibility = View.VISIBLE
+            binding.chromeHud.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(MobilePlayerChromePolicy.HUD_RESUME_DURATION_MS)
+                .withEndAction {
+                    if (generation == hudAnimationGeneration) {
+                        hudEntryAnimating = false
+                    }
+                }
+                .start()
+            return
+        }
+
+        if (wasVisible) {
+            binding.chromeHud.alpha = 1f
+            binding.chromeHud.translationY = 0f
+            return
+        }
+
+        hudAnimationGeneration += 1
+        val generation = hudAnimationGeneration
+        binding.chromeHud.animate().cancel()
+        hudEntryAnimating = true
+        hudFadingOut = false
+        binding.chromeHud.visibility = View.VISIBLE
+        val dropPx = (
+            MobilePlayerChromePolicy.HUD_ENTER_TRANSLATION_DP *
+                binding.chromeRoot.resources.displayMetrics.density
+            ).roundToInt()
+        binding.chromeHud.alpha = 0f
+        binding.chromeHud.translationY = -dropPx.toFloat()
+        binding.chromeHud.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(MobilePlayerChromePolicy.HUD_ENTER_DURATION_MS)
+            .withEndAction {
+                if (generation == hudAnimationGeneration) {
+                    hudEntryAnimating = false
+                }
+            }
+            .start()
+    }
+
+    private fun fadeOutHud() {
+        if (binding.chromeHud.visibility != View.VISIBLE) return
+        hudAnimationGeneration += 1
+        val generation = hudAnimationGeneration
+        binding.chromeHud.animate().cancel()
+        hudEntryAnimating = false
+        hudFadingOut = true
+        binding.chromeHud.animate()
+            .alpha(0f)
+            .setDuration(MobilePlayerChromePolicy.HUD_FADE_MS)
+            .withEndAction {
+                if (generation != hudAnimationGeneration) return@withEndAction
+                hudFadingOut = false
+                binding.chromeHud.visibility = View.GONE
+                binding.chromeHud.alpha = 1f
+                binding.chromeHud.translationY = 0f
+            }
+            .start()
+    }
+
+    fun hideHudDelayed(delayMs: Long = MobilePlayerChromePolicy.HUD_METER_FADE_DELAY_MS) {
+        hudBoundaryHapticGate.reset()
         handler.removeCallbacks(autoHideHudRunnable)
         handler.postDelayed(autoHideHudRunnable, delayMs.coerceAtLeast(0L))
     }
 
+    fun hideHudNow() {
+        hudBoundaryHapticGate.reset()
+        handler.removeCallbacks(autoHideHudRunnable)
+        hudAnimationGeneration += 1
+        binding.chromeHud.animate().cancel()
+        hudEntryAnimating = false
+        hudFadingOut = false
+        binding.chromeHud.alpha = 1f
+        binding.chromeHud.translationY = 0f
+        binding.chromeHud.visibility = View.GONE
+    }
+
     fun showHudText(text: String) {
         if (isInPictureInPicture) return
+        applyHudConflict(PlayerHudRequest.TEXT)
         binding.chromeHudMeter.visibility = View.GONE
         binding.chromeHudText.visibility = View.VISIBLE
         binding.chromeHudText.text = text
 
-        fadeInView(binding.chromeHud, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        showHudAnimated()
         hideHudDelayed(MobilePlayerChromePolicy.HUD_AUTO_HIDE_DELAY_MS)
     }
 
     /** 顶部轻量倍速胶囊显隐（长按临时 2.0x 倍速期间显示，松手/取消立即隐藏）。 */
     fun showSpeedCapsule(text: String? = null) {
         if (isInPictureInPicture) return
+        applyHudConflict(PlayerHudRequest.SPEED)
         if (!text.isNullOrBlank()) {
             binding.chromeSpeedCapsule.text = text
         } else {
@@ -2037,10 +2228,23 @@ internal class MobilePlayerChromeController(
         hideViewImmediately(binding.chromeSpeedCapsule)
     }
 
+    private fun applyHudConflict(request: PlayerHudRequest) {
+        when (MobilePlayerChromePolicy.resolveHudConflict(request)) {
+            PlayerHudConflict.HIDE_SPEED_CAPSULE -> {
+                if (binding.chromeSpeedCapsule.visibility == View.VISIBLE) {
+                    hideSpeedCapsule()
+                }
+            }
+
+            PlayerHudConflict.HIDE_HUD -> hideHudNow()
+        }
+    }
+
     // ---------------- 统一错误卡片 ----------------
 
     fun showError(message: String, showRetry: Boolean = true) {
         stateMachine.setErrorVisible(true)
+        applyHudConflict(PlayerHudRequest.ERROR)
         hideEpgGuideViews(animate = true)
         binding.chromeErrorMessage.text = message
         binding.chromeErrorRetry.visibility = if (showRetry) View.VISIBLE else View.GONE
@@ -2692,6 +2896,9 @@ internal class MobilePlayerChromeController(
     fun release() {
         abortVodSeeking()
         handler.removeCallbacksAndMessages(null)
+        lockShakeAnimator?.cancel()
+        lockShakeAnimator = null
+        binding.chromeLock.translationX = 0f
         binding.chromeTopBar.animate().cancel()
         binding.chromeBottomBar.animate().cancel()
         binding.chromeLock.animate().cancel()
@@ -2721,6 +2928,5 @@ internal class MobilePlayerChromeController(
         private const val VIDEO_INFO_TOP_MARGIN_DP = 64
         private const val VIDEO_INFO_TITLE_GAP_DP = 10
         private const val SPEED_CAPSULE_TOP_MARGIN_DP = 24
-        const val HUD_METER_FADE_DELAY_MS = 400L
     }
 }

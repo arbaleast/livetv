@@ -55,7 +55,7 @@ enum class LoadingVisualTier(
     TV(144, 16f, 12, 24f),
 }
 
-/** 一次加载渲染请求：动态主文案与左上角日志插槽相互独立。 */
+/** 一次加载渲染请求：动态主文案与左下角日志插槽相互独立。 */
 data class PlayerLoadingRequest(
     val scene: PlayerLoadingState = PlayerLoadingState.IDLE,
     val primaryText: String = "",

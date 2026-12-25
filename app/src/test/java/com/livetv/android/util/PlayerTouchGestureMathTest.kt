@@ -53,13 +53,13 @@ class PlayerTouchGestureMathTest {
         )
         assertEquals(1.0f, maxClamped, 0.001f)
 
-        // 向下滑超过下限钳位到 0.05（避免全黑）
+        // 向下滑超过下限钳位到 0.01（OLED 夜间保底不黑屏）
         val minClamped = PlayerTouchGestureMath.adjustBrightness(
             currentBrightness = 0.2f,
             deltaY = 400f,
             viewHeightPx = 1000,
         )
-        assertEquals(0.05f, minClamped, 0.001f)
+        assertEquals(0.01f, minClamped, 0.001f)
     }
 
     @Test
@@ -103,5 +103,68 @@ class PlayerTouchGestureMathTest {
         assertEquals(5, PlayerTouchGestureMath.toPercent(0.05f))
         assertEquals(75, PlayerTouchGestureMath.toPercent(0.75f))
         assertEquals(100, PlayerTouchGestureMath.toPercent(1.4f))
+    }
+
+    @Test
+    fun `four-edge exclusion combines WindowInsets for landscape cutout and portrait bars`() {
+        // 全屏横屏左挖孔（density=2f, safeLeft=96px > 48px, safeTop=0, safeBottom=0）
+        val landscapeCutout = PlayerTouchGestureMath.computeEdgeExclusionInsets(
+            density = 2f,
+            safeLeftPx = 96,
+            safeTopPx = 0,
+            safeRightPx = 0,
+            safeBottomPx = 0,
+        )
+        assertEquals(96f, landscapeCutout.leftPx, 0.001f)
+        assertEquals(56f, landscapeCutout.topPx, 0.001f) // maxOf(28*2, 0+12*2)
+        assertEquals(48f, landscapeCutout.rightPx, 0.001f)
+        assertEquals(48f, landscapeCutout.bottomPx, 0.001f)
+        assertTrue(PlayerTouchGestureMath.isInEdgeExclusionZone(90f, 300f, 2000, 1000, landscapeCutout))
+        assertFalse(PlayerTouchGestureMath.isInEdgeExclusionZone(100f, 300f, 2000, 1000, landscapeCutout))
+        assertTrue(PlayerTouchGestureMath.isInEdgeExclusionZone(500f, 50f, 2000, 1000, landscapeCutout))
+        assertTrue(PlayerTouchGestureMath.isInEdgeExclusionZone(500f, 960f, 2000, 1000, landscapeCutout))
+
+        // 竖屏状态栏 + 底部导航条（density=3f, safeTop=120px, safeBottom=108px）
+        val portraitBars = PlayerTouchGestureMath.computeEdgeExclusionInsets(
+            density = 3f,
+            safeLeftPx = 0,
+            safeTopPx = 120,
+            safeRightPx = 0,
+            safeBottomPx = 108,
+        )
+        assertEquals(72f, portraitBars.leftPx, 0.001f)
+        assertEquals(156f, portraitBars.topPx, 0.001f) // maxOf(28*3, 120 + 12*3)
+        assertEquals(108f, portraitBars.bottomPx, 0.001f)
+        assertTrue(PlayerTouchGestureMath.isInEdgeExclusionZone(500f, 150f, 1080, 2400, portraitBars))
+        assertFalse(PlayerTouchGestureMath.isInEdgeExclusionZone(500f, 160f, 1080, 2400, portraitBars))
+        assertTrue(PlayerTouchGestureMath.isInEdgeExclusionZone(500f, 2300f, 1080, 2400, portraitBars))
+    }
+
+    @Test
+    fun `system brightness normalization supports 255 4095 8191 and fallback`() {
+        assertEquals(0.01f, PlayerTouchGestureMath.normalizeSystemBrightness(0), 0.001f)
+        assertEquals(1.0f, PlayerTouchGestureMath.normalizeSystemBrightness(255), 0.001f)
+        assertEquals(2048f / 4095f, PlayerTouchGestureMath.normalizeSystemBrightness(2048), 0.001f)
+        assertEquals(4096f / 8191f, PlayerTouchGestureMath.normalizeSystemBrightness(4096), 0.001f)
+        assertEquals(PlayerTouchGestureMath.DEFAULT_BRIGHTNESS, PlayerTouchGestureMath.normalizeSystemBrightness(-1), 0.001f)
+        assertEquals(PlayerTouchGestureMath.DEFAULT_BRIGHTNESS, PlayerTouchGestureMath.normalizeSystemBrightness(99999), 0.001f)
+    }
+
+    @Test
+    fun `brightnessToPercent linearly maps 0_01f to 0 and 1_0f to 100`() {
+        assertEquals(0, PlayerTouchGestureMath.brightnessToPercent(0.01f))
+        assertEquals(0, PlayerTouchGestureMath.brightnessToPercent(0.0f))
+        assertEquals(50, PlayerTouchGestureMath.brightnessToPercent(0.505f))
+        assertEquals(100, PlayerTouchGestureMath.brightnessToPercent(1.0f))
+    }
+
+    @Test
+    fun `volume fraction adjusts smoothly and maps to integer stream index`() {
+        val f1 = PlayerTouchGestureMath.adjustVolumeFraction(0.5f, deltaY = -6f, viewHeightPx = 1000)
+        assertEquals(0.51f, f1, 0.001f)
+        assertEquals(51, PlayerTouchGestureMath.toPercent(f1))
+        assertEquals(8, PlayerTouchGestureMath.volumeFractionToStreamIndex(f1, maxVolume = 15))
+        assertEquals(0, PlayerTouchGestureMath.volumeFractionToStreamIndex(0f, maxVolume = 15))
+        assertEquals(15, PlayerTouchGestureMath.volumeFractionToStreamIndex(1f, maxVolume = 15))
     }
 }

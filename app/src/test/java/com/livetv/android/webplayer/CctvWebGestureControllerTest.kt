@@ -38,7 +38,7 @@ class CctvWebGestureControllerTest {
             viewHeightPx = 1000,
         )
         assertEquals(0.01f, min, 0.001f)
-        assertEquals(1, CctvWebGestureController.brightnessPercent(min))
+        assertEquals(0, CctvWebGestureController.brightnessPercent(min))
 
         // 未知亮度（< 0）从默认基准 0.5f 起步
         val fromUnknown = CctvWebGestureController.computeBrightness(
@@ -228,11 +228,15 @@ class CctvWebGestureControllerTest {
 
         assertTrue("锁屏态必须拦截单击防止透传网页", controller.shouldCaptureTap())
 
-        // 垂直滑动被锁屏拦截，不调整亮度/音量
+        // 垂直滑动被锁屏拦截：首次越过阈值触发一次 LockedDragIntercepted，后续不重复刷屏
         controller.onTouchDown(x = 250f, y = 500f, viewWidthPx = 1000, startBrightness = 0.5f)
         assertEquals(
-            GestureAction.PassToWebView,
+            GestureAction.LockedDragIntercepted,
             controller.onTouchMove(x = 252f, y = 250f, viewHeightPx = 1000),
+        )
+        assertEquals(
+            GestureAction.PassToWebView,
+            controller.onTouchMove(x = 252f, y = 200f, viewHeightPx = 1000),
         )
         assertEquals(GestureAction.PassToWebView, controller.onTouchUp())
 
@@ -263,5 +267,44 @@ class CctvWebGestureControllerTest {
         controller.reset()
         assertFalse(controller.isRevealed)
         assertFalse(controller.shouldCaptureTap())
+    }
+
+    @Test
+    fun `loading overlay tap is captured once while short touches remain tap candidates`() {
+        val controller = CctvWebGestureController(touchSlopPx = 24f).apply {
+            // 加载期既未起播也未显示原控，普通点击本应透传；由宿主在遮罩上强制接管单击。
+            forceCaptureTap = true
+        }
+
+        assertTrue(controller.shouldCaptureTap())
+        assertTrue(controller.isTapCandidate())
+        controller.onTouchDown(x = 500f, y = 500f, viewWidthPx = 1000)
+        assertEquals(GestureAction.ToggleTopBar, controller.onTouchUp())
+        assertFalse("抬手后必须清除强制接管，不能影响下一次手势", controller.forceCaptureTap)
+        assertFalse(controller.shouldCaptureTap())
+
+        controller.onTouchDown(x = 500f, y = 500f, viewWidthPx = 1000)
+        controller.onTouchMove(x = 560f, y = 500f, viewHeightPx = 1000)
+        assertFalse("横向拖动不能继续当作单击", controller.isTapCandidate())
+        assertEquals(GestureAction.PassToWebView, controller.onTouchUp())
+    }
+
+    @Test
+    fun `vertical adjustment callback fires once when drag mode is entered`() {
+        var started = 0
+        val controller = CctvWebGestureController(touchSlopPx = 24f).apply {
+            onVerticalAdjustmentStarted = { started += 1 }
+        }
+
+        controller.onTouchDown(x = 200f, y = 500f, viewWidthPx = 1000, startBrightness = 0.5f)
+        assertTrue(controller.onTouchMove(x = 202f, y = 450f, viewHeightPx = 1000) is GestureAction.AdjustBrightness)
+        controller.onTouchMove(x = 202f, y = 350f, viewHeightPx = 1000)
+        assertEquals(1, started)
+        assertEquals(GestureAction.EndAdjustment, controller.onTouchUp())
+
+        controller.onTouchDown(x = 500f, y = 500f, viewWidthPx = 1000)
+        controller.onTouchMove(x = 650f, y = 500f, viewHeightPx = 1000)
+        assertEquals("横向滑动不得触发纵向控制条收起", 1, started)
+        controller.onTouchUp()
     }
 }

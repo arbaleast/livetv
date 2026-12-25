@@ -33,6 +33,7 @@ sealed interface PlayerGestureAction {
     data object None : PlayerGestureAction
     data object ToggleControls : PlayerGestureAction
     data object ToggleLockHint : PlayerGestureAction
+    data object LockedDragIntercepted : PlayerGestureAction
     data object TogglePlayPause : PlayerGestureAction
     data class AdjustBrightness(val deltaY: Float, val viewHeightPx: Int) : PlayerGestureAction
     data class AdjustVolume(val deltaY: Float, val viewHeightPx: Int) : PlayerGestureAction
@@ -72,17 +73,27 @@ class PlayerTouchGestureStateMachine(
     var longPressPending: Boolean = false
         private set
 
+    private var edgeExclusionInsets: PlayerTouchGestureMath.EdgeExclusionInsets =
+        PlayerTouchGestureMath.EdgeExclusionInsets(
+            leftPx = edgeExclusionPx,
+            rightPx = edgeExclusionPx,
+        )
     private var downX: Float = 0f
     private var downY: Float = 0f
     private var lastMoveX: Float = 0f
     private var lastMoveTimeMs: Long = 0L
     private var smoothedVelocityPxPerSec: Float = 0f
     private var dragEligible: Boolean = false
+    private var lockedDragNotified: Boolean = false
     private var seekStartPositionMs: Long = 0L
     private var seekDurationMs: Long = 0L
     private var currentSeekTargetMs: Long = 0L
     private var accumulatedSeekDeltaMs: Double = 0.0
     private var savedSpeed: Float = DEFAULT_NORMAL_SPEED
+
+    fun updateEdgeExclusionInsets(insets: PlayerTouchGestureMath.EdgeExclusionInsets) {
+        edgeExclusionInsets = insets
+    }
 
     fun onDown(
         xPx: Float,
@@ -93,6 +104,7 @@ class PlayerTouchGestureStateMachine(
         currentPositionMs: Long = 0L,
         durationMs: Long? = null,
         eventTimeMs: Long = 0L,
+        viewHeightPx: Int = 0,
     ): Boolean {
         activeGesture = PlayerGestureKind.NONE
         downX = xPx
@@ -100,6 +112,7 @@ class PlayerTouchGestureStateMachine(
         lastMoveX = xPx
         lastMoveTimeMs = eventTimeMs
         smoothedVelocityPxPerSec = 0f
+        lockedDragNotified = false
         seekStartPositionMs = currentPositionMs.coerceAtLeast(0L)
         seekDurationMs = durationMs?.takeIf { it > 0L } ?: 0L
         currentSeekTargetMs = seekStartPositionMs
@@ -110,11 +123,21 @@ class PlayerTouchGestureStateMachine(
             longPressPending = false
             return false
         }
-        val inEdge = PlayerTouchGestureMath.isInEdgeExclusionZone(
-            xPx = xPx,
-            viewWidthPx = viewWidthPx,
-            edgeExclusionPx = edgeExclusionPx,
-        )
+        val inEdge = if (viewHeightPx > 0) {
+            PlayerTouchGestureMath.isInEdgeExclusionZone(
+                xPx = xPx,
+                yPx = yPx,
+                viewWidthPx = viewWidthPx,
+                viewHeightPx = viewHeightPx,
+                insets = edgeExclusionInsets,
+            )
+        } else {
+            PlayerTouchGestureMath.isInEdgeExclusionZone(
+                xPx = xPx,
+                viewWidthPx = viewWidthPx,
+                edgeExclusionPx = maxOf(edgeExclusionInsets.leftPx, edgeExclusionInsets.rightPx),
+            )
+        }
         dragEligible = !inEdge
         longPressPending = !inEdge && capabilities.supportsSpeed
         return longPressPending
@@ -146,8 +169,18 @@ class PlayerTouchGestureStateMachine(
         overlayBlocking: Boolean,
         eventTimeMs: Long = 0L,
     ): PlayerGestureAction {
-        if (isLocked || overlayBlocking) {
+        if (overlayBlocking) {
             return cancelActiveGesture()
+        }
+        if (isLocked) {
+            if (activeGesture != PlayerGestureKind.NONE) {
+                return cancelActiveGesture()
+            }
+            if (!lockedDragNotified && (abs(xPx - downX) > touchSlopPx || abs(yPx - downY) > touchSlopPx)) {
+                lockedDragNotified = true
+                return PlayerGestureAction.LockedDragIntercepted
+            }
+            return PlayerGestureAction.None
         }
         if (activeGesture == PlayerGestureKind.LONG_PRESS_SPEED) {
             // 进入长按倍速后锁定，绝不误触寻址、亮度或音量
@@ -258,6 +291,7 @@ class PlayerTouchGestureStateMachine(
         activeGesture = PlayerGestureKind.NONE
         longPressPending = false
         dragEligible = false
+        lockedDragNotified = false
         accumulatedSeekDeltaMs = 0.0
     }
 

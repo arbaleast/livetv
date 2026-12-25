@@ -347,7 +347,7 @@ class CctvEpgRepositoryTest {
     }
 
     @Test
-    fun `evening partial failure writes nothing when no cache`() {
+    fun `evening partial failure writes successful days when no cache`() {
         val now = beijing(2026, 12, 15, 22, 10)
         val store = CctvEpgStore()
         val fetcher = fakeFetcher { url ->
@@ -360,8 +360,31 @@ class CctvEpgRepositoryTest {
 
         repo(fetcher, store, now).refreshSync("cctv1")
 
-        assertNull("任一日期失败时不落残缺缓存", store.get("cctv1"))
-        assertTrue(repo(fetcher, store, now).resolveNow("cctv1", now) is CctvEpgResolution.Empty)
+        assertEquals("无有效缓存时仍应落入已成功日期的节目", listOf("正在播"), store.programs("cctv1").map { it.title })
+        assertTrue(repo(fetcher, store, now).resolveNow("cctv1", now) is CctvEpgResolution.Playing)
+    }
+
+    @Test
+    fun `expired cache with partial failure stores successful days`() {
+        val now = beijing(2026, 12, 15, 22, 10)
+        var clock = now.toEpochMilli() - CctvEpgStore.EPG_CACHE_TTL_MS - 1_000L
+        val store = CctvEpgStore(nowMs = { clock })
+        store.putValid("cctv1", listOf(nowProgram(now.minusSeconds(7_200))))
+        clock = now.toEpochMilli()
+        assertNull("缓存应先过期", store.get("cctv1"))
+        val fetcher = fakeFetcher { url ->
+            when {
+                url.contains("d=20261215") -> CctvEpgFetchResult.Success(validJsonCovering(now))
+                url.contains("d=20261216") -> CctvEpgFetchResult.Timeout
+                else -> CctvEpgFetchResult.HttpError(500)
+            }
+        }
+        val repo = CctvEpgRepository(fetcher, store, { now }, Executor { it.run() })
+
+        repo.refreshSync("cctv1")
+
+        assertEquals("过期后部分失败仍应落入已成功日期", listOf("正在播"), store.programs("cctv1").map { it.title })
+        assertTrue(repo.resolveNow("cctv1", now) is CctvEpgResolution.Playing)
     }
 
     @Test
@@ -413,5 +436,25 @@ class CctvEpgRepositoryTest {
         repo(fetcher, store, now).refreshSync("cctv1")
 
         assertEquals("凌晨双日抓取中当日失败不得覆写有效缓存", listOf(existing), store.programs("cctv1"))
+    }
+
+    @Test
+    fun `one throwing in flight callback does not block other callbacks`() {
+        val now = beijing(2026, 12, 15, 12, 0)
+        val pending = mutableListOf<Runnable>()
+        val repo = repo(
+            fakeFetcher { CctvEpgFetchResult.Success(validJsonCovering(now)) },
+            CctvEpgStore(),
+            now,
+            Executor { pending += it },
+        )
+        var secondDelivered = false
+
+        repo.refreshAsync("cctv1") { throw IllegalStateException("listener boom") }
+        repo.refreshAsync("cctv1") { secondDelivered = true }
+        assertEquals("only one task should be queued", 1, pending.size)
+        pending.forEach { it.run() }
+
+        assertTrue("后续等待回调仍应收到结果", secondDelivered)
     }
 }

@@ -41,6 +41,11 @@
     <color name="palette_accent_1f">#1F3B82F6</color>
     <color name="palette_accent_59">#593B82F6</color>
     <color name="palette_panel_cc181818">#CC181818</color>
+    <color name="palette_hud_surface">#CC14171C</color>
+    <color name="palette_hud_track">#3DFFFFFF</color>
+    <color name="palette_hud_fill">#F2FFFFFF</color>
+    <color name="palette_hud_muted">#FF8A80</color>
+    <color name="palette_hud_percent">#D9FFFFFF</color>
     <color name="palette_up_next_card_bg">#EB14161A</color>
     <color name="palette_badge_2">#0EA5E9</color>
     <color name="palette_badge_3">#8B5CF6</color>
@@ -115,6 +120,13 @@
     <color name="mobile_drawer_item_normal">@color/stage_drawer_item_normal</color>
     <color name="mobile_drawer_item_selected">@color/stage_drawer_item_selected</color>
     <color name="mobile_drawer_item_selected_stroke">@color/stage_drawer_item_selected_stroke</color>
+    <color name="mobile_player_hud_surface">@color/palette_hud_surface</color>
+    <color name="mobile_player_hud_stroke">@color/palette_white_26</color>
+    <color name="mobile_player_hud_track">@color/palette_hud_track</color>
+    <color name="mobile_player_hud_fill">@color/palette_hud_fill</color>
+    <color name="mobile_player_hud_icon">@color/palette_hud_fill</color>
+    <color name="mobile_player_hud_icon_muted">@color/palette_hud_muted</color>
+    <color name="mobile_player_hud_percent">@color/palette_hud_percent</color>
     <!-- 分类徽章的低饱和强调色（按分类稳定选取） -->
     <color name="mobile_badge_accent_1">@color/stage_accent</color>
     <color name="mobile_badge_accent_2">@color/palette_badge_2</color>
@@ -239,6 +251,17 @@
     <color name="cb_vod_seek_thumb_stroke">#99000000</color>
     <color name="cb_vod_seek_preview_bg">#CC12161C</color>
     <color name="cb_vod_seek_preview_stroke">#24FFFFFF</color>
+    <!-- 设置 → 缓存管理双页独立语义 Token -->
+    <color name="mobile_cache_bar_vod">#9E7CB7D8</color>
+    <color name="mobile_cache_bar_vod_active">#FF5AA9D6</color>
+    <color name="mobile_cache_bar_poster">#FF6F8FE8</color>
+    <color name="mobile_cache_bar_metadata">#FF5FB8A6</color>
+    <color name="mobile_cache_bar_track">#26FFFFFF</color>
+    <color name="mobile_cache_fab_bg">#E62B303A</color>
+    <color name="mobile_cache_fab_stroke">#24FFFFFF</color>
+    <color name="mobile_cache_chip_selected_bg">#2E7CB7D8</color>
+    <color name="mobile_cache_chip_selected_stroke">#B37CB7D8</color>
+    <color name="mobile_cache_divider">#14FFFFFF</color>
     <!-- 手机端统一深炭弹窗与开关独立语义 Token -->
     <color name="mobile_dialog_surface">#FF1A1E26</color>
     <color name="mobile_dialog_stroke">#24FFFFFF</color>

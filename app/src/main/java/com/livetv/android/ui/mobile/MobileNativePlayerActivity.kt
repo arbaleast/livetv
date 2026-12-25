@@ -123,6 +123,7 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
     override fun applyWindowInsets(windowInsets: WindowInsetsCompat) {
         mobileChrome?.applyCutoutInsets(windowInsets)
+        gestureController?.updateWindowInsets(windowInsets)
     }
 
     override fun onIncomingIntent(intent: Intent) {
@@ -790,11 +791,16 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                         (mobileChrome?.isEpgDrawerOpen == true)
 
                 override fun onToggleControls() {
+                    if (mobileLoadingOverlay?.performOverlayTapIfVisible() == true) return
                     mobileChrome?.toggleControls()
                 }
 
                 override fun onToggleLockHint() {
                     mobileChrome?.onSingleTapWhileLocked()
+                }
+
+                override fun onLockedDragIntercepted() {
+                    mobileChrome?.onLockedDragIntercepted()
                 }
 
                 override fun onTogglePlayPause() {
@@ -824,8 +830,12 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
                     )
                 }
 
+                override fun onVerticalAdjustmentStarted() {
+                    mobileChrome?.hideControls()
+                }
+
                 override fun onDragEnded() {
-                    mobileChrome?.hideHudDelayed(MobilePlayerChromeController.HUD_METER_FADE_DELAY_MS)
+                    mobileChrome?.hideHudDelayed(MobilePlayerChromePolicy.HUD_METER_FADE_DELAY_MS)
                 }
             },
         ).also { it.attachTo(binding.viewTapCatcher) }

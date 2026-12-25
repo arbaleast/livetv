@@ -70,7 +70,6 @@ import com.livetv.android.domain.perf.PerfFaultPlan
 import com.livetv.android.data.vod.VodDiscoveryEntryState
 import com.livetv.android.ui.vod.VodCatalogPaneController
 import com.livetv.android.ui.vod.VodHostWiring
-import com.livetv.android.ui.vod.VodMetadataSettingsDialog
 import com.livetv.android.ui.vod.VodSearchActivity
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.shared.ChannelCategoryPolicy
@@ -105,8 +104,6 @@ class MobileMainActivity : AppCompatActivity() {
     companion object {
         private const val STATE_SELECTED_CATEGORY_ID = "selected_category_id"
         private const val STATE_LAST_PLAYED_ID = "last_played_channel_id"
-        private const val STATE_SEARCH_MODE = "search_mode"
-        private const val STATE_SEARCH_QUERY = "search_query"
 
         /** 列表首个可见位置与偏移：旋转 / 分屏重建后恢复滚动位置（重整布局管理器会清空滚动状态）。 */
         private const val STATE_SCROLL_POSITION = "scroll_position"
@@ -172,6 +169,16 @@ class MobileMainActivity : AppCompatActivity() {
             pendingInstallApk = null
         } else {
             toast(getString(R.string.update_install_permission_hint), longDuration = true)
+        }
+    }
+
+    private val settingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == RESULT_OK &&
+            result.data?.getBooleanExtra(MobileSettingsActivity.EXTRA_TMDB_CONFIG_CHANGED, false) == true
+        ) {
+            refreshVodEntryState()
         }
     }
 
@@ -242,8 +249,8 @@ class MobileMainActivity : AppCompatActivity() {
         lastPlayedChannelId = savedInstanceState?.getString(STATE_LAST_PLAYED_ID)
             ?: PlayerUiPreferences.getLastPlayedChannelId(this)
         favoriteIds = PlayerUiPreferences.getFavoriteChannelIds(this)
-        isSearchMode = savedInstanceState?.getBoolean(STATE_SEARCH_MODE, false) ?: false
-        searchQuery = savedInstanceState?.getString(STATE_SEARCH_QUERY).orEmpty()
+        isSearchMode = false
+        searchQuery = ""
         pendingScrollPosition = savedInstanceState?.getInt(STATE_SCROLL_POSITION, RecyclerView.NO_POSITION)
             ?: RecyclerView.NO_POSITION
         pendingScrollOffset = savedInstanceState?.getInt(STATE_SCROLL_OFFSET, 0) ?: 0
@@ -264,10 +271,6 @@ class MobileMainActivity : AppCompatActivity() {
         setupDebugEntries()
         setupSearchActions()
         loadChannels()
-        if (isSearchMode) {
-            // 先恢复搜索过滤结果，再应用滚动锚点：否则锚点会落到"未过滤前的全部分类"列表上
-            restoreSearchUi()
-        }
         restorePendingScrollIfNeeded()
         CctvWebWarmup.scheduleOnIdle()
     }
@@ -462,8 +465,6 @@ class MobileMainActivity : AppCompatActivity() {
         outState.putInt(STATE_ACTIVE_PAGE, currentHomePage)
         outState.putString(STATE_VOD_CATEGORY_ID, vodPaneController?.selectedCategoryId ?: savedVodCategoryId)
         outState.putString(STATE_LAST_PLAYED_ID, lastPlayedChannelId)
-        outState.putBoolean(STATE_SEARCH_MODE, isSearchMode)
-        outState.putString(STATE_SEARCH_QUERY, searchQuery)
         outState.putString(KEY_PENDING_INSTALL_APK_PATH, pendingInstallApk?.absolutePath)
 
         val layoutManager = binding.rvChannels.layoutManager as? LinearLayoutManager
@@ -775,7 +776,7 @@ class MobileMainActivity : AppCompatActivity() {
      */
     private fun setupVodEntry() {
         binding.mobileSettings.setOnClickListener {
-            VodMetadataSettingsDialog.show(this) { refreshVodEntryState() }
+            settingsLauncher.launch(MobileSettingsActivity.createIntent(this))
         }
         val visible = vodEntryVisible()
         vodEnabled = visible
@@ -800,12 +801,33 @@ class MobileMainActivity : AppCompatActivity() {
                     HomeModeSwitchAction.NONE -> Unit
                 }
             }
+            binding.mobileModeSwitchLabel.setOnClickListener {
+                if (isSearchMode) closeSearchMode(restoreFocusToSearchButton = false)
+                if (binding.homePager.currentItem != PAGE_LIVE) {
+                    triggerModePillPress()
+                    switchHomePage(PAGE_LIVE)
+                }
+            }
+            binding.mobileModeSwitchVodLabel?.setOnClickListener {
+                if (!vodEnabled) return@setOnClickListener
+                if (isSearchMode) closeSearchMode(restoreFocusToSearchButton = false)
+                if (binding.homePager.currentItem != PAGE_VOD) {
+                    triggerModePillPress()
+                    switchHomePage(PAGE_VOD)
+                }
+            }
         } else {
             binding.mobileModeSwitchPill.setOnClickListener(null)
+            binding.mobileModeSwitchLabel.setOnClickListener(null)
+            binding.mobileModeSwitchVodLabel?.setOnClickListener(null)
         }
         binding.mobileModeSwitchPill.isClickable = visible
         binding.mobileModeSwitchPill.isFocusable = visible
         binding.mobileModeSwitchPill.isEnabled = visible
+        binding.mobileModeSwitchLabel.isClickable = visible
+        binding.mobileModeSwitchLabel.isFocusable = visible
+        binding.mobileModeSwitchVodLabel?.isClickable = visible
+        binding.mobileModeSwitchVodLabel?.isFocusable = visible
         applyModeSwitchPill(currentHomePage, animate = false)
     }
 
@@ -958,6 +980,7 @@ class MobileMainActivity : AppCompatActivity() {
 
     private class HomePageViewHolder(val container: FrameLayout) : RecyclerView.ViewHolder(container)
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun ensureVodPaneAttached() {
         if (!vodEnabled || vodPaneController != null) return
         val slot = vodPageSlot ?: return
@@ -986,6 +1009,9 @@ class MobileMainActivity : AppCompatActivity() {
         syncLandscapeHeaderCategories()
         syncVodPaneInsets()
         controller.attachAndLoad()
+        window.decorView.post {
+            com.livetv.android.media.VodMediaCache.warmUpAsync(this)
+        }
     }
 
     private fun isLandscapeVodHeader(): Boolean =
@@ -1143,7 +1169,13 @@ class MobileMainActivity : AppCompatActivity() {
             vodEnabled = vodEnabled,
         )
 
+    /** 搜索入口只在影视页开放；直播页隐藏按钮且不保留内联搜台态。 */
+    private fun shouldShowSearchEntry(): Boolean =
+        vodEnabled && currentHomePage == PAGE_VOD
+
     private fun syncPortraitDock(isVod: Boolean, animationsEnabled: Boolean) {
+        // w600dp 横屏布局不含竖屏 Dock，必须在空 Dock 早退前同步顶栏搜索入口显隐。
+        binding.mobileSearch.visibility = if (shouldShowSearchEntry()) View.VISIBLE else View.GONE
         val dock = binding.mobilePortraitDockContainer ?: return
         val scrim = binding.mobilePortraitDockScrim
         val active = isPortraitDockActive()
@@ -1167,6 +1199,8 @@ class MobileMainActivity : AppCompatActivity() {
             binding.mobileSearch.visibility = View.GONE
             binding.mobileRefresh.visibility = View.GONE
             binding.mobileSettings.visibility = View.GONE
+            binding.mobileDockSearch?.visibility =
+                if (shouldShowSearchEntry()) View.VISIBLE else View.GONE
             syncLiveListPadding()
             syncVodPaneInsets()
             binding.mobileDockLiveLabel?.setOnClickListener {
@@ -1205,7 +1239,7 @@ class MobileMainActivity : AppCompatActivity() {
             }
             binding.mobileModeSwitchPill.visibility = View.VISIBLE
             binding.mobileModeDivider?.visibility = if (vodEnabled) View.VISIBLE else View.GONE
-            binding.mobileSearch.visibility = View.VISIBLE
+            binding.mobileSearch.visibility = if (shouldShowSearchEntry()) View.VISIBLE else View.GONE
             binding.mobileRefresh.visibility = View.VISIBLE
             binding.mobileSettings.visibility = View.VISIBLE
             syncLiveListPadding()
@@ -1240,10 +1274,8 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun setupSearchActions() {
         binding.mobileSearch.setOnClickListener {
-            if (currentHomePage == PAGE_VOD && vodEnabled) {
+            if (shouldShowSearchEntry()) {
                 startActivity(VodSearchActivity.createIntent(this))
-            } else {
-                openSearchMode()
             }
         }
         binding.btnSearchClear.setOnClickListener {
@@ -1264,28 +1296,6 @@ class MobileMainActivity : AppCompatActivity() {
         })
     }
 
-    private fun openSearchMode() {
-        isSearchMode = true
-        searchBackCallback.isEnabled = true
-        showTopHeader(animate = false)
-        binding.layoutTopHeader.visibility = View.GONE
-        binding.layoutSearchBar.visibility = View.VISIBLE
-        binding.btnSearchClear.visibility = if (searchQuery.isNotEmpty()) View.VISIBLE else View.GONE
-        binding.editSearch.requestFocus()
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.showSoftInput(binding.editSearch, InputMethodManager.SHOW_IMPLICIT)
-    }
-
-    private fun restoreSearchUi() {
-        searchBackCallback.isEnabled = true
-        binding.layoutTopHeader.visibility = View.GONE
-        binding.layoutSearchBar.visibility = View.VISIBLE
-        binding.editSearch.setText(searchQuery)
-        binding.editSearch.setSelection(searchQuery.length)
-        binding.btnSearchClear.visibility = if (searchQuery.isNotEmpty()) View.VISIBLE else View.GONE
-        applyFilter()
-    }
-
     /**
      * 退出内联搜索。
      *
@@ -1304,7 +1314,9 @@ class MobileMainActivity : AppCompatActivity() {
         imm?.hideSoftInputFromWindow(binding.editSearch.windowToken, 0)
         applyFilter()
         if (restoreFocusToSearchButton) {
-            binding.mobileSearch.requestFocus()
+            if (binding.mobileSearch.visibility == View.VISIBLE) {
+                binding.mobileSearch.requestFocus()
+            }
         }
     }
 

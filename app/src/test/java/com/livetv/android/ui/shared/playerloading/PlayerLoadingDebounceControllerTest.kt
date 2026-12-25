@@ -272,6 +272,9 @@ class PlayerLoadingDebounceControllerTest {
         assertFalse("不得为动图附加额外位移动画", view.contains("translationY"))
         assertFalse("不得为动图附加 ValueAnimator / ObjectAnimator", view.contains("ObjectAnimator"))
 
+        val decodeFailure = view.substringAfter("if (drawable == null) {").substringBefore("return@decodeAsync")
+        assertTrue("解码失败清空 activeKey，允许后续 submit 重新解码", decodeFailure.contains("activeKey = null"))
+
         val bind = view.substringAfter("private fun bindAndStartDrawable(").substringBefore("    /** 停止帧播放")
         val setDrawable = bind.indexOf("whaleView.setImageDrawable(drawable)")
         val visible = bind.indexOf("whaleView.visibility = View.VISIBLE")

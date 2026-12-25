@@ -29,6 +29,7 @@ class AdAudioTapProcessor(
     private val writeCount = AtomicLong(0L)
     private val readCount = AtomicLong(0L)
     private val resetGeneration = AtomicInteger(0)
+    private val pendingReset = AtomicBoolean(false)
 
     @Volatile
     private var enabled: Boolean = false
@@ -49,6 +50,7 @@ class AdAudioTapProcessor(
         if (enabled) {
             ensureWorkerStarted()
         } else {
+            pendingReset.set(true)
             resetGeneration.incrementAndGet()
         }
     }
@@ -94,23 +96,29 @@ class AdAudioTapProcessor(
     }
 
     override fun onFlush() {
+        pendingReset.set(true)
         resetGeneration.incrementAndGet()
     }
 
     override fun onReset() {
         configuredSampleRate = 0
         configuredChannelCount = 0
+        pendingReset.set(true)
         resetGeneration.incrementAndGet()
     }
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
         enabled = false
-        synchronized(workerThreadLock) {
-            workerThread?.interrupt()
-            workerThread = null
+        readCount.set(writeCount.get())
+        val hasWorker = synchronized(workerThreadLock) {
+            val thread = workerThread
+            thread?.interrupt()
+            thread != null
         }
-        runCatching { detector.release() }
+        if (!hasWorker) {
+            runCatching { detector.release() }
+        }
     }
 
     private fun ensureWorkerStarted() {
@@ -133,87 +141,94 @@ class AdAudioTapProcessor(
         var prevMonoSample = 0.0f
         var hasPrevSample = false
 
-        while (!released.get() && !Thread.currentThread().isInterrupted) {
-            val currentGen = resetGeneration.get()
-            if (currentGen != lastResetGen) {
-                lastResetGen = currentGen
-                readCount.set(writeCount.get())
-                resamplePos = 0.0
-                prevMonoSample = 0.0f
-                hasPrevSample = false
-                runCatching { detector.reset() }
-            }
-
-            if (!enabled) {
-                readCount.set(writeCount.get())
-                LockSupport.parkNanos(IDLE_PARK_NS)
-                continue
-            }
-
-            val sampleRate = configuredSampleRate
-            val channels = configuredChannelCount
-            if (sampleRate <= 0 || channels <= 0) {
-                LockSupport.parkNanos(IDLE_PARK_NS)
-                continue
-            }
-
-            val w = writeCount.get()
-            var r = readCount.get()
-            val available = w - r
-            if (available <= 0) {
-                LockSupport.parkNanos(POLL_PARK_NS)
-                continue
-            }
-            if (available > RING_CAPACITY_SHORTS) {
-                r = w - RING_CAPACITY_SHORTS
-            }
-            // Align to whole frames
-            val usableShorts = min(DRAIN_CHUNK_SHORTS, (w - r).toInt())
-            val frameAlignedShorts = usableShorts - (usableShorts % channels)
-            if (frameAlignedShorts <= 0) {
-                LockSupport.parkNanos(POLL_PARK_NS)
-                continue
-            }
-
-            for (i in 0 until frameAlignedShorts) {
-                drainBuffer[i] = ringBuffer[((r + i) and RING_MASK).toInt()]
-            }
-            readCount.lazySet(r + frameAlignedShorts)
-
-            val frameCount = frameAlignedShorts / channels
-            val step = sampleRate.toDouble() / TARGET_SAMPLE_RATE_HZ
-            var outCount = 0
-
-            while (resamplePos < frameCount && outCount < monoOutBuffer.size) {
-                val idx0 = resamplePos.toInt()
-                val frac = (resamplePos - idx0).toFloat()
-                val s0 = monoSampleAt(drainBuffer, idx0, channels)
-                val s1 = if (idx0 + 1 < frameCount) {
-                    monoSampleAt(drainBuffer, idx0 + 1, channels)
-                } else {
-                    s0
+        try {
+            while (!released.get() && !Thread.currentThread().isInterrupted) {
+                val currentGen = resetGeneration.get()
+                if (pendingReset.getAndSet(false) || currentGen != lastResetGen) {
+                    lastResetGen = currentGen
+                    readCount.set(writeCount.get())
+                    resamplePos = 0.0
+                    prevMonoSample = 0.0f
+                    hasPrevSample = false
+                    runCatching { detector.reset() }
                 }
-                val base = if (idx0 == 0 && hasPrevSample && resamplePos < 1.0) {
-                    prevMonoSample + (s0 - prevMonoSample) * frac
-                } else {
-                    s0 + (s1 - s0) * frac
-                }
-                monoOutBuffer[outCount++] = base
-                resamplePos += step
-            }
-            resamplePos -= frameCount.toDouble()
-            if (frameCount > 0) {
-                prevMonoSample = monoSampleAt(drainBuffer, frameCount - 1, channels)
-                hasPrevSample = true
-            }
 
-            if (outCount > 0) {
-                val pcm16k = monoOutBuffer.copyOf(outCount)
-                val signal = runCatching { detector.processPcm16k(pcm16k) }.getOrNull()
-                if (signal != null) {
-                    onSignal(signal)
+                if (!enabled) {
+                    readCount.set(writeCount.get())
+                    LockSupport.parkNanos(IDLE_PARK_NS)
+                    continue
+                }
+
+                val sampleRate = configuredSampleRate
+                val channels = configuredChannelCount
+                if (sampleRate <= 0 || channels <= 0) {
+                    LockSupport.parkNanos(IDLE_PARK_NS)
+                    continue
+                }
+
+                val w = writeCount.get()
+                var r = readCount.get()
+                val available = w - r
+                if (available <= 0) {
+                    LockSupport.parkNanos(POLL_PARK_NS)
+                    continue
+                }
+                if (available > RING_CAPACITY_SHORTS) {
+                    r = w - RING_CAPACITY_SHORTS
+                }
+                // Align to whole frames
+                val usableShorts = min(DRAIN_CHUNK_SHORTS, (w - r).toInt())
+                val frameAlignedShorts = usableShorts - (usableShorts % channels)
+                if (frameAlignedShorts <= 0) {
+                    LockSupport.parkNanos(POLL_PARK_NS)
+                    continue
+                }
+
+                for (i in 0 until frameAlignedShorts) {
+                    drainBuffer[i] = ringBuffer[((r + i) and RING_MASK).toInt()]
+                }
+                readCount.lazySet(r + frameAlignedShorts)
+
+                val frameCount = frameAlignedShorts / channels
+                val step = sampleRate.toDouble() / TARGET_SAMPLE_RATE_HZ
+                var outCount = 0
+
+                while (resamplePos < frameCount && outCount < monoOutBuffer.size) {
+                    val idx0 = resamplePos.toInt()
+                    val frac = (resamplePos - idx0).toFloat()
+                    val s0 = monoSampleAt(drainBuffer, idx0, channels)
+                    val s1 = if (idx0 + 1 < frameCount) {
+                        monoSampleAt(drainBuffer, idx0 + 1, channels)
+                    } else {
+                        s0
+                    }
+                    val base = if (idx0 == 0 && hasPrevSample && resamplePos < 1.0) {
+                        prevMonoSample + (s0 - prevMonoSample) * frac
+                    } else {
+                        s0 + (s1 - s0) * frac
+                    }
+                    monoOutBuffer[outCount++] = base
+                    resamplePos += step
+                }
+                resamplePos -= frameCount.toDouble()
+                if (frameCount > 0) {
+                    prevMonoSample = monoSampleAt(drainBuffer, frameCount - 1, channels)
+                    hasPrevSample = true
+                }
+
+                if (outCount > 0) {
+                    val pcm16k = monoOutBuffer.copyOf(outCount)
+                    val signal = runCatching { detector.processPcm16k(pcm16k) }.getOrNull()
+                    if (signal != null && !released.get()) {
+                        onSignal(signal)
+                    }
                 }
             }
+        } finally {
+            synchronized(workerThreadLock) {
+                workerThread = null
+            }
+            runCatching { detector.release() }
         }
     }
 

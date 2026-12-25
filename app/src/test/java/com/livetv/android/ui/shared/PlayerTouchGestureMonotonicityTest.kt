@@ -116,4 +116,21 @@ class PlayerTouchGestureMonotonicityTest {
         assertTrue(action is PlayerGestureAction.SeekPreview)
         assertEquals(durationMs, (action as PlayerGestureAction.SeekPreview).targetPositionMs)
     }
+
+    @Test
+    fun `slow volume fraction upward drag is strictly non-decreasing from 0 to 100`() {
+        var prevPercent = -1
+        for (step in 0..60) {
+            val deltaY = -step * 10f
+            val fraction = com.livetv.android.util.PlayerTouchGestureMath.adjustVolumeFraction(
+                currentFraction = 0f,
+                deltaY = deltaY,
+                viewHeightPx = 1000,
+            )
+            val percent = com.livetv.android.util.PlayerTouchGestureMath.toPercent(fraction)
+            assertTrue("慢滑音量百分比不得倒退: prev=$prevPercent, now=$percent", percent >= prevPercent)
+            prevPercent = percent
+        }
+        assertEquals(100, prevPercent)
+    }
 }

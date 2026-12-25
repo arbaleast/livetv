@@ -245,6 +245,8 @@ class TvThemeGuardTest {
             "${mediaRoot}Anime4kCnnGlEffect.kt",
             "${mediaRoot}Anime4kTargetKey.kt",
             "${mediaRoot}CasGlEffect.kt",
+            "${mediaRoot}AdAudioTapProcessor.kt",
+            "${mediaRoot}SherpaOnnxAdAudioDetector.kt",
             // Step 3a VodMediaCache 基础设施
             "${mediaRoot}MetadataSanitizingCache.kt",
             "${mediaRoot}VodCacheFallbackPolicy.kt",
@@ -254,6 +256,7 @@ class TvThemeGuardTest {
             "${mediaRoot}VodHlsDataSourceFactory.kt",
             "${mediaRoot}VodMediaCache.kt",
             "${mediaRoot}VodCachedRangeProjector.kt",
+            "${mediaRoot}VodNextEpisodePrefetcher.kt",
             "${mediaRoot}VodUrlValidatingDataSource.kt",
         )
         val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
@@ -272,6 +275,10 @@ class TvThemeGuardTest {
             "${mobileRoot}MobilePlayerChromeController.kt",
             "${mobileRoot}MobilePlayerChromePolicy.kt",
             "${mobileRoot}MobilePlayerLoadingOverlay.kt",
+            "${mobileRoot}MobileSettingsActivity.kt",
+            "${mobileRoot}CacheUsageBarView.kt",
+            "${mobileRoot}MobileCacheManagementActivity.kt",
+            "${mobileRoot}MobileVodCacheDetailActivity.kt",
             "${mobileRoot}MobileAppDialogs.kt",
         )
         val touchedMobile = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))

@@ -78,7 +78,9 @@ class CctvEpgRepository(
                 synchronized(inFlightLock) { inFlightCallbacks.remove(id).orEmpty() }
             }
             val resolution = resolveNow(id)
-            callbacks.forEach { it?.invoke(resolution) }
+            callbacks.forEach { callback ->
+                runCatching { callback?.invoke(resolution) }
+            }
         }
     }
 
@@ -124,7 +126,10 @@ class CctvEpgRepository(
                 -> sawFailure = true
             }
         }
-        if (sawFailure) {
+        // 任一日期失败时保留仍有效的缓存；若没有有效缓存，仍把已成功日期的节目写入，
+        // 避免缓存过期后遇到部分失败导致节目单长期为空。失败情形不写负缓存。
+        val hasValidCache = store.get(id) != null
+        if (sawFailure && hasValidCache) {
             return
         }
         if (merged.isNotEmpty()) {
@@ -132,7 +137,7 @@ class CctvEpgRepository(
                 .distinctBy { it.startInstant to it.endInstant }
                 .sortedBy { it.startInstant }
             store.putValid(id, combined)
-        } else if (sawEmptySuccess) {
+        } else if (!sawFailure && sawEmptySuccess) {
             // 业务空（含剥壳失败 / 缺频道节点）：不覆盖有效缓存。
             store.recordEmptyIfAbsent(id)
         }

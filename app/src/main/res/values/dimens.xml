@@ -94,6 +94,14 @@
     <dimen name="vod_seek_snap_radius">10dp</dimen>
     <dimen name="vod_seek_cancel_pull_up">80dp</dimen>
     <dimen name="vod_seek_cached_dot_size">5dp</dimen>
+    <!-- 设置 → 缓存管理双页尺寸 Token -->
+    <dimen name="mobile_cache_hero_text_size">32sp</dimen>
+    <dimen name="mobile_cache_bar_height">24dp</dimen>
+    <dimen name="mobile_cache_bar_radius">8dp</dimen>
+    <dimen name="mobile_cache_dot_size">10dp</dimen>
+    <dimen name="mobile_cache_fab_height">46dp</dimen>
+    <dimen name="mobile_cache_fab_bottom_margin">20dp</dimen>
+    <dimen name="mobile_cache_list_bottom_padding">96dp</dimen>
     <dimen name="cb_more_panel_cell_width">132dp</dimen>
     <dimen name="cb_more_panel_cell_height">46dp</dimen>
     <dimen name="cb_hud_horizontal_margin">12dp</dimen>
@@ -158,4 +166,6 @@
     <!-- Phase 3B 实景 Hero 可读性暗幕：顶部保护字标/搜索/刷新，左侧保护文案。 -->
     <dimen name="mobile_home_hero_top_scrim_height">96dp</dimen>
     <dimen name="mobile_home_hero_left_scrim_width">160dp</dimen>
+    <dimen name="mobile_settings_max_width">600dp</dimen>
+    <dimen name="mobile_settings_bottom_padding">24dp</dimen>
 </resources>

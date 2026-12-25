@@ -371,12 +371,25 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         chrome.setCatalog(categories, engine.currentChannelId)
         chrome.setWebNativeControlsVisible(nativeControlsVisible)
         chrome.setPipButtonVisible(supportsPip)
+        gestureController.onVerticalAdjustmentStarted = { chrome.hideControls() }
         updateFavoriteUi()
     }
 
     private fun applySafeAreaInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
             chrome.applyCutoutInsets(windowInsets)
+            val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val gestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures())
+            gestureController.updateEdgeExclusionInsets(
+                com.livetv.android.util.PlayerTouchGestureMath.computeEdgeExclusionInsets(
+                    density = resources.displayMetrics.density,
+                    safeLeftPx = maxOf(systemBars.left, cutout.left, gestures.left),
+                    safeTopPx = maxOf(systemBars.top, cutout.top, gestures.top),
+                    safeRightPx = maxOf(systemBars.right, cutout.right, gestures.right),
+                    safeBottomPx = maxOf(systemBars.bottom, cutout.bottom, gestures.bottom),
+                ),
+            )
             windowInsets
         }
         ViewCompat.requestApplyInsets(root)
@@ -477,17 +490,21 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
     private inner class CctvTouchContainer(context: Context) : FrameLayout(context) {
 
         private var intercepted = false
+        private var loadingAtDown = false
 
         override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
             // 防止 WebView 抢占触摸流后屏蔽待起播/原控态下的亮度与音量垂直手势
         }
 
         override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-            if (chrome.isDrawerOpen || (::loadingOverlay.isInitialized && loadingOverlay.isOverlayVisible)) return false
+            if (chrome.isDrawerOpen) return false
 
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     intercepted = false
+                    loadingAtDown =
+                        ::loadingOverlay.isInitialized && loadingOverlay.isOverlayVisible
+                    gestureController.forceCaptureTap = false
                     gestureController.onTouchDown(
                         x = event.x,
                         y = event.y,
@@ -496,7 +513,9 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
                         startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
                         maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
                     )
-                    if (gestureController.shouldCaptureTap()) {
+                    if (gestureController.shouldCaptureTap() &&
+                        (!loadingAtDown || gestureController.isScreenLocked)
+                    ) {
                         intercepted = true
                         return true
                     }
@@ -513,14 +532,23 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
                 }
 
                 MotionEvent.ACTION_UP -> {
+                    if (!intercepted && loadingAtDown && gestureController.isTapCandidate() &&
+                        !gestureController.isScreenLocked
+                    ) {
+                        gestureController.forceCaptureTap = true
+                        intercepted = true
+                        return true
+                    }
                     gestureController.onTouchUp()
                     intercepted = false
+                    loadingAtDown = false
                     return false
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
                     gestureController.onTouchCancel()
                     intercepted = false
+                    loadingAtDown = false
                     return false
                 }
             }
@@ -538,6 +566,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
                             startBrightness = readCurrentBrightness(),
                             startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
                             maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+                            viewHeightPx = height,
                         )
                     }
                     return true
@@ -554,7 +583,11 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
                     when (gestureController.onTouchUp()) {
                         GestureAction.ToggleTopBar -> {
                             performClick()
-                            chrome.toggleControls()
+                            if (!::loadingOverlay.isInitialized ||
+                                !loadingOverlay.performOverlayTapIfVisible()
+                            ) {
+                                chrome.toggleControls()
+                            }
                         }
 
                         GestureAction.ToggleLockButton -> {
@@ -590,36 +623,23 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         }
 
         is GestureAction.AdjustVolume -> {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, action.volume, 0)
+            if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != action.volume) {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, action.volume, 0)
+            }
             chrome.showHudMeter(MobilePlayerChromeController.HudIcon.VOLUME, action.percent)
+            true
+        }
+
+        GestureAction.LockedDragIntercepted -> {
+            chrome.onLockedDragIntercepted()
             true
         }
 
         else -> false
     }
 
-    private fun readCurrentBrightness(): Float {
-        val current = window.attributes.screenBrightness
-        if (current >= 0f) {
-            return current.coerceIn(
-                CctvWebGestureController.MIN_BRIGHTNESS,
-                CctvWebGestureController.MAX_BRIGHTNESS,
-            )
-        }
-        val sys = runCatching {
-            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS)
-        }.getOrDefault(-1)
-        val normalized = when (sys) {
-            in 0..255 -> sys / 255f
-            in 256..4095 -> sys / 4095f
-            in 4096..8191 -> sys / 8191f
-            else -> CctvWebGestureController.DEFAULT_BRIGHTNESS
-        }
-        return normalized.coerceIn(
-            CctvWebGestureController.MIN_BRIGHTNESS,
-            CctvWebGestureController.MAX_BRIGHTNESS,
-        )
-    }
+    private fun readCurrentBrightness(): Float =
+        com.livetv.android.ui.shared.PlayerTouchGestureController.readCurrentBrightness(this, window)
 
     private fun applyBrightness(value: Float) {
         val attrs = window.attributes

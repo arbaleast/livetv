@@ -329,6 +329,7 @@ class WhaleLoadingView @JvmOverloads constructor(
                 return@decodeAsync
             }
             if (drawable == null) {
+                activeKey = null
                 showSpinner()
                 return@decodeAsync
             }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置行左侧 36dp 圆角方形图标徽章 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/mobile_home_icon_bg" />
+    <corners android:radius="10dp" />
+</shape>

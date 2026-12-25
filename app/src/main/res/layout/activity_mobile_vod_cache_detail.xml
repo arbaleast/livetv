@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/vodCacheDetailRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/mobile_background">
+
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/vodCacheDetailScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:id="@+id/vodCacheDetailContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="@dimen/mobile_cache_list_bottom_padding">
+
+            <LinearLayout
+                android:id="@+id/vodCacheDetailColumn"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="16dp">
+
+                    <ImageButton
+                        android:id="@+id/btnVodCacheBack"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="@drawable/bg_home_icon_button"
+                        android:contentDescription="@string/mobile_settings_back"
+                        android:padding="8dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_player_back" />
+
+                    <TextView
+                        android:id="@+id/vodCacheDetailTitle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp"
+                        android:text="@string/mobile_cache_vod_detail_title"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="@dimen/stage_text_title"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="bottom"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/vodCacheUsedBytes"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="sans-serif-medium"
+                        android:textColor="@color/mobile_text_primary"
+                        android:textSize="@dimen/mobile_cache_hero_text_size" />
+
+                    <TextView
+                        android:id="@+id/vodCacheLimitText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_marginBottom="4dp"
+                        android:textColor="@color/mobile_text_secondary"
+                        android:textSize="@dimen/stage_text_body" />
+                </LinearLayout>
+
+                <com.livetv.android.ui.mobile.CacheUsageBarView
+                    android:id="@+id/vodCacheDetailBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="@dimen/mobile_cache_bar_height"
+                    android:layout_marginTop="14dp" />
+
+                <TextView
+                    android:id="@+id/vodCacheStatusLine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/mobile_text_secondary"
+                    android:textSize="@dimen/stage_text_caption" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/mobile_cache_vod_limit_title"
+                    android:textColor="@color/mobile_text_secondary"
+                    android:textSize="@dimen/stage_text_caption" />
+
+                <LinearLayout
+                    android:id="@+id/vodCacheLimitCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_settings_card"
+                    android:orientation="horizontal"
+                    android:padding="12dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="20dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="@string/mobile_cache_vod_sources_title"
+                    android:textColor="@color/mobile_text_secondary"
+                    android:textSize="@dimen/stage_text_caption" />
+
+                <LinearLayout
+                    android:id="@+id/vodCacheSourcesCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_settings_card"
+                    android:orientation="vertical" />
+            </LinearLayout>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <TextView
+        android:id="@+id/btnVodCacheClear"
+        android:layout_width="wrap_content"
+        android:layout_height="@dimen/mobile_cache_fab_height"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="@dimen/mobile_cache_fab_bottom_margin"
+        android:background="@drawable/bg_cache_fab"
+        android:clickable="true"
+        android:focusable="true"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="center"
+        android:paddingStart="24dp"
+        android:paddingEnd="24dp"
+        android:text="@string/mobile_cache_vod_clear_btn"
+        android:textColor="@color/mobile_text_primary"
+        android:textSize="@dimen/stage_text_body" />
+</FrameLayout>

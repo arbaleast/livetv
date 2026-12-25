@@ -17,7 +17,7 @@ enum class ChromeMode {
  * 手机端共享播放器外框的能力插槽配置（纯 Kotlin，可纯 JVM 单测）。
  *
  * 通过最小化的功能开关区分 MGTV 原生引擎、CCTV WebView 引擎与 VOD 点播模式，
- * 其余顶栏/锁屏/居中 HUD/抽屉/错误卡片全部共用同一套视觉与状态机。
+ * 其余顶栏/锁屏/顶部 HUD/抽屉/错误卡片全部共用同一套视觉与状态机。
  */
 data class PlayerChromeCapabilities(
     /** 是否显示底栏播控组（上一台 / 播放暂停 / 下一台）。 */
@@ -89,14 +89,41 @@ object MobilePlayerChromePolicy {
     /** 顶/底栏与锁屏按钮淡入淡出时长（ms）。 */
     const val CHROME_FADE_MS: Long = 150L
 
+    /** 锁屏态误触唤出 `chrome_lock` 时的水平晃动振幅（dp）。 */
+    const val LOCK_SHAKE_AMPLITUDE_DP: Float = 3f
+
+    /** 锁屏态误触唤出 `chrome_lock` 时的水平晃动总时长（ms）。 */
+    const val LOCK_SHAKE_DURATION_MS: Long = 180L
+
     /** 锁屏态下单击浮现解锁按钮的自动隐藏延迟（ms）。 */
     const val LOCK_BUTTON_AUTO_HIDE_MS: Long = 2_000L
 
-    /** 居中胶囊 HUD 自动隐藏停留时长（ms）。 */
+    /** 顶部胶囊 HUD 自动隐藏停留时长（ms）。 */
     const val HUD_AUTO_HIDE_DELAY_MS: Long = 800L
 
-    /** 居中胶囊 HUD 淡出时长（ms）。 */
+    /** 顶部胶囊 HUD 淡出时长（ms）。 */
     const val HUD_FADE_MS: Long = 180L
+
+    /** 顶部 HUD 胶囊距顶部安全区的固定偏移（dp）。 */
+    const val HUD_TOP_MARGIN_DP: Int = 16
+
+    /** HUD 首次入场淡入时长（ms）。 */
+    const val HUD_ENTER_DURATION_MS: Long = 100L
+
+    /** HUD 淡出去程被打断后，从当前透明度恢复到可读态的时长（ms）。 */
+    const val HUD_RESUME_DURATION_MS: Long = 80L
+
+    /** HUD 首次入场轻落位移（dp）。 */
+    const val HUD_ENTER_TRANSLATION_DP: Int = 4
+
+    /** 亮度 / 音量 HUD 松手后的延迟隐藏时长（ms）。 */
+    const val HUD_METER_FADE_DELAY_MS: Long = 600L
+
+    /** 音量低档的百分比上限。 */
+    const val HUD_VOLUME_LOW_MAX_PERCENT: Int = 50
+
+    /** 亮度为 0% 时的图标透明度。 */
+    const val HUD_BRIGHTNESS_ZERO_ALPHA: Float = 0.65f
 
     /** 右侧选台抽屉滑入滑出时长（ms）。 */
     const val DRAWER_ANIM_MS: Long = 220L
@@ -124,6 +151,99 @@ object MobilePlayerChromePolicy {
 
     /** 底部暗幕视口占比上限；放宽到 38% 以完整托住 EPG 标题与下一档行。 */
     const val SCRIM_BOTTOM_MAX_FRACTION: Float = 0.38f
+
+    /** 顶部 HUD 的最终顶部偏移：安全区顶部 + 固定 16dp。 */
+    fun resolveHudTopMarginPx(safeTopPx: Int, density: Float): Int {
+        val safeTop = safeTopPx.coerceAtLeast(0)
+        val margin = (HUD_TOP_MARGIN_DP * density.coerceAtLeast(0f)).roundToInt().coerceAtLeast(0)
+        return safeTop + margin
+    }
+
+    /** 音量图标分档：0 静音，1..50 低档，51..100 高档。 */
+    fun hudVolumeTier(percent: Int): HudVolumeTier {
+        val clamped = percent.coerceIn(0, 100)
+        return when {
+            clamped == 0 -> HudVolumeTier.MUTE
+            clamped <= HUD_VOLUME_LOW_MAX_PERCENT -> HudVolumeTier.LOW
+            else -> HudVolumeTier.HIGH
+        }
+    }
+
+    /** 亮度图标仅在 0% 时降低透明度。 */
+    fun hudBrightnessAlpha(percent: Int): Float =
+        if (percent.coerceIn(0, 100) == 0) HUD_BRIGHTNESS_ZERO_ALPHA else 1f
+
+    /** 同一位置浮层的显式互斥仲裁。 */
+    fun resolveHudConflict(request: PlayerHudRequest): PlayerHudConflict = when (request) {
+        PlayerHudRequest.METER, PlayerHudRequest.TEXT -> PlayerHudConflict.HIDE_SPEED_CAPSULE
+        PlayerHudRequest.SPEED, PlayerHudRequest.ERROR -> PlayerHudConflict.HIDE_HUD
+    }
+}
+
+/** 音量图标分档。 */
+enum class HudVolumeTier {
+    MUTE,
+    LOW,
+    HIGH,
+}
+
+/** 同一位置浮层的展示请求。 */
+enum class PlayerHudRequest {
+    METER,
+    TEXT,
+    SPEED,
+    ERROR,
+}
+
+/** 展示新浮层前需要清理的旧浮层。 */
+enum class PlayerHudConflict {
+    HIDE_SPEED_CAPSULE,
+    HIDE_HUD,
+}
+
+/**
+ * 亮度 / 音量边界触感防抖：同一手势内持续停留在 0% 或 100% 只触发一次，
+ * 离开边界或手势结束后复位。
+ */
+class HudBoundaryHapticGate {
+    private var latchedAtLow = false
+    private var latchedAtHigh = false
+
+    fun observe(percent: Int): Boolean {
+        val clamped = percent.coerceIn(0, 100)
+        return when {
+            clamped == 0 -> {
+                latchedAtHigh = false
+                if (latchedAtLow) {
+                    false
+                } else {
+                    latchedAtLow = true
+                    true
+                }
+            }
+
+            clamped == 100 -> {
+                latchedAtLow = false
+                if (latchedAtHigh) {
+                    false
+                } else {
+                    latchedAtHigh = true
+                    true
+                }
+            }
+
+            else -> {
+                latchedAtLow = false
+                latchedAtHigh = false
+                false
+            }
+        }
+    }
+
+    fun reset() {
+        latchedAtLow = false
+        latchedAtHigh = false
+    }
 }
 
 /**

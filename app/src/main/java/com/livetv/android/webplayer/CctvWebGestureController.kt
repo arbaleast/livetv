@@ -19,6 +19,7 @@ sealed interface GestureAction {
     data object PassToWebView : GestureAction
     data object ToggleTopBar : GestureAction
     data object ToggleLockButton : GestureAction
+    data object LockedDragIntercepted : GestureAction
     data class AdjustBrightness(val brightness: Float, val percent: Int) : GestureAction
     data class AdjustVolume(val volume: Int, val percent: Int) : GestureAction
     data object EndAdjustment : GestureAction
@@ -45,7 +46,14 @@ class CctvWebGestureController(
     var isRevealed: Boolean = false
     var isNativeControlsVisible: Boolean = false
     var isScreenLocked: Boolean = false
+    /** 加载遮罩可见时由宿主置位，使单击仍能交给共享控栏处理。 */
+    var forceCaptureTap: Boolean = false
+    var onVerticalAdjustmentStarted: (() -> Unit)? = null
 
+    private var edgeExclusionInsets = PlayerTouchGestureMath.EdgeExclusionInsets(
+        leftPx = edgeExclusionPx,
+        rightPx = edgeExclusionPx,
+    )
     private var downX = 0f
     private var downY = 0f
     private var lastY = 0f
@@ -53,11 +61,20 @@ class CctvWebGestureController(
     private var dragMode = DragMode.NONE
     private var dragEligible = true
     private var movedBeyondSlop = false
+    private var lockedDragNotified = false
     private var startBrightness = DEFAULT_BRIGHTNESS
     private var volumeAccumulator = 0f
     private var maxVolume = 0
 
-    fun shouldCaptureTap(): Boolean = isScreenLocked || ((isPlaying || isRevealed) && !isNativeControlsVisible)
+    fun updateEdgeExclusionInsets(insets: PlayerTouchGestureMath.EdgeExclusionInsets) {
+        edgeExclusionInsets = insets
+    }
+
+    fun shouldCaptureTap(): Boolean =
+        isScreenLocked || forceCaptureTap || ((isPlaying || isRevealed) && !isNativeControlsVisible)
+
+    /** 尚未超过滑动阈值，可用于在加载遮罩上把短暂触摸识别为单击。 */
+    fun isTapCandidate(): Boolean = !movedBeyondSlop
 
     fun reset() {
         isPlaying = false
@@ -73,6 +90,7 @@ class CctvWebGestureController(
         startBrightness: Float = DEFAULT_BRIGHTNESS,
         startVolume: Int = 0,
         maxVolume: Int = 15,
+        viewHeightPx: Int = 0,
     ): GestureAction {
         downX = x
         downY = y
@@ -82,12 +100,24 @@ class CctvWebGestureController(
         this.maxVolume = maxVolume.coerceAtLeast(0)
         this.volumeAccumulator = startVolume.coerceIn(0, this.maxVolume).toFloat()
         dragMode = DragMode.NONE
-        dragEligible = !isScreenLocked && !PlayerTouchGestureMath.isInEdgeExclusionZone(
-            xPx = x,
-            viewWidthPx = viewWidthPx,
-            edgeExclusionPx = edgeExclusionPx,
-        )
+        val inEdge = if (viewHeightPx > 0) {
+            PlayerTouchGestureMath.isInEdgeExclusionZone(
+                xPx = x,
+                yPx = y,
+                viewWidthPx = viewWidthPx,
+                viewHeightPx = viewHeightPx,
+                insets = edgeExclusionInsets,
+            )
+        } else {
+            PlayerTouchGestureMath.isInEdgeExclusionZone(
+                xPx = x,
+                viewWidthPx = viewWidthPx,
+                edgeExclusionPx = maxOf(edgeExclusionInsets.leftPx, edgeExclusionInsets.rightPx),
+            )
+        }
+        dragEligible = !isScreenLocked && !inEdge
         movedBeyondSlop = false
+        lockedDragNotified = false
         return GestureAction.PassToWebView
     }
 
@@ -99,16 +129,28 @@ class CctvWebGestureController(
         val dx = x - downX
         val dyTotal = y - downY
 
+        var verticalAdjustmentStarted = false
         if (!movedBeyondSlop) {
             if (abs(dx) > touchSlopPx || abs(dyTotal) > touchSlopPx) {
                 movedBeyondSlop = true
                 if (dragEligible && abs(dyTotal) > abs(dx)) {
                     dragMode = if (downX < viewWidthPx / 2f) DragMode.BRIGHTNESS else DragMode.VOLUME
+                    verticalAdjustmentStarted = true
                 }
             }
         }
 
-        if (isScreenLocked) return GestureAction.PassToWebView
+        if (isScreenLocked) {
+            if (movedBeyondSlop && !lockedDragNotified) {
+                lockedDragNotified = true
+                return GestureAction.LockedDragIntercepted
+            }
+            return GestureAction.PassToWebView
+        }
+
+        if (verticalAdjustmentStarted) {
+            onVerticalAdjustmentStarted?.invoke()
+        }
 
         return when (dragMode) {
             DragMode.BRIGHTNESS -> {
@@ -153,13 +195,15 @@ class CctvWebGestureController(
         dragMode = DragMode.NONE
         dragEligible = false
         movedBeyondSlop = false
+        lockedDragNotified = false
+        forceCaptureTap = false
     }
 
     companion object {
-        const val MIN_BRIGHTNESS = 0.01f
-        const val MAX_BRIGHTNESS = 1.0f
-        const val DEFAULT_BRIGHTNESS = 0.5f
-        const val FULL_TRAVEL_HEIGHT_RATIO = 0.6f
+        const val MIN_BRIGHTNESS = PlayerTouchGestureMath.MIN_BRIGHTNESS
+        const val MAX_BRIGHTNESS = PlayerTouchGestureMath.MAX_BRIGHTNESS
+        const val DEFAULT_BRIGHTNESS = PlayerTouchGestureMath.DEFAULT_BRIGHTNESS
+        const val FULL_TRAVEL_HEIGHT_RATIO = PlayerTouchGestureMath.FULL_TRAVEL_HEIGHT_RATIO
         const val DEFAULT_TOUCH_SLOP_PX = 24f
         const val EDGE_EXCLUSION_DP = 24
         const val HUD_FADE_DELAY_MS = 800L
@@ -169,20 +213,10 @@ class CctvWebGestureController(
             startBrightness: Float,
             deltaY: Float,
             viewHeightPx: Int,
-        ): Float {
-            val travel = viewHeightPx * FULL_TRAVEL_HEIGHT_RATIO
-            val base = if (startBrightness < 0f) {
-                DEFAULT_BRIGHTNESS
-            } else {
-                startBrightness.coerceIn(MIN_BRIGHTNESS, MAX_BRIGHTNESS)
-            }
-            if (travel <= 0f) return base
-            val delta = -deltaY / travel
-            return (base + delta).coerceIn(MIN_BRIGHTNESS, MAX_BRIGHTNESS)
-        }
+        ): Float = PlayerTouchGestureMath.adjustBrightness(startBrightness, deltaY, viewHeightPx)
 
         fun brightnessPercent(brightness: Float): Int =
-            (brightness * 100f).roundToInt().coerceIn(1, 100)
+            PlayerTouchGestureMath.brightnessToPercent(brightness)
 
         fun accumulateVolume(
             accumulator: Float,
@@ -195,8 +229,9 @@ class CctvWebGestureController(
             if (travel <= 0f) return VolumeStep(accumulator, 0, 0)
             val next = (accumulator + (-stepDeltaY / travel) * maxVolume)
                 .coerceIn(0f, maxVolume.toFloat())
-            val volume = next.roundToInt().coerceIn(0, maxVolume)
-            val percent = (volume * 100f / maxVolume).roundToInt().coerceIn(0, 100)
+            val fraction = (next / maxVolume.toFloat()).coerceIn(0f, 1f)
+            val volume = PlayerTouchGestureMath.volumeFractionToStreamIndex(fraction, maxVolume)
+            val percent = PlayerTouchGestureMath.toPercent(volume / maxVolume.toFloat())
             return VolumeStep(accumulator = next, volume = volume, percent = percent)
         }
     }

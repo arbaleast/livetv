@@ -282,13 +282,17 @@ class PlayerTouchGesturePolicyTest {
             edgeExclusionPx = 48f,
         )
 
-        // 锁屏拦截全部手势（仅单击提示解锁按钮）
+        // 锁屏拦截全部手势：首次越过拖拽阈值触发一次 LockedDragIntercepted，后续 MOVE 不重复刷屏
         assertFalse(
             sm.onDown(500f, 300f, 1000, isLocked = true, overlayBlocking = false, 30_000L, 120_000L),
         )
         assertEquals(
-            PlayerGestureAction.None,
+            PlayerGestureAction.LockedDragIntercepted,
             sm.onMove(700f, 300f, 1000, 600, isLocked = true, overlayBlocking = false),
+        )
+        assertEquals(
+            PlayerGestureAction.None,
+            sm.onMove(760f, 300f, 1000, 600, isLocked = true, overlayBlocking = false),
         )
         assertEquals(
             PlayerGestureAction.None,

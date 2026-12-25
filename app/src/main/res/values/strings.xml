@@ -296,5 +296,77 @@
     <string name="vod_diag_event_timeout">超时重试</string>
     <string name="vod_diag_event_failed">失败</string>
     <string name="vod_diag_event_note">记录</string>
+
+    <!-- 手机端全屏设置页 -->
+    <string name="mobile_settings_title">设置</string>
+    <string name="mobile_settings_back">返回</string>
+    <string name="mobile_settings_tmdb_title">TMDB 数据源</string>
+    <string name="mobile_settings_tmdb_default">官方默认</string>
+    <string name="mobile_settings_tmdb_token_configured">Token 已配置</string>
+    <string name="mobile_settings_tmdb_token_unconfigured">未配置</string>
+    <string name="mobile_settings_tmdb_summary">%1$s · %2$s</string>
+    <string name="mobile_settings_group_playback">播放与增强</string>
+    <string name="mobile_settings_group_appearance">外观与交互</string>
+    <string name="mobile_settings_group_tools">工具与诊断</string>
+    <string name="mobile_settings_loading_style_title">加载动图样式</string>
+    <string name="mobile_settings_live_enhance_title">直播画质增强（Anime4K）</string>
+    <string name="mobile_settings_live_enhance_desc">作用于手机 MGTV 直播</string>
+    <string name="mobile_settings_vod_enhance_title">点播画质增强（Anime4K）</string>
+    <string name="mobile_settings_vod_enhance_desc">作用于影视点播播放</string>
+    <string name="mobile_settings_ad_mute_title">广告语音自动静音（KWS）</string>
+    <string name="mobile_settings_ad_mute_desc">本地离线检测，不上传音频</string>
+    <string name="mobile_settings_diagnostics_desc">只读播放会话与时间线</string>
+    <string name="mobile_settings_enhance_dialog_title">选择画质增强档位</string>
+    <string name="mobile_settings_loading_dialog_title">选择加载动图样式</string>
+    <string name="mobile_settings_tmdb_edit_title">编辑 TMDB 数据源</string>
+    <string name="mobile_settings_vod_cache_title">点播媒体缓存</string>
+    <string name="mobile_settings_vod_cache_dialog_title">清理点播媒体缓存</string>
+    <string name="mobile_settings_vod_cache_dialog_message">清理不再播放的点播分片；正在播放的条目会保留。</string>
+    <string name="mobile_settings_vod_cache_clear">清理</string>
+    <string name="mobile_settings_vod_cache_cleared">已清理 %1$s，剩余占用 %2$s</string>
+    <string name="mobile_settings_vod_cache_cleared_with_active">已清理 %1$s，保留 %2$d 个活跃条目，剩余占用 %3$s</string>
+
+    <!-- 点播失败弹窗：真实主因 + 无备选源次要提示 -->
+    <string name="vod_error_reason_timeout">视频起播超时</string>
+    <string name="vod_error_reason_network_timeout">网络请求超时</string>
     <string name="vod_seek_release_to_cancel">松手取消</string>
+    <!-- 设置 → 缓存管理（一级总览 & 二级详情） -->
+    <string name="mobile_cache_mgmt_title">缓存管理</string>
+    <string name="mobile_cache_current_usage">当前缓存占用</string>
+    <string name="mobile_cache_active_hint">其中播放中占用 %1$s，清理时自动跳过</string>
+    <string name="mobile_cache_cat_vod">点播媒体缓存</string>
+    <string name="mobile_cache_cat_poster_hero">海报与首帧</string>
+    <string name="mobile_cache_cat_catalog_meta">目录与元数据</string>
+    <string name="mobile_cache_clear_all_btn">清理可回收缓存</string>
+    <string name="mobile_cache_clear_all_dialog_title">清理可回收缓存</string>
+    <string name="mobile_cache_clear_all_dialog_msg">将清理点播媒体缓存、海报与首帧、目录与元数据中的可回收缓存，自动跳过正在播放的视频资源。不会影响应用设置、收藏、观看历史与待安装更新。</string>
+    <string name="mobile_cache_clear_poster_dialog_msg">将清理海报与首页尾帧的磁盘及内存缓存，下次浏览时自动重新加载。</string>
+    <string name="mobile_cache_clear_catalog_dialog_msg">将清理目录兜底快照与作品元数据缓存，不影响收藏与观看历史。</string>
+    <string name="mobile_cache_cleared_bytes">已释放 %1$s</string>
+    <string name="mobile_cache_vod_detail_title">点播媒体缓存</string>
+    <string name="mobile_cache_vod_status_with_active">可回收 %1$s · 播放中占用 %2$s（清理时自动跳过）</string>
+    <string name="mobile_cache_vod_status_all_reclaimable">全部占用均可安全清理</string>
+    <string name="mobile_cache_vod_status_over_limit">超出新上限部分将在非活跃时自动回收</string>
+    <string name="mobile_cache_vod_limit_title">缓存上限</string>
+    <string name="mobile_cache_vod_limit_256">256 MB</string>
+    <string name="mobile_cache_vod_limit_384">384 MB</string>
+    <string name="mobile_cache_vod_limit_512">512 MB</string>
+    <string name="mobile_cache_vod_limit_1024">1 GB</string>
+    <string name="mobile_cache_vod_limit_updated">已更新缓存上限（重启后生效硬上限）</string>
+    <string name="mobile_cache_vod_trim_dialog_title">调小缓存上限</string>
+    <string name="mobile_cache_vod_trim_dialog_msg">将立即按最久未访问顺序回收超额的非活跃缓存（跳过播放中资源），并在下次重启后按新上限限制总容量。</string>
+    <string name="mobile_cache_vod_sources_title">按来源查看</string>
+    <string name="mobile_cache_vod_sources_empty">暂无点播缓存</string>
+    <string name="mobile_cache_vod_source_active_sub">播放中 %1$s</string>
+    <string name="mobile_cache_vod_source_clear_dialog_msg">将清理「%1$s」的非活跃点播缓存，播放中资源会自动跳过。</string>
+    <string name="mobile_cache_vod_source_no_reclaimable">当前来源缓存均在播放中使用，暂无可回收项</string>
+    <string name="mobile_cache_vod_clear_btn">清理点播缓存</string>
+    <string name="vod_error_reason_network">网络连接失败或超时，请检查网络后重试</string>
+    <string name="vod_error_reason_forbidden">资源访问受限，请尝试其他线路</string>
+    <string name="vod_error_reason_not_found">片源不存在或已下线</string>
+    <string name="vod_error_reason_rate_limited">线路请求过于频繁，请稍后再试</string>
+    <string name="vod_error_reason_parse">视频播放失败，请尝试其他线路</string>
+    <string name="vod_error_reason_auth">播放鉴权不可用</string>
+    <string name="vod_error_reason_unsupported">当前片源无法播放</string>
+    <string name="vod_error_no_alternative">暂无其他匹配线路可自动切换</string>
 </resources>

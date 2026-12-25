@@ -5,11 +5,13 @@ import android.content.Context
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.Window
+import androidx.core.view.WindowInsetsCompat
 import com.livetv.android.util.PlayerTouchGestureMath
 
 /**
@@ -32,9 +34,11 @@ internal class PlayerTouchGestureController(
         fun currentSpeed(): Float = PlayerTouchGestureStateMachine.DEFAULT_NORMAL_SPEED
         fun onToggleControls()
         fun onToggleLockHint()
+        fun onLockedDragIntercepted() {}
         fun onTogglePlayPause()
         fun onBrightnessChanged(percent: Int)
         fun onVolumeChanged(percent: Int)
+        fun onVerticalAdjustmentStarted() {}
         fun onVolumeDragStarted() {}
         fun onDragEnded()
         fun onSeekPreview(targetPositionMs: Long, durationMs: Long, deltaMs: Long, formattedLabel: String) {}
@@ -44,19 +48,25 @@ internal class PlayerTouchGestureController(
         fun onSpeedEnded(restoreSpeed: Float) {}
     }
 
+    private val appContext = context.applicationContext
+    private val density = context.resources.displayMetrics.density
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val handler = Handler(Looper.getMainLooper())
     private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
     private val stateMachine = PlayerTouchGestureStateMachine(
         capabilities = capabilities,
         touchSlopPx = ViewConfiguration.get(context).scaledTouchSlop.toFloat(),
-        edgeExclusionPx = PlayerTouchGestureStateMachine.EDGE_EXCLUSION_DP * context.resources.displayMetrics.density,
-    )
+        edgeExclusionPx = PlayerTouchGestureStateMachine.EDGE_EXCLUSION_DP * density,
+    ).apply {
+        updateEdgeExclusionInsets(PlayerTouchGestureMath.computeEdgeExclusionInsets(density))
+    }
 
     private var startBrightness = PlayerTouchGestureMath.DEFAULT_BRIGHTNESS
-    private var startVolume = 0
+    private var startVolumeFraction = 0f
+    private var lastAppliedVolume = -1
     private var maxVolume = 0
     private var volumeDragNotified = false
+    private var verticalAdjustmentNotified = false
 
     private val longPressRunnable = Runnable {
         val action = stateMachine.onLongPressTimeout(
@@ -102,6 +112,20 @@ internal class PlayerTouchGestureController(
         }
     }
 
+    fun updateWindowInsets(windowInsets: WindowInsetsCompat) {
+        val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+        val cutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+        val gestures = windowInsets.getInsets(WindowInsetsCompat.Type.systemGestures())
+        val insets = PlayerTouchGestureMath.computeEdgeExclusionInsets(
+            density = density,
+            safeLeftPx = maxOf(systemBars.left, cutout.left, gestures.left),
+            safeTopPx = maxOf(systemBars.top, cutout.top, gestures.top),
+            safeRightPx = maxOf(systemBars.right, cutout.right, gestures.right),
+            safeBottomPx = maxOf(systemBars.bottom, cutout.bottom, gestures.bottom),
+        )
+        stateMachine.updateEdgeExclusionInsets(insets)
+    }
+
     fun release() {
         handler.removeCallbacks(longPressRunnable)
         val action = stateMachine.cancelActiveGesture()
@@ -117,9 +141,16 @@ internal class PlayerTouchGestureController(
             MotionEvent.ACTION_DOWN -> {
                 handler.removeCallbacks(longPressRunnable)
                 volumeDragNotified = false
-                startBrightness = window.attributes.screenBrightness
+                verticalAdjustmentNotified = false
+                startBrightness = readCurrentBrightness(appContext, window)
                 maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 0
-                startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                val currentVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                lastAppliedVolume = currentVolume
+                startVolumeFraction = if (maxVolume > 0) {
+                    (currentVolume.toFloat() / maxVolume).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
 
                 val shouldScheduleLongPress = stateMachine.onDown(
                     xPx = event.x,
@@ -130,6 +161,7 @@ internal class PlayerTouchGestureController(
                     currentPositionMs = callbacks.currentPositionMs(),
                     durationMs = callbacks.durationMs(),
                     eventTimeMs = event.eventTime,
+                    viewHeightPx = view.height,
                 )
                 if (shouldScheduleLongPress) {
                     handler.postDelayed(longPressRunnable, longPressTimeoutMs)
@@ -166,8 +198,10 @@ internal class PlayerTouchGestureController(
             PlayerGestureAction.None -> Unit
             PlayerGestureAction.ToggleControls -> callbacks.onToggleControls()
             PlayerGestureAction.ToggleLockHint -> callbacks.onToggleLockHint()
+            PlayerGestureAction.LockedDragIntercepted -> callbacks.onLockedDragIntercepted()
             PlayerGestureAction.TogglePlayPause -> callbacks.onTogglePlayPause()
             is PlayerGestureAction.AdjustBrightness -> {
+                notifyVerticalAdjustmentStarted()
                 val next = PlayerTouchGestureMath.adjustBrightness(
                     currentBrightness = startBrightness,
                     deltaY = action.deltaY,
@@ -176,24 +210,28 @@ internal class PlayerTouchGestureController(
                 val attrs = window.attributes
                 attrs.screenBrightness = next
                 window.attributes = attrs
-                callbacks.onBrightnessChanged(PlayerTouchGestureMath.toPercent(next))
+                callbacks.onBrightnessChanged(PlayerTouchGestureMath.brightnessToPercent(next))
             }
 
             is PlayerGestureAction.AdjustVolume -> {
+                notifyVerticalAdjustmentStarted()
                 if (!volumeDragNotified) {
                     volumeDragNotified = true
                     callbacks.onVolumeDragStarted()
                 }
                 val am = audioManager
                 if (am != null && maxVolume > 0) {
-                    val next = PlayerTouchGestureMath.adjustVolume(
-                        currentVolume = startVolume,
-                        maxVolume = maxVolume,
+                    val nextFraction = PlayerTouchGestureMath.adjustVolumeFraction(
+                        currentFraction = startVolumeFraction,
                         deltaY = action.deltaY,
                         viewHeightPx = action.viewHeightPx,
                     )
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
-                    callbacks.onVolumeChanged(PlayerTouchGestureMath.toPercent(next.toFloat() / maxVolume))
+                    val nextIndex = PlayerTouchGestureMath.volumeFractionToStreamIndex(nextFraction, maxVolume)
+                    if (nextIndex != lastAppliedVolume) {
+                        lastAppliedVolume = nextIndex
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, nextIndex, 0)
+                    }
+                    callbacks.onVolumeChanged(PlayerTouchGestureMath.toPercent(nextFraction))
                 }
             }
 
@@ -208,6 +246,29 @@ internal class PlayerTouchGestureController(
             is PlayerGestureAction.SpeedStarted -> callbacks.onSpeedStarted(action.speed)
             is PlayerGestureAction.SpeedEnded -> callbacks.onSpeedEnded(action.restoreSpeed)
             PlayerGestureAction.DragEnded -> callbacks.onDragEnded()
+        }
+    }
+
+    private fun notifyVerticalAdjustmentStarted() {
+        if (verticalAdjustmentNotified) return
+        verticalAdjustmentNotified = true
+        callbacks.onVerticalAdjustmentStarted()
+    }
+
+    companion object {
+        /** 读取当前有效亮度：窗口已覆写时直接取窗口值，否则读取系统亮度并按 255/4095/8191 归一化。 */
+        fun readCurrentBrightness(context: Context, window: Window): Float {
+            val current = window.attributes.screenBrightness
+            if (current >= 0f) {
+                return current.coerceIn(
+                    PlayerTouchGestureMath.MIN_BRIGHTNESS,
+                    PlayerTouchGestureMath.MAX_BRIGHTNESS,
+                )
+            }
+            val raw = runCatching {
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS)
+            }.getOrDefault(-1)
+            return PlayerTouchGestureMath.normalizeSystemBrightness(raw)
         }
     }
 }

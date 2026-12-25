@@ -282,8 +282,8 @@ internal class MobilePlayerLoadingOverlay(
 
         scrimContainer = FrameLayout(context).apply {
             visibility = View.GONE
-            isClickable = true
-            setOnClickListener { onOverlayTap() }
+            // 触摸事件透传给下层播放手势层：加载期仍需支持亮度/音量滑动与单击控栏。
+            isClickable = false
             addView(
                 centerColumn,
                 FrameLayout.LayoutParams(
@@ -310,6 +310,15 @@ internal class MobilePlayerLoadingOverlay(
         }
         parentRoot.addView(scrimContainer, chromeIndex + 1, matchParent())
         chromeRoot.bringToFront()
+    }
+
+    /**
+     * 供直播/WebView 手势层透传的单击入口：仅加载遮罩可见时消费，保持原有 onOverlayTap 语义。
+     */
+    fun performOverlayTapIfVisible(): Boolean {
+        if (!isOverlayVisible) return false
+        onOverlayTap()
+        return true
     }
 
     // ---------------- CCTV 四场景入口（场景 B / C / D） ----------------

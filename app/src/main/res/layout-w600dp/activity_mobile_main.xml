@@ -185,42 +185,80 @@
                 android:textSize="@dimen/stage_text_title"
                 android:textStyle="bold" />
 
-            <LinearLayout
+            <FrameLayout
                 android:id="@+id/mobile_mode_switch_pill"
                 android:layout_width="wrap_content"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_home_brand_pill"
+                android:layout_height="@dimen/mobile_home_touch_target_min"
+                android:background="@drawable/bg_home_mode_track"
                 android:clickable="true"
                 android:contentDescription="@string/mobile_home_tab_live"
                 android:focusable="true"
-                android:gravity="center_vertical"
-                android:minWidth="88dp"
-                android:orientation="horizontal"
-                android:paddingStart="12dp"
-                android:paddingEnd="10dp"
+                android:padding="4dp"
                 android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/mobile_mode_switch_label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:text="@string/mobile_home_tab_live"
-                    android:textColor="@color/cb_on_dark_text"
-                    android:textSize="@dimen/stage_text_title"
-                    android:textStyle="bold" />
+                <View
+                    android:id="@+id/mobile_mode_switch_slider"
+                    android:layout_width="56dp"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="start|center_vertical"
+                    android:background="@drawable/bg_home_mode_slider" />
 
-                <ImageView
-                    android:id="@+id/mobile_mode_switch_icon"
-                    android:layout_width="18dp"
-                    android:layout_height="18dp"
-                    android:layout_marginStart="4dp"
-                    android:contentDescription="@null"
-                    android:importantForAccessibility="no"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_mode_switch" />
-            </LinearLayout>
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/mobile_mode_switch_label"
+                        android:layout_width="56dp"
+                        android:layout_height="match_parent"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="@string/mobile_home_tab_live"
+                        android:textColor="@color/cb_on_dark_text"
+                        android:textSize="@dimen/stage_text_body"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/mobile_mode_switch_vod_label"
+                        android:layout_width="56dp"
+                        android:layout_height="match_parent"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:includeFontPadding="false"
+                        android:maxLines="1"
+                        android:singleLine="true"
+                        android:text="@string/mobile_home_tab_vod"
+                        android:textColor="@color/cb_drawer_text_secondary"
+                        android:textSize="@dimen/stage_text_body"
+                        android:textStyle="bold" />
+
+                    <ImageView
+                        android:id="@+id/mobile_mode_switch_icon"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:contentDescription="@null"
+                        android:importantForAccessibility="no"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_mode_switch"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <View
+                android:id="@+id/mobile_mode_divider"
+                android:layout_width="1dp"
+                android:layout_height="16dp"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="10dp"
+                android:background="@color/cb_drawer_glass_edge"
+                android:visibility="gone" />
 
             <HorizontalScrollView
                 android:id="@+id/hsv_home_vod_subtabs"

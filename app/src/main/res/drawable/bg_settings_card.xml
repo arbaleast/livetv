@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 设置分组卡片：圆角深炭表面 + 细描边，配合 clipToOutline 保证组内行圆角裁切 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/mobile_card_background" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/mobile_card_stroke" />
+    <corners android:radius="18dp" />
+</shape>

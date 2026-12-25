@@ -1,0 +1,416 @@
+package com.livetv.android.ui.mobile
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.text.InputType
+import android.text.method.PasswordTransformationMethod
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
+import androidx.media3.common.util.UnstableApi
+import com.livetv.android.R
+import com.livetv.android.databinding.ActivityMobileSettingsBinding
+import com.livetv.android.data.vod.VodMetadataConfigStore
+import com.livetv.android.media.VodCacheClearResult
+import com.livetv.android.media.VodMediaCache
+import com.livetv.android.ui.player.VideoEnhanceUiText
+import com.livetv.android.ui.shared.PlayerUiPreferences
+import com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle
+import com.livetv.android.ui.vod.VodHostWiring
+import com.livetv.android.ui.vod.VodPlaybackDiagnosticsDialog
+import com.livetv.android.util.VideoEnhanceMode
+import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * 手机端全屏设置页：顶栏返回 + 分组卡片 + 两套通用行模板。
+ *
+ * 所有选项复用既有偏好键与播放页读取入口；新分组只需调用 [addGroup] 并追加通用行，
+ * 无需改动卡片圆角、分隔线或滚动容器。
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class MobileSettingsActivity : AppCompatActivity() {
+
+    private lateinit var binding: ActivityMobileSettingsBinding
+    private val summaryRefreshers = mutableListOf<() -> Unit>()
+    private val cacheIoExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "livetv-settings-cache-io").apply { isDaemon = true }
+    }
+    @Volatile
+    private var vodCacheBytes: Long = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMobileSettingsBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        applyEdgeToEdgeInsets()
+        binding.btnSettingsBack.setOnClickListener { finish() }
+        buildSettings()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        summaryRefreshers.forEach { it() }
+        refreshVodCacheSpace()
+    }
+
+    override fun onDestroy() {
+        cacheIoExecutor.shutdownNow()
+        super.onDestroy()
+    }
+
+    private fun applyEdgeToEdgeInsets() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val horizontalMargin = resources.getDimensionPixelSize(R.dimen.mobile_home_grid_content_edge)
+        val topBreathing = resources.getDimensionPixelSize(R.dimen.mobile_home_top_header_breathing)
+        val bottomBreathing = resources.getDimensionPixelSize(R.dimen.mobile_settings_bottom_padding)
+        val maxColumnWidth = resources.getDimensionPixelSize(R.dimen.mobile_settings_max_width)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.mobileSettingsRoot) { _, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            binding.mobileSettingsContent.setPadding(
+                horizontalMargin + bars.left,
+                topBreathing + bars.top,
+                horizontalMargin + bars.right,
+                bottomBreathing + maxOf(bars.bottom, ime.bottom),
+            )
+            val availableWidth = resources.displayMetrics.widthPixels - bars.left - bars.right -
+                2 * horizontalMargin
+            binding.mobileSettingsColumn.updateLayoutParams<ViewGroup.LayoutParams> {
+                width = min(availableWidth, maxColumnWidth)
+            }
+            insets
+        }
+        ViewCompat.requestApplyInsets(binding.mobileSettingsRoot)
+    }
+
+    private fun buildSettings() {
+        val metadataStore = VodHostWiring.metadataConfigStore(this)
+        addCard { card ->
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_vod_entry,
+                titleRes = R.string.mobile_settings_tmdb_title,
+                subtitle = { tmdbSummaryText(metadataStore) },
+                onClick = { showTmdbEditor(metadataStore) },
+            )
+        }
+
+        addGroup(R.string.mobile_settings_group_playback) { card ->
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_player_enhance,
+                titleRes = R.string.mobile_settings_live_enhance_title,
+                subtitle = {
+                    enhanceSummary(
+                        PlayerUiPreferences.getVideoEnhanceMode(this),
+                        R.string.mobile_settings_live_enhance_desc,
+                    )
+                },
+                onClick = {
+                    showEnhanceChooser(
+                        R.string.mobile_settings_live_enhance_title,
+                        PlayerUiPreferences.getVideoEnhanceMode(this),
+                    ) { mode -> PlayerUiPreferences.setVideoEnhanceMode(this, mode) }
+                },
+            )
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_home_play_ring,
+                titleRes = R.string.mobile_settings_vod_enhance_title,
+                subtitle = {
+                    enhanceSummary(
+                        PlayerUiPreferences.getVodVideoEnhanceMode(this),
+                        R.string.mobile_settings_vod_enhance_desc,
+                    )
+                },
+                onClick = {
+                    showEnhanceChooser(
+                        R.string.mobile_settings_vod_enhance_title,
+                        PlayerUiPreferences.getVodVideoEnhanceMode(this),
+                    ) { mode -> PlayerUiPreferences.setVodVideoEnhanceMode(this, mode) }
+                },
+            )
+            addSwitchRow(
+                card = card,
+                iconRes = R.drawable.ic_player_volume_off,
+                titleRes = R.string.mobile_settings_ad_mute_title,
+                description = getString(R.string.mobile_settings_ad_mute_desc),
+                isChecked = { PlayerUiPreferences.isAdAutoMuteEnabled(this) },
+                onCheckedChange = { enabled -> PlayerUiPreferences.setAdAutoMuteEnabled(this, enabled) },
+            )
+        }
+
+        addGroup(R.string.mobile_settings_group_appearance) { card ->
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_home_settings,
+                titleRes = R.string.mobile_settings_loading_style_title,
+                subtitle = { loadingStyleSummary() },
+                onClick = { showLoadingStyleChooser() },
+            )
+        }
+
+        addGroup(R.string.mobile_settings_group_tools) { card ->
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_player_info,
+                titleRes = R.string.vod_settings_diagnostics,
+                subtitle = { getString(R.string.mobile_settings_diagnostics_desc) },
+                onClick = { VodPlaybackDiagnosticsDialog.show(this) },
+            )
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_player_refresh,
+                titleRes = R.string.mobile_cache_mgmt_title,
+                subtitle = { VodCacheSettingsUi.formatSpace(vodCacheBytes) },
+                onClick = { startActivity(MobileCacheManagementActivity.createIntent(this)) },
+            )
+        }
+    }
+
+    private fun addGroup(titleRes: Int, configure: (LinearLayout) -> Unit) {
+        binding.mobileSettingsGroups.addView(
+            TextView(this).apply {
+                text = getString(titleRes)
+                setTextColor(ContextCompat.getColor(this@MobileSettingsActivity, R.color.mobile_text_secondary))
+                textSize = 12f
+                setPadding(dp(4), dp(20), dp(4), dp(8))
+            },
+        )
+        addCard(configure)
+    }
+
+    private fun addCard(configure: (LinearLayout) -> Unit) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(this@MobileSettingsActivity, R.drawable.bg_settings_card)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        configure(card)
+        binding.mobileSettingsGroups.addView(card)
+    }
+
+    private fun addValueRow(
+        card: LinearLayout,
+        iconRes: Int,
+        titleRes: Int,
+        subtitle: () -> String,
+        onClick: () -> Unit,
+    ): TextView {
+        addDivider(card)
+        val row = layoutInflater.inflate(R.layout.item_settings_value_row, card, false)
+        row.findViewById<ImageView>(R.id.settingsValueIcon).setImageResource(iconRes)
+        row.findViewById<TextView>(R.id.settingsValueTitle).setText(titleRes)
+        val subtitleView = row.findViewById<TextView>(R.id.settingsValueSubtitle)
+        subtitleView.text = subtitle()
+        summaryRefreshers += { subtitleView.text = subtitle() }
+        row.setOnClickListener {
+            onClick()
+            subtitleView.text = subtitle()
+        }
+        card.addView(row)
+        return subtitleView
+    }
+
+    private fun addSwitchRow(
+        card: LinearLayout,
+        iconRes: Int,
+        titleRes: Int,
+        description: String,
+        isChecked: () -> Boolean,
+        onCheckedChange: (Boolean) -> Unit,
+    ) {
+        addDivider(card)
+        val row = layoutInflater.inflate(R.layout.item_settings_switch_row, card, false)
+        row.findViewById<ImageView>(R.id.settingsSwitchIcon).setImageResource(iconRes)
+        row.findViewById<TextView>(R.id.settingsSwitchTitle).setText(titleRes)
+        row.findViewById<TextView>(R.id.settingsSwitchDescription).text = description
+        val switch = row.findViewById<SwitchCompat>(R.id.settingsSwitch)
+        switch.isChecked = isChecked()
+        row.setOnClickListener {
+            val next = !switch.isChecked
+            switch.isChecked = next
+            onCheckedChange(next)
+        }
+        card.addView(row)
+    }
+
+    private fun addDivider(card: LinearLayout) {
+        if (card.childCount == 0) return
+        card.addView(
+            View(this).apply {
+                setBackgroundColor(ContextCompat.getColor(this@MobileSettingsActivity, R.color.mobile_home_divider))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(1),
+                ).apply { marginStart = dp(66) }
+            },
+        )
+    }
+
+    private fun tmdbSummaryText(store: VodMetadataConfigStore): String {
+        val proxy = store.getCustomApiBaseUrl() ?: getString(R.string.mobile_settings_tmdb_default)
+        val token = if (store.getTmdbReadAccessToken().isNullOrBlank()) {
+            getString(R.string.mobile_settings_tmdb_token_unconfigured)
+        } else {
+            getString(R.string.mobile_settings_tmdb_token_configured)
+        }
+        return getString(R.string.mobile_settings_tmdb_summary, proxy, token)
+    }
+
+    private fun enhanceSummary(mode: VideoEnhanceMode, descRes: Int): String =
+        getString(VideoEnhanceUiText.modeLabelRes(mode)) + " · " + getString(descRes)
+
+    private fun loadingStyleSummary(): String =
+        getString(
+            when (PlayerUiPreferences.getLoadingCharacterStyle(this)) {
+                LoadingCharacterStyle.MAID -> R.string.loading_style_maid
+                LoadingCharacterStyle.HOODIE -> R.string.loading_style_hoodie
+            },
+        )
+
+    private fun showEnhanceChooser(
+        titleRes: Int,
+        current: VideoEnhanceMode,
+        onSelected: (VideoEnhanceMode) -> Unit,
+    ) {
+        val modes = arrayOf(VideoEnhanceMode.OFF, VideoEnhanceMode.STANDARD, VideoEnhanceMode.STRONG)
+        val labels = modes.map { getString(VideoEnhanceUiText.modeLabelRes(it)) }
+        MobileAppDialogs.showSingleChoiceSheet(
+            context = this,
+            title = getString(titleRes),
+            items = labels,
+            selectedIndex = modes.indexOf(current),
+        ) { which ->
+            onSelected(modes[which])
+            summaryRefreshers.forEach { it() }
+        }
+    }
+
+    private fun showLoadingStyleChooser() {
+        val styles = arrayOf(LoadingCharacterStyle.MAID, LoadingCharacterStyle.HOODIE)
+        val labels = listOf(getString(R.string.loading_style_maid), getString(R.string.loading_style_hoodie))
+        MobileAppDialogs.showSingleChoiceSheet(
+            context = this,
+            title = getString(R.string.mobile_settings_loading_dialog_title),
+            items = labels,
+            selectedIndex = styles.indexOf(PlayerUiPreferences.getLoadingCharacterStyle(this)),
+        ) { which ->
+            PlayerUiPreferences.setLoadingCharacterStyle(this, styles[which])
+            summaryRefreshers.forEach { it() }
+        }
+    }
+
+    private fun showTmdbEditor(store: VodMetadataConfigStore) {
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tokenInput = MobileAppDialogs.createRoundedInput(
+            context = this,
+            hint = getString(R.string.vod_settings_token_hint),
+            initialText = store.getTmdbReadAccessToken().orEmpty(),
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        ).apply {
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
+        val proxyInput = MobileAppDialogs.createRoundedInput(
+            context = this,
+            hint = getString(R.string.vod_settings_proxy_hint),
+            initialText = store.getCustomApiBaseUrl().orEmpty(),
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+        )
+        form.addView(formLabel(R.string.vod_settings_token_label))
+        form.addView(tokenInput)
+        form.addView(formLabel(R.string.vod_settings_proxy_label))
+        form.addView(proxyInput)
+
+        MobileAppDialogs.showForm(
+            context = this,
+            title = getString(R.string.mobile_settings_tmdb_edit_title),
+            contentView = form,
+            positiveLabel = getString(R.string.vod_settings_save),
+            negativeLabel = getString(R.string.vod_settings_cancel),
+        ) {
+            val rawToken = tokenInput.text?.toString()?.trim().orEmpty()
+            val rawProxy = proxyInput.text?.toString()?.trim().orEmpty()
+            if (rawProxy.isNotEmpty() && VodMetadataConfigStore.sanitizeBaseUrl(rawProxy) == null) {
+                val error = getString(R.string.vod_settings_invalid_proxy)
+                proxyInput.error = error
+                Toast.makeText(this, error, Toast.LENGTH_SHORT).show()
+                return@showForm false
+            }
+            store.setTmdbReadAccessToken(rawToken.ifEmpty { null })
+            store.setCustomApiBaseUrl(rawProxy.ifEmpty { null })
+            store.setCustomImageBaseUrl(null)
+            Toast.makeText(this, R.string.vod_settings_saved, Toast.LENGTH_SHORT).show()
+            notifyTmdbConfigChanged()
+            true
+        }
+    }
+
+    private fun notifyTmdbConfigChanged() {
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_TMDB_CONFIG_CHANGED, true))
+        summaryRefreshers.forEach { it() }
+    }
+
+    /** 后台 IO 查询三类真实自有缓存总占用，结果切回主线程刷新副文案，主线程不做磁盘 / SQLite 访问。 */
+    private fun refreshVodCacheSpace() {
+        cacheIoExecutor.execute {
+            val bytes = runCatching {
+                com.livetv.android.data.cache.AppCacheManager(this).queryOverviewSnapshot().totalBytes
+            }.getOrDefault(0L)
+            if (isFinishing || isDestroyed) return@execute
+            binding.mobileSettingsRoot.post {
+                if (isFinishing || isDestroyed) return@post
+                vodCacheBytes = bytes
+                summaryRefreshers.forEach { it() }
+            }
+        }
+    }
+
+    private fun formLabel(labelRes: Int): TextView = TextView(this).apply {
+        text = getString(labelRes)
+        setTextColor(ContextCompat.getColor(this@MobileSettingsActivity, R.color.mobile_text_secondary))
+        setPadding(0, dp(8), 0, dp(4))
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).roundToInt()
+
+    companion object {
+        const val EXTRA_TMDB_CONFIG_CHANGED = "extra_tmdb_config_changed"
+
+        fun createIntent(context: Context): Intent = Intent(context, MobileSettingsActivity::class.java)
+    }
+}
+
+/** 点播媒体缓存占用文案格式化（纯函数，供 JVM 单测直接覆盖）。 */
+internal object VodCacheSettingsUi {
+    fun formatSpace(bytes: Long): String {
+        if (bytes <= 0L) return "0 MB"
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb < 0.1) "0 MB" else String.format(Locale.US, "%.1f MB", mb)
+    }
+}

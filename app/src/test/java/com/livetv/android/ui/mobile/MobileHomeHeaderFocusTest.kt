@@ -42,4 +42,23 @@ class MobileHomeHeaderFocusTest {
             )
         }
     }
+
+    @Test
+    fun `portrait dock action buttons keep clickable focusable but not focusableInTouchMode`() {
+        val xml = layout("layout/activity_mobile_main.xml")
+        listOf("mobile_dock_search", "mobile_dock_settings").forEach { id ->
+            val element = Regex("""<ImageView[^>]*@\+id/$id[^>]*/>""")
+                .find(xml)?.value
+            assertTrue("竖屏 Dock 缺少 ImageView $id", element != null)
+            assertTrue(
+                "竖屏 Dock 的 $id 必须保持可点击可聚焦",
+                element!!.contains("android:clickable=\"true\"") &&
+                    element.contains("android:focusable=\"true\""),
+            )
+            assertFalse(
+                "竖屏 Dock 的 $id 不得带 focusableInTouchMode",
+                element.contains("focusableInTouchMode"),
+            )
+        }
+    }
 }
