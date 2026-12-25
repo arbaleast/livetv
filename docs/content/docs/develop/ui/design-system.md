@@ -216,21 +216,21 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 12. 加载层动态切换：手机设置页与电视设置弹窗切换 `MAID` 与 `HOODIE` 后立即生效、跨重启保留，以及加载中切换、低内存降级、PiP 小窗与 TV 焦点穿透。
 13. Hero 尾帧缓存与隐私：有效帧入缓存、无效近黑帧拒收、退出前后补抓、断网与清缓存后的回退，以及不跨频道借用尾帧。
 
-## 7. 规划中（未实现）：设置页“缓存管理”双页信息架构与视觉 Token
+## 7. 设置页“缓存管理”双页信息架构与视觉 Token
 
-本节全部内容处于规划中（未实现）状态；归类与硬排除边界见[应用级缓存管理归类与清理边界]({{< relref "/docs/develop/data#cache-management-boundary" >}})，容量上限与只读统计契约见[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})。
+归类与硬排除边界见[应用级缓存管理归类与清理边界]({{< relref "/docs/develop/data#cache-management-boundary" >}})，容量上限与只读统计契约见[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})。
 
 ### 7.1 信息架构
 
 - 设置首页「工具与诊断」分组提供「缓存管理」入口，副文案展示三类缓存总占用；返回设置页时 `onResume` 异步刷新占用数据，避免展示过期总量。
-- 一级总览页（`MobileCacheManagementActivity`）：顶部大字号展示总实际占用，不展示 `384 MiB` 配额分母；其下为三色多段圆角占比条，段宽按真实字节比例切分，小占比段设最小可见段宽防止消失；圆点分类列表卡片列出点播媒体缓存、海报与首帧、目录与元数据三类，点播媒体缓存带右箭头进入二级页，海报与首帧、目录与元数据点击弹确认执行单项清理；底部悬浮深灰胶囊「清理可回收缓存」按钮。
-- 二级详情页（`MobileVodCacheDetailActivity`）：顶部展示「当前占用 | 缓存上限」；状态占比条由高饱和冰蓝活跃占用、低饱和冰蓝可回收占用与暗轨剩余配额三段构成；活跃与可回收一行明文说明；「缓存上限」四档选择卡提供 `256 MB` / `384 MB` / `512 MB` / `1 GB` 四档（容量口径分别为 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB`）；「按来源查看」明细卡展示各来源占用并支持单来源清理非活跃项；底部悬浮「清理点播缓存」按钮。
+- 一级总览页（`MobileCacheManagementActivity`）：顶部大字号展示总实际占用，不展示 `384 MiB` 配额分母；其下为自定义多段圆角占比条 `CacheUsageBarView`，段宽按真实字节比例切分，小占比段设最小可见段宽防止消失；圆点分类列表卡片列出点播媒体缓存、海报与首帧、目录与元数据三类，点播媒体缓存带右箭头进入二级页，海报与首帧、目录与元数据点击弹确认执行单项清理；底部悬浮深灰胶囊「清理可回收缓存」按钮。
+- 二级详情页（`MobileVodCacheDetailActivity`）：顶部展示「当前占用 | 缓存上限」；`CacheUsageBarView` 配额模式由高饱和冰蓝活跃占用、低饱和冰蓝可回收占用与暗轨剩余配额三段构成；活跃与可回收一行明文说明；「缓存上限」四档选择卡提供 `256 MB` / `384 MB` / `512 MB` / `1 GB` 四档（容量口径分别为 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB`）；「按来源查看」明细卡展示各来源占用并支持单来源清理非活跃项；底部悬浮「清理点播缓存」按钮。
 
 ### 7.2 视觉 Token 与守卫约束
 
 - 沿用 `MobileSettingsActivity` 的 `@color/mobile_background`、`bg_settings_card`、`mobile_card_background`、`mobile_card_stroke` 与 `item_settings_value_row` 等既有样式与行模板；双页布局零硬编码十六进制色值与裸 `sp`，遵守 `ac2a` 守卫。
-- 规划独立语义色 Token：`mobile_cache_bar_vod`（可回收低饱和冰蓝）、`mobile_cache_bar_vod_active`（活跃高饱和冰蓝）、`mobile_cache_bar_poster`、`mobile_cache_bar_metadata`、`mobile_cache_bar_track`（暗轨）、`mobile_cache_fab_bg`（深灰悬浮胶囊）等；严禁改动既有 `cb_*` 定义，守住 `TvThemeGuardTest` 的 `ac2c` 守卫，手机端不引用 `tv_*`。
-- `MobileCacheManagementActivity` 与 `MobileVodCacheDetailActivity` 须登记 `TvThemeGuardTest` 的 `allowedMobile` 白名单；精确色值与尺寸在落地验收后登记至[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+- 独立语义色 Token 集中在 `colors.xml`：`mobile_cache_bar_vod`（可回收低饱和冰蓝）、`mobile_cache_bar_vod_active`（活跃高饱和冰蓝）、`mobile_cache_bar_poster`、`mobile_cache_bar_metadata`、`mobile_cache_bar_track`（暗轨）、`mobile_cache_fab_bg`、`mobile_cache_fab_stroke`、`mobile_cache_chip_selected_bg`、`mobile_cache_chip_selected_stroke`、`mobile_cache_divider`；未改动既有 `cb_*` 定义，守住 `TvThemeGuardTest` 的 `ac2c` 守卫，手机端不引用 `tv_*`。
+- `CacheUsageBarView`、`MobileCacheManagementActivity` 与 `MobileVodCacheDetailActivity` 已登记 `TvThemeGuardTest` 的 `allowedMobile` 白名单；容量档位与占比条参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ## 8. 手机端统一弹窗与表单控件契约
 

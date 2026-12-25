@@ -97,9 +97,13 @@ params:
 - **事件归因**：B/C/D/E 诊断事件与故障回调强制携带发起时捕获的会话标识与世代，缺省不回落全局活跃会话；旧世代回调在进入诊断采集与故障裁决前丢弃。
 - **联动取消**：切源、终态阻断与退出播放页时联动取消候选准备句柄、在途重试任务与底层阻塞 HTTP 请求，阻止过期请求继续重试或落到新会话。
 
-### 8.4 播放诊断会话摘要中的缓存命中率
+### 8.4 播放诊断会话摘要中的缓存命中率（已落地）
 
-播放诊断会话摘要规划展示来自 `VodMediaCache` 的会话级媒体缓存命中率，包含磁盘命中字节、媒体网络字节、忽略次数与在线降级标记；`VodTraceRecorder` 事件模型见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，采集挂点与隐私约束见[命中率观测与后台预热契约]({{< relref "/docs/develop/player/vod-media-cache#vod-cache-hit-rate-warmup" >}})。
+`VodPlaybackDiagnosticsDialog` 会话摘要与 `VodTraceRecorder.formatSanitizedReport()` 已接入来自 `VodMediaCache` 的会话级媒体缓存命中率（`VodCacheSessionMetrics`），包含磁盘命中字节、媒体网络字节、忽略次数与在线降级标记；`VodTraceRecorder` 事件模型见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，采集挂点与隐私约束见[命中率观测与后台预热契约]({{< relref "/docs/develop/player/vod-media-cache#vod-cache-hit-rate-warmup" >}})。
+
+### 8.5 下一集开头静默预取协同边界（已落地）
+
+`VodPlayerActivity` 与 `VodPlaybackCoordinator` 已接入 `VodNextEpisodePrefetcher`：在当前集正常播放且接近末尾（剩余 `<= 60 s` 或进度 `>= 90%`）、同季存在下一集且处于非计费网络（Wi-Fi / TV 有线以太网）时，调度独立的低优先级静默预取任务。该任务持有独立 `VodPreparationToken`（`trace = null`），不共享当前会话的 `VodControlCancellation.Scope` 与 `VodSessionController` 状态；切集、切源、退页或切后台立即取消；预取失败或 429 不写入当前会话故障事件与终态提示。Key 对齐、HLS/MP4 预取范围、安全红线与 PKG110 真机实测见[下一集开头静默预取契约]({{< relref "/docs/develop/player/vod-media-cache#vod-next-episode-prefetch" >}})。
 
 ## 相关文档
 

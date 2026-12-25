@@ -25,6 +25,7 @@ class VodCatalogActivity : AppCompatActivity() {
     private lateinit var binding: ActivityVodCatalogBinding
     private var paneController: VodCatalogPaneController? = null
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (VodHostWiring.resolveEntryState(this, isOnline = true) == VodDiscoveryEntryState.HIDDEN_UNCONFIGURED) {
@@ -55,6 +56,9 @@ class VodCatalogActivity : AppCompatActivity() {
             },
         )
         controller.attachAndLoad()
+        window.decorView.post {
+            com.livetv.android.media.VodMediaCache.warmUpAsync(this)
+        }
     }
 
     override fun onResume() {

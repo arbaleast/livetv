@@ -70,6 +70,7 @@ class VodDetailActivity : AppCompatActivity() {
     private val loadedSeasons = HashMap<Int, VodSeason>()
     private var renderedPosterUrl: String? = null
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         window.requestFeature(Window.FEATURE_ACTIVITY_TRANSITIONS)
         super.onCreate(savedInstanceState)
@@ -81,6 +82,9 @@ class VodDetailActivity : AppCompatActivity() {
         }
         binding = ActivityVodDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        window.decorView.post {
+            com.livetv.android.media.VodMediaCache.warmUpAsync(this)
+        }
         setupSharedElementTransition()
         applyEdgeToEdgeInsets()
 

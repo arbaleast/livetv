@@ -410,6 +410,48 @@ class VodMediaCache internal constructor(
         @Volatile
         private var instance: VodMediaCache? = null
 
+        private val warmUpScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        @Volatile
+        private var lastWarmUpDurationMs: Long = -1L
+
+        private val warmUpExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "livetv-vod-cache-warmup").apply { isDaemon = true }
+        }
+
+        /** 只读预热耗时（ms）；尚未完成时返回 -1L。 */
+        fun lastWarmUpDurationMs(): Long = lastWarmUpDurationMs
+
+        /**
+         * 在后台 IO 线程幂等预热 SimpleCache，避免首次进入点播播放页时冷启扫描与建库抖动。
+         * 仅捕获 applicationContext，严禁在主线程同步调用 [getCacheOrNull]。
+         */
+        fun warmUpAsync(context: Context): Boolean {
+            if (!warmUpScheduled.compareAndSet(false, true)) return false
+            val appContext = context.applicationContext
+            try {
+                warmUpExecutor.execute {
+                    val startNs = System.nanoTime()
+                    try {
+                        getInstance(appContext).getCacheOrNull()
+                    } catch (_: Throwable) {
+                        // 失败沿用进程周期降级语义，不重复建库。
+                    } finally {
+                        lastWarmUpDurationMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                    }
+                }
+                return true
+            } catch (_: Throwable) {
+                warmUpScheduled.set(false)
+                return false
+            }
+        }
+
+        internal fun resetWarmUpForTesting() {
+            warmUpScheduled.set(false)
+            lastWarmUpDurationMs = -1L
+        }
+
         fun defaultMaxBytes(isTv: Boolean): Long =
             if (isTv) DEFAULT_TV_MAX_BYTES else DEFAULT_MOBILE_MAX_BYTES
 

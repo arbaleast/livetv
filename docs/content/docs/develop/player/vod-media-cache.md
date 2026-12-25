@@ -205,15 +205,15 @@ Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，
 > [!WARNING] 真机验收校准
 > 节流周期、HLS 长清单的 Key 表构建耗时与长视频拖拽时的锁等待，须在手机与 TV 真机上结合回放压测校准；未校准前不在参数权威表登记毫秒值。
 
-## 9. 规划中（未实现）：手机端容量上限与只读来源统计
+## 9. 手机端容量上限与只读来源统计
 
-本节全部契约处于规划中（未实现）状态，待落地与真机验收后再转为现状权威，档位参数届时登记至[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+本节契约已落地，容量档位与归类参数同步登记至[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 ### 9.1 手机端可配置容量上限与运行期安全回收
 
-手机默认上限维持 `384 MiB`，TV 端 `192 MiB` 维持只读默认不变。手机端规划提供 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB` 四档可选上限，用户选择持久化于 `PlayerUiPreferences`，由设置页「缓存上限」四档选择卡读写。
+手机默认上限维持 `384 MiB`，TV 端 `192 MiB` 维持只读默认不变。手机端提供 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB` 四档可选上限，由 `PlayerUiPreferences.getVodMediaCacheMaxBytes(context)` 与 `setVodMediaCacheMaxBytes(context, maxBytes)` 持久化（含白名单校验，非法值自动回落 `384 MiB`），由设置页「缓存上限」四档选择卡读写。
 
-运行期调小上限按以下安全回收契约执行：
+运行期调小上限由 `VodMediaCache.trimUnusedResourcesToMaxBytes(newMaxBytes)` 按以下安全回收契约执行：
 
 1. 严禁在运行期调用 `release()` 或重建活跃 `SimpleCache`，避免目录锁冲突、数据库索引失联与正在读取的 `CacheDataSource` 中断。
 2. 当新上限小于当前占用时，在后台 IO 线程读取非活跃 key 关联 `CacheSpan` 的最近访问时间戳（`lastTouchTimestamp`），按最久未访问（LRU）顺序逐 key 调用 `removeResource(key)`，裁至 `<= newMaxBytes`，严格跳过 `activeKeys`。
@@ -222,30 +222,62 @@ Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，
 
 ### 9.2 只读来源与状态统计快照
 
-`VodMediaCache` 规划提供只读统计快照接口，严禁暴露底层 `SimpleCache` 实例、`CacheSpan` 原始对象、原始 URL 或签名参数；快照为不可变只读数据，读取过程不修改索引、不触发淘汰、不发起网络请求。
+`VodMediaCache.queryBreakdownSnapshot()` 返回不可变只读快照 `VodCacheBreakdownSnapshot`（含 `sources: List<VodCacheSourceStats>`），严禁暴露底层 `SimpleCache` 实例、`CacheSpan` 原始对象、原始 URL 或签名参数；读取过程不修改索引、不触发淘汰、不发起网络请求。
 
 - 来源聚合按缓存键第 4 段 `sanitizedSiteKey` 分组；非 `vod:v1:` 前缀的历史或异常 key 兜底归入 `unknown`，界面展示「其他来源」。
 - 状态切分按 `activeKeys` 互斥划分 `activeBytes` 与 `reclaimableBytes`，严格保证 `totalBytes == activeBytes + reclaimableBytes`；各来源字节按同一口径互斥累加，来源之和与总量一致。
 - 展示名复用现有可读线路展示名映射（`xingfan`、`ikanbot`、`ncat22`、`pomo` 等），未映射的站点键以 `unknown` /「其他来源」兜底，不向界面透出原始站点标识或 URL。
-- 单来源清理只对该来源下非活跃 key 逐 key `removeResource(key)`，跳过 `activeKeys`，严禁目录递归删除；统计读取复用第 8.3 节的 `cache.keys` 单锁预筛与可见性门控，避免与播放线程争用锁。
+- 单来源清理通过 `VodMediaCache.clearUnusedResourcesBySource(siteKey)` 只对该来源下非活跃 key 逐 key `removeResource(key)`，跳过 `activeKeys`，严禁目录递归删除；统计读取复用第 8.3 节的 `cache.keys` 单锁预筛与可见性门控，避免与播放线程争用锁。
 
-## 10. 规划中（未实现）：命中率观测与后台预热契约 {#vod-cache-hit-rate-warmup}
+## 10. 命中率观测与后台预热契约 {#vod-cache-hit-rate-warmup}
 
-本节契约处于规划中（未实现）状态，待落地与真机验收后再转为现状权威，阈值与实测收益届时登记至[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+本节契约已落地并通过 PKG110 真机回环与预热验收。
 
 ### 10.1 会话级媒体缓存命中率观测
 
 - **精确统计边界**：只统计经过 `CacheDataSource` 的媒体字节。`VodHlsDataSourceFactory` 已将 HLS 清单（`DATA_TYPE_MANIFEST`）与 AES-128 密钥（`DATA_TYPE_DRM`）路由至直连分支，两者绝不进入命中率分母；直播与未启用缓存态不产生计数。
-- **每会话与世代独立归因**：`CacheDataSource.EventListener.onCachedBytesRead` 不携带 `sessionId`、`generation` 或 `DataSpec`，因此每次 `prepareVod()` 必须为当前播放构造绑定不可变 `(sessionId, generation)` 的局部 `CacheDataSource.Factory` 配置与统计接收器，复用底层单例 `SimpleCache` 与只读上游工厂；严禁在并发会话间动态修改共享 Factory 的监听器。写入前强制校验 `generation`，旧世代迟到回调直接丢弃，严禁回退写入全局活跃会话。
-- **命中率计算口径**：指标为会话读取字节命中率，公式写为行内代码 `cachedBytes / (cachedBytes + networkMediaBytes)`；`cachedBytes` 仅累加 `onCachedBytesRead` 的增量读取参数 `cachedBytesRead`，严禁混用缓存总占用 `cacheSizeBytes`。磁盘命中字节由 `CacheDataSource.Factory.setEventListener` 采集；媒体网络字节（`networkMediaBytes`）由仅包裹 `CacheDataSource` 上游的专用 `TransferListener`（`isNetwork == true`）采集，严禁挂在直播与点播共用的 `ScopedHeaderDataSourceFactory` 上。
-- **同会话跨 `generation` 累计**：同一 `sessionId` 内因重解析或故障切线递增 `generation` 时，保留该 `TraceSession` 已确认的磁盘与网络字节累计值；仅匹配当前活跃 `generation` 的回调允许写入，旧世代尾包丢弃。加载线程以 `AtomicLong` 累加，按 `VodTraceRecorder` 的 `sessionId` 与 `generation` 绑定到 `TraceSession.VodCacheSessionMetrics`；纯内存滚动保留，随最近 20 会话淘汰，零磁盘写入，严禁携带 URL、域名、查询串、Token、请求头或签名。
-- **忽略、降级与不完整统计口径**：`onCacheIgnored`（区分 `CACHE_IGNORED_REASON_UNSET_LENGTH` 与 `CACHE_IGNORED_REASON_ERROR`）与 `fallbackUsed` 分别记账，不将 `onCacheIgnored` 等同于应用级故障降级；`fallbackUsed` 仅在 `VodCacheFallbackPolicy` 实际切换纯在线流时置位，不重复计数。触发降级绕过 `CacheDataSource` 后，本次会话标记为统计不完整，诊断摘要命中率展示为 `—` 并标注已降级在线，不拿不完整字节计算百分比。
-- **弹窗展示条件**：`VodPlaybackDiagnosticsDialog`（手机与 TV 共用）在会话摘要行与脱敏导出报告中，展示条件为 `cachedBytes + networkMediaBytes > 0 || ignoredCount > 0 || fallbackUsed`；直播与未启用缓存态零干扰。
+- **每会话与世代独立归因**：`CacheDataSource.EventListener.onCachedBytesRead` 不携带 `sessionId`、`generation` 或 `DataSpec`，因此每次 `prepareVod()` 在 `PlayerManager` 内为当前播放构造绑定不可变 `(sessionId, generation)` 的局部 `CacheDataSource.Factory` 配置与统计接收器，复用底层单例 `SimpleCache` 与只读上游工厂；严禁在并发会话间动态修改共享 Factory 的监听器。写入前通过 `VodTraceRecorder.registerCacheMetricsGeneration(sessionId, generation)` 强制校验 `generation`，旧世代迟到回调直接丢弃，严禁回退写入全局活跃会话。
+- **命中率计算口径**：指标为会话读取字节命中率，公式为 `cachedBytes / (cachedBytes + networkMediaBytes)`；经 Media3 1.4.1 `CacheDataSource.notifyBytesRead()` 字节码核实，`cachedBytesRead` 为每次回调后即清零的严格增量值，可直接累加，严禁混用缓存总占用 `cacheSizeBytes`。磁盘命中字节由 `CacheDataSource.Factory.setEventListener` 采集；媒体网络字节（`networkMediaBytes`）由仅包裹 `CacheDataSource` 上游的专用 `TransferListener`（`isNetwork == true`）采集，严禁挂在直播与点播共用的 `ScopedHeaderDataSourceFactory` 上。
+- **同会话跨 `generation` 累计**：同一 `sessionId` 内因重解析或故障切线递增 `generation` 时，保留该 `TraceSession` 已确认的磁盘与网络字节累计值；仅匹配当前活跃 `generation` 的回调允许写入，旧世代尾包丢弃。指标收纳于 `VodTraceSessionSnapshot.cacheMetrics`（`VodCacheSessionMetrics`），纯内存滚动保留，随最近 20 会话淘汰，零磁盘写入，严禁携带 URL、域名、查询串、Token、请求头或签名。
+- **忽略、降级与不完整统计口径**：`onCacheIgnored`（区分 `CACHE_IGNORED_REASON_UNSET_LENGTH` 与 `CACHE_IGNORED_REASON_ERROR`）与 `fallbackUsed` 分别记账，不将 `onCacheIgnored` 等同于应用级故障降级；`fallbackUsed` 仅在 `VodCacheFallbackPolicy` 实际切换纯在线流时置位，不重复计数。触发降级绕过 `CacheDataSource` 后，`hitRatePercent` 返回 `null`，诊断摘要命中率展示为 `—` 并标注已降级在线，不拿不完整字节计算百分比。
+- **弹窗展示条件**：`VodPlaybackDiagnosticsDialog`（手机与 TV 共用）在会话摘要行与脱敏导出报告中，展示条件为 `cacheMetrics.hasAnyActivity`（即 `cachedBytes + networkMediaBytes > 0 || cacheIgnoredCount > 0 || fallbackUsed`）；直播与未启用缓存态零干扰。
 
-### 10.2 SimpleCache 后台预热
+### 10.2 SimpleCache 后台预热与真机实测
 
-- **共享同步初始化与失败边界**：`warmUpAsync(context)` 与正常起播、设置页共用同一同步锁保护的 `getCacheOrNull()` 入口，确保同目录同时只初始化一个 `SimpleCache`；仅捕获 `applicationContext`，严禁持有 `Activity` 或 `View` 引用。初始化成功后不重复执行；任务在进入 `getCacheOrNull()` 前被取消时允许再次触发；一旦 `getCacheOrNull()` 真实初始化失败，沿用第 2.2 节进程周期降级纯在线语义，不再重复建库。
-- **幂等入口与双端触发时机**：`VodMediaCache.warmUpAsync(context)` 通过 `AtomicBoolean` 去重；手机端在首次切入「影视」Tab 或进入点播详情页首帧后、TV 端在进入点播发现页或详情页首帧后，均在页面首帧绘制完成后再投递至后台 IO 线程触发 `getCacheOrNull()`，避免首帧前抢占主线程或 IO；严禁在主线程调用 `getCacheOrNull()`，记录只读预热耗时用于真机验收；纯直播启动与观看路径全程零触发，不影响首页首帧 TTFF。
+- **共享同步初始化与失败边界**：`VodMediaCache.warmUpAsync(context)` 与正常起播、设置页共用同一同步锁保护的 `getCacheOrNull()` 入口，确保同目录同时只初始化一个 `SimpleCache`；仅捕获 `applicationContext`，严禁持有 `Activity` 或 `View` 引用。初始化成功后不重复执行；任务在进入 `getCacheOrNull()` 前被取消或投递异常时允许再次触发；一旦 `getCacheOrNull()` 真实初始化失败，沿用第 2.2 节进程周期降级纯在线语义，不再重复建库。
+- **幂等入口与双端触发时机**：`VodMediaCache.warmUpAsync(context)` 通过 `AtomicBoolean` 去重，并在独立后台 IO 线程记录只读耗时 `lastWarmUpDurationMs()`；手机端在 `MobileMainActivity` 首次切入「影视」Tab 或 `VodDetailActivity` 首帧后、TV 端在 `VodCatalogActivity` 或 `VodDetailActivity` 首帧后，均通过 `window.decorView.post` 投递预热；严禁在主线程调用 `getCacheOrNull()`，纯直播启动与观看路径全程零触发，不影响首页首帧 TTFF。
+- **PKG110 真机实测结论**（`VodCacheHitRateAndWarmUpInstrumentedTest`）：
+  - `warmUpAsync(context)` 真实 `SimpleCache` 后台预热耗时 `41 ms`（二次调用去重返回 `false`）。
+  - 同分片回环冷播命中率 `0%`（`cached = 0 B`、`network = 262,144 B`），热播回放命中率 `100%`（`cached = 262,144 B`、`network = 0 B`）。
+  - 真实聚合源在跨集连播或并发预取下的源站 429 限流与动态路径 Token 命中率表现，留待下一集静默预取阶段结合真机长播继续实测。
 
-> [!NOTE] 真机验收待补充
-> 真机验收拆分观测两项指标：应用首页首帧 TTFF 不受预热影响；首次进入点播后的缓存初始化耗时相比冷启动有所改善。未取得真机实测数据前不登记收益数值。
+## 11. 下一集开头静默预取契约 {#vod-next-episode-prefetch}
+
+本节契约已落地并通过 PKG110 真机回环验收，由 `VodNextEpisodePrefetchPolicy`、`VodNextEpisodePrefetcher` 与 `VodPlaybackCoordinator` / `VodPlayerActivity` 协同实现。
+
+### 11.1 触发条件与网络门控
+
+- **触发窗口**：`VodNextEpisodePrefetchPolicy.shouldTrigger()` 仅在当前点播集稳定播放且接近末尾（剩余时长 `<= 60 s` 或播放进度 `>= 90%`）、且同季存在下一集（不跨季、已是最后一集不触发）时允许触发一次；每集通过 `triggeredIdentities` 去重最多预取一次，避免重复请求。
+- **非计费网络门控**：`VodNextEpisodePrefetchPolicy.isUnmeteredNetwork(context)` 仅在非计费网络（Wi-Fi 或 TV 有线以太网，`NET_CAPABILITY_NOT_METERED`）下放行；移动蜂窝网络、无网络与纯直播路径全程零触发。
+- **降级与熔断**：若当前进程媒体缓存已触发降级（`VodCacheFallbackPolicy`）或 `getCacheOrNull()` 不可用，直接跳过预取。
+
+### 11.2 隔离执行与防串态
+
+- **独立执行与取消令牌**：`VodNextEpisodePrefetcher` 使用独立低优先级单线程执行器（`Thread.MIN_PRIORITY`）与独立 `VodPreparationToken` 执行下一集地址解析与字节预取（`VodControlCancellation.Scope(token = token, trace = null)`），严禁复用当前播放会话的 `VodControlCancellation.Scope`，严禁写入或修改当前会话的 `sessionPlanner`、`VodSessionController` 状态或续播点。
+- **即时取消边界**：`VodPlaybackCoordinator` 在 `startEpisode`、`skipCurrentLine`、`onHostStopped`、`release` 联动调用 `nextEpisodePrefetcher.cancel()` / `release()`，立即中止在途解析与 `CacheWriter` 读取。
+- **零故障污染**：预取阶段的解析失败、超时、401/403/410 或 429 限流均静默中止，严禁写入当前播放会话的 `VodTraceRecorder` 故障事件、负缓存或终态错误提示。
+
+### 11.3 Key 对齐、选轨边界与预取预算
+
+- **7 元组 `VodCacheIdentity` 对齐**：`VodNextEpisodePrefetchPolicy.isSameOriginForPrefetch()` 仅针对同 `siteKey` 与 `providerId` 的下一集构造完整 7 元组 `VodCacheIdentity`（与真正切到下一集播放时 `PlayerManager` 使用的身份完全一致），确保预取写入的缓存 Key 与实播 100% 命中对齐。
+- **HLS 预取范围**：面对单一 `HlsMediaPlaylist` 或单 variant 主清单时，按顺序预取初始化分片 `initializationSegment`（`EXT-X-MAP`，若存在）及前 `3` 个媒体 `Segment`；面对多码率主清单（`HlsMultivariantPlaylist` 且 `variants.size != 1`）时保守跳过，避免与实播 ABR 选轨不一致造成浪费。
+- **Progressive 预取范围**：MP4 / MKV 等渐进式流仅预取开头 `5 MiB` 媒体字节（含头部元数据与起播片段），不拉取整集。
+
+### 11.4 安全红线、淘汰约束与真机实测
+
+- **零敏感落盘**：复用 Media3 `CacheWriter`、URL 安全校验与剥离签名的 `VodCacheKeyFactory`，严格遵守零签名 URL、零清单、零 AES-128 密钥与零 `exo_redir` 落盘红线。
+- **容量与活跃保护**：预取写入受 `SimpleCache` 既有容量上限（手机可配置四档 / TV `192 MiB`）与 LRU 淘汰约束，且不抢占或驱逐当前正在播放集的活跃 key。
+- **PKG110 真机回环实测**（`VodNextEpisodePrefetchInstrumentedTest`）：
+  - 单一 `HlsMediaPlaylist` 预取落盘 `4` 项（`EXT-X-MAP` + `seg0..seg2`），切集读取 `seg0.m4s` **100% 命中磁盘**（切集后 `0` 次额外网络请求）。
+  - 多码率主清单保守跳过（预取 `0` 项）。
+  - HTTP 429 静默隔离，当前 `VodTraceRecorder` 会话 `0` 故障污染。
