@@ -66,6 +66,18 @@ interface VodDiscoveryProvider {
         onBackgroundRefresh: ((VodDiscoveryResult<List<VodDiscoveryItem>>) -> Unit)? = null,
     ): VodDiscoveryResult<List<VodDiscoveryItem>>
 
+    /** 华语热播剧集：独立缓存键，复用 SWR 与单飞合并。 */
+    fun discoverZhHotTv(
+        forceRefresh: Boolean = false,
+        onBackgroundRefresh: ((VodDiscoveryResult<List<VodDiscoveryItem>>) -> Unit)? = null,
+    ): VodDiscoveryResult<List<VodDiscoveryItem>>
+
+    /** TMDB 周趋势：过滤 person 与空标题，独立缓存键，复用 SWR 与单飞合并。 */
+    fun discoverTrending(
+        forceRefresh: Boolean = false,
+        onBackgroundRefresh: ((VodDiscoveryResult<List<VodDiscoveryItem>>) -> Unit)? = null,
+    ): VodDiscoveryResult<List<VodDiscoveryItem>>
+
     fun search(
         query: String,
         page: Int = 1,
@@ -168,6 +180,38 @@ class TmdbMetadataClient(
         ) { json ->
             parseListItems(json.optJSONArray("results"), endpointType)
         }
+    }
+
+    override fun discoverZhHotTv(
+        forceRefresh: Boolean,
+        onBackgroundRefresh: ((VodDiscoveryResult<List<VodDiscoveryItem>>) -> Unit)?,
+    ): VodDiscoveryResult<List<VodDiscoveryItem>> = fetchJsonSwr(
+        pathAndQuery = "/discover/tv?language=zh-CN&with_original_language=zh&sort_by=popularity.desc&page=1",
+        stage = VodRequestStage.CATALOG,
+        cacheKey = "tmdb_hot_zh_tv",
+        categoryId = "tv",
+        page = 1,
+        freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
+        forceRefresh = forceRefresh,
+        onBackgroundRefresh = onBackgroundRefresh,
+    ) { json ->
+        parseListItems(json.optJSONArray("results"), "tv")
+    }
+
+    override fun discoverTrending(
+        forceRefresh: Boolean,
+        onBackgroundRefresh: ((VodDiscoveryResult<List<VodDiscoveryItem>>) -> Unit)?,
+    ): VodDiscoveryResult<List<VodDiscoveryItem>> = fetchJsonSwr(
+        pathAndQuery = "/trending/all/week?language=zh-CN",
+        stage = VodRequestStage.CATALOG,
+        cacheKey = "tmdb_hot_trending",
+        categoryId = "trending",
+        page = 1,
+        freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
+        forceRefresh = forceRefresh,
+        onBackgroundRefresh = onBackgroundRefresh,
+    ) { json ->
+        parseListItems(json.optJSONArray("results"), fallbackMediaType = null)
     }
 
     override fun search(

@@ -3,6 +3,7 @@ package com.livetv.android.ui.vod
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextUtils
@@ -25,6 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryResult
@@ -40,6 +42,12 @@ import com.livetv.android.domain.vod.ui.VodSearchEvent
 import com.livetv.android.domain.vod.ui.VodSearchHistoryPolicy
 import com.livetv.android.domain.vod.ui.VodSearchHistoryUiPolicy
 import com.livetv.android.domain.vod.ui.VodSearchHistoryUiState
+import com.livetv.android.domain.vod.ui.VodSearchHotDiscoveryPolicy
+import com.livetv.android.domain.vod.ui.VodSearchHotItem
+import com.livetv.android.domain.vod.ui.VodSearchHotTab
+import com.livetv.android.domain.vod.ui.VodSearchLocalSuggestPolicy
+import com.livetv.android.domain.vod.ui.VodSearchSuggestEntry
+import com.livetv.android.domain.vod.ui.VodSearchSuggestItem
 import com.livetv.android.domain.vod.ui.VodSearchUiReducer
 import com.livetv.android.domain.vod.ui.VodSearchUiState
 import com.livetv.android.domain.vod.ui.VodSearchViewState
@@ -71,12 +79,28 @@ class VodSearchActivity : AppCompatActivity() {
                 if (resources.configuration.screenWidthDp >= 600) 5 else 3
         }
     }
+    private val hotAdapter: VodSearchHotAdapter by lazy {
+        VodSearchHotAdapter { item -> submitSearch(item.title) }
+    }
+    private val suggestAdapter: VodSearchSuggestAdapter by lazy {
+        VodSearchSuggestAdapter { item -> submitSearch(item.title) }
+    }
 
     private var state: VodSearchUiState = VodSearchUiReducer.initial()
     private var history: List<String> = emptyList()
     private var historyUi: VodSearchHistoryUiState = VodSearchHistoryUiPolicy.initial()
     private var activeGeneration: Long = 0L
     private var searchJob: Job? = null
+    private var hotTab: VodSearchHotTab = VodSearchHotTab.ZH_HOT
+    private var hotBatch: Int = 0
+    private var hotLoading: Boolean = false
+    private var hotGeneration: Long = 0L
+    private var hotDiscoveryJob: Job? = null
+    private val hotLoadedTabs = HashMap<VodSearchHotTab, List<VodSearchHotItem>>()
+    private var suggestions: List<VodSearchSuggestItem> = emptyList()
+    private var favoriteEntries: List<VodSearchSuggestEntry> = emptyList()
+    private var watchHistoryEntries: List<VodSearchSuggestEntry> = emptyList()
+    private var catalogEntries: List<VodSearchSuggestEntry> = emptyList()
 
     private val backCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -95,10 +119,12 @@ class VodSearchActivity : AppCompatActivity() {
         applyImmersiveSystemBars()
         applyEdgeToEdgeInsets()
         setupRecycler()
+        setupIdleLists()
         setupIdleScroll()
         setupControls()
         onBackPressedDispatcher.addCallback(this, backCallback)
         backCallback.isEnabled = true
+        loadLocalSuggestionBankAsync()
 
         val initialQuery = savedInstanceState?.getString(STATE_QUERY)
             ?: intent.getStringExtra(EXTRA_INITIAL_QUERY).orEmpty()
@@ -109,6 +135,7 @@ class VodSearchActivity : AppCompatActivity() {
         } else {
             render()
             binding.vodSearchInput.requestFocus()
+            ensureHotTabLoaded()
         }
     }
 
@@ -186,6 +213,24 @@ class VodSearchActivity : AppCompatActivity() {
         })
     }
 
+    /** 热门排行与本地联想列表均嵌在 IDLE 垂直滚动容器内，拖动时收起键盘。 */
+    private fun setupIdleLists() {
+        binding.vodSearchHotList.layoutManager = LinearLayoutManager(this)
+        binding.vodSearchHotList.adapter = hotAdapter
+        bindHideKeyboardOnDrag(binding.vodSearchHotList)
+        binding.vodSearchSuggestList.layoutManager = LinearLayoutManager(this)
+        binding.vodSearchSuggestList.adapter = suggestAdapter
+        bindHideKeyboardOnDrag(binding.vodSearchSuggestList)
+    }
+
+    private fun bindHideKeyboardOnDrag(recycler: RecyclerView) {
+        recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) hideKeyboard()
+            }
+        })
+    }
+
     /** IDLE 发现 / 历史滚动区：开始垂直拖动时收起键盘。 */
     private fun setupIdleScroll() {
         binding.vodSearchIdleScroll.setOnScrollChangeListener(
@@ -205,6 +250,11 @@ class VodSearchActivity : AppCompatActivity() {
         binding.vodSearchHistoryDone.setOnClickListener { exitHistoryEditing() }
         binding.vodSearchHistoryClearAll.setOnClickListener { confirmClearHistory() }
         binding.vodSearchHistoryExpand.setOnClickListener { toggleHistoryExpanded() }
+        hotTabView(VodSearchHotTab.ZH_HOT).setOnClickListener { selectHotTab(VodSearchHotTab.ZH_HOT) }
+        hotTabView(VodSearchHotTab.TRENDING).setOnClickListener { selectHotTab(VodSearchHotTab.TRENDING) }
+        hotTabView(VodSearchHotTab.MOVIE).setOnClickListener { selectHotTab(VodSearchHotTab.MOVIE) }
+        hotTabView(VodSearchHotTab.ANIME).setOnClickListener { selectHotTab(VodSearchHotTab.ANIME) }
+        binding.vodSearchHotChange.setOnClickListener { changeHotBatch() }
         setupHistoryFlow()
 
         binding.vodSearchRetry.setOnClickListener {
@@ -218,14 +268,20 @@ class VodSearchActivity : AppCompatActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
+                val text = s?.toString().orEmpty()
+                refreshSuggestions(text)
                 updateHeaderButtons()
-                val empty = s.isNullOrEmpty()
+                val empty = text.isEmpty()
                 if (empty && state.view != VodSearchViewState.IDLE) {
                     searchJob?.cancel()
                     state = VodSearchUiReducer.reduce(state, VodSearchEvent.Clear)
                     activeGeneration = state.generation
                     historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
                     render()
+                    ensureHotTabLoaded()
+                } else if (state.view == VodSearchViewState.IDLE) {
+                    applyIdleContent()
+                    applyHistoryUi()
                 }
             }
         })
@@ -265,6 +321,7 @@ class VodSearchActivity : AppCompatActivity() {
         }
         binding.vodSearchInput.setText("")
         render()
+        ensureHotTabLoaded()
         binding.vodSearchInput.requestFocus()
         showKeyboard()
     }
@@ -295,6 +352,7 @@ class VodSearchActivity : AppCompatActivity() {
         historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
         binding.vodSearchInput.setText("")
         render()
+        ensureHotTabLoaded()
         binding.vodSearchInput.requestFocus()
         hideKeyboard()
     }
@@ -303,6 +361,7 @@ class VodSearchActivity : AppCompatActivity() {
         val normalized = VodSearchHistoryPolicy.normalize(rawQuery)
         if (normalized.isEmpty()) return
         hideKeyboard()
+        cancelHotDiscovery()
         if (binding.vodSearchInput.text?.toString() != normalized) {
             binding.vodSearchInput.setText(normalized)
             binding.vodSearchInput.setSelection(normalized.length)
@@ -372,14 +431,197 @@ class VodSearchActivity : AppCompatActivity() {
             )
         }
 
+    /** 进入页面时一次性在 IO 读入收藏 / 观看历史与本地目录快照，供输入联想纯内存过滤。 */
+    private fun loadLocalSuggestionBankAsync() {
+        lifecycleScope.launch {
+            val bank = withContext(Dispatchers.IO) { loadLocalSuggestionBank() }
+            favoriteEntries = bank.favorites
+            watchHistoryEntries = bank.watchHistory
+            catalogEntries = bank.catalog
+            if (state.view == VodSearchViewState.IDLE) {
+                refreshSuggestions(binding.vodSearchInput.text?.toString().orEmpty())
+                applyIdleContent()
+                applyHistoryUi()
+            }
+        }
+    }
+
+    private fun loadLocalSuggestionBank(): SuggestionBank {
+        val snapshotStore = VodHostWiring.snapshotStore(this)
+        val catalog = ArrayList<VodSearchSuggestEntry>()
+        val entryByWorkId = HashMap<String, VodSearchSuggestEntry>()
+        for (category in listOf("movie", "tv", "anime")) {
+            val page = runCatching { snapshotStore.load("tmdb", category) }.getOrNull()
+                ?: continue
+            for (work in page.works) {
+                val title = work.title.trim()
+                if (title.isEmpty()) continue
+                val entry = VodSearchSuggestEntry(title = title, mediaType = category)
+                catalog += entry
+                if (work.workId.isNotBlank() && !entryByWorkId.containsKey(work.workId)) {
+                    entryByWorkId[work.workId] = entry
+                }
+            }
+        }
+        val library = VodHostWiring.localLibraryStore(this)
+        val favorites = library.loadFavorites().mapNotNull { entryByWorkId[it.workId] }
+        val watchHistory = library.loadWatchHistory().mapNotNull { entryByWorkId[it.workId] }
+        return SuggestionBank(favorites, watchHistory, catalog)
+    }
+
+    private data class SuggestionBank(
+        val favorites: List<VodSearchSuggestEntry>,
+        val watchHistory: List<VodSearchSuggestEntry>,
+        val catalog: List<VodSearchSuggestEntry>,
+    )
+
+    private fun ensureHotTabLoaded() {
+        if (state.view != VodSearchViewState.IDLE) return
+        if (hotLoadedTabs.containsKey(hotTab)) {
+            hotLoading = false
+            applyIdleContent()
+            applyHistoryUi()
+            return
+        }
+        if (hotDiscoveryJob?.isActive == true) return
+        startHotLoad(hotTab)
+    }
+
+    private fun startHotLoad(tab: VodSearchHotTab) {
+        hotDiscoveryJob?.cancel()
+        val generation = ++hotGeneration
+        hotLoading = true
+        applyIdleContent()
+        applyHistoryUi()
+        hotDiscoveryJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { loadHotTab(tab) }
+            if (generation != hotGeneration || tab != hotTab ||
+                state.view != VodSearchViewState.IDLE
+            ) {
+                return@launch
+            }
+            hotLoading = false
+            hotLoadedTabs[tab] = result
+            hotBatch = 0
+            applyIdleContent()
+            applyHistoryUi()
+        }
+    }
+
+    private fun loadHotTab(tab: VodSearchHotTab): List<VodSearchHotItem> {
+        val provider = VodHostWiring.discoveryProvider(this)
+        if (provider.isConfigured()) {
+            val result = when (tab) {
+                VodSearchHotTab.ZH_HOT -> provider.discoverZhHotTv()
+                VodSearchHotTab.TRENDING -> provider.discoverTrending()
+                VodSearchHotTab.MOVIE -> provider.discover("movie", page = 1)
+                VodSearchHotTab.ANIME -> provider.discover("anime", page = 1)
+            }
+            val items = when (result) {
+                is VodDiscoveryResult.Success -> VodSearchHotDiscoveryPolicy.fromDiscovery(
+                    tab,
+                    result.data.map { item ->
+                        VodSearchHotItem(
+                            title = item.metadata.titleZh.ifBlank {
+                                item.metadata.originalTitle.orEmpty()
+                            },
+                            year = item.metadata.releaseDate?.take(4)?.toIntOrNull(),
+                            mediaType = when (tab) {
+                                VodSearchHotTab.ANIME -> "anime"
+                                VodSearchHotTab.ZH_HOT -> "tv"
+                                else -> item.mediaType
+                            },
+                        )
+                    },
+                )
+                is VodDiscoveryResult.Failure -> emptyList()
+            }
+            if (items.isNotEmpty()) return items
+        }
+        return loadHotSnapshots(tab)
+    }
+
+    private fun loadHotSnapshots(tab: VodSearchHotTab): List<VodSearchHotItem> {
+        val snapshotStore = VodHostWiring.snapshotStore(this)
+        val snapshots = LinkedHashMap<String, List<VodSearchHotItem>>()
+        tab.snapshotCategories.forEach { category ->
+            val page = runCatching { snapshotStore.load("tmdb", category) }.getOrNull()
+            snapshots[category] = page?.works.orEmpty().map { work ->
+                VodSearchHotItem(
+                    title = work.title,
+                    year = work.year,
+                    mediaType = if (category == "anime") "anime" else work.categoryId.ifBlank { category },
+                )
+            }
+        }
+        return VodSearchHotDiscoveryPolicy.fromSnapshots(tab, snapshots)
+    }
+
+    private fun selectHotTab(tab: VodSearchHotTab) {
+        if (hotTab == tab) return
+        hotTab = tab
+        hotBatch = 0
+        hotDiscoveryJob?.cancel()
+        hotDiscoveryJob = null
+        hotGeneration++
+        hotLoading = false
+        if (hotLoadedTabs.containsKey(tab)) {
+            applyIdleContent()
+            applyHistoryUi()
+        } else {
+            startHotLoad(tab)
+        }
+        if (DeviceUtils.isTvDevice(this)) hotTabView(tab).requestFocus()
+    }
+
+    private fun changeHotBatch() {
+        val items = currentHotItems()
+        if (!VodSearchHotDiscoveryPolicy.showsChange(items.size)) return
+        hotBatch = VodSearchHotDiscoveryPolicy.nextBatch(hotBatch, items.size)
+        applyHotUi()
+        applyHistoryUi()
+        if (DeviceUtils.isTvDevice(this)) binding.vodSearchHotChange.requestFocus()
+    }
+
+    private fun cancelHotDiscovery() {
+        hotGeneration++
+        hotDiscoveryJob?.cancel()
+        hotDiscoveryJob = null
+        hotLoading = false
+    }
+
+    private fun isDescendant(view: View?, parent: View): Boolean {
+        var current = view
+        while (current != null) {
+            if (current === parent) return true
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    /** 热门区隐藏时回收焦点，避免 TV 端焦点悬空。 */
+    private fun recoverHiddenHotFocus() {
+        if (binding.vodSearchHotSection.visibility == View.VISIBLE) return
+        if (state.view != VodSearchViewState.IDLE) {
+            if (DeviceUtils.isTvDevice(this)) binding.vodSearchInput.requestFocus()
+            return
+        }
+        val target: View = when {
+            binding.vodSearchHistorySection.visibility == View.VISIBLE && historyUi.editing ->
+                binding.vodSearchHistoryDone
+            binding.vodSearchHistorySection.visibility == View.VISIBLE ->
+                binding.vodSearchHistoryManage
+            else -> binding.vodSearchInput
+        }
+        target.requestFocus()
+    }
+
     private fun render() {
         historyUi = VodSearchHistoryUiPolicy.onHistoryChanged(historyUi, history.isNotEmpty())
         val idle = state.view == VodSearchViewState.IDLE
-        val idleWithHistory = idle && history.isNotEmpty()
-        binding.vodSearchIdleScroll.visibility = if (idleWithHistory) View.VISIBLE else View.GONE
-        binding.vodSearchResultsPane.visibility = if (!idle || history.isEmpty()) View.VISIBLE else View.GONE
-        binding.vodSearchHistorySection.visibility = if (idleWithHistory) View.VISIBLE else View.GONE
-        if (idleWithHistory) renderHistoryChips()
+        if (idle && history.isNotEmpty()) renderHistoryChips()
+        refreshSuggestions(binding.vodSearchInput.text?.toString().orEmpty())
+        applyIdleContent()
 
         workAdapter.submitList(state.works)
         val showCount = (state.view == VodSearchViewState.RESULTS || state.view == VodSearchViewState.PARTIAL_RETRY) &&
@@ -397,13 +639,7 @@ class VodSearchActivity : AppCompatActivity() {
         when (state.view) {
             VodSearchViewState.EMPTY -> showCenterHint("未找到“${state.query}”相关影视", showRetry = false)
             VodSearchViewState.FIRST_PAGE_ERROR -> showCenterHint(errorText(state.loadError), showRetry = true)
-            VodSearchViewState.IDLE -> {
-                if (history.isEmpty()) {
-                    showCenterHint("输入片名关键词开始搜索", showRetry = false)
-                } else {
-                    binding.vodSearchHintContainer.visibility = View.GONE
-                }
-            }
+            VodSearchViewState.IDLE -> Unit
             else -> binding.vodSearchHintContainer.visibility = View.GONE
         }
 
@@ -411,7 +647,119 @@ class VodSearchActivity : AppCompatActivity() {
         applyHistoryUi()
     }
 
-    /** 历史区头部操作、流式行数与 D-Pad 下行落点的统一刷新。 */
+    /** IDLE 内容区：历史、本地联想、热门发现三者按可见性分派，结果区在无内容时承载提示。 */
+    private fun applyIdleContent() {
+        val idle = state.view == VodSearchViewState.IDLE
+        val historyVisible = idle && history.isNotEmpty()
+        val suggestVisible = idle && suggestions.isNotEmpty()
+        val hotItems = currentHotItems()
+        val hotVisible = idle && !suggestVisible && (hotLoading || hotItems.isNotEmpty())
+        val hasIdleContent = historyVisible || suggestVisible || hotVisible
+
+        val hotHadFocus = binding.vodSearchHotSection.visibility == View.VISIBLE &&
+            isDescendant(binding.root.findFocus(), binding.vodSearchHotSection)
+        binding.vodSearchIdleScroll.visibility = if (idle && hasIdleContent) View.VISIBLE else View.GONE
+        binding.vodSearchResultsPane.visibility = if (!idle || !hasIdleContent) View.VISIBLE else View.GONE
+        binding.vodSearchHistorySection.visibility = if (historyVisible) View.VISIBLE else View.GONE
+        binding.vodSearchSuggestSection.visibility = if (suggestVisible) View.VISIBLE else View.GONE
+        binding.vodSearchHotSection.visibility = if (hotVisible) View.VISIBLE else View.GONE
+
+        if (idle) {
+            applyHotUi()
+            if (hasIdleContent) {
+                binding.vodSearchHintContainer.visibility = View.GONE
+            } else {
+                showCenterHint("输入片名关键词开始搜索", showRetry = false)
+            }
+        }
+        if (hotHadFocus && !hotVisible) {
+            binding.root.post {
+                if (!isFinishing && !isDestroyed &&
+                    binding.vodSearchHotSection.visibility != View.VISIBLE
+                ) {
+                    recoverHiddenHotFocus()
+                }
+            }
+        }
+    }
+
+    /** 热门 Tab 内容、批次切片与换一换显隐。 */
+    private fun applyHotUi() {
+        val items = currentHotItems()
+        val loading = hotLoading
+        binding.vodSearchHotStatus.visibility = if (loading) View.VISIBLE else View.GONE
+        val showChange = !loading && VodSearchHotDiscoveryPolicy.showsChange(items.size)
+        binding.vodSearchHotChange.visibility = if (showChange) View.VISIBLE else View.GONE
+        val entries = if (loading) emptyList() else VodSearchHotDiscoveryPolicy.batch(items, hotBatch)
+        binding.vodSearchHotList.visibility =
+            if (!loading && entries.isNotEmpty()) View.VISIBLE else View.GONE
+        val upTarget = if (showChange) R.id.vodSearchHotChange else hotTabViewId(hotTab)
+        hotAdapter.submit(entries, upTarget)
+        binding.vodSearchHotChange.nextFocusDownId = R.id.vodSearchHotList
+        updateHotTabStyles()
+    }
+
+    private fun refreshSuggestions(text: String) {
+        val next = if (
+            state.view == VodSearchViewState.IDLE &&
+            !historyUi.editing &&
+            text.isNotBlank()
+        ) {
+            VodSearchLocalSuggestPolicy.suggest(
+                query = text,
+                history = history,
+                favorites = favoriteEntries,
+                watchHistory = watchHistoryEntries,
+                catalog = catalogEntries,
+            )
+        } else {
+            emptyList()
+        }
+        suggestions = next
+        suggestAdapter.submit(next)
+    }
+
+    private fun updateHotTabStyles() {
+        hotTabPairs().forEach { (tab, view) ->
+            val selected = tab == hotTab
+            view.isSelected = selected
+            view.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (selected) R.color.cb_on_dark_text else R.color.cb_drawer_text_secondary,
+                ),
+            )
+            view.setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            view.setBackgroundResource(
+                if (selected) R.drawable.bg_vod_history_chip else R.drawable.bg_vod_search_action,
+            )
+        }
+    }
+
+    private fun hotTabPairs(): List<Pair<VodSearchHotTab, TextView>> = listOf(
+        VodSearchHotTab.ZH_HOT to binding.vodSearchHotTabZh,
+        VodSearchHotTab.TRENDING to binding.vodSearchHotTabTrending,
+        VodSearchHotTab.MOVIE to binding.vodSearchHotTabMovie,
+        VodSearchHotTab.ANIME to binding.vodSearchHotTabAnime,
+    )
+
+    private fun hotTabView(tab: VodSearchHotTab): TextView = when (tab) {
+        VodSearchHotTab.ZH_HOT -> binding.vodSearchHotTabZh
+        VodSearchHotTab.TRENDING -> binding.vodSearchHotTabTrending
+        VodSearchHotTab.MOVIE -> binding.vodSearchHotTabMovie
+        VodSearchHotTab.ANIME -> binding.vodSearchHotTabAnime
+    }
+
+    private fun hotTabViewId(tab: VodSearchHotTab): Int = when (tab) {
+        VodSearchHotTab.ZH_HOT -> R.id.vodSearchHotTabZh
+        VodSearchHotTab.TRENDING -> R.id.vodSearchHotTabTrending
+        VodSearchHotTab.MOVIE -> R.id.vodSearchHotTabMovie
+        VodSearchHotTab.ANIME -> R.id.vodSearchHotTabAnime
+    }
+
+    private fun currentHotItems(): List<VodSearchHotItem> = hotLoadedTabs[hotTab].orEmpty()
+
+    /** 历史区头部操作、流式行数、热门 / 联想焦点链与 D-Pad 下行落点的统一刷新。 */
     private fun applyHistoryUi() {
         binding.vodSearchHistoryManage.visibility =
             if (VodSearchHistoryUiPolicy.showsManageAction(historyUi)) View.VISIBLE else View.GONE
@@ -429,23 +777,56 @@ class VodSearchActivity : AppCompatActivity() {
         if (showExpand) expand.text = VodSearchHistoryUiPolicy.expandToggleLabel(historyUi)
 
         val historyVisible = binding.vodSearchHistorySection.visibility == View.VISIBLE
-        val historyDownTarget = when {
-            !historyVisible && state.view == VodSearchViewState.FIRST_PAGE_ERROR -> R.id.vodSearchRetry
-            !historyVisible && state.view == VodSearchViewState.PARTIAL_RETRY -> R.id.vodSearchTailRetryBtn
-            !historyVisible -> R.id.vodSearchRecycler
-            historyUi.editing -> R.id.vodSearchHistoryDone
-            else -> R.id.vodSearchHistoryManage
+        val suggestVisible = binding.vodSearchSuggestSection.visibility == View.VISIBLE
+        val hotVisible = binding.vodSearchHotSection.visibility == View.VISIBLE
+        val hotTabId = hotTabViewId(hotTab)
+        val belowHistoryTarget = when {
+            suggestVisible -> R.id.vodSearchSuggestList
+            hotVisible -> hotTabId
+            else -> R.id.vodSearchInput
+        }
+        val topDownTarget = when {
+            state.view == VodSearchViewState.FIRST_PAGE_ERROR -> R.id.vodSearchRetry
+            state.view == VodSearchViewState.PARTIAL_RETRY -> R.id.vodSearchTailRetryBtn
+            state.view != VodSearchViewState.IDLE -> R.id.vodSearchRecycler
+            suggestVisible -> R.id.vodSearchSuggestList
+            historyVisible -> if (historyUi.editing) R.id.vodSearchHistoryDone else R.id.vodSearchHistoryManage
+            hotVisible -> hotTabId
+            else -> R.id.vodSearchInput
         }
         listOf(
             binding.vodSearchBack,
             binding.vodSearchInput,
             binding.vodSearchClear,
             binding.vodSearchSubmit,
-        ).forEach { it.nextFocusDownId = historyDownTarget }
+        ).forEach { it.nextFocusDownId = topDownTarget }
 
         val flowUpTarget = if (historyUi.editing) R.id.vodSearchHistoryDone else R.id.vodSearchHistoryManage
         for (i in 0 until flow.childCount) {
-            flow.getChildAt(i).nextFocusUpId = flowUpTarget
+            flow.getChildAt(i).apply {
+                nextFocusUpId = flowUpTarget
+                nextFocusDownId = belowHistoryTarget
+            }
+        }
+        binding.vodSearchHistoryManage.nextFocusDownId = belowHistoryTarget
+        binding.vodSearchHistoryClearAll.nextFocusDownId = belowHistoryTarget
+        binding.vodSearchHistoryDone.nextFocusDownId = belowHistoryTarget
+        expand.nextFocusDownId = belowHistoryTarget
+        binding.vodSearchHistoryClearAll.nextFocusRightId = R.id.vodSearchHistoryDone
+        binding.vodSearchHistoryDone.nextFocusLeftId = R.id.vodSearchHistoryClearAll
+
+        val hotUpTarget = when {
+            !historyVisible -> R.id.vodSearchInput
+            expand.visibility == View.VISIBLE -> R.id.vodSearchHistoryExpand
+            historyUi.editing -> R.id.vodSearchHistoryDone
+            else -> R.id.vodSearchHistoryManage
+        }
+        val showChange = binding.vodSearchHotChange.visibility == View.VISIBLE
+        hotTabPairs().forEach { (tab, view) ->
+            view.nextFocusUpId = hotUpTarget
+            view.nextFocusDownId =
+                if (showChange) R.id.vodSearchHotChange else R.id.vodSearchHotList
+            if (tab == hotTab) binding.vodSearchHotChange.nextFocusUpId = hotTabId
         }
     }
 
@@ -718,6 +1099,7 @@ class VodSearchActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         searchJob?.cancel()
+        hotDiscoveryJob?.cancel()
         posterLoader.shutdown()
         super.onDestroy()
     }

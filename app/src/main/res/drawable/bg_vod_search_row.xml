@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- L1.5 搜索页热门排行与本地联想行的焦点 / 按压反馈：复用现有暗色 Token。 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_surface_elevated" />
+            <corners android:radius="@dimen/stage_radius_sm" />
+        </shape>
+    </item>
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/cb_surface_elevated" />
+            <stroke
+                android:width="@dimen/stage_stroke_thin"
+                android:color="@color/cb_drawer_text_tertiary" />
+            <corners android:radius="@dimen/stage_radius_sm" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+            <corners android:radius="@dimen/stage_radius_sm" />
+        </shape>
+    </item>
+</selector>

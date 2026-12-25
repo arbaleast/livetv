@@ -2,7 +2,7 @@
 <!--
   VOD L1.5 影视搜索页（Cinematic Broadcast 视觉规格）。
   纯黑画布 + 圆形暗玻璃返回钮 + 暗玻璃胶囊搜索框 + 最近搜索流式历史胶囊 + 响应式 3 列/5 列 2:3 竖版海报网格。
-  搜索 P0：顶栏动态清除/搜索、历史两行折叠与管理态、IDLE 垂直滚动容器。
+  搜索页：顶栏动态清除/搜索、历史两行折叠与管理态、热门影视发现、本地输入联想、IDLE 垂直滚动容器。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/vodSearchRoot"
@@ -153,118 +153,309 @@
             android:scrollbars="none"
             android:visibility="gone">
 
-            <!-- 最近搜索历史区（仅 IDLE 且存在历史时显示） -->
             <LinearLayout
-                android:id="@+id/vodSearchHistorySection"
+                android:id="@+id/vodSearchIdleContent"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingStart="16dp"
-                android:paddingTop="8dp"
-                android:paddingEnd="16dp"
-                android:paddingBottom="16dp">
+                android:orientation="vertical">
 
+                <!-- 最近搜索历史区（仅 IDLE 且存在历史时显示） -->
                 <LinearLayout
+                    android:id="@+id/vodSearchHistorySection"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:minHeight="36dp"
-                    android:orientation="horizontal"
-                    android:paddingBottom="10dp">
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:minHeight="36dp"
+                        android:orientation="horizontal"
+                        android:paddingBottom="10dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="最近搜索"
+                            android:textColor="@color/cb_drawer_text_primary"
+                            android:textSize="@dimen/stage_text_caption"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/vodSearchHistoryManage"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:contentDescription="管理搜索历史"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="12dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="12dp"
+                            android:paddingBottom="6dp"
+                            android:text="管理"
+                            android:textColor="@color/cb_drawer_text_secondary"
+                            android:textSize="@dimen/stage_text_caption" />
+
+                        <TextView
+                            android:id="@+id/vodSearchHistoryClearAll"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:contentDescription="清空搜索历史"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="12dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="12dp"
+                            android:paddingBottom="6dp"
+                            android:text="清空"
+                            android:textColor="@color/cb_drawer_text_secondary"
+                            android:textSize="@dimen/stage_text_caption"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/vodSearchHistoryDone"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:contentDescription="完成搜索历史管理"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="12dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="12dp"
+                            android:paddingBottom="6dp"
+                            android:text="完成"
+                            android:textColor="@color/cb_on_dark_text"
+                            android:textSize="@dimen/stage_text_caption"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <com.livetv.android.ui.vod.VodSearchFlowLayout
+                        android:id="@+id/vodSearchHistoryChips"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content" />
 
                     <TextView
-                        android:layout_width="0dp"
+                        android:id="@+id/vodSearchHistoryExpand"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="最近搜索"
+                        android:layout_gravity="start"
+                        android:layout_marginTop="6dp"
+                        android:background="@drawable/bg_vod_search_action"
+                        android:clickable="true"
+                        android:contentDescription="展开全部搜索历史"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:minHeight="32dp"
+                        android:paddingStart="10dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="10dp"
+                        android:paddingBottom="6dp"
+                        android:text="展开全部"
+                        android:textColor="@color/cb_drawer_text_secondary"
+                        android:textSize="@dimen/stage_text_caption"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <!-- 纯本地输入联想区（仅 IDLE、输入非空且非历史管理态时显示） -->
+                <LinearLayout
+                    android:id="@+id/vodSearchSuggestSection"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="24dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:paddingBottom="4dp"
+                        android:text="搜索建议"
                         android:textColor="@color/cb_drawer_text_primary"
                         android:textSize="@dimen/stage_text_caption"
                         android:textStyle="bold" />
 
-                    <TextView
-                        android:id="@+id/vodSearchHistoryManage"
-                        android:layout_width="wrap_content"
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/vodSearchSuggestList"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_vod_search_action"
-                        android:clickable="true"
-                        android:contentDescription="管理搜索历史"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:minHeight="32dp"
-                        android:paddingStart="12dp"
-                        android:paddingTop="6dp"
-                        android:paddingEnd="12dp"
-                        android:paddingBottom="6dp"
-                        android:text="管理"
-                        android:textColor="@color/cb_drawer_text_secondary"
-                        android:textSize="@dimen/stage_text_caption" />
-
-                    <TextView
-                        android:id="@+id/vodSearchHistoryClearAll"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_vod_search_action"
-                        android:clickable="true"
-                        android:contentDescription="清空搜索历史"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:minHeight="32dp"
-                        android:paddingStart="12dp"
-                        android:paddingTop="6dp"
-                        android:paddingEnd="12dp"
-                        android:paddingBottom="6dp"
-                        android:text="清空"
-                        android:textColor="@color/cb_drawer_text_secondary"
-                        android:textSize="@dimen/stage_text_caption"
-                        android:visibility="gone" />
-
-                    <TextView
-                        android:id="@+id/vodSearchHistoryDone"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="4dp"
-                        android:background="@drawable/bg_vod_search_action"
-                        android:clickable="true"
-                        android:contentDescription="完成搜索历史管理"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:minHeight="32dp"
-                        android:paddingStart="12dp"
-                        android:paddingTop="6dp"
-                        android:paddingEnd="12dp"
-                        android:paddingBottom="6dp"
-                        android:text="完成"
-                        android:textColor="@color/cb_on_dark_text"
-                        android:textSize="@dimen/stage_text_caption"
-                        android:textStyle="bold"
-                        android:visibility="gone" />
+                        android:clipToPadding="false"
+                        android:focusable="false"
+                        android:nestedScrollingEnabled="false"
+                        android:overScrollMode="never"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp" />
                 </LinearLayout>
 
-                <com.livetv.android.ui.vod.VodSearchFlowLayout
-                    android:id="@+id/vodSearchHistoryChips"
+                <!-- 热门影视发现区（仅 IDLE 且无联想命中时显示） -->
+                <LinearLayout
+                    android:id="@+id/vodSearchHotSection"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content" />
-
-                <TextView
-                    android:id="@+id/vodSearchHistoryExpand"
-                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="start"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_vod_search_action"
-                    android:clickable="true"
-                    android:contentDescription="展开全部搜索历史"
-                    android:focusable="true"
-                    android:gravity="center"
-                    android:minHeight="32dp"
-                    android:paddingStart="10dp"
-                    android:paddingTop="6dp"
-                    android:paddingEnd="10dp"
-                    android:paddingBottom="6dp"
-                    android:text="展开全部"
-                    android:textColor="@color/cb_drawer_text_secondary"
-                    android:textSize="@dimen/stage_text_caption"
-                    android:visibility="gone" />
+                    android:orientation="vertical"
+                    android:paddingStart="16dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="16dp"
+                    android:paddingBottom="24dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:minHeight="36dp"
+                        android:orientation="horizontal"
+                        android:paddingBottom="8dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="热门影视"
+                            android:textColor="@color/cb_drawer_text_primary"
+                            android:textSize="@dimen/stage_text_caption"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/vodSearchHotChange"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:contentDescription="换一批热门影视"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="12dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="12dp"
+                            android:paddingBottom="6dp"
+                            android:text="换一换"
+                            android:textColor="@color/cb_drawer_text_secondary"
+                            android:textSize="@dimen/stage_text_caption"
+                            android:visibility="gone" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/vodSearchHotTabs"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/vodSearchHotTabZh"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="8dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="6dp"
+                            android:text="华语热播"
+                            android:textColor="@color/cb_drawer_text_secondary"
+                            android:textSize="@dimen/stage_text_caption" />
+
+                        <TextView
+                            android:id="@+id/vodSearchHotTabTrending"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="8dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="6dp"
+                            android:text="全球趋势"
+                            android:textColor="@color/cb_drawer_text_secondary"
+                            android:textSize="@dimen/stage_text_caption" />
+
+                        <TextView
+                            android:id="@+id/vodSearchHotTabMovie"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="8dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="6dp"
+                            android:text="热门电影"
+                            android:textColor="@color/cb_drawer_text_secondary"
+                            android:textSize="@dimen/stage_text_caption" />
+
+                        <TextView
+                            android:id="@+id/vodSearchHotTabAnime"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_vod_search_action"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:minHeight="32dp"
+                            android:paddingStart="8dp"
+                            android:paddingTop="6dp"
+                            android:paddingEnd="8dp"
+                            android:paddingBottom="6dp"
+                            android:text="热门动漫"
+                            android:textColor="@color/cb_drawer_text_secondary"
+                            android:textSize="@dimen/stage_text_caption" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/vodSearchHotStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:paddingTop="10dp"
+                        android:paddingBottom="10dp"
+                        android:text="正在加载热门影视…"
+                        android:textColor="@color/cb_drawer_text_secondary"
+                        android:textSize="@dimen/stage_text_caption"
+                        android:visibility="gone" />
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/vodSearchHotList"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:clipToPadding="false"
+                        android:focusable="false"
+                        android:nestedScrollingEnabled="false"
+                        android:overScrollMode="never"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="4dp"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 
