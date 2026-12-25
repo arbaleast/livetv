@@ -482,7 +482,9 @@ class MobileMainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        vodPaneController?.resumeVisiblePosterLoads()
+        if (currentHomePage == PAGE_VOD) {
+            vodPaneController?.resumeVisiblePosterLoads()
+        }
     }
 
     override fun onStop() {
@@ -918,6 +920,10 @@ class MobileMainActivity : AppCompatActivity() {
                 if (position == PAGE_VOD) {
                     if (isSearchMode) closeSearchMode(restoreFocusToSearchButton = false)
                     ensureVodPaneAttached()
+                    vodPaneController?.resumeVisiblePosterLoads()
+                } else {
+                    // 离开 VOD 页切到直播页：暂停在途取图，避免隐藏页继续占用队列。
+                    vodPaneController?.pausePosterLoads(keepUrl = null)
                 }
                 syncLandscapeHeaderCategories()
                 applyAmbientScrollTransform()

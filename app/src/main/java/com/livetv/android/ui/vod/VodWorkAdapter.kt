@@ -24,6 +24,8 @@ class VodWorkAdapter(
     var posterTargetWidthPx: Int = 0
     /** 仅当前可见栏目允许发起海报请求，避免离屏栏目抢占低温取图队列。 */
     var postersEnabled: Boolean = true
+    /** 滚动惯性期间为 true：海报只同步展示内存命中，未命中的磁盘/网络加载延后。 */
+    var memoryOnlyPosterLoads: Boolean = false
 
     private object Diff : DiffUtil.ItemCallback<VodWorkSummary>() {
         override fun areItemsTheSame(oldItem: VodWorkSummary, newItem: VodWorkSummary): Boolean =
@@ -62,7 +64,14 @@ class VodWorkAdapter(
 
             val targetW = posterTargetWidthPx
             if (postersEnabled) {
-                posterLoader.load(work.siteKey, work.posterUrl, binding.vodWorkPoster, targetW, targetW * 3 / 2)
+                posterLoader.load(
+                    siteKey = work.siteKey,
+                    url = work.posterUrl,
+                    view = binding.vodWorkPoster,
+                    targetWidthPx = targetW,
+                    targetHeightPx = targetW * 3 / 2,
+                    memoryOnly = memoryOnlyPosterLoads,
+                )
             } else {
                 posterLoader.cancel(binding.vodWorkPoster)
                 binding.vodWorkPoster.setImageResource(R.drawable.vod_poster_placeholder)
