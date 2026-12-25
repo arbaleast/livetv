@@ -480,6 +480,16 @@ class MobileMainActivity : AppCompatActivity() {
         )
     }
 
+    override fun onStart() {
+        super.onStart()
+        vodPaneController?.resumeVisiblePosterLoads()
+    }
+
+    override fun onStop() {
+        vodPaneController?.pausePosterLoads(keepUrl = null)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         // 规范要求：动效必须在 onDestroy 清理，避免视图销毁后仍持有动画实例
         homePagerCallback?.let { binding.homePager.unregisterOnPageChangeCallback(it) }

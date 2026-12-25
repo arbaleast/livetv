@@ -69,6 +69,9 @@ class VodDetailActivity : AppCompatActivity() {
     private var failedSeasonNumber: Int? = null
     private val loadedSeasons = HashMap<Int, VodSeason>()
     private var renderedPosterUrl: String? = null
+    private var navClickAtMs: Long = 0L
+    private var detailTextLogged: Boolean = false
+    private var detailPosterLogged: Boolean = false
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,9 +83,12 @@ class VodDetailActivity : AppCompatActivity() {
             finish()
             return
         }
+        navClickAtMs = intent.getLongExtra(EXTRA_CLICK_AT_MS, SystemClock.elapsedRealtime())
         binding = ActivityVodDetailBinding.inflate(layoutInflater)
         setContentView(binding.root)
         window.decorView.post {
+            val firstFrameMs = (SystemClock.elapsedRealtime() - navClickAtMs).coerceAtLeast(0L)
+            android.util.Log.i("VodNavPerf", "detail_first_frame_ms=$firstFrameMs")
             com.livetv.android.media.VodMediaCache.warmUpAsync(this)
         }
         setupSharedElementTransition()
@@ -198,6 +204,11 @@ class VodDetailActivity : AppCompatActivity() {
                 state,
                 VodDetailEvent.DetailResult(work.workId, generation, effectiveResult),
             )
+            if (!detailTextLogged) {
+                detailTextLogged = true
+                val textMs = (SystemClock.elapsedRealtime() - navClickAtMs).coerceAtLeast(0L)
+                android.util.Log.i("VodNavPerf", "detail_text_ms=$textMs")
+            }
             render()
             if (isFallbackDegraded) {
                 showHint("详情暂未获取 · 点击重试", retry = {
@@ -443,10 +454,36 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun bindPoster(siteKey: String, url: String) {
         if (renderedPosterUrl == url) return
+        val hasExisting = renderedPosterUrl != null
         renderedPosterUrl = url
-        posterLoader.load(siteKey, url, binding.vodDetailPoster)
-        binding.vodDetailAmbientPoster.visibility = View.GONE
-        posterLoader.load(siteKey, url, binding.vodDetailAmbientPoster) { loaded ->
+        val targetW = binding.vodDetailPoster.layoutParams?.width?.takeIf { it > 0 } ?: dpToPx(132)
+        val targetH = binding.vodDetailPoster.layoutParams?.height?.takeIf { it > 0 } ?: (targetW * 3 / 2)
+        posterLoader.load(
+            siteKey = siteKey,
+            url = url,
+            view = binding.vodDetailPoster,
+            targetWidthPx = targetW,
+            targetHeightPx = targetH,
+            keepExistingDrawable = hasExisting,
+            onResultWithSource = { loaded, source ->
+                if (loaded && !detailPosterLogged) {
+                    detailPosterLogged = true
+                    val posterMs = (SystemClock.elapsedRealtime() - navClickAtMs).coerceAtLeast(0L)
+                    android.util.Log.i("VodNavPerf", "detail_poster_ms=$posterMs poster_source=${source.tag}")
+                }
+            },
+        )
+        if (!hasExisting) {
+            binding.vodDetailAmbientPoster.visibility = View.GONE
+        }
+        posterLoader.load(
+            siteKey = siteKey,
+            url = url,
+            view = binding.vodDetailAmbientPoster,
+            targetWidthPx = targetW,
+            targetHeightPx = targetH,
+            keepExistingDrawable = hasExisting,
+        ) { loaded ->
             binding.vodDetailAmbientPoster.visibility = if (loaded) View.VISIBLE else View.GONE
         }
     }
@@ -627,6 +664,7 @@ class VodDetailActivity : AppCompatActivity() {
         private const val TAG = "VodDetailActivity"
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
         const val EXTRA_SHARED_POSTER_NAME = "com.livetv.android.ui.vod.SHARED_POSTER_NAME"
+        const val EXTRA_CLICK_AT_MS = "com.livetv.android.ui.vod.CLICK_AT_MS"
         private const val WIDE_BREAKPOINT_DP = 600
         private const val EPISODE_SPAN_COMPACT = 4
         private const val EPISODE_SPAN_WIDE = 6

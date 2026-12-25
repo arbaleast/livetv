@@ -39,6 +39,10 @@ class VodPosterCaches private constructor(context: Context) {
     /** 内存 / 磁盘 / 冷却三层共用的站点隔离键，避免调用方各自拼出不一致的键。 */
     fun cacheKey(siteKey: String, url: String): String = VodPosterCacheKey.cacheKey(siteKey, url)
 
+    /** 内存层按尺寸桶分键，消除 `targetWidthPx=0` 语义歧义与大小图互相击穿/覆盖。 */
+    fun memoryKey(cacheKey: String, targetWidthPx: Int): String =
+        "$cacheKey#${sizeBucket(targetWidthPx)}"
+
     /** 清理全部海报磁盘缓存（跳过 `.tmp`）并同步清空内存 LRU，避免展示已删旧图。 */
     fun clearAll() {
         memory.clear()
@@ -73,6 +77,14 @@ class VodPosterCaches private constructor(context: Context) {
     companion object {
         @Volatile
         private var instance: VodPosterCaches? = null
+
+        fun sizeBucket(targetWidthPx: Int): String = when {
+            targetWidthPx <= 0 -> "auto"
+            targetWidthPx <= 240 -> "s240"
+            targetWidthPx <= 420 -> "s420"
+            targetWidthPx <= 640 -> "s640"
+            else -> "sMax"
+        }
 
         fun get(context: Context): VodPosterCaches =
             instance ?: synchronized(this) {

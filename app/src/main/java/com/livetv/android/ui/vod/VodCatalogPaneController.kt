@@ -911,8 +911,32 @@ class VodCatalogPaneController(
         null -> "加载失败，请稍后重试"
     }
 
+    /** 暂停当前 L1 列表的海报在途/排队请求；[keepUrl] 非空时保活目标图供 L2 合并。 */
+    fun pausePosterLoads(keepUrl: String? = null): VodPosterCancelStats =
+        posterLoader.cancelScope(keepUrl)
+
+    /** 恢复当前可见栏目的可见卡片未命中海报，保留缓存与滚动位置。 */
+    fun resumeVisiblePosterLoads() {
+        val holder = pageHolders[currentCategory.categoryId] ?: return
+        val rv = holder.binding.vodWorkRecycler
+        val adapter = holder.adapter
+        val lm = rv.layoutManager as? GridLayoutManager ?: return
+        val first = lm.findFirstVisibleItemPosition()
+        val last = lm.findLastVisibleItemPosition()
+        if (first >= 0 && last >= first && last < adapter.itemCount) {
+            adapter.notifyItemRangeChanged(first, last - first + 1)
+        }
+    }
+
     private fun openDetail(work: VodWorkSummary, poster: View) {
+        val clickAtMs = android.os.SystemClock.elapsedRealtime()
+        val stats = pausePosterLoads(keepUrl = work.posterUrl)
+        android.util.Log.i(
+            "VodNavPerf",
+            "openDetail clickAtMs=$clickAtMs pre_cancelled_count=${stats.totalCancelled}",
+        )
         val intent = VodDetailActivity.createIntent(hostActivity, work)
+            .putExtra(VodDetailActivity.EXTRA_CLICK_AT_MS, clickAtMs)
         if (!SpringMotionHelper.animationsEnabled(hostActivity) || !poster.isAttachedToWindow) {
             hostActivity.startActivity(intent)
             return
