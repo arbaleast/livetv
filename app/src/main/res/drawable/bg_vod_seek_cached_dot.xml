@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <size
+        android:width="@dimen/vod_seek_cached_dot_size"
+        android:height="@dimen/vod_seek_cached_dot_size" />
+    <solid android:color="@color/cb_vod_seek_cached_dot" />
+</shape>

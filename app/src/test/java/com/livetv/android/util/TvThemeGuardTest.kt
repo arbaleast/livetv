@@ -253,6 +253,7 @@ class TvThemeGuardTest {
             "${mediaRoot}VodCacheStreamClassifier.kt",
             "${mediaRoot}VodHlsDataSourceFactory.kt",
             "${mediaRoot}VodMediaCache.kt",
+            "${mediaRoot}VodCachedRangeProjector.kt",
             "${mediaRoot}VodUrlValidatingDataSource.kt",
         )
         val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))

@@ -79,6 +79,7 @@ import java.util.Locale
  * 候选调度、纯自动故障转移、跨集无缝连播与「换一条」已抽离至 [VodPlaybackCoordinator]；
  * 本类仅承载窗口/手势、纯选集抽屉与只读来源/画质展示，不向用户暴露任何多源选择器或裸 ID。
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VodPlayerActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityVodPlayerBinding
@@ -534,12 +535,131 @@ class VodPlayerActivity : AppCompatActivity() {
         }
     }
 
+    private val cacheRangeProjector = com.livetv.android.media.VodCachedRangeProjector()
+    private val dpadSeekPolicy = com.livetv.android.ui.shared.VodDpadSeekPolicy()
+    private val cacheProjectionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var lastCacheProjectionAtMs: Long = 0L
+    private val cacheProjectionPending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (handleVodDpadSeekKeyEvent(event)) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleVodDpadSeekKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (!::chrome.isInitialized || !::playerManager.isInitialized) return false
+        if (chrome.isScreenLocked || chrome.isDrawerOpen || chrome.isMorePanelOpen ||
+            state.view == VodPlaybackViewState.ENDED || state.view == VodPlaybackViewState.FATAL
+        ) {
+            return false
+        }
+        val keyCode = event.keyCode
+        if (keyCode == android.view.KeyEvent.KEYCODE_BACK &&
+            dpadSeekPolicy.state is com.livetv.android.ui.shared.VodDpadSeekPolicy.State.Previewing
+        ) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) {
+                val action = dpadSeekPolicy.onCancel()
+                if (action is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Cancel) {
+                    chrome.finishGestureSeek(null)
+                }
+            }
+            return true
+        }
+        val direction = when (keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            else -> return false
+        }
+        val focused = currentFocus
+        val controlsVisible = chrome.isBottomControlsVisible()
+        val focusOnSeekOrRoot = focused == null ||
+            focused === binding.vodChrome.chromeVodSeekBar ||
+            focused === binding.vodPlayerRoot ||
+            focused === binding.vodPlayerView
+        if (controlsVisible && !focusOnSeekOrRoot &&
+            dpadSeekPolicy.state !is com.livetv.android.ui.shared.VodDpadSeekPolicy.State.Previewing
+        ) {
+            return false
+        }
+        val durationMs = state.durationMs
+            ?: (binding.vodPlayerView.player as? ExoPlayer)?.duration
+                ?.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: return false
+        val currentPosMs = (binding.vodPlayerView.player as? ExoPlayer)?.currentPosition?.coerceAtLeast(0L)
+            ?: state.positionMs ?: 0L
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        val action = when (event.action) {
+            android.view.KeyEvent.ACTION_DOWN -> dpadSeekPolicy.onDpadDown(
+                direction = direction,
+                repeatCount = event.repeatCount,
+                nowMs = nowMs,
+                currentPositionMs = currentPosMs,
+                durationMs = durationMs,
+            )
+            android.view.KeyEvent.ACTION_UP -> dpadSeekPolicy.onDpadUp(direction = direction, nowMs = nowMs)
+            else -> com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.None
+        }
+        when (action) {
+            is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Preview -> {
+                chrome.previewDpadSeek(action.originMs, action.targetMs, durationMs)
+                triggerDiskCacheProjectionIfVisible(force = true)
+            }
+            is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Commit -> {
+                val clamped = VodPlaybackUiReducer.clampSeek(action.targetMs, durationMs)
+                chrome.finishGestureSeek(clamped)
+                if (clamped != null) {
+                    coordinator.onSeekStarted()
+                    (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
+                    triggerDiskCacheProjectionIfVisible(force = true)
+                }
+            }
+            is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Cancel -> {
+                chrome.finishGestureSeek(null)
+            }
+            com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.None -> Unit
+        }
+        return true
+    }
+
+    private fun triggerDiskCacheProjectionIfVisible(force: Boolean = false) {
+        if (!::chrome.isInitialized || !::playerManager.isInitialized) return
+        if (!chrome.isVodSeekRailVisible()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && now - lastCacheProjectionAtMs < 2_000L) return
+        if (!cacheProjectionPending.compareAndSet(false, true)) return
+        lastCacheProjectionAtMs = now
+        val snapshot = playerManager.snapshotVodCacheProjection()
+        if (snapshot == null) {
+            cacheProjectionPending.set(false)
+            chrome.setVodDiskCachedRanges(FloatArray(0))
+            return
+        }
+        val mediaCache = com.livetv.android.media.VodMediaCache.getInstance(applicationContext)
+        cacheProjectionExecutor.execute {
+            val ranges = try {
+                cacheRangeProjector.project(snapshot, mediaCache)
+            } catch (_: Throwable) {
+                FloatArray(0)
+            } finally {
+                cacheProjectionPending.set(false)
+            }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed && ::chrome.isInitialized) {
+                    chrome.setVodDiskCachedRanges(ranges)
+                }
+            }
+        }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             applySystemBars(fullscreen)
-        } else if (::gestureController.isInitialized) {
-            gestureController.release()
+        } else {
+            if (::gestureController.isInitialized) gestureController.release()
+            if (dpadSeekPolicy.onCancel() is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Cancel) {
+                if (::chrome.isInitialized) chrome.finishGestureSeek(null)
+            }
         }
     }
 
@@ -1079,6 +1199,9 @@ class VodPlayerActivity : AppCompatActivity() {
         }
 
         chrome.setVodProgress(state.positionMs, state.durationMs)
+        val bufferedMs = (binding.vodPlayerView.player as? ExoPlayer)?.bufferedPosition?.coerceAtLeast(0L)
+        chrome.setVodBufferedPosition(bufferedMs, state.durationMs)
+        triggerDiskCacheProjectionIfVisible(force = false)
     }
 
     private fun renderUpNextCard() {
@@ -1253,7 +1376,14 @@ class VodPlayerActivity : AppCompatActivity() {
     override fun onStop() {
         binding.universalLoadingOverlay.clear()
         if (::gestureController.isInitialized) gestureController.release()
-        if (::coordinator.isInitialized) coordinator.onHostStopped()
+        if (dpadSeekPolicy.onCancel() is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Cancel) {
+            if (::chrome.isInitialized) chrome.finishGestureSeek(null)
+        }
+        val rotating = isChangingConfigurations
+        val pip = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
+        if (::coordinator.isInitialized && !rotating && !pip) {
+            coordinator.onHostStopped()
+        }
         super.onStop()
     }
 
@@ -1454,6 +1584,8 @@ class VodPlayerActivity : AppCompatActivity() {
             playerManager.listener = null
             playerManager.release()
         }
+        cacheRangeProjector.clearCachedManifestKeys()
+        cacheProjectionExecutor.shutdownNow()
         super.onDestroy()
     }
 

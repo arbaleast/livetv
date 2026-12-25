@@ -197,6 +197,10 @@ aliases: ["/docs/develop/parameters"]
 | **容量上限** | 手机 `384 MiB` / TV `192 MiB` | `media/VodMediaCache` | 按设备形态区分的 `LeastRecentlyUsedCacheEvictor` 磁盘容量上限 |
 | **分片淘汰粒度** | `5 MiB`（`5242880` 字节） | `CacheDataSink.DEFAULT_FRAGMENT_SIZE` | `CacheSpan` 最小淘汰粒度；用户清理采用逐 key `removeResource(key)` 并跳过活跃播放 key |
 | **Media3 缓存依赖** | `media3-database:1.4.1`、`media3-datasource:1.4.1` | `app/build.gradle.kts` | 使用 `StandaloneDatabaseProvider` 持久化 `CachedContentIndex` 索引，支持跨进程重启复用 |
+| **缓存区间投影节流** | `2000 ms`（可见性门控，PKG110 645 分片热刷中位数 `0 ms` / P95 `1 ms`） | `ui/vod/VodPlayerActivity`、`media/VodCachedRangeProjector` | 仅在完整控制栏或极简底轨可见时后台投影，隐藏即停；Manifest 引用复用零重复 SHA-256 |
+| **进度条轨道与游标尺寸** | 轨道 `3 dp`（空闲）/ `5.5 dp`（拖拽）/ `6 dp`（TV 聚焦）；游标 `2.5×14 dp` → `3×18 dp`；热区 `44 dp` | `ui/shared/VodCachedSeekBar`、`res/values/dimens.xml` | 手机、平板与 TV 共用四层平直圆角缓存进度条，TV 聚焦态附加 `1.5 dp` 描边 |
+| **进度条手势与触感阈值** | 原点磁吸 `±10 dp`、上拉取消 `80 dp`、极简底轨收起 `400 ms`、进缓存段触感冷却 `300 ms` | `ui/shared/VodSeekTouchPolicy`、`ui/mobile/MobilePlayerChromeController` | 底缘防误触、原点回吸与上拉取消、三级节流触感防连震 |
+| **TV 端 VOD 方向键步进** | 短按 `±10 s`；长按 `0–1.2 s`（`10 s`）/ `1.2–2.5 s`（`30 s`）/ `>= 2.5 s`（`60 s`） | `ui/shared/VodDpadSeekPolicy` | Preview-then-Commit 阶梯加速，松键单次提交，预览态按返回取消回原点 |
 {#vod-media-cache-param-table .wide}
 
 ### 点播播放诊断内存采集

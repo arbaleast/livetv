@@ -231,6 +231,14 @@
     <color name="cb_drawer_float_rim_top">@color/palette_cb_drawer_float_rim_top</color>
     <color name="cb_drawer_float_rim_bottom">@color/palette_cb_drawer_float_rim_bottom</color>
     <color name="cb_drawer_segment_track">@color/palette_cb_drawer_segment_track</color>
+    <!-- VOD 多段缓存进度条独立语义 Token（方案 B：内存浅灰白 + 磁盘低饱和冰蓝） -->
+    <color name="cb_vod_seek_disk_cache">#9E7CB7D8</color>
+    <color name="cb_vod_seek_mem_buffer">#61FFFFFF</color>
+    <color name="cb_vod_seek_origin_tick">#66FFFFFF</color>
+    <color name="cb_vod_seek_cached_dot">#FF7CB7D8</color>
+    <color name="cb_vod_seek_thumb_stroke">#99000000</color>
+    <color name="cb_vod_seek_preview_bg">#CC12161C</color>
+    <color name="cb_vod_seek_preview_stroke">#24FFFFFF</color>
     <color name="cb_drawer_segment_disabled_text">@color/palette_cb_drawer_segment_disabled_text</color>
     <color name="cb_drawer_playing_bg">@color/palette_cb_drawer_playing_bg</color>
     <color name="cb_drawer_playing_stroke">@color/palette_cb_drawer_playing_stroke</color>

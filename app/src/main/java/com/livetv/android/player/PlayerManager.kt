@@ -53,6 +53,8 @@ import com.livetv.android.media.NoRetryOnClientErrorPolicy
 import com.livetv.android.media.ScopedHeaderDataSourceFactory
 import com.livetv.android.media.VodCacheIdentity
 import com.livetv.android.media.VodCacheKeyFactory
+import com.livetv.android.media.VodCacheProjectionContext
+import com.livetv.android.media.VodCacheProjectionSnapshot
 import com.livetv.android.media.VodCacheExceptionMatcher
 import com.livetv.android.media.VodCacheFallbackPolicy
 import com.livetv.android.media.VodCacheStreamClassifier
@@ -1663,6 +1665,46 @@ class PlayerManager(
     }
 
     private fun cacheManager(): VodMediaCache = vodMediaCache ?: VodMediaCache.getInstance(appContext)
+
+    /**
+     * 主线程只读快照：返回当前 VOD 播放会话的脱敏缓存投影上下文与不可变 HLS 清单引用，
+     * 绝不暴露底层 `SimpleCache` 或带签名的原始 URL。
+     * 直播、CCTV 4K、已降级纯在线、未知流类型或时长未知时返回 `null`。
+     */
+    fun snapshotVodCacheProjection(): VodCacheProjectionSnapshot? {
+        val isLive = currentChannel != null
+        val isFallbackUsed = vodCacheFallback.isFallbackUsed
+        val identity = vodCacheIdentity
+        val session = activeSession
+        val url = session?.url
+        val mimeType = session?.mimeType
+        val streamKind = if (url != null) VodCacheStreamClassifier.classify(url, mimeType) else null
+        val durationMs = player?.duration?.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        if (isLive || isFallbackUsed || identity == null || streamKind == null || durationMs <= 0L) {
+            return null
+        }
+        val progressiveKey = if (streamKind == VodCacheStreamClassifier.KIND_PROG && url != null) {
+            VodCacheKeyFactory.computeKey(VodCacheStreamClassifier.KIND_PROG, identity, url)
+        } else {
+            null
+        }
+        val hlsPlaylist = if (streamKind == VodCacheStreamClassifier.KIND_HLS) {
+            (player?.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist
+        } else {
+            null
+        }
+        return VodCacheProjectionSnapshot(
+            context = VodCacheProjectionContext(
+                identity = identity,
+                streamKind = streamKind,
+                progressiveCacheKey = progressiveKey,
+                isFallbackUsed = false,
+                isLive = false,
+            ),
+            durationMs = durationMs,
+            hlsMediaPlaylist = hlsPlaylist,
+        )
+    }
 
     private fun resetVodCacheSession() {
         vodCacheSessionId?.let { cacheManager().unregisterActiveSession(it) }

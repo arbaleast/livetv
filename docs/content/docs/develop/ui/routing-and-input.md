@@ -213,7 +213,21 @@ flowchart TD
 - **顶栏与更多面板**：顶栏由返回、主标题、通用只读次级信息槽（`setSecondaryInfoLabel`）与右上角“更多”组成。直播次级信息保持既有状态展示；点播显示当前实际播放来源的可读名称与 Media3 实际画质，不显示裸 `siteKey`、`providerId`、`sourceId`、播放 URL 或鉴权参数。更多面板统一收纳低频操作，点播收纳“换一条”与画面比例。
 - **底栏**：保留播放 / 暂停、旋转、按 `supportsSeek` 显示的进度条、点播多集时的底栏“选集”胶囊（单集电影自动隐藏）与直播切台 / EPG 入口。
 - **横向滑屏寻址算法（仅 `supportsSeek == true` 生效）**：采用基于起滑点位移与低通平滑水平速度的连续公式 `Δt = (Δx / W) × min(120, D) × G(v)`（以起滑点累计位移 `Δx` 为基准计算目标时间，严禁按 `MotionEvent` 增量反复累加倍率；`G(v)` 经 smoothstep 连续映射至 `[1.0, 3.0]` 无阶跃突跳）；目标时间严格钳制在 `[0, D]`；`MOVE` 阶段仅更新预览，松手 `UP` 仅当 `|targetMs - startMs| >= 1000 ms` 时执行一次 `seekTo`，`CANCEL` 或时长未知（`D <= 0`）不提交；超大跨度跳转由底栏进度条直接拖拽承担。
-- **独立手势反馈层**：`view_mobile_player_chrome.xml` 通过 `chrome_root` 下的独立非拦截 `FrameLayout`（`chrome_gesture_feedback_layer`，显式 `clickable="false"`、`focusable="false"`）承载 `chrome_hud` 与 `chrome_speed_capsule`，与控栏显隐容器完全解耦，由 `MobilePlayerChromeController` 统一管理生命周期。寻址浮层居中展示“目标时间 / 总时长”、偏移量及紧凑进度条，松手后 `300 ms` 淡出；亮度 / 音量浮层松手后 `400 ms` 淡出；长按倍速胶囊抬手 / 取消 / 失焦立即消失。
+- **独立手势反馈层**：`view_mobile_player_chrome.xml` 通过 `chrome_root` 下的独立非拦截 `FrameLayout`（`chrome_gesture_feedback_layer`，显式 `clickable="false"`、`focusable="false"`）承载 `chrome_hud` 与 `chrome_speed_capsule`，与控栏显隐容器完全解耦，由 `MobilePlayerChromeController` 统一管理生命周期。`chrome_hud` 固定在顶部居中槽位（`top|center_horizontal`，顶部偏移为 `safeTop + 16dp`，不随顶栏显隐上下移动），显示时隐藏倍速胶囊；倍速胶囊或错误卡显示时立即清理 HUD。亮度 / 音量浮层松手后 `600 ms` 触发淡出，淡出时长 `180 ms`；淡出中途再次触发时取消淡出，从当前透明度与位移用 `80 ms` 恢复到可读态，不重播完整入场；长按倍速胶囊抬手 / 取消 / 失焦立即消失。
 - **双引擎手势入口**：原生 Media3（`VodPlayerActivity` / `MobileNativePlayerActivity`）由共享 `PlayerTouchGestureController` 承接；Web 播放器（`CctvWebPlayerActivity`）通过 `CctvTouchContainer` 保持与网页原控态的触摸分流边界，控栏隐藏态下复用同一 `MobilePlayerChromeController` 反馈层展示亮度 / 音量 HUD，不引入寻址与倍速手势。
-- **冲突裁决与生命周期清理**：单次手势识别锁定后中途不得切换类型；长按 `2.0x` 倍速识别后锁定，后续 `MOVE` 不得误判为寻址；双击播停与单击控栏互斥；锁屏拦截全部播放手势；发生 `UP`、`CANCEL`、窗口失焦（`onWindowFocusChanged(false)`）、`onPause` 或销毁时立即清理临时手势并恢复长按前的原倍速。
-- **标准触觉反馈**：统一使用 `View.performHapticFeedback()`（严禁调用 `Vibrator`），仅在长按进入 `2.0x` 倍速、锁屏状态切换、双击播停切换三次状态成功转换时各触发一次。
+- **四边系统手势防误触死区**：三端将合并 `systemBars`、`displayCutout` 与 `systemGestures` 后的安全区 insets 传入 `PlayerTouchGestureMath.isInEdgeExclusionZone` 执行四边起手校验——左 / 右取 `maxOf(24 dp, safeLeft / safeRight)`，顶部取 `maxOf(28 dp, safeTop + 12 dp)`，底部取 `maxOf(24 dp, safeBottom)`。落在四边死区内的 `ACTION_DOWN` 不触发亮度、音量或横向寻址拖拽，但保持单击显隐控栏与锁屏提示可用。
+- **音量浮点平滑与亮度双轨统一**：
+  - **音量**：三端在手势拖动期间维护 `[0f, 1f]` 连续浮点进度，HUD 进度条与百分比直接由浮点进度四舍五入映射至 `0%..100%`，仅在映射到系统整数档位变化时调用 `AudioManager.setStreamVolume`，保持画面反馈平滑连续。
+  - **亮度**：三端复用统一的 `Settings.System.SCREEN_BRIGHTNESS`（支持 `255` / `4095` / `8191` 档位归一化）读取工具，在窗口 `screenBrightness < 0f` 时以系统当前亮度作为调节起点；窗口亮度下限统一为 `MIN_BRIGHTNESS = 0.01f`（OLED 夜间保底不黑屏），并将 `[0.01f, 1.0f]` 线性映射至 HUD `0%..100%`，使最低亮度可触达 `0%` 边界。
+- **锁屏态误触反馈**：锁屏态拦截全部播放手势；单击屏幕唤出 `chrome_lock`（满 `2 秒` 自动隐藏）时叠加轻微水平晃动（`translationX` 振幅 `±3 dp`、时长 `180 ms`，遵守系统动画开关，结束归零且不干扰 `translationY`）；锁屏态滑动越过拖拽阈值被拦截时同样唤出 `chrome_lock` 并播放轻晃（单次手势至多触发一次），不额外弹出文字 HUD（锁屏切换与返回键的 `showHudText` 保持不变）。
+- **冲突裁决与生命周期清理**：单次手势识别锁定后中途不得切换类型；长按 `2.0x` 倍速识别后锁定，后续 `MOVE` 不得误判为寻址；双击播停与单击控栏互斥；发生 `UP`、`CANCEL`、窗口失焦（`onWindowFocusChanged(false)`）、`onPause` 或销毁时立即清理临时手势并恢复长按前的原倍速。
+- **标准触觉反馈**：统一使用 `View.performHapticFeedback()`（严禁调用 `Vibrator`），在以下场景触发：长按进入 `2.0x` 倍速（`LONG_PRESS`）、锁屏状态切换与双击播停切换（`CONTEXT_CLICK`）、直播上一台 / 下一台切台按钮（`CONTEXT_CLICK`）、亮度 / 音量首次触达 `0%` 或 `100%` 边界（`CLOCK_TICK`，同一手势停留在边界期间不重复触发），以及锁屏态误触拦截唤出锁屏图标时（API 30+ `REJECT`，低版本静默）。
+
+全屏横滑与多段缓存底轨协同边界、电视端 VOD 方向键输入分界见第 5.3 节。
+
+### 5.3 全屏横滑与多段缓存底轨协同及 TV 端 VOD 输入分界
+
+- **全屏横滑手势归属不变**：全屏横向滑屏快进继续由 `PlayerTouchGestureController` 托管，沿用 `PlayerTouchGestureMath.isInEdgeExclusionZone` 的四边 `WindowInsets` 排除区、锁屏态拦截与单次手势类型锁定。`VodCachedSeekBar` 不重复接管全屏触摸，只处理自身 `44 dp` 热区内的拖拽与磁吸取消。
+- **极简底轨浮现**：`supportsSeek == true` 且只读投影非空时，全屏横滑仅淡入极简底轨与顶部预览浮窗，不展开整组控制栏；松手 `400 ms` 后自动收起。落在四边排除区内的 `ACTION_DOWN` 与锁屏态手势不触发底轨浮现，锁屏提示仍按既有规则显示。
+- **TV 端 VOD 与直播输入分界**：`VodPlayerActivity` 的纯 Kotlin `VodDpadSeekPolicy` 只接管 VOD 纯播放态的左右键步进与长按预览提交，与直播 `PlayerKeyPolicy` 的切台、控制条、选台抽屉和 EPG 裁决解耦；两者在 `dispatchKeyEvent` 入口按当前播放会话属性分流，不共享状态或按键计数。锁屏、错误卡与选集浮层可见时，VOD 策略让位给通用返回层级。
+- **防回退协同**：`VodDpadSeekPolicy` 松键提交与 `VodCachedSeekBar` 松手提交共用 `MobilePlayerVodSeekState` 乐观保持窗口，避免播放器上报旧进度覆盖目标位置。

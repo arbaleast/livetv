@@ -1,15 +1,28 @@
 package com.livetv.android.media
 
 import android.content.Context
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import com.livetv.android.util.DeviceUtils
 import java.io.File
 import java.util.UUID
+
+/**
+ * HLS 分片磁盘缓存查询输入项（不可变，不含明文签名 URL）。
+ */
+data class VodCachedSegmentQuery(
+    val cacheKey: String,
+    val startMs: Long,
+    val endMs: Long,
+    val byteRangeOffset: Long = 0L,
+    val byteRangeLength: Long = C.LENGTH_UNSET.toLong(),
+)
 
 /**
  * 点播媒体缓存占用与清理结果。
@@ -139,6 +152,89 @@ class VodMediaCache internal constructor(
         return VodCacheClearResult(before, after, skipped)
     }
 
+    /**
+     * 批量只读查询 HLS 分片的已落盘时间区间。
+     *
+     * 仅加一次锁抓取 `cache.keys` 快照做预筛，未命中分片 0 次额外锁查询；
+     * 任何内部异常捕获后返回空列表，不影响播放。
+     */
+    fun queryCachedSegmentIntervals(segments: List<VodCachedSegmentQuery>): List<LongRange> {
+        if (segments.isEmpty()) return emptyList()
+        return try {
+            val current = getCacheOrNull() ?: return emptyList()
+            val presentKeys = HashSet(current.keys)
+            if (presentKeys.isEmpty()) return emptyList()
+
+            val hitRanges = ArrayList<LongRange>()
+            for (seg in segments) {
+                if (seg.endMs <= seg.startMs) continue
+                if (seg.cacheKey !in presentKeys) continue
+                val cached = if (seg.byteRangeLength > 0L) {
+                    current.isCached(seg.cacheKey, seg.byteRangeOffset, seg.byteRangeLength)
+                } else {
+                    val exoLen = ContentMetadata.getContentLength(current.getContentMetadata(seg.cacheKey))
+                    if (exoLen > 0L) {
+                        current.isCached(seg.cacheKey, 0L, exoLen)
+                    } else {
+                        current.getCachedSpans(seg.cacheKey).isNotEmpty()
+                    }
+                }
+                if (cached) {
+                    hitRanges.add(seg.startMs..seg.endMs)
+                }
+            }
+            if (hitRanges.isEmpty()) return emptyList()
+            hitRanges.sortWith(compareBy<LongRange> { it.first }.thenBy { it.last })
+            val merged = ArrayList<LongRange>(hitRanges.size)
+            var curStart = hitRanges[0].first
+            var curEnd = hitRanges[0].last
+            for (i in 1 until hitRanges.size) {
+                val next = hitRanges[i]
+                if (next.first <= curEnd + HLS_SEGMENT_MERGE_GAP_MS) {
+                    if (next.last > curEnd) curEnd = next.last
+                } else {
+                    merged.add(curStart..curEnd)
+                    curStart = next.first
+                    curEnd = next.last
+                }
+            }
+            merged.add(curStart..curEnd)
+            merged
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    /**
+     * 只读查询 Progressive（MP4 / MKV 等）已落盘字节区间，按 `exo_len` 线性归一化为
+     * `[s0, e0, s1, e1, ...]` 打包 `FloatArray`（`[0f, 1f]`）。
+     * `exo_len <= 0` 或发生异常时返回空数组。
+     */
+    fun queryProgressiveCachedFractions(cacheKey: String): FloatArray {
+        if (cacheKey.isEmpty()) return FloatArray(0)
+        return try {
+            val current = getCacheOrNull() ?: return FloatArray(0)
+            val exoLen = ContentMetadata.getContentLength(current.getContentMetadata(cacheKey))
+            if (exoLen <= 0L) return FloatArray(0)
+            val spans = current.getCachedSpans(cacheKey)
+            if (spans.isEmpty()) return FloatArray(0)
+            val raw = ArrayList<Float>(spans.size * 2)
+            for (span in spans) {
+                if (!span.isCached || span.length <= 0L) continue
+                val startByte = span.position.coerceIn(0L, exoLen)
+                val endByte = (span.position + span.length).coerceIn(startByte, exoLen)
+                if (endByte <= startByte) continue
+                raw.add((startByte.toDouble() / exoLen.toDouble()).toFloat().coerceIn(0f, 1f))
+                raw.add((endByte.toDouble() / exoLen.toDouble()).toFloat().coerceIn(0f, 1f))
+            }
+            if (raw.isEmpty()) return FloatArray(0)
+            val packed = FloatArray(raw.size) { raw[it] }
+            VodCachedRangeProjector.mergeFractions(packed)
+        } catch (_: Throwable) {
+            FloatArray(0)
+        }
+    }
+
     private fun ensureWritableDirectory(dir: File): Boolean {
         if (dir.exists()) return dir.isDirectory && dir.canWrite()
         return dir.mkdirs() || (dir.exists() && dir.isDirectory && dir.canWrite())
@@ -146,6 +242,7 @@ class VodMediaCache internal constructor(
 
     companion object {
         private const val SUBDIR_NAME = "vod_media_cache"
+        private const val HLS_SEGMENT_MERGE_GAP_MS = 150L
         const val DEFAULT_MOBILE_MAX_BYTES = 384L * 1024L * 1024L
         const val DEFAULT_TV_MAX_BYTES = 192L * 1024L * 1024L
 

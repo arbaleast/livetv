@@ -170,3 +170,61 @@ Media3 1.4.1 中 `FLAG_IGNORE_CACHE_ON_ERROR` 的 `seenCacheError` 只绑定单�
 ### 7.3 真机验证
 
 纯 JVM 与回环测试无法覆盖双端目录权限、系统回收、旋屏重建与设置页交互，交付说明须标注真机必验项：手机与 TV 端首次起播与二次起播缓存命中、切 Tab 与竖横屏旋转后缓存目录不泄漏签名参数、`MobileSettingsActivity` 占用显示与一键清理、清理后仍能正常起播、缓存损坏与磁盘空间不足时降级纯在线不阻断播放。
+
+## 8. 多段缓存区间投影契约
+
+### 8.1 只读暴露面边界
+
+投影链路只向下暴露时间区间结果，不暴露缓存实现细节：
+
+- `VodMediaCache` 在既有文件内提供内部封装的只读批量区间查询方法，入参为标准化后的键集合或流描述，返回排序后的只读区间列表；查询过程不修改索引、不触发淘汰、不发起网络请求。该契约守住 `ac2b` 对 `media/` 目录白名单的约束，不新增缓存实现类文件。
+- `PlayerManager` 仅向界面暴露只读 `VodCacheProjectionContext(identity, streamKind, currentUrl, isFallbackUsed, isLive)`，由 `VodCacheIdentity`、流类型、当前播放 URL 与降级/直播标记构成。
+- 严禁向 UI 暴露 `SimpleCache` 实例、`CacheSpan` 原始对象、`ContentMetadata`、签名参数或可写缓存句柄；UI 侧只消费不可变区间列表与上下文只读快照。
+
+### 8.2 双流区间映射规则
+
+| 流类型 | 输入来源 | 区间映射与校验 | 空投影条件 |
+|---|---|---|---|
+| HLS | 主线程读取 `Player.currentManifest` 中 `HlsManifest.mediaPlaylist` 的不可变引用；后台按 `playlist` 引用缓存分片 Key 表 | 分片 URI 经 `UriUtil.resolveToUri(baseUri, segment.url)` 归一后交 `VodCacheKeyFactory` 生成键；支持普通分片与 `#EXT-X-BYTERANGE` 偏移校验，仅当缓存覆盖该分片的起始偏移与有效长度时计入；按分片起止时间排序，相邻已缓存分片合并为有序时间区间 | 无 `mediaPlaylist`、清单换引用或键表未就绪时返回空列表 |
+| Progressive MP4 / MKV | `CacheSpan` 与 `MetadataSanitizingCache` 保留的 `exo_len` | 字节区间按 `exo_len` 比例线性映射到时间轴，产出单段有序区间 | `exo_len <= 0` 或长度未知时退回仅画原生缓冲，不猜测时长 |
+| 直播、降级纯在线与未知流 | 只读上下文判定 | 直接返回空列表，不触碰缓存索引 | `isLive == true`、`isFallbackUsed == true` 或流类型未知 |
+
+HLS 清单可能随滚动窗口更新，后台 Key 表以 `playlist` 引用为代际边界：引用变化时重建表并丢弃旧代际回调，避免旧清单分片与新时间轴错位。`EXT-X-MAP` 初始化分片与主分片共同落在 `DATA_TYPE_MEDIA` 白名单内，投影只统计可定位到媒体时间轴的分片区间。
+
+### 8.3 锁争用控制契约
+
+- **实测基准（PKG110 真机 645 分片压测）**：真实 `SimpleCache` + `StandaloneDatabaseProvider` + `MetadataSanitizingCache` 下稀疏写入 45 个分片（含普通分片与 `EXT-X-BYTERANGE`），单次冷算（645 次 SHA-256）中位数 `28 ms`（P95 `45 ms`），Manifest 引用复用后的热刷（0 次重复 SHA-256）中位数 `0 ms`（P95 `1 ms`），2 秒节流刷新不阻塞播放线程。
+
+Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，逐分片查询会在播放线程与 UI 刷新之间放大锁争用。投影刷新必须同时满足四项控制：
+
+1. **`cache.keys` 单锁预筛**：一次批量取回已缓存键集合，未命中的分片直接跳过，避免对每个分片再进锁查询 `CacheSpan`。
+2. **Manifest 级 Key 复用**：同一 `playlist` 引用在会话内复用解析后的分片 Key 表，URI 归一与 SHA-256 摘要只算一次；清单引用变化时才重建。
+3. **可见性门控**：控制栏与横滑底轨均隐藏时暂停投影刷新，不因后台定时器持续持锁。
+4. **事件驱动与节流刷新**：缓存写入、清单切换、可见性变化与起播事件触发刷新，刷新间隔约 2 s 节流；该毫秒数与压测结果待真机验收校准，不提前写入[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+
+> [!WARNING] 真机验收校准
+> 节流周期、HLS 长清单的 Key 表构建耗时与长视频拖拽时的锁等待，须在手机与 TV 真机上结合回放压测校准；未校准前不在参数权威表登记毫秒值。
+
+## 9. 规划中（未实现）：手机端容量上限与只读来源统计
+
+本节全部契约处于规划中（未实现）状态，待落地与真机验收后再转为现状权威，档位参数届时登记至[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+
+### 9.1 手机端可配置容量上限与运行期安全回收
+
+手机默认上限维持 `384 MiB`，TV 端 `192 MiB` 维持只读默认不变。手机端规划提供 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB` 四档可选上限，用户选择持久化于 `PlayerUiPreferences`，由设置页「缓存上限」四档选择卡读写。
+
+运行期调小上限按以下安全回收契约执行：
+
+1. 严禁在运行期调用 `release()` 或重建活跃 `SimpleCache`，避免目录锁冲突、数据库索引失联与正在读取的 `CacheDataSource` 中断。
+2. 当新上限小于当前占用时，在后台 IO 线程读取非活跃 key 关联 `CacheSpan` 的最近访问时间戳（`lastTouchTimestamp`），按最久未访问（LRU）顺序逐 key 调用 `removeResource(key)`，裁至 `<= newMaxBytes`，严格跳过 `activeKeys`。
+3. 活跃占用已超过新上限时只回收非活跃部分，不打断当前播放；剩余超额待空闲态再收敛。
+4. 下次冷启动按新上限初始化 `LeastRecentlyUsedCacheEvictor`，使后续写入与正常淘汰沿用新阈值。
+
+### 9.2 只读来源与状态统计快照
+
+`VodMediaCache` 规划提供只读统计快照接口，严禁暴露底层 `SimpleCache` 实例、`CacheSpan` 原始对象、原始 URL 或签名参数；快照为不可变只读数据，读取过程不修改索引、不触发淘汰、不发起网络请求。
+
+- 来源聚合按缓存键第 4 段 `sanitizedSiteKey` 分组；非 `vod:v1:` 前缀的历史或异常 key 兜底归入 `unknown`，界面展示「其他来源」。
+- 状态切分按 `activeKeys` 互斥划分 `activeBytes` 与 `reclaimableBytes`，严格保证 `totalBytes == activeBytes + reclaimableBytes`；各来源字节按同一口径互斥累加，来源之和与总量一致。
+- 展示名复用现有可读线路展示名映射（`xingfan`、`ikanbot`、`ncat22`、`pomo` 等），未映射的站点键以 `unknown` /「其他来源」兜底，不向界面透出原始站点标识或 URL。
+- 单来源清理只对该来源下非活跃 key 逐 key `removeResource(key)`，跳过 `activeKeys`，严禁目录递归删除；统计读取复用第 8.3 节的 `cache.keys` 单锁预筛与可见性门控，避免与播放线程争用锁。

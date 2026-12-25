@@ -561,59 +561,87 @@ internal class MobilePlayerChromeController(
                 vodCallbacks?.onSelectDrawerPrimaryTab(1)
             }
         }
+        bindPressFeedback()
     }
 
-    private fun bindVodSeekBarListener() {
-        binding.chromeVodSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser && vodSeekState.userSeeking) {
-                    val duration = vodDurationMs
-                    if (duration != null && duration > 0L) {
-                        setVodPositionText(progress.toLong())
-                    }
-                }
-            }
+    private fun bindPressFeedback() {
+        listOf(
+            binding.chromeBack,
+            binding.chromeFavorite,
+            binding.chromeChannels,
+            binding.chromeVodEpisodes,
+            binding.chromeWebControls,
+            binding.chromePrev,
+            binding.chromePlayPause,
+            binding.chromeVodNextEpisode,
+            binding.chromeNext,
+            binding.chromeReload,
+            binding.chromePip,
+            binding.chromeRotate,
+            binding.chromeMoreBtn,
+            binding.chromeLock,
+            binding.chromeErrorRetry,
+            binding.chromeErrorChannels,
+            binding.chromeEpgNextBtn,
+        ).forEach(com.livetv.android.ui.shared.SpringMotionHelper::attachPressFeedback)
+    }
 
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+    private var minimalSeekRailActive: Boolean = false
+    private val hideMinimalRailRunnable = Runnable { hideMinimalSeekRail(animate = true) }
+
+    private fun bindVodSeekBarListener() {
+        binding.chromeVodSeekBar.listener = object : com.livetv.android.ui.shared.VodCachedSeekBar.Listener {
+            override fun onSeekPreview(
+                originMs: Long,
+                targetMs: Long,
+                deltaMs: Long,
+                isCancelled: Boolean,
+                isInDiskCache: Boolean,
+            ) {
                 if (!ensureVodSeekCanStart()) {
                     abortVodSeeking()
                     return
                 }
-                vodSeekState.beginUserSeek()
-                onVodScrubbingChanged?.invoke(true)
-                seekBar?.parent?.requestDisallowInterceptTouchEvent(true)
-                stateMachine.enterBrowsing()
-                rescheduleAutoHideIfNeeded()
+                if (!vodSeekState.userSeeking) {
+                    vodSeekState.beginUserSeek()
+                    onVodScrubbingChanged?.invoke(true)
+                    stateMachine.enterBrowsing()
+                    rescheduleAutoHideIfNeeded()
+                }
+                val duration = vodDurationMs ?: 0L
+                if (duration > 0L) {
+                    setVodPositionText(targetMs.coerceIn(0L, duration))
+                    showVodSeekPreview(targetMs, duration, deltaMs, isCancelled, isInDiskCache)
+                }
             }
 
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                seekBar?.parent?.requestDisallowInterceptTouchEvent(false)
-                if (!vodSeekState.userSeeking) {
-                    stateMachine.exitBrowsing()
-                    rescheduleAutoHideIfNeeded()
-                    return
-                }
+            override fun onSeekCommit(targetMs: Long) {
+                hideVodSeekPreview()
                 val duration = vodDurationMs
-                val target = if (duration != null && duration > 0L) {
-                    (seekBar?.progress?.toLong() ?: 0L).coerceIn(0L, duration)
-                } else {
-                    null
-                }
-                if (target != null) {
-                    // 先进入乐观保持窗口并把进度条/时间钉在目标值，再异步通知播放器 seek，避免旧进度回写造成回弹
-                    vodSeekState.endUserSeek(target, SystemClock.elapsedRealtime())
-                    applyVodSeekTarget(target)
+                val clamped = if (duration != null && duration > 0L) targetMs.coerceIn(0L, duration) else null
+                if (clamped != null) {
+                    vodSeekState.endUserSeek(clamped, SystemClock.elapsedRealtime())
+                    applyVodSeekTarget(clamped)
                 } else {
                     vodSeekState.reset()
                 }
                 stateMachine.exitBrowsing()
                 onVodScrubbingChanged?.invoke(false)
-                if (target != null) {
-                    vodCallbacks?.onSeekTo(target)
+                if (clamped != null) {
+                    vodCallbacks?.onSeekTo(clamped)
                 }
                 rescheduleAutoHideIfNeeded()
             }
-        })
+
+            override fun onSeekCancel(originMs: Long) {
+                hideVodSeekPreview()
+                vodSeekState.reset()
+                applyVodSeekTarget(originMs)
+                stateMachine.exitBrowsing()
+                onVodScrubbingChanged?.invoke(false)
+                rescheduleAutoHideIfNeeded()
+            }
+        }
     }
 
     fun applyCutoutInsets(windowInsets: WindowInsetsCompat) {
@@ -640,6 +668,7 @@ internal class MobilePlayerChromeController(
         cutoutTopPx = cutout.top
         cutoutRightPx = cutout.right
         cutoutBottomPx = cutout.bottom
+        binding.chromeVodSeekBar.bottomEdgeInsetPx = maxOf(safeBottom, gestures.bottom).toFloat()
         gestureBottomPx = gestures.bottom
 
         binding.chromeTopBar.setPadding(
@@ -982,10 +1011,34 @@ internal class MobilePlayerChromeController(
         return stateMachine.state.phase == ChromeUiPhase.Visible
     }
 
+    /** VOD 模式底栏内存缓冲比例刷新。 */
+    fun setVodBufferedPosition(bufferedPositionMs: Long?, durationMs: Long?) {
+        if (mode != ChromeMode.VOD) return
+        val frac = if (bufferedPositionMs != null && durationMs != null && durationMs > 0L) {
+            (bufferedPositionMs.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        binding.chromeVodSeekBar.setBufferedFraction(frac)
+    }
+
+    /** VOD 模式磁盘已缓存多段区间刷新（成对打包 FloatArray，由后台投影后主线程投递）。 */
+    fun setVodDiskCachedRanges(ranges: FloatArray) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeVodSeekBar.setDiskCachedRanges(ranges)
+    }
+
+    /** VOD 进度条是否处于用户可见态（完整控制栏或极简底轨可见），供缓存投影可见性门控使用。 */
+    fun isVodSeekRailVisible(): Boolean =
+        mode == ChromeMode.VOD &&
+            (binding.chromeVodSeekPanel.visibility == View.VISIBLE || minimalSeekRailActive)
+
     /** 隐藏 / 锁屏 / 重置 / detach 兜底：清空拖拽与乐观保持状态，避免标志或窗口卡死。 */
     private fun abortVodSeeking() {
         vodSeekState.reset()
-        binding.chromeVodSeekBar.parent?.requestDisallowInterceptTouchEvent(false)
+        binding.chromeVodSeekBar.abortTouchTracking()
+        hideVodSeekPreview()
+        hideMinimalSeekRail(animate = false)
     }
 
     private fun applyVodSeekTarget(targetMs: Long) {
@@ -1425,23 +1478,136 @@ internal class MobilePlayerChromeController(
                 binding.chromeVodSeekBar.max = maxProgress
             }
             binding.chromeVodSeekBar.isEnabled = true
-            binding.chromeVodSeekBar.progress = targetPositionMs.coerceIn(0L, maxProgress.toLong()).toInt()
-            setVodPositionText(targetPositionMs.coerceIn(0L, durationMs))
+            val clampedTarget = targetPositionMs.coerceIn(0L, durationMs)
+            val originMs = binding.chromeVodSeekBar.progress.toLong().coerceIn(0L, durationMs)
+            binding.chromeVodSeekBar.setExternalPreview(originMs, clampedTarget, active = true)
+            setVodPositionText(clampedTarget)
+            val frac = (clampedTarget.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
+            showVodSeekPreview(
+                targetMs = clampedTarget,
+                durationMs = durationMs,
+                deltaMs = clampedTarget - originMs,
+                isCancelled = false,
+                isInDiskCache = binding.chromeVodSeekBar.isFractionInDiskCache(frac),
+            )
         }
     }
 
-    /** 横滑快进松手/取消：钉住目标位置或恢复，退出 browsing 并恢复正常自动隐藏计时。 */
+    /** 横滑快进 / TV D-Pad 松手/取消：钉住目标位置或恢复，极简底轨态 400ms 后自动收起。 */
     fun finishGestureSeek(committedTargetMs: Long?) {
         if (mode != ChromeMode.VOD) return
+        hideVodSeekPreview()
+        binding.chromeVodSeekBar.setExternalPreview(0L, 0L, active = false)
         if (committedTargetMs != null) {
             vodSeekState.endUserSeek(committedTargetMs, SystemClock.elapsedRealtime())
             applyVodSeekTarget(committedTargetMs)
         } else {
             vodSeekState.reset()
         }
-        stateMachine.exitBrowsing()
         onVodScrubbingChanged?.invoke(false)
-        rescheduleAutoHideIfNeeded()
+        if (minimalSeekRailActive) {
+            handler.removeCallbacks(hideMinimalRailRunnable)
+            if (committedTargetMs != null) {
+                handler.postDelayed(hideMinimalRailRunnable, MINIMAL_SEEK_RAIL_HIDE_DELAY_MS)
+            } else {
+                hideMinimalSeekRail(animate = true)
+            }
+        } else {
+            stateMachine.exitBrowsing()
+            rescheduleAutoHideIfNeeded()
+        }
+    }
+
+    /** TV D-Pad 预览态：复用极简底轨与预览浮窗，不弹顶栏和功能按钮。 */
+    fun previewDpadSeek(originMs: Long, targetMs: Long, durationMs: Long) {
+        if (mode != ChromeMode.VOD || durationMs <= 0L) return
+        handler.removeCallbacks(hideMinimalRailRunnable)
+        val fullControlsVisible = stateMachine.state.phase != ChromeUiPhase.Hidden
+        if (!fullControlsVisible) {
+            showMinimalSeekRail()
+        } else {
+            stateMachine.enterBrowsing()
+            rescheduleAutoHideIfNeeded()
+        }
+        if (!vodSeekState.userSeeking) {
+            vodSeekState.beginUserSeek()
+            onVodScrubbingChanged?.invoke(true)
+        }
+        vodDurationMs = durationMs
+        val maxProgress = durationMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        if (binding.chromeVodSeekBar.max != maxProgress) {
+            binding.chromeVodSeekBar.max = maxProgress
+        }
+        binding.chromeVodSeekBar.isEnabled = true
+        val clampedTarget = targetMs.coerceIn(0L, durationMs)
+        binding.chromeVodSeekBar.setExternalPreview(originMs.coerceIn(0L, durationMs), clampedTarget, active = true)
+        setVodPositionText(clampedTarget)
+        val frac = (clampedTarget.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
+        showVodSeekPreview(
+            targetMs = clampedTarget,
+            durationMs = durationMs,
+            deltaMs = clampedTarget - originMs,
+            isCancelled = false,
+            isInDiskCache = binding.chromeVodSeekBar.isFractionInDiskCache(frac),
+        )
+    }
+
+    private fun showMinimalSeekRail() {
+        minimalSeekRailActive = true
+        fadeInView(binding.chromeBottomScrim, MobilePlayerChromePolicy.CHROME_FADE_MS)
+        fadeInView(binding.chromeVodSeekPanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
+    }
+
+    private fun hideMinimalSeekRail(animate: Boolean) {
+        if (!minimalSeekRailActive) return
+        minimalSeekRailActive = false
+        handler.removeCallbacks(hideMinimalRailRunnable)
+        if (stateMachine.state.phase == ChromeUiPhase.Hidden) {
+            if (animate) {
+                fadeOutToGone(binding.chromeVodSeekPanel, MobilePlayerChromePolicy.CHROME_FADE_MS)
+                fadeOutToGone(binding.chromeBottomScrim, MobilePlayerChromePolicy.CHROME_FADE_MS)
+            } else {
+                hideViewImmediately(binding.chromeVodSeekPanel)
+                hideViewImmediately(binding.chromeBottomScrim)
+            }
+        }
+    }
+
+    private fun showVodSeekPreview(
+        targetMs: Long,
+        durationMs: Long,
+        deltaMs: Long,
+        isCancelled: Boolean,
+        isInDiskCache: Boolean,
+    ) {
+        val preview = binding.chromeVodSeekPreview
+        binding.chromeVodSeekCachedDot.visibility = if (isInDiskCache && !isCancelled) View.VISIBLE else View.GONE
+        binding.chromeVodSeekPreviewTime.text = "${formatVodTime(targetMs)} / ${formatVodTime(durationMs)}"
+        binding.chromeVodSeekPreviewDelta.text = if (isCancelled) {
+            preview.context.getString(R.string.vod_seek_release_to_cancel)
+        } else {
+            val deltaSec = deltaMs / 1_000L
+            val sign = if (deltaSec >= 0L) "+" else "-"
+            "$sign${kotlin.math.abs(deltaSec)}s"
+        }
+        if (preview.visibility != View.VISIBLE) {
+            preview.visibility = View.VISIBLE
+        }
+        val parentWidth = binding.chromeBottomStack.width
+        val previewWidth = preview.width.takeIf { it > 0 } ?: preview.measuredWidth
+        if (parentWidth > 0 && durationMs > 0L) {
+            val frac = (targetMs.toDouble() / durationMs.toDouble()).toFloat().coerceIn(0f, 1f)
+            val barLeft = binding.chromeVodSeekBar.left.toFloat()
+            val barWidth = binding.chromeVodSeekBar.width.toFloat()
+            val anchorX = barLeft + frac * barWidth
+            val margin = preview.resources.getDimension(R.dimen.cb_hud_horizontal_margin)
+            val maxTx = (parentWidth - previewWidth - margin * 2f).coerceAtLeast(0f)
+            preview.translationX = (anchorX - previewWidth / 2f - margin).coerceIn(0f, maxTx)
+        }
+    }
+
+    private fun hideVodSeekPreview() {
+        binding.chromeVodSeekPreview.visibility = View.GONE
     }
 
     /** 底部播控条当前是否处于展开态。 */
@@ -2418,6 +2584,7 @@ internal class MobilePlayerChromeController(
     companion object {
         private const val VOD_DISABLED_ICON_ALPHA = 0.35f
         private const val MIN_TOUCH_TARGET_DP = 48
+        private const val MINIMAL_SEEK_RAIL_HIDE_DELAY_MS = 400L
         private const val DRAWER_STABLE_BOTTOM_MARGIN_DP = 8
         private const val MORE_PANEL_GAP_DP = 10
         private const val BOTTOM_BAR_FALLBACK_DP = 64

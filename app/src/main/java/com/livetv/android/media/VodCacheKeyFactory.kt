@@ -33,58 +33,64 @@ class VodCacheKeyFactory(
     ) : this(kind, identity, { activeKeys.add(it) })
 
     override fun buildCacheKey(dataSpec: DataSpec): String {
-        val canonical = buildCanonicalString(kind, identity, VodCacheUriNormalizer.normalize(dataSpec.uri.toString()))
-        val key = "vod:v1:$kind:${sanitizeSiteKey(identity.siteKey)}:${sha256Hex(canonical)}"
+        val key = computeKey(kind, identity, dataSpec.uri.toString())
         activeKeySink?.invoke(key)
         return key
     }
 
-    private fun buildCanonicalString(
-        kind: String,
-        identity: VodCacheIdentity,
-        normalizedUri: String,
-    ): String {
-        val fields = listOf(
-            "kind" to kind,
-            "siteKey" to identity.siteKey,
-            "workId" to identity.workId,
-            "seasonNumber" to identity.seasonNumber.toString(),
-            "episodeNumber" to identity.episodeNumber.toString(),
-            "providerId" to identity.providerId,
-            "sourceId" to identity.sourceId,
-            "episodeId" to identity.episodeId,
-            "uri" to normalizedUri,
-        )
-        // 带长度前缀，避免字段值里出现分隔符造成规范串碰撞。
-        return fields.joinToString("\n") { (name, value) -> "$name=${value.length}:$value" }
-    }
-
-    private fun sanitizeSiteKey(raw: String): String {
-        val cleaned = raw.map { ch ->
-            if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '_' || ch == '-' || ch == '.') {
-                ch
-            } else {
-                '_'
-            }
-        }.take(64).joinToString("")
-        return cleaned.ifEmpty { "unknown" }
-    }
-
-    private fun sha256Hex(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
-        return buildString(digest.size * 2) {
-            for (byte in digest) {
-                val unsigned = byte.toInt() and 0xFF
-                append(HEX[unsigned ushr 4])
-                append(HEX[unsigned and 0x0F])
-            }
-        }
-    }
-
-    private companion object {
+    companion object {
         const val KIND_HLS = "hls"
         const val KIND_PROG = "prog"
-        val HEX = "0123456789abcdef".toCharArray()
+        private val HEX = "0123456789abcdef".toCharArray()
+
+        /** 纯只读计算缓存 Key（不登记活跃会话，不依赖 DataSpec，供缓存区间投影复用）。 */
+        fun computeKey(kind: String, identity: VodCacheIdentity, rawUri: String): String {
+            require(kind == KIND_HLS || kind == KIND_PROG) { "Unsupported VOD cache kind: $kind" }
+            val canonical = buildCanonicalString(kind, identity, VodCacheUriNormalizer.normalize(rawUri))
+            return "vod:v1:$kind:${sanitizeSiteKey(identity.siteKey)}:${sha256Hex(canonical)}"
+        }
+
+        private fun buildCanonicalString(
+            kind: String,
+            identity: VodCacheIdentity,
+            normalizedUri: String,
+        ): String {
+            val fields = listOf(
+                "kind" to kind,
+                "siteKey" to identity.siteKey,
+                "workId" to identity.workId,
+                "seasonNumber" to identity.seasonNumber.toString(),
+                "episodeNumber" to identity.episodeNumber.toString(),
+                "providerId" to identity.providerId,
+                "sourceId" to identity.sourceId,
+                "episodeId" to identity.episodeId,
+                "uri" to normalizedUri,
+            )
+            // 带长度前缀，避免字段值里出现分隔符造成规范串碰撞。
+            return fields.joinToString("\n") { (name, value) -> "$name=${value.length}:$value" }
+        }
+
+        private fun sanitizeSiteKey(raw: String): String {
+            val cleaned = raw.map { ch ->
+                if (ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '_' || ch == '-' || ch == '.') {
+                    ch
+                } else {
+                    '_'
+                }
+            }.take(64).joinToString("")
+            return cleaned.ifEmpty { "unknown" }
+        }
+
+        private fun sha256Hex(input: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+            return buildString(digest.size * 2) {
+                for (byte in digest) {
+                    val unsigned = byte.toInt() and 0xFF
+                    append(HEX[unsigned ushr 4])
+                    append(HEX[unsigned and 0x0F])
+                }
+            }
+        }
     }
 }
 

@@ -296,4 +296,5 @@
     <string name="vod_diag_event_timeout">超时重试</string>
     <string name="vod_diag_event_failed">失败</string>
     <string name="vod_diag_event_note">记录</string>
+    <string name="vod_seek_release_to_cancel">松手取消</string>
 </resources>

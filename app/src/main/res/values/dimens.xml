@@ -79,6 +79,21 @@
     <fraction name="cb_scrim_bottom_max_fraction">38%</fraction>
 
     <dimen name="cb_progress_height">2dp</dimen>
+    <!-- VOD 多段缓存进度条尺寸 Token -->
+    <dimen name="vod_seek_track_height_idle">3dp</dimen>
+    <dimen name="vod_seek_track_height_drag">5.5dp</dimen>
+    <dimen name="vod_seek_track_height_tv_focus">6dp</dimen>
+    <dimen name="vod_seek_thumb_width_idle">2.5dp</dimen>
+    <dimen name="vod_seek_thumb_height_idle">14dp</dimen>
+    <dimen name="vod_seek_thumb_width_active">3dp</dimen>
+    <dimen name="vod_seek_thumb_height_active">18dp</dimen>
+    <dimen name="vod_seek_thumb_focus_stroke">1.5dp</dimen>
+    <dimen name="vod_seek_touch_height">44dp</dimen>
+    <dimen name="vod_seek_origin_tick_width">2dp</dimen>
+    <dimen name="vod_seek_origin_tick_height">8dp</dimen>
+    <dimen name="vod_seek_snap_radius">10dp</dimen>
+    <dimen name="vod_seek_cancel_pull_up">80dp</dimen>
+    <dimen name="vod_seek_cached_dot_size">5dp</dimen>
     <dimen name="cb_more_panel_cell_width">132dp</dimen>
     <dimen name="cb_more_panel_cell_height">46dp</dimen>
     <dimen name="cb_hud_horizontal_margin">12dp</dimen>
