@@ -80,7 +80,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         get() = (application as? LiveTvApplication)?.logSink ?: NoOpLogSink
 
     private lateinit var root: FrameLayout
-    private lateinit var touchContainer: CctvTouchContainer
+    private lateinit var touchContainer: CctvWebTouchContainer
     private lateinit var chrome: MobilePlayerChromeController
     private lateinit var loadingOverlay: MobilePlayerLoadingOverlay
     private lateinit var gestureController: CctvWebGestureController
@@ -156,7 +156,28 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         )
         engine.initialize(channelId, channelName, categories)
 
-        touchContainer = CctvTouchContainer(this)
+        touchContainer = CctvWebTouchContainer(
+            context = this,
+            gestureController = gestureController,
+            audioManager = audioManager,
+            callbacks = object : CctvWebTouchContainer.Callbacks {
+                override fun isDrawerOpen(): Boolean = chrome.isDrawerOpen
+                override fun isLoadingOverlayVisible(): Boolean =
+                    ::loadingOverlay.isInitialized && loadingOverlay.isOverlayVisible
+                override fun readCurrentBrightness(): Float = this@CctvWebPlayerActivity.readCurrentBrightness()
+                override fun applyBrightness(value: Float) = this@CctvWebPlayerActivity.applyBrightness(value)
+                override fun showHudMeter(icon: MobilePlayerChromeController.HudIcon, percent: Int) =
+                    chrome.showHudMeter(icon, percent)
+                override fun hideHudDelayed() = chrome.hideHudDelayed()
+                override fun onLockedDragIntercepted() = chrome.onLockedDragIntercepted()
+                override fun onToggleTopBar() {
+                    if (!::loadingOverlay.isInitialized || !loadingOverlay.performOverlayTapIfVisible()) {
+                        chrome.toggleControls()
+                    }
+                }
+                override fun onToggleLockButton() = chrome.onSingleTapWhileLocked()
+            },
+        )
         root.addView(touchContainer, matchParent())
         mountChrome()
         loadingOverlay = MobilePlayerLoadingOverlay(
@@ -480,163 +501,6 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
     }
 
     // ---------------- 手势拦截容器（包裹 WebView） ----------------
-
-    /**
-     * 包裹 WebView 的原生手势分流容器：
-     * - 锁屏态：屏蔽亮度/音量滑动并拦截点击，短按短暂浮现解锁按钮；
-     * - 垂直滑动超 touchSlop（避让左右 24dp 边缘）：左半屏调亮度、右半屏调音量；
-     * - 点击：仅在纯视频播放态拦截并切换共享控制层；待起播或「原控」态透传给 WebView。
-     */
-    private inner class CctvTouchContainer(context: Context) : FrameLayout(context) {
-
-        private var intercepted = false
-        private var loadingAtDown = false
-
-        override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
-            // 防止 WebView 抢占触摸流后屏蔽待起播/原控态下的亮度与音量垂直手势
-        }
-
-        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-            if (chrome.isDrawerOpen) return false
-
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    intercepted = false
-                    loadingAtDown =
-                        ::loadingOverlay.isInitialized && loadingOverlay.isOverlayVisible
-                    gestureController.forceCaptureTap = false
-                    gestureController.onTouchDown(
-                        x = event.x,
-                        y = event.y,
-                        viewWidthPx = width,
-                        startBrightness = readCurrentBrightness(),
-                        startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
-                        maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
-                    )
-                    if (gestureController.shouldCaptureTap() &&
-                        (!loadingAtDown || gestureController.isScreenLocked)
-                    ) {
-                        intercepted = true
-                        return true
-                    }
-                    return false
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    val action = gestureController.onTouchMove(event.x, event.y, height)
-                    if (handleAdjustmentAction(action)) {
-                        intercepted = true
-                        return true
-                    }
-                    return false
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    if (!intercepted && loadingAtDown && gestureController.isTapCandidate() &&
-                        !gestureController.isScreenLocked
-                    ) {
-                        gestureController.forceCaptureTap = true
-                        intercepted = true
-                        return true
-                    }
-                    gestureController.onTouchUp()
-                    intercepted = false
-                    loadingAtDown = false
-                    return false
-                }
-
-                MotionEvent.ACTION_CANCEL -> {
-                    gestureController.onTouchCancel()
-                    intercepted = false
-                    loadingAtDown = false
-                    return false
-                }
-            }
-            return false
-        }
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (!intercepted) {
-                        gestureController.onTouchDown(
-                            x = event.x,
-                            y = event.y,
-                            viewWidthPx = width,
-                            startBrightness = readCurrentBrightness(),
-                            startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC),
-                            maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
-                            viewHeightPx = height,
-                        )
-                    }
-                    return true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    val action = gestureController.onTouchMove(event.x, event.y, height)
-                    handleAdjustmentAction(action)
-                    return true
-                }
-
-                MotionEvent.ACTION_UP -> {
-                    intercepted = false
-                    when (gestureController.onTouchUp()) {
-                        GestureAction.ToggleTopBar -> {
-                            performClick()
-                            if (!::loadingOverlay.isInitialized ||
-                                !loadingOverlay.performOverlayTapIfVisible()
-                            ) {
-                                chrome.toggleControls()
-                            }
-                        }
-
-                        GestureAction.ToggleLockButton -> {
-                            performClick()
-                            chrome.onSingleTapWhileLocked()
-                        }
-
-                        GestureAction.EndAdjustment -> chrome.hideHudDelayed()
-                        else -> Unit
-                    }
-                    return true
-                }
-
-                MotionEvent.ACTION_CANCEL -> {
-                    intercepted = false
-                    if (gestureController.onTouchCancel() == GestureAction.EndAdjustment) {
-                        chrome.hideHudDelayed()
-                    }
-                    return true
-                }
-            }
-            return super.onTouchEvent(event)
-        }
-
-        override fun performClick(): Boolean = super.performClick()
-    }
-
-    private fun handleAdjustmentAction(action: GestureAction): Boolean = when (action) {
-        is GestureAction.AdjustBrightness -> {
-            applyBrightness(action.brightness)
-            chrome.showHudMeter(MobilePlayerChromeController.HudIcon.BRIGHTNESS, action.percent)
-            true
-        }
-
-        is GestureAction.AdjustVolume -> {
-            if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != action.volume) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, action.volume, 0)
-            }
-            chrome.showHudMeter(MobilePlayerChromeController.HudIcon.VOLUME, action.percent)
-            true
-        }
-
-        GestureAction.LockedDragIntercepted -> {
-            chrome.onLockedDragIntercepted()
-            true
-        }
-
-        else -> false
-    }
 
     private fun readCurrentBrightness(): Float =
         com.livetv.android.ui.shared.PlayerTouchGestureController.readCurrentBrightness(this, window)

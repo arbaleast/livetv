@@ -4,6 +4,8 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
 
 /**
  * [MgtvHttpClient] 的纯 JVM 测试（本地回环服务，100% 离线）。
@@ -89,13 +91,12 @@ class MgtvHttpClientTest {
     }
 
     @Test
-    fun `reports network error when nothing listens`() {
-        val server = TinyHttpServer { 200 to "{}" }
-        val url = server.baseUrl
-        server.close()
+    fun `reports network error when server never responds`() {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val result = MgtvHttpClient(connectTimeoutMs = 500, readTimeoutMs = 500)
+                .get("http://127.0.0.1:${server.localPort}/x")
 
-        val result = MgtvHttpClient(connectTimeoutMs = 500, readTimeoutMs = 500).get("$url/x")
-
-        assertTrue("expected network error but was $result", result is MgtvHttpClient.Result.NetworkError)
+            assertTrue("expected network error but was $result", result is MgtvHttpClient.Result.NetworkError)
+        }
     }
 }

@@ -150,8 +150,10 @@ class CctvWebPrototypeGuardTest {
         assertTrue("onRenderProcessGone 必须调用 destroy() 彻底销毁", goneBlock.contains(".destroy()"))
 
         // 触控容器拦截、共享外框挂载与挖孔安全区
-        assertTrue("应使用 CctvTouchContainer 拦截手势", activitySrc.contains("onInterceptTouchEvent"))
-        assertTrue("抽屉打开时触控容器必须放行不拦截", activitySrc.contains("if (chrome.isDrawerOpen"))
+        val touchContainerSrc = File("src/main/java/com/livetv/android/webplayer/CctvWebTouchContainer.kt")
+            .readText(Charsets.UTF_8)
+        assertTrue("应使用 CctvWebTouchContainer 拦截手势", activitySrc.contains("CctvWebTouchContainer(") && touchContainerSrc.contains("onInterceptTouchEvent"))
+        assertTrue("抽屉打开时触控容器必须放行不拦截", touchContainerSrc.contains("if (callbacks.isDrawerOpen()) return false"))
         assertTrue(
             "CCTV 播放页应接入共享 MobilePlayerChromeController",
             activitySrc.contains("MobilePlayerChromeController") && activitySrc.contains("PlayerChromeCapabilities.CCTV"),
