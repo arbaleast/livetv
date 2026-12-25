@@ -38,7 +38,6 @@ import androidx.leanback.widget.SinglePresenterSelector
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
-import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.data.vod.VodDiscoveryEntryState
@@ -47,6 +46,10 @@ import com.livetv.android.ui.vod.VodHostWiring
 import com.livetv.android.ui.vod.VodMetadataSettingsDialog
 import com.livetv.android.ui.mobile.MobileChannelList
 import com.livetv.android.ui.shared.PlayerUiPreferences
+import com.livetv.android.ui.shared.update.AppUpdateFlowController
+import com.livetv.android.ui.shared.update.AppUpdateInstallGateway
+import com.livetv.android.ui.shared.update.AppUpdateInstallResult
+import com.livetv.android.ui.shared.update.AppUpdateToast
 import com.livetv.android.ui.player.NativePlayerHostActivity
 import com.livetv.android.ui.tv.TvPlayerActivity
 import com.livetv.android.ui.tv.TvUpdateDialog
@@ -75,39 +78,60 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private val channelCardPresenters = mutableListOf<ChannelCardPresenter>()
     private var lastKnownFavorites: Set<String> = emptySet()
     private var lastKnownLastPlayedChannelId: String? = null
-    private var hasCheckedAutoUpdate = false
     private var tvUpdateDialog: TvUpdateDialog? = null
-    private var pendingInstallApk: File? = null
     private var categoryHeaderPresenter: TvCategoryHeaderPresenter? = null
 
     private val installPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
-        val ctx = context ?: return@registerForActivityResult
-        val apk = pendingInstallApk ?: return@registerForActivityResult
-        val validApk = ApkInstaller.resolvePendingApkInUpdatesDir(ctx, apk.absolutePath)
-        if (validApk == null) {
-            pendingInstallApk = null
-            return@registerForActivityResult
-        }
-        if (ApkInstaller.canRequestPackageInstalls(ctx)) {
-            if (!ApkInstaller.installApk(ctx, validApk)) {
-                Toast.makeText(ctx, R.string.update_install_failed_hint, Toast.LENGTH_LONG).show()
-            }
-            pendingInstallApk = null
-        } else {
-            Toast.makeText(ctx, R.string.update_install_permission_hint, Toast.LENGTH_LONG).show()
-        }
+        updateFlow.onHostResumed()
+    }
+
+    private val updateFlow: AppUpdateFlowController by lazy {
+        AppUpdateFlowController(
+            coordinator = app.appUpdateCoordinator,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            installGateway = object : AppUpdateInstallGateway {
+                override fun resolvePendingApk(path: String?): File? =
+                    context?.let { ApkInstaller.resolvePendingApkInUpdatesDir(it, path) }
+
+                override fun canRequestPackageInstalls(): Boolean =
+                    context?.let { ApkInstaller.canRequestPackageInstalls(it) } == true
+
+                override fun installApk(apkFile: File): Boolean =
+                    context?.let { ApkInstaller.installApk(it, apkFile) } == true
+
+                override fun installOrRequestPermission(apkFile: File): AppUpdateInstallResult {
+                    val ctx = context ?: return AppUpdateInstallResult.FAILED
+                    return when (ApkInstaller.installOrRequestPermission(
+                        context = ctx,
+                        apkFile = apkFile,
+                        launchPermissionSettings = { intent -> installPermissionLauncher.launch(intent) },
+                    )) {
+                        ApkInstaller.InstallActionResult.LAUNCHED_INSTALLER ->
+                            AppUpdateInstallResult.LAUNCHED_INSTALLER
+                        ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
+                            AppUpdateInstallResult.REQUESTED_PERMISSION
+                        ApkInstaller.InstallActionResult.FAILED ->
+                            AppUpdateInstallResult.FAILED
+                    }
+                }
+            },
+            showDialog = { manifest, onInstallReady, _ ->
+                showTvUpdateDialog(manifest, onInstallReady)
+            },
+            dismissDialog = {
+                tvUpdateDialog?.dismiss()
+                tvUpdateDialog = null
+            },
+            showToast = { event -> showUpdateToast(event) },
+            isHostAlive = { isAdded && view != null },
+        )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        context?.let { ctx ->
-            pendingInstallApk = ApkInstaller.resolvePendingApkInUpdatesDir(
-                ctx,
-                savedInstanceState?.getString(KEY_PENDING_INSTALL_APK_PATH),
-            )
-        }
+        updateFlow.restorePendingInstall(savedInstanceState?.getString(KEY_PENDING_INSTALL_APK_PATH))
         setupUi()
         loadRows(preserveFocus = false)
         setupEventListeners()
@@ -118,7 +142,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(KEY_PENDING_INSTALL_APK_PATH, pendingInstallApk?.absolutePath)
+        outState.putString(KEY_PENDING_INSTALL_APK_PATH, updateFlow.pendingInstallApkPath())
     }
 
     override fun onResume() {
@@ -130,6 +154,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
         } else if (currentLastPlayed != lastKnownLastPlayedChannelId) {
             refreshLastPlayedCards(currentLastPlayed)
         }
+        updateFlow.onHostResumed()
+        view?.post { updateFlow.checkAutoIfNeeded() }
     }
 
     private fun setupUi() {
@@ -211,6 +237,13 @@ class MainBrowseFragment : BrowseSupportFragment() {
                         action = TvAction.CHECK_UPDATE,
                         title = getString(R.string.tv_action_check_update),
                         subtitle = getString(R.string.tv_action_check_update_desc, BuildConfig.VERSION_NAME),
+                    ),
+                )
+                add(
+                    TvActionItem(
+                        action = TvAction.AUTO_CHECK_UPDATE,
+                        title = getString(R.string.tv_action_auto_check_update),
+                        subtitle = autoCheckUpdateSubtitle(),
                     ),
                 )
                 add(
@@ -409,14 +442,14 @@ class MainBrowseFragment : BrowseSupportFragment() {
             if (!isAdded || view == null) return@refresh
             loadRows(preserveFocus = preserveFocus)
             updateRefreshActionCards()
-            triggerUpdateCheck(manual = false)
         }
     }
 
     private fun handleActionClick(action: TvAction) {
         when (action) {
             TvAction.REFRESH -> reloadCatalogs(preserveFocus = true)
-            TvAction.CHECK_UPDATE -> triggerUpdateCheck(manual = true)
+            TvAction.CHECK_UPDATE -> updateFlow.checkManual()
+            TvAction.AUTO_CHECK_UPDATE -> toggleAutoCheckUpdate()
             TvAction.VOD -> startActivity(
                 VodCatalogActivity.createIntent(requireContext()),
             )
@@ -426,45 +459,63 @@ class MainBrowseFragment : BrowseSupportFragment() {
         }
     }
 
-    private fun triggerUpdateCheck(manual: Boolean) {
-        if (!manual && hasCheckedAutoUpdate) return
-        if (!manual) hasCheckedAutoUpdate = true
-        app.appUpdateCoordinator.checkForUpdates(manual = manual) { state ->
-            if (!isAdded || view == null) return@checkForUpdates
-            val ctx = context ?: return@checkForUpdates
-            when (state) {
-                AppUpdateCoordinator.State.Checking ->
-                    Toast.makeText(ctx, R.string.update_checking, Toast.LENGTH_SHORT).show()
-                is AppUpdateCoordinator.State.Available -> showTvUpdateDialog(state.manifest)
-                AppUpdateCoordinator.State.UpToDate -> {
-                    if (manual) {
-                        Toast.makeText(
-                            ctx,
-                            getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+    private fun autoCheckUpdateSubtitle(): String = getString(
+        if (PlayerUiPreferences.isAutoCheckUpdateEnabled(requireContext())) {
+            R.string.tv_action_auto_check_update_on
+        } else {
+            R.string.tv_action_auto_check_update_off
+        },
+    )
+
+    private fun toggleAutoCheckUpdate() {
+        val ctx = context ?: return
+        val next = !PlayerUiPreferences.isAutoCheckUpdateEnabled(ctx)
+        PlayerUiPreferences.setAutoCheckUpdateEnabled(ctx, next)
+        val subtitle = getString(
+            if (next) {
+                R.string.tv_action_auto_check_update_on
+            } else {
+                R.string.tv_action_auto_check_update_off
+            },
+        )
+        refreshActionAdapters.forEach { rowAdapter ->
+            for (index in 0 until rowAdapter.size()) {
+                val item = rowAdapter.get(index) as? TvActionItem ?: continue
+                if (item.action != TvAction.AUTO_CHECK_UPDATE) continue
+                if (item.subtitle != subtitle) {
+                    rowAdapter.replace(index, item.copy(subtitle = subtitle))
                 }
-                AppUpdateCoordinator.State.NotConfigured -> {
-                    if (manual) {
-                        Toast.makeText(ctx, R.string.update_url_not_configured, Toast.LENGTH_SHORT).show()
-                    }
-                }
-                is AppUpdateCoordinator.State.Failed -> {
-                    if (state.manual) {
-                        Toast.makeText(
-                            ctx,
-                            getString(R.string.update_check_failed, state.reason),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    }
-                }
-                else -> Unit
             }
         }
     }
 
-    private fun showTvUpdateDialog(manifest: AppUpdateManifest) {
+    private fun showUpdateToast(event: AppUpdateToast) {
+        val ctx = context ?: return
+        when (event) {
+            AppUpdateToast.Checking ->
+                Toast.makeText(ctx, R.string.update_checking, Toast.LENGTH_SHORT).show()
+            is AppUpdateToast.UpToDate ->
+                Toast.makeText(
+                    ctx,
+                    getString(R.string.update_up_to_date, event.versionName),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            AppUpdateToast.NotConfigured ->
+                Toast.makeText(ctx, R.string.update_url_not_configured, Toast.LENGTH_SHORT).show()
+            is AppUpdateToast.CheckFailed ->
+                Toast.makeText(
+                    ctx,
+                    getString(R.string.update_check_failed, event.reason),
+                    Toast.LENGTH_LONG,
+                ).show()
+            AppUpdateToast.InstallPermissionRequired ->
+                Toast.makeText(ctx, R.string.update_install_permission_hint, Toast.LENGTH_LONG).show()
+            AppUpdateToast.InstallFailed ->
+                Toast.makeText(ctx, R.string.update_install_failed_hint, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showTvUpdateDialog(manifest: AppUpdateManifest, onInstallReady: (File) -> Unit) {
         val ctx = context ?: return
         tvUpdateDialog?.dismiss()
         lateinit var dlg: TvUpdateDialog
@@ -480,7 +531,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
             },
             onCancelDownload = { app.appUpdateCoordinator.cancelDownload() },
             onIgnoreVersion = { ver -> app.appUpdateCoordinator.ignoreVersion(ver) },
-            onReadyToInstall = { apkFile -> handleReadyToInstall(apkFile) },
+            onReadyToInstall = onInstallReady,
             onExitApp = { activity?.finishAffinity() },
             onDismiss = { restoreFocusAfterUpdateDialog() },
         )
@@ -508,28 +559,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
         }
     }
 
-    private fun handleReadyToInstall(apkFile: File) {
-        val ctx = context ?: return
-        pendingInstallApk = apkFile
-        val result = ApkInstaller.installOrRequestPermission(
-            context = ctx,
-            apkFile = apkFile,
-            launchPermissionSettings = { intent -> installPermissionLauncher.launch(intent) },
-        )
-        when (result) {
-            ApkInstaller.InstallActionResult.LAUNCHED_INSTALLER -> pendingInstallApk = null
-            ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
-                Toast.makeText(ctx, R.string.update_install_permission_hint, Toast.LENGTH_LONG).show()
-            ApkInstaller.InstallActionResult.FAILED -> {
-                pendingInstallApk = null
-                Toast.makeText(ctx, R.string.update_install_failed_hint, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
     override fun onDestroyView() {
-        tvUpdateDialog?.dismiss()
-        tvUpdateDialog = null
+        updateFlow.onHostDestroyed()
         channelCardPresenters.clear()
         super.onDestroyView()
     }
@@ -541,6 +572,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
     private enum class TvAction {
         REFRESH,
         CHECK_UPDATE,
+        AUTO_CHECK_UPDATE,
         VOD,
         VOD_SETTINGS,
     }
@@ -654,6 +686,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
             when (action) {
                 TvAction.REFRESH -> drawRefreshIcon(canvas, cx, cy)
                 TvAction.CHECK_UPDATE -> drawUpdateIcon(canvas, cx, cy)
+                TvAction.AUTO_CHECK_UPDATE -> drawRefreshIcon(canvas, cx, cy)
                 TvAction.VOD -> drawVodIcon(canvas, cx, cy)
                 TvAction.VOD_SETTINGS -> drawSettingsIcon(canvas, cx, cy)
             }

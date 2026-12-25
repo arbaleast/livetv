@@ -57,6 +57,7 @@ aliases: ["/docs/develop/parameters"]
 | **APK 体积上限** | `256 MB` | `AppUpdateManifestParser` / `AppUpdateHttpClient` | 清单声明值与实际读取字节都受此上限约束 |
 | **重定向上限** | `3` 跳 | `AppUpdateHttpClient` | 仅处理 `301`、`302`、`307`、`308`，禁止 HTTPS 降级到 HTTP |
 | **自动检查冷却** | `24 小时` | `AppUpdatePolicy` | 非手动检查按上次成功检查时间节流 |
+| **自动检查更新开关** | 默认开启（`auto_check_update_enabled` 为 `true`） | `PlayerUiPreferences` / `AppUpdatePolicy` | 关闭后自动检查在发起网络请求前短路，手动检查不受影响 |
 | **响应守卫** | HTML Content-Type、HTML 正文前缀、`PK\x03\x04` ZIP 魔数 | `ReleaseResponsePolicy` | 拦截假 200 与非 APK 响应，失败即切源 |
 | **发版清单产物** | `update.json` | `.github/workflows/release.yml` | 签名校验后按构建元数据与实际 APK 生成，随 APK 上传 Release |
 {#app-update-threshold-table .wide}

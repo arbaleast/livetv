@@ -157,6 +157,14 @@ internal class PlayerUiPreferenceStore(
         backend.putString(KEY_IGNORED_UPDATE_VERSION_CODE, versionCode.toString())
     }
 
+    /** 自动检查更新开关（默认 `true`，手机与电视共享同一个偏好键）。 */
+    fun isAutoCheckUpdateEnabled(): Boolean =
+        backend.getBoolean(KEY_AUTO_CHECK_UPDATE_ENABLED, true)
+
+    fun setAutoCheckUpdateEnabled(enabled: Boolean) {
+        backend.putBoolean(KEY_AUTO_CHECK_UPDATE_ENABLED, enabled)
+    }
+
     fun getUpdateManifestOverrideUrl(): String? =
         backend.getString(KEY_UPDATE_MANIFEST_OVERRIDE_URL, null)?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -223,6 +231,7 @@ internal class PlayerUiPreferenceStore(
         const val KEY_LOADING_COPY_OVERRIDE_URL = "debug_loading_copy_override_url"
         const val KEY_LAST_UPDATE_CHECK_MS = "last_update_check_ms"
         const val KEY_IGNORED_UPDATE_VERSION_CODE = "ignored_update_version_code"
+        const val KEY_AUTO_CHECK_UPDATE_ENABLED = "auto_check_update_enabled"
         const val KEY_UPDATE_MANIFEST_OVERRIDE_URL = "debug_update_manifest_override_url"
         private const val MAX_FREQ_ENTRIES = 24
         private const val MAX_TRANSITION_ENTRIES = 32
@@ -350,6 +359,15 @@ object PlayerUiPreferences {
 
     fun setIgnoredUpdateVersionCode(context: Context, versionCode: Int) {
         store(context).setIgnoredUpdateVersionCode(versionCode)
+    }
+
+    /** 读取自动检查更新开关（默认 `true`）。 */
+    fun isAutoCheckUpdateEnabled(context: Context): Boolean =
+        store(context).isAutoCheckUpdateEnabled()
+
+    /** 持久化保存自动检查更新开关。 */
+    fun setAutoCheckUpdateEnabled(context: Context, enabled: Boolean) {
+        store(context).setAutoCheckUpdateEnabled(enabled)
     }
 
     /** 手机端点播媒体缓存容量可选档位（256 MiB / 384 MiB / 512 MiB / 1 GiB）。 */

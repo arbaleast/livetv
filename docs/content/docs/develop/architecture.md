@@ -38,7 +38,7 @@ flowchart TD
     CctvPlay -->|原生失效| Fallback["手机 CctvWebPlayerActivity 兜底；电视 1–17 不降级"]
 ```
 
-除此之外，首页启动后还有一条独立的后台支线：`AppUpdateCoordinator` 按候选源拉取更新清单，做版本号比对和下载校验。清单走自有主源与 GitHub Release 镜像，安装包优先走加速源，裸 GitHub 直连垫底；有新版本时在电视端弹出 `TvUpdateDialog`、在手机端弹出 `MobileUpdateDialog`。
+首页视图就绪后还有一条独立的后台支线：`AppUpdateFlowController` 非阻塞触发 `AppUpdateCoordinator` 检查更新，按候选源拉取更新清单，做版本号比对和下载校验。自动检查受偏好开关、会话去重与冷却窗口约束；手机设置页与电视设置卡片的手动检查绕过这些闸门。清单走自有主源与 GitHub Release 镜像，安装包优先走加速源，裸 GitHub 直连垫底；有新版本时由宿主注入的弹窗回调在电视端展示 `TvUpdateDialog`、在手机端展示 `MobileUpdateDialog`，安装回流与未知来源授权统一由编排器托管。
 
 ## 2. 源码包结构地图
 
@@ -66,7 +66,7 @@ app/src/main/java/com/livetv/android/
     ├── tv/                       # 电视端原生播放页 TvPlayerActivity 与更新弹窗
     ├── mobile/                   # 手机端首页（ViewPager2 单宿主分页）、原生播放页、触控浮层控制器与加载文案遮罩
     ├── vod/                      # 点播纵向切片：独立三级宿主、VodHostWiring 进程级装配与 VodPlaybackCoordinator，直接消费 data/vod/ 实现
-    └── shared/                   # 跨端偏好与画中画策略 + 手机端跨引擎转场辅助件
+    └── shared/                   # 跨端偏好与画中画策略 + 手机端跨引擎转场辅助件；update/ 下为应用更新流程编排器
 ```
 
 随包静态资源位于 `app/src/main/assets/`，只存放四类只读资产：央视 18 路频道名录 `cctv_channels.json`、央视 4K 轮播专辑池 `cctv_4k_vod_pool.json`、Anime4K 超分着色器 `shaders/*.passes`，以及端侧广告关键词检测模型 `ad_kws/`。
