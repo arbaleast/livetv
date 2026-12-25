@@ -4,20 +4,19 @@ name: Android CI
 on:
   push:
     branches:
-      - '**'
+      - main
     paths-ignore:
       - 'docs/**'
   pull_request:
+    branches:
+      - main
     paths-ignore:
       - 'docs/**'
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 concurrency:
   group: android-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
