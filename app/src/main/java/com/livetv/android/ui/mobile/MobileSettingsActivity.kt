@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -24,16 +25,25 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.media3.common.util.UnstableApi
 import com.livetv.android.R
+import com.livetv.android.BuildConfig
+import com.livetv.android.LiveTvApplication
 import com.livetv.android.databinding.ActivityMobileSettingsBinding
+import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.data.vod.VodMetadataConfigStore
 import com.livetv.android.media.VodCacheClearResult
 import com.livetv.android.media.VodMediaCache
 import com.livetv.android.ui.player.VideoEnhanceUiText
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle
+import com.livetv.android.ui.shared.update.AppUpdateFlowController
+import com.livetv.android.ui.shared.update.AppUpdateInstallGateway
+import com.livetv.android.ui.shared.update.AppUpdateInstallResult
+import com.livetv.android.ui.shared.update.AppUpdateToast
 import com.livetv.android.ui.vod.VodHostWiring
 import com.livetv.android.ui.vod.VodPlaybackDiagnosticsDialog
 import com.livetv.android.util.VideoEnhanceMode
+import com.livetv.android.util.ApkInstaller
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -56,6 +66,53 @@ class MobileSettingsActivity : AppCompatActivity() {
     }
     @Volatile
     private var vodCacheBytes: Long = 0L
+    private var updateDialog: MobileUpdateDialog? = null
+
+    private val installPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) {
+        updateFlow.onHostResumed()
+    }
+
+    private val updateFlow: AppUpdateFlowController by lazy {
+        AppUpdateFlowController(
+            coordinator = (application as LiveTvApplication).appUpdateCoordinator,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            installGateway = object : AppUpdateInstallGateway {
+                override fun resolvePendingApk(path: String?): File? =
+                    ApkInstaller.resolvePendingApkInUpdatesDir(this@MobileSettingsActivity, path)
+
+                override fun canRequestPackageInstalls(): Boolean =
+                    ApkInstaller.canRequestPackageInstalls(this@MobileSettingsActivity)
+
+                override fun installApk(apkFile: File): Boolean =
+                    ApkInstaller.installApk(this@MobileSettingsActivity, apkFile)
+
+                override fun installOrRequestPermission(apkFile: File): AppUpdateInstallResult =
+                    when (ApkInstaller.installOrRequestPermission(
+                        context = this@MobileSettingsActivity,
+                        apkFile = apkFile,
+                        launchPermissionSettings = { intent -> installPermissionLauncher.launch(intent) },
+                    )) {
+                        ApkInstaller.InstallActionResult.LAUNCHED_INSTALLER ->
+                            AppUpdateInstallResult.LAUNCHED_INSTALLER
+                        ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
+                            AppUpdateInstallResult.REQUESTED_PERMISSION
+                        ApkInstaller.InstallActionResult.FAILED ->
+                            AppUpdateInstallResult.FAILED
+                    }
+            },
+            showDialog = { manifest, onInstallReady, _ ->
+                showMobileUpdateDialog(manifest, onInstallReady)
+            },
+            dismissDialog = {
+                updateDialog?.dismiss()
+                updateDialog = null
+            },
+            showToast = { event -> showUpdateToast(event) },
+            isHostAlive = { !isFinishing && !isDestroyed },
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,10 +127,12 @@ class MobileSettingsActivity : AppCompatActivity() {
         super.onResume()
         summaryRefreshers.forEach { it() }
         refreshVodCacheSpace()
+        updateFlow.onHostResumed()
     }
 
     override fun onDestroy() {
         cacheIoExecutor.shutdownNow()
+        updateFlow.onHostDestroyed()
         super.onDestroy()
     }
 
@@ -187,6 +246,68 @@ class MobileSettingsActivity : AppCompatActivity() {
                 onClick = { startActivity(MobileCacheManagementActivity.createIntent(this)) },
             )
         }
+
+        addGroup(R.string.mobile_settings_group_app_update) { card ->
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_player_refresh,
+                titleRes = R.string.mobile_settings_check_update_title,
+                subtitle = {
+                    getString(R.string.mobile_settings_check_update_version, BuildConfig.VERSION_NAME)
+                },
+                onClick = { updateFlow.checkManual() },
+            )
+            addSwitchRow(
+                card = card,
+                iconRes = R.drawable.ic_home_settings,
+                titleRes = R.string.mobile_settings_auto_check_update_title,
+                description = getString(R.string.mobile_settings_auto_check_update_desc),
+                isChecked = { PlayerUiPreferences.isAutoCheckUpdateEnabled(this) },
+                onCheckedChange = { enabled ->
+                    PlayerUiPreferences.setAutoCheckUpdateEnabled(this, enabled)
+                },
+            )
+        }
+    }
+
+    private fun showUpdateToast(event: AppUpdateToast) {
+        when (event) {
+            AppUpdateToast.Checking -> toast(getString(R.string.update_checking))
+            is AppUpdateToast.UpToDate ->
+                toast(getString(R.string.update_up_to_date, event.versionName))
+            AppUpdateToast.NotConfigured -> toast(getString(R.string.update_url_not_configured))
+            is AppUpdateToast.CheckFailed ->
+                toast(getString(R.string.update_check_failed, event.reason), long = true)
+            AppUpdateToast.InstallPermissionRequired ->
+                toast(getString(R.string.update_install_permission_hint), long = true)
+            AppUpdateToast.InstallFailed ->
+                toast(getString(R.string.update_install_failed_hint), long = true)
+        }
+    }
+
+    private fun toast(message: String, long: Boolean = false) {
+        Toast.makeText(this, message, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showMobileUpdateDialog(manifest: AppUpdateManifest, onInstallReady: (File) -> Unit) {
+        updateDialog?.dismiss()
+        lateinit var dlg: MobileUpdateDialog
+        val app = application as LiveTvApplication
+        dlg = MobileUpdateDialog(
+            context = this,
+            manifest = manifest,
+            onStartDownload = {
+                app.appUpdateCoordinator.startDownload(manifest) { state ->
+                    if (!isFinishing && !isDestroyed) dlg.renderState(state)
+                }
+            },
+            onCancelDownload = { app.appUpdateCoordinator.cancelDownload() },
+            onIgnoreVersion = { versionCode -> app.appUpdateCoordinator.ignoreVersion(versionCode) },
+            onReadyToInstall = onInstallReady,
+            onExitApp = { finishAffinity() },
+        )
+        updateDialog = dlg
+        dlg.show()
     }
 
     private fun addGroup(titleRes: Int, configure: (LinearLayout) -> Unit) {

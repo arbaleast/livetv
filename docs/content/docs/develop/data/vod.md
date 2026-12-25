@@ -94,6 +94,8 @@ flowchart TD
 - **错误归一**：元数据错误、提供者反查错误与无候选分别进入元数据失败、映射失败与“暂未找到可播资源”；界面只消费归一后的状态，不读取上游错误文本。
 - **磁盘边界**：落盘只保存可复用的元数据、海报图片、搜索历史与白名单质量聚合；不保存播放地址、签名参数、Cookie、请求头、原始 HTML 或完整查询串。存储位置见[数据架构存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，容量与有效期见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 - **海报共享调度与真取消**：`VodPosterLoader` 通过共享引擎（全局默认 `4` 并发线程）统一调度各页面 Scope 句柄，禁止多页面各自新建独立线程池。同一 `cacheKey` 的在途字节下载按 URL 级 single-flight 合并，仅下载与写盘一次；每个在途请求维护活跃订阅者集合，`cancel(view)` 与 `cancelScope()` 仅移除订阅，仅当订阅者归零时才 `future.cancel(true)` 并断开当前 `HttpURLConnection`、中断重试等待；主动取消产生的异常严禁重试、严禁写入 `VodPosterFailureCooldown`。内存缓存键纳入尺寸桶（`cacheKey + bucket`），避免小图与大图互相击穿或覆盖。L1 在 `openDetail()` 前调用 `pausePosterLoads(keepUrl)` 保活目标图给 L2 合并并取消其余积压，`MobileMainActivity.onStop()` 调用 `pausePosterLoads(null)` 兜底，`onStart()` 仅恢复当前可见卡片未命中海报。
+- **L1 首屏补页与末页判定**：分类页首屏数据不足以填满视口时允许有限自动补页，补页判定在 `ListAdapter.submitList` 的列表提交回调之后以及请求释放之后触发，并等到列表完成布局、可见子项就位后读取视口高度；补页期间首页或后续页在途、存在失败页、Footer 已进入终止态或达到补页上限时立即停止。请求释放只复用同一布局后校验入口，不得用 `submitList(currentList)` 重提交列表——`AsyncListDiffer` 每次提交都会递增 generation，未落地的列表 diff 会被判过期丢弃，使列表停留在空态。`hasMore` 以 TMDB Discover 每页返回数量为基准按整页返回判定，返回不足一整页即视为末页，避免末页之后继续拉取空页。补页上限与每页条数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+- **L1 滚动与切页节流**：列表处于 `SCROLL_STATE_SETTLING` 时，卡片只同步展示命中内存缓存的海报；未命中的卡片保留占位并移除旧订阅，不向磁盘或网络队列提交请求；滚动进入 `SCROLL_STATE_IDLE` 后只对 `firstVisible..lastVisible` 可见区间补齐未命中海报，命中内存缓存的卡片保持原图不闪烁。分类页切换时旧页关闭 `postersEnabled` 并取消该页已绑定卡片的在途请求，新页只对可见区间做局部刷新。内层分类 `ViewPager2` 保留相邻页预加载以维持横滑跟手，离屏分类页不发起海报请求。VOD 页切到直播页时调用 `pausePosterLoads()`，切回 VOD 页时调用 `resumeVisiblePosterLoads()`，离开 VOD 页期间不保留列表取图队列。
 
 ## 7. 元数据持久化 SWR
 

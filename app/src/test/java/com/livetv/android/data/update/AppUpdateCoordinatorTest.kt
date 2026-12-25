@@ -28,10 +28,93 @@ class AppUpdateCoordinatorTest {
     private class InMemoryUpdatePrefs : AppUpdatePreferenceStore {
         var lastCheckMs: Long = 0L
         var ignoredVersion: Int = 0
+        var autoCheckEnabled: Boolean = true
         override fun getLastUpdateCheckMs(): Long = lastCheckMs
         override fun setLastUpdateCheckMs(timestampMs: Long) { lastCheckMs = timestampMs }
         override fun getIgnoredUpdateVersionCode(): Int = ignoredVersion
         override fun setIgnoredUpdateVersionCode(versionCode: Int) { ignoredVersion = versionCode }
+        override fun isAutoCheckUpdateEnabled(): Boolean = autoCheckEnabled
+    }
+
+    @Test
+    fun `auto check switch off short-circuits before any http call and manual still fetches`() {
+        val prefs = InMemoryUpdatePrefs().apply { autoCheckEnabled = false }
+        val calls = AtomicInteger(0)
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult {
+                calls.incrementAndGet()
+                return ManifestFetchResult.Failed("network")
+            }
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult = ApkDownloadResult.Failed("unused")
+        }
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "updates"),
+            httpClient = client,
+            preferenceStore = prefs,
+            manifestUrlProvider = { "https://example.com/update.json" },
+            executor = directExecutor,
+        )
+
+        val autoStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = false) { autoStates.add(it) }
+        assertTrue("关闭自动检查时不得回调 UI 状态", autoStates.isEmpty())
+        assertEquals("关闭自动检查时不得发起 HTTP 请求", 0, calls.get())
+        assertEquals("关闭自动检查时不得写 last_update_check_ms", 0L, prefs.lastCheckMs)
+
+        val manualStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = true) { manualStates.add(it) }
+        assertEquals("手动检查不受开关影响", 1, calls.get())
+        assertTrue(manualStates.last() is AppUpdateCoordinator.State.Failed)
+        assertTrue((manualStates.last() as AppUpdateCoordinator.State.Failed).manual)
+    }
+
+    @Test
+    fun `auto check attempts once per coordinator session while manual retry still works`() {
+        val prefs = InMemoryUpdatePrefs()
+        val calls = AtomicInteger(0)
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult {
+                calls.incrementAndGet()
+                return ManifestFetchResult.Failed("network")
+            }
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult = ApkDownloadResult.Failed("unused")
+        }
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "updates"),
+            httpClient = client,
+            preferenceStore = prefs,
+            manifestUrlProvider = { "https://example.com/update.json" },
+            executor = directExecutor,
+        )
+
+        coordinator.checkForUpdates(manual = false) {}
+        coordinator.checkForUpdates(manual = false) {}
+        assertEquals("同一协调器实例内自动检查失败后不重复发起", 1, calls.get())
+
+        val manualStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = true) { manualStates.add(it) }
+        assertEquals("手动检查不受会话去重影响", 2, calls.get())
+        assertTrue(manualStates.last() is AppUpdateCoordinator.State.Failed)
     }
 
     @Test

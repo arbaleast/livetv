@@ -8,6 +8,7 @@ interface AppUpdatePreferenceStore {
     fun setLastUpdateCheckMs(timestampMs: Long)
     fun getIgnoredUpdateVersionCode(): Int
     fun setIgnoredUpdateVersionCode(versionCode: Int)
+    fun isAutoCheckUpdateEnabled(): Boolean
 }
 
 /**
@@ -24,7 +25,15 @@ object AppUpdatePolicy {
         data object SdkTooLow : Decision
     }
 
-    fun shouldAutoCheck(lastCheckMs: Long, nowMs: Long): Boolean {
+    /**
+     * 自动检查闸门：开关关闭时无条件短路；开启时沿用上次检查时间的冷却窗口。
+     */
+    fun shouldAutoCheck(
+        autoCheckEnabled: Boolean,
+        lastCheckMs: Long,
+        nowMs: Long,
+    ): Boolean {
+        if (!autoCheckEnabled) return false
         if (lastCheckMs <= 0L) return true
         if (nowMs < lastCheckMs) return true
         return (nowMs - lastCheckMs) >= AUTO_CHECK_COOLDOWN_MS

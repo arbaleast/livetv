@@ -55,7 +55,6 @@ import androidx.annotation.RequiresApi
 import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.R
-import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
 import com.livetv.android.databinding.ActivityMobileMainBinding
 import com.livetv.android.databinding.ItemVodChipBinding
@@ -79,6 +78,10 @@ import com.livetv.android.ui.shared.HomeModeSwitchState
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.shared.PlayerTransitionHelper
 import com.livetv.android.ui.shared.PlayerUiPreferences
+import com.livetv.android.ui.shared.update.AppUpdateFlowController
+import com.livetv.android.ui.shared.update.AppUpdateInstallGateway
+import com.livetv.android.ui.shared.update.AppUpdateInstallResult
+import com.livetv.android.ui.shared.update.AppUpdateToast
 import com.livetv.android.util.ApkInstaller
 import com.livetv.android.webplayer.CctvWebChannel
 import com.livetv.android.webplayer.CctvWebPlayerActivity
@@ -149,27 +152,52 @@ class MobileMainActivity : AppCompatActivity() {
     /** 本地收藏频道 id 集合；与播放页双向同步。 */
     private var favoriteIds: Set<String> = emptySet()
 
-    private var hasCheckedAutoUpdate = false
     private var updateDialog: MobileUpdateDialog? = null
-    private var pendingInstallApk: File? = null
 
     private val installPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
-        val apk = pendingInstallApk ?: return@registerForActivityResult
-        val validApk = ApkInstaller.resolvePendingApkInUpdatesDir(this, apk.absolutePath)
-        if (validApk == null) {
-            pendingInstallApk = null
-            return@registerForActivityResult
-        }
-        if (ApkInstaller.canRequestPackageInstalls(this)) {
-            if (!ApkInstaller.installApk(this, validApk)) {
-                toast(getString(R.string.update_install_failed_hint), longDuration = true)
-            }
-            pendingInstallApk = null
-        } else {
-            toast(getString(R.string.update_install_permission_hint), longDuration = true)
-        }
+        updateFlow.onHostResumed()
+    }
+
+    private val updateFlow: AppUpdateFlowController by lazy {
+        AppUpdateFlowController(
+            coordinator = app.appUpdateCoordinator,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            installGateway = object : AppUpdateInstallGateway {
+                override fun resolvePendingApk(path: String?): File? =
+                    ApkInstaller.resolvePendingApkInUpdatesDir(this@MobileMainActivity, path)
+
+                override fun canRequestPackageInstalls(): Boolean =
+                    ApkInstaller.canRequestPackageInstalls(this@MobileMainActivity)
+
+                override fun installApk(apkFile: File): Boolean =
+                    ApkInstaller.installApk(this@MobileMainActivity, apkFile)
+
+                override fun installOrRequestPermission(apkFile: File): AppUpdateInstallResult =
+                    when (ApkInstaller.installOrRequestPermission(
+                        context = this@MobileMainActivity,
+                        apkFile = apkFile,
+                        launchPermissionSettings = { intent -> installPermissionLauncher.launch(intent) },
+                    )) {
+                        ApkInstaller.InstallActionResult.LAUNCHED_INSTALLER ->
+                            AppUpdateInstallResult.LAUNCHED_INSTALLER
+                        ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
+                            AppUpdateInstallResult.REQUESTED_PERMISSION
+                        ApkInstaller.InstallActionResult.FAILED ->
+                            AppUpdateInstallResult.FAILED
+                    }
+            },
+            showDialog = { manifest, onInstallReady, _ ->
+                showMobileUpdateDialog(manifest, onInstallReady)
+            },
+            dismissDialog = {
+                updateDialog?.dismiss()
+                updateDialog = null
+            },
+            showToast = { event -> showUpdateToast(event) },
+            isHostAlive = { !isFinishing && !isDestroyed },
+        )
     }
 
     private val settingsLauncher = registerForActivityResult(
@@ -254,10 +282,7 @@ class MobileMainActivity : AppCompatActivity() {
         pendingScrollPosition = savedInstanceState?.getInt(STATE_SCROLL_POSITION, RecyclerView.NO_POSITION)
             ?: RecyclerView.NO_POSITION
         pendingScrollOffset = savedInstanceState?.getInt(STATE_SCROLL_OFFSET, 0) ?: 0
-        pendingInstallApk = ApkInstaller.resolvePendingApkInUpdatesDir(
-            this,
-            savedInstanceState?.getString(KEY_PENDING_INSTALL_APK_PATH),
-        )
+        updateFlow.restorePendingInstall(savedInstanceState?.getString(KEY_PENDING_INSTALL_APK_PATH))
 
         setupList()
         ambientBackdrop = HomeAmbientBackdrop(
@@ -273,6 +298,7 @@ class MobileMainActivity : AppCompatActivity() {
         loadChannels()
         restorePendingScrollIfNeeded()
         CctvWebWarmup.scheduleOnIdle()
+        window.decorView.post { updateFlow.checkAutoIfNeeded() }
     }
 
     override fun onResume() {
@@ -282,6 +308,7 @@ class MobileMainActivity : AppCompatActivity() {
         syncPreferencesFromPlayer()
         channelAdapter.refreshHeroFrame()
         refreshAmbientBackdrop()
+        updateFlow.onHostResumed()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -465,7 +492,7 @@ class MobileMainActivity : AppCompatActivity() {
         outState.putInt(STATE_ACTIVE_PAGE, currentHomePage)
         outState.putString(STATE_VOD_CATEGORY_ID, vodPaneController?.selectedCategoryId ?: savedVodCategoryId)
         outState.putString(STATE_LAST_PLAYED_ID, lastPlayedChannelId)
-        outState.putString(KEY_PENDING_INSTALL_APK_PATH, pendingInstallApk?.absolutePath)
+        outState.putString(KEY_PENDING_INSTALL_APK_PATH, updateFlow.pendingInstallApkPath())
 
         val layoutManager = binding.rvChannels.layoutManager as? LinearLayoutManager
         val firstVisible = layoutManager?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
@@ -482,7 +509,9 @@ class MobileMainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        vodPaneController?.resumeVisiblePosterLoads()
+        if (currentHomePage == PAGE_VOD) {
+            vodPaneController?.resumeVisiblePosterLoads()
+        }
     }
 
     override fun onStop() {
@@ -506,8 +535,7 @@ class MobileMainActivity : AppCompatActivity() {
         binding.mobileModeSwitchIcon.animate().cancel()
         vodPaneController?.release()
         vodPaneController = null
-        updateDialog?.dismiss()
-        updateDialog = null
+        updateFlow.onHostDestroyed()
         super.onDestroy()
     }
 
@@ -567,7 +595,7 @@ class MobileMainActivity : AppCompatActivity() {
                     }
                     4 -> showDebugLoadingCopyStatusDialog()
                     5 -> showDebugUpdateUrlDialog()
-                    6 -> triggerUpdateCheck(manual = true)
+                    6 -> updateFlow.checkManual()
                     7 -> {
                         app.appUpdateCoordinator.clearCache()
                         toast("已清空更新缓存与忽略记录")
@@ -694,29 +722,22 @@ class MobileMainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun triggerUpdateCheck(manual: Boolean) {
-        if (!manual && hasCheckedAutoUpdate) return
-        if (!manual) hasCheckedAutoUpdate = true
-        app.appUpdateCoordinator.checkForUpdates(manual = manual) { state ->
-            if (isFinishing || isDestroyed) return@checkForUpdates
-            when (state) {
-                AppUpdateCoordinator.State.Checking -> toast(getString(R.string.update_checking))
-                is AppUpdateCoordinator.State.Available -> showMobileUpdateDialog(state.manifest)
-                AppUpdateCoordinator.State.UpToDate -> {
-                    if (manual) toast(getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME))
-                }
-                AppUpdateCoordinator.State.NotConfigured -> {
-                    if (manual) toast(getString(R.string.update_url_not_configured))
-                }
-                is AppUpdateCoordinator.State.Failed -> {
-                    if (state.manual) toast(getString(R.string.update_check_failed, state.reason), longDuration = true)
-                }
-                else -> Unit
-            }
+    private fun showUpdateToast(event: AppUpdateToast) {
+        when (event) {
+            AppUpdateToast.Checking -> toast(getString(R.string.update_checking))
+            is AppUpdateToast.UpToDate ->
+                toast(getString(R.string.update_up_to_date, event.versionName))
+            AppUpdateToast.NotConfigured -> toast(getString(R.string.update_url_not_configured))
+            is AppUpdateToast.CheckFailed ->
+                toast(getString(R.string.update_check_failed, event.reason), longDuration = true)
+            AppUpdateToast.InstallPermissionRequired ->
+                toast(getString(R.string.update_install_permission_hint), longDuration = true)
+            AppUpdateToast.InstallFailed ->
+                toast(getString(R.string.update_install_failed_hint), longDuration = true)
         }
     }
 
-    private fun showMobileUpdateDialog(manifest: AppUpdateManifest) {
+    private fun showMobileUpdateDialog(manifest: AppUpdateManifest, onInstallReady: (File) -> Unit) {
         updateDialog?.dismiss()
         lateinit var dlg: MobileUpdateDialog
         dlg = MobileUpdateDialog(
@@ -731,29 +752,11 @@ class MobileMainActivity : AppCompatActivity() {
             },
             onCancelDownload = { app.appUpdateCoordinator.cancelDownload() },
             onIgnoreVersion = { ver -> app.appUpdateCoordinator.ignoreVersion(ver) },
-            onReadyToInstall = { apkFile -> handleReadyToInstall(apkFile) },
+            onReadyToInstall = onInstallReady,
             onExitApp = { finishAffinity() },
         )
         updateDialog = dlg
         dlg.show()
-    }
-
-    private fun handleReadyToInstall(apkFile: File) {
-        pendingInstallApk = apkFile
-        val result = ApkInstaller.installOrRequestPermission(
-            context = this,
-            apkFile = apkFile,
-            launchPermissionSettings = { intent -> installPermissionLauncher.launch(intent) },
-        )
-        when (result) {
-            ApkInstaller.InstallActionResult.LAUNCHED_INSTALLER -> pendingInstallApk = null
-            ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
-                toast(getString(R.string.update_install_permission_hint), longDuration = true)
-            ApkInstaller.InstallActionResult.FAILED -> {
-                pendingInstallApk = null
-                toast(getString(R.string.update_install_failed_hint), longDuration = true)
-            }
-        }
     }
 
     private fun setupHeaderActions() {
@@ -918,6 +921,10 @@ class MobileMainActivity : AppCompatActivity() {
                 if (position == PAGE_VOD) {
                     if (isSearchMode) closeSearchMode(restoreFocusToSearchButton = false)
                     ensureVodPaneAttached()
+                    vodPaneController?.resumeVisiblePosterLoads()
+                } else {
+                    // 离开 VOD 页切到直播页：暂停在途取图，避免隐藏页继续占用队列。
+                    vodPaneController?.pausePosterLoads(keepUrl = null)
                 }
                 syncLandscapeHeaderCategories()
                 applyAmbientScrollTransform()
@@ -1355,7 +1362,6 @@ class MobileMainActivity : AppCompatActivity() {
             categories = ChannelCategoryPolicy.merge(app.catalogStore.getAllCategories())
             applyCategories()
             app.loadingCopyRepository.refreshIfNeededAsync()
-            triggerUpdateCheck(manual = false)
             if (!silent) {
                 val total = categories.sumOf { it.channels.size }
                 if (total > 0) {

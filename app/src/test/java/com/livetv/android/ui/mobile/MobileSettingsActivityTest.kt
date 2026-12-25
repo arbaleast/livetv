@@ -116,4 +116,26 @@ class MobileSettingsActivityTest {
         assertTrue(activity.contains("cacheIoExecutor.execute"))
         assertTrue(activity.contains("binding.mobileSettingsRoot.post"))
     }
+
+    @Test
+    fun `app update group exposes manual check and auto check switch bound to real preferences`() {
+        val activity = source("MobileSettingsActivity.kt")
+        val strings = res("values/strings.xml")
+        assertTrue(strings.contains("<string name=\"mobile_settings_group_app_update\">应用更新</string>"))
+        assertTrue(strings.contains("<string name=\"mobile_settings_check_update_title\">检查更新</string>"))
+        assertTrue(strings.contains("<string name=\"mobile_settings_auto_check_update_title\">自动检查更新</string>"))
+
+        assertTrue(activity.contains("addGroup(R.string.mobile_settings_group_app_update)"))
+        assertTrue(activity.contains("R.string.mobile_settings_check_update_version"))
+        assertTrue(activity.contains("BuildConfig.VERSION_NAME"))
+        assertTrue(activity.contains("onClick = { updateFlow.checkManual() }"))
+        assertTrue(activity.contains("PlayerUiPreferences.isAutoCheckUpdateEnabled(this)"))
+        assertTrue(activity.contains("PlayerUiPreferences.setAutoCheckUpdateEnabled(this, enabled)"))
+        assertTrue(
+            "设置页需在 onResume/onDestroy 转发更新编排器的宿主生命周期",
+            activity.contains("updateFlow.onHostResumed()") && activity.contains("updateFlow.onHostDestroyed()"),
+        )
+        assertTrue(activity.contains("AppUpdateFlowController"))
+        assertTrue(activity.contains("MobileUpdateDialog"))
+    }
 }

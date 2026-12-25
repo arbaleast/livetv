@@ -79,7 +79,7 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 
 `MobileSettingsActivity` 以全屏页面承载手机端设置：根层 `FrameLayout` 提供 `mobile_background` 底色，内部 `NestedScrollView` 允许内容滚动；`MobileSettingsActivity` 在 `applyEdgeToEdgeInsets` 中处理系统栏、挖孔、输入法（IME）与横向边距，并在宽屏按 `mobile_settings_max_width` 限制内容列宽后居中。`mobile_settings_bottom_padding` 保证底部留白。
 
-页面内容由分组标题与 `bg_settings_card` 卡片组成。卡片使用 `mobile_card_background`、`mobile_card_stroke` 与圆角轮廓，`addCard` 开启 `clipToOutline`；行模板 `item_settings_value_row` 与 `item_settings_switch_row` 统一提供图标徽章、最小行高、标题与副标题字阶、内边距与右箭头或开关，具体数值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。入口分组为元数据服务配置，随后是“播放与增强”“外观与交互”“工具与诊断”；每一项复用既有偏好键与业务入口，不展示未实现的假开关。
+页面内容由分组标题与 `bg_settings_card` 卡片组成。卡片使用 `mobile_card_background`、`mobile_card_stroke` 与圆角轮廓，`addCard` 开启 `clipToOutline`；行模板 `item_settings_value_row` 与 `item_settings_switch_row` 统一提供图标徽章、最小行高、标题与副标题字阶、内边距与右箭头或开关，具体数值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。入口分组为元数据服务配置，随后是“播放与增强”“外观与交互”“工具与诊断”“应用更新”；每一项复用既有偏好键与业务入口，不展示未实现的假开关。应用更新分组提供“检查更新”值行与“自动检查更新”开关行，后者复用 `auto_check_update_enabled` 键（默认开启），检查更新复用手机升级弹窗与安装回流。
 
 ### 3.4 双端升级弹窗
 

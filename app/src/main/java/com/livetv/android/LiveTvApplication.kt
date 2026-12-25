@@ -219,6 +219,9 @@ class LiveTvApplication : Application() {
                 override fun setIgnoredUpdateVersionCode(versionCode: Int) {
                     PlayerUiPreferences.setIgnoredUpdateVersionCode(this@LiveTvApplication, versionCode)
                 }
+
+                override fun isAutoCheckUpdateEnabled(): Boolean =
+                    PlayerUiPreferences.isAutoCheckUpdateEnabled(this@LiveTvApplication)
             },
             manifestUrlProvider = {
                 val override = if (BuildConfig.DEBUG) {

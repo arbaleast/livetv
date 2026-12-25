@@ -1,15 +1,18 @@
 package com.livetv.android.ui.vod
 
 import android.os.Parcelable
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityOptionsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -34,6 +37,8 @@ import com.livetv.android.domain.vod.ui.VodCatalogGenerationPolicy
 import com.livetv.android.domain.vod.ui.VodCatalogPaginationMath
 import com.livetv.android.domain.vod.ui.VodCatalogPaginationState
 import com.livetv.android.domain.vod.ui.VodCatalogPageRequestState
+import com.livetv.android.domain.vod.ui.VodCatalogPosterLoadPolicy
+import com.livetv.android.domain.vod.ui.VodCatalogScrollPhase
 import com.livetv.android.domain.vod.ui.VodCatalogUiInput
 import com.livetv.android.domain.vod.ui.VodCatalogUiReducer
 import com.livetv.android.domain.vod.ui.VodCatalogUiState
@@ -68,11 +73,13 @@ class VodCatalogPaneController(
         val pagination: VodCatalogPaginationState,
         val baseTopPx: Int,
         val baseBottomPx: Int,
+        val spanCount: Int,
         var activeGeneration: Long = 0L,
         var loadJob: Job? = null,
         var snapshotJob: Job? = null,
         val requestState: VodCatalogPageRequestState = VodCatalogPageRequestState(),
         var pullDistance: Int = 0,
+        var posterScrollPhase: VodCatalogScrollPhase = VodCatalogScrollPhase.IDLE,
         var lastViewState: VodCatalogViewState = VodCatalogViewState.FIRST_LOADING,
     )
 
@@ -227,6 +234,8 @@ class VodCatalogPaneController(
                 holder.binding.vodWorkRecycler.paddingRight,
                 holder.baseBottomPx + safeBottomPx,
             )
+            holder.adapter.posterTargetWidthPx =
+                resolvePosterTargetWidthPx(holder.spanCount, holder.binding.vodWorkRecycler)
         }
         binding.vodCategoryTabs.post { applyCategoryCutoutAvoidance() }
     }
@@ -352,7 +361,7 @@ class VodCatalogPaneController(
             lastFocusedWorkId = work.workId
             openDetail(work, poster)
         }.apply {
-            posterTargetWidthPx = hostActivity.resources.displayMetrics.widthPixels / spanCount
+            posterTargetWidthPx = resolvePosterTargetWidthPx(spanCount, pageBinding.vodWorkRecycler)
             postersEnabled = category.categoryId == currentCategory.categoryId
         }
         val footerAdapter = VodCatalogFooterAdapter { page ->
@@ -379,6 +388,7 @@ class VodCatalogPaneController(
             pagination = VodCatalogPaginationState(),
             baseTopPx = baseTopPx,
             baseBottomPx = baseBottomPx,
+            spanCount = spanCount,
         )
         pageBinding.vodWorkRecycler.layoutManager = layoutManager
         pageBinding.vodWorkRecycler.adapter = concatAdapter
@@ -396,6 +406,21 @@ class VodCatalogPaneController(
             ),
         )
         pageBinding.vodWorkRecycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (category.categoryId != currentCategory.categoryId) return
+                val previousPhase = holder.posterScrollPhase
+                val phase = when (newState) {
+                    RecyclerView.SCROLL_STATE_DRAGGING -> VodCatalogScrollPhase.DRAGGING
+                    RecyclerView.SCROLL_STATE_SETTLING -> VodCatalogScrollPhase.SETTLING
+                    else -> VodCatalogScrollPhase.IDLE
+                }
+                holder.posterScrollPhase = phase
+                holder.adapter.memoryOnlyPosterLoads = !VodCatalogPosterLoadPolicy.allowsUncachedPosterLoad(phase)
+                if (VodCatalogPosterLoadPolicy.shouldRefillVisible(phase, previousPhase)) {
+                    refreshVisiblePosters(holder, reason = "idle_after_settling")
+                }
+            }
+
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
                 if (category.categoryId == currentCategory.categoryId) {
                     val canScroll = recyclerView.canScrollVertically(1) || recyclerView.canScrollVertically(-1)
@@ -425,6 +450,15 @@ class VodCatalogPaneController(
         } else {
             SPAN_COMPACT
         }
+
+    private fun resolvePosterTargetWidthPx(spanCount: Int, recycler: RecyclerView): Int =
+        VodCatalogPosterLoadPolicy.posterColumnWidthPx(
+            viewportWidthPx = hostActivity.resources.displayMetrics.widthPixels,
+            contentHorizontalPaddingPx = binding.vodPaneContent.paddingLeft + binding.vodPaneContent.paddingRight,
+            listHorizontalPaddingPx = recycler.paddingLeft + recycler.paddingRight,
+            horizontalSpacingPx = dpToPx(GRID_H_SPACING_DP),
+            spanCount = spanCount,
+        )
 
     private fun dpToPx(dp: Int): Int =
         (dp * hostActivity.resources.displayMetrics.density).roundToInt()
@@ -570,7 +604,42 @@ class VodCatalogPaneController(
             val shouldLoad = categoryId == activeCategoryId
             if (holder.adapter.postersEnabled == shouldLoad) return@forEach
             holder.adapter.postersEnabled = shouldLoad
-            holder.adapter.notifyItemRangeChanged(0, holder.adapter.itemCount)
+            if (shouldLoad) {
+                holder.adapter.memoryOnlyPosterLoads = false
+                refreshVisiblePosters(holder, reason = "category_active")
+            } else {
+                cancelBoundPosterLoads(holder)
+            }
+        }
+    }
+
+    /** 离屏分类页关闭海报后，取消当前已绑定卡片的在途订阅，避免旧页继续占用取图队列。 */
+    private fun cancelBoundPosterLoads(holder: CategoryPageHolder) {
+        val recycler = holder.binding.vodWorkRecycler
+        for (index in 0 until recycler.childCount) {
+            val poster = recycler.getChildAt(index).findViewById<ImageView>(R.id.vodWorkPoster) ?: continue
+            posterLoader.cancel(poster)
+        }
+    }
+
+    /** 只对可见区间执行局部刷新，由适配器按当前滚动策略决定是否发起磁盘/网络加载。 */
+    private fun refreshVisiblePosters(holder: CategoryPageHolder, reason: String) {
+        val recycler = holder.binding.vodWorkRecycler
+        val layoutManager = recycler.layoutManager as? GridLayoutManager ?: return
+        val range = VodCatalogPosterLoadPolicy.visibleRange(
+            firstVisible = layoutManager.findFirstVisibleItemPosition(),
+            lastVisible = layoutManager.findLastVisibleItemPosition(),
+            itemCount = holder.adapter.itemCount,
+        ) ?: return
+        val refreshedCount = range.last - range.first + 1
+        holder.adapter.notifyItemRangeChanged(range.first, refreshedCount)
+        Log.i("VodNavPerf", "poster_visible_refill reason=$reason refreshed=$refreshedCount")
+        recycler.doOnNextLayout {
+            val stats = posterLoader.queueStats()
+            Log.i(
+                "VodNavPerf",
+                "poster_queue reason=$reason queued=${stats.queued} inFlight=${stats.inFlight} refreshed=$refreshedCount",
+            )
         }
     }
 
@@ -720,7 +789,10 @@ class VodCatalogPaneController(
         holder.pagination.finishLoading(page, requestToken)
         VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page, requestToken)
         renderFooter(holder)
-        holder.binding.vodWorkRecycler.post { maybeAutoFill(holder) }
+        // 请求释放后再按当前布局状态触发一次 auto-fill 检查。
+        // 不可用 submitList(currentList) 重提交：AsyncListDiffer 每次 submitList 都会递增 generation，
+        // 若上一条列表 diff 尚未落地就会被判过期丢弃，列表会一直停留在空态。
+        onWorksCommitted(holder, categoryId)
     }
 
     private fun toPageResult(
@@ -730,7 +802,11 @@ class VodCatalogPaneController(
     ): VodPageResult = when (result) {
         is VodDiscoveryResult.Success -> {
             val works = result.data.map { item -> item.toWorkSummary(categoryId) }
-            VodPageResult.Success(page = page, works = works, hasMore = works.isNotEmpty())
+            VodPageResult.Success(
+                page = page,
+                works = works,
+                hasMore = VodCatalogPaginationMath.hasMore(works.size),
+            )
         }
         is VodDiscoveryResult.Failure -> VodPageResult.PageError(
             page = page,
@@ -821,6 +897,8 @@ class VodCatalogPaneController(
         val recycler = holder.binding.vodWorkRecycler
         if (!recycler.isLaidOut || recycler.height <= 0) return
         if (recycler.computeVerticalScrollRange() >= recycler.height) return
+        val layoutManager = recycler.layoutManager as? GridLayoutManager ?: return
+        if (layoutManager.findFirstVisibleItemPosition() == RecyclerView.NO_POSITION) return
         val state = currentState(categoryId) ?: return
         if (!holder.pagination.canAutoFill(state.view, state.hasMore)) return
         val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, categoryId) ?: return
@@ -854,7 +932,7 @@ class VodCatalogPaneController(
         holder.lastViewState = state.view
         holder.pagination.updateFromUi(state.view, state.hasMore, state.retryPages)
         renderFooter(holder)
-        holder.adapter.submitList(state.works)
+        holder.adapter.submitList(state.works) { onWorksCommitted(holder, categoryId) }
         when (state.view) {
             VodCatalogViewState.FIRST_LOADING -> showHint(holder, null, loading = true)
             VodCatalogViewState.FIRST_PAGE_ERROR ->
@@ -867,11 +945,22 @@ class VodCatalogPaneController(
                 showHint(holder, "部分内容加载失败", retry = { loadPage(holder, page) })
             }
         }
-        if (categoryId == currentCategory.categoryId) {
-            holder.binding.vodWorkRecycler.post {
+    }
+
+    /** 列表 diff 提交并完成布局后，再读取视口高度触发 auto-fill。 */
+    private fun onWorksCommitted(holder: CategoryPageHolder, categoryId: String) {
+        if (!attached || categoryId != currentCategory.categoryId) return
+        val recycler = holder.binding.vodWorkRecycler
+        val action = {
+            if (attached && categoryId == currentCategory.categoryId) {
                 notifyCategoryState(holder)
                 maybeAutoFill(holder)
             }
+        }
+        if (recycler.isLayoutRequested) {
+            recycler.doOnNextLayout { action() }
+        } else {
+            recycler.post { action() }
         }
     }
 
@@ -912,20 +1001,21 @@ class VodCatalogPaneController(
     }
 
     /** 暂停当前 L1 列表的海报在途/排队请求；[keepUrl] 非空时保活目标图供 L2 合并。 */
-    fun pausePosterLoads(keepUrl: String? = null): VodPosterCancelStats =
-        posterLoader.cancelScope(keepUrl)
+    fun pausePosterLoads(keepUrl: String? = null): VodPosterCancelStats {
+        val stats = posterLoader.cancelScope(keepUrl)
+        Log.i(
+            "VodNavPerf",
+            "poster_pause cancelled_in_flight_count=${stats.cancelledInFlightCount} " +
+                "cancelled_queued_count=${stats.cancelledQueuedCount}",
+        )
+        return stats
+    }
 
     /** 恢复当前可见栏目的可见卡片未命中海报，保留缓存与滚动位置。 */
     fun resumeVisiblePosterLoads() {
         val holder = pageHolders[currentCategory.categoryId] ?: return
-        val rv = holder.binding.vodWorkRecycler
-        val adapter = holder.adapter
-        val lm = rv.layoutManager as? GridLayoutManager ?: return
-        val first = lm.findFirstVisibleItemPosition()
-        val last = lm.findLastVisibleItemPosition()
-        if (first >= 0 && last >= first && last < adapter.itemCount) {
-            adapter.notifyItemRangeChanged(first, last - first + 1)
-        }
+        holder.adapter.memoryOnlyPosterLoads = false
+        refreshVisiblePosters(holder, reason = "resume_visible")
     }
 
     private fun openDetail(work: VodWorkSummary, poster: View) {

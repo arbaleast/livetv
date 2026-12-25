@@ -56,6 +56,24 @@ class PlayerUiPreferencesTest {
     }
 
     @Test
+    fun `auto check update preference defaults to true and persists round-trip`() {
+        val backend = InMemoryStore()
+        val store = PlayerUiPreferenceStore(backend)
+
+        assertTrue("自动检查更新默认应开启", store.isAutoCheckUpdateEnabled())
+
+        store.setAutoCheckUpdateEnabled(false)
+        assertFalse(store.isAutoCheckUpdateEnabled())
+
+        val reopened = PlayerUiPreferenceStore(backend)
+        assertFalse("关闭后重建仍保留关闭", reopened.isAutoCheckUpdateEnabled())
+
+        reopened.setAutoCheckUpdateEnabled(true)
+        assertTrue(PlayerUiPreferenceStore(backend).isAutoCheckUpdateEnabled())
+        assertEquals(PlayerUiPreferenceStore.KEY_AUTO_CHECK_UPDATE_ENABLED, "auto_check_update_enabled")
+    }
+
+    @Test
     fun `favorite and last played helpers remain consistent on the shared preference store`() {
         val store = PlayerUiPreferenceStore(InMemoryStore())
         assertEquals(null, store.getLastPlayedChannelId())

@@ -95,9 +95,14 @@ class AppUpdatePolicyAndParserTest {
     @Test
     fun `policy evaluates cooldown, versionCode, minSdk, ignoredVersion, and forceUpdate`() {
         val now = 100_000_000L
-        assertTrue(AppUpdatePolicy.shouldAutoCheck(0L, now))
-        assertFalse(AppUpdatePolicy.shouldAutoCheck(now - 10_000L, now))
-        assertTrue(AppUpdatePolicy.shouldAutoCheck(now - AppUpdatePolicy.AUTO_CHECK_COOLDOWN_MS, now))
+        assertFalse("自动检查开关关闭时无条件短路", AppUpdatePolicy.shouldAutoCheck(false, 0L, now))
+        assertFalse(
+            "自动检查开关关闭时即使超过 24h 也不自动检查",
+            AppUpdatePolicy.shouldAutoCheck(false, now - AppUpdatePolicy.AUTO_CHECK_COOLDOWN_MS * 2, now),
+        )
+        assertTrue(AppUpdatePolicy.shouldAutoCheck(true, 0L, now))
+        assertFalse(AppUpdatePolicy.shouldAutoCheck(true, now - 10_000L, now))
+        assertTrue(AppUpdatePolicy.shouldAutoCheck(true, now - AppUpdatePolicy.AUTO_CHECK_COOLDOWN_MS, now))
 
         val base = AppUpdateManifest(
             schemaVersion = 1,

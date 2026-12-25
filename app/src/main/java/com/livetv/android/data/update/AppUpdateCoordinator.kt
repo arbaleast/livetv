@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * 应用内更新协调器（纯 Kotlin）：
  * - 实时通过 [manifestUrlProvider] 读取地址（不静态缓存 Debug URL）；
- * - 支持 24h 自动检查冷却、`inFlight` 单飞去重、已下载同版本零流量复用、多镜像回退与协作取消；
+ * - 支持自动检查开关、会话级去重、24h 自动检查冷却、`inFlight` 单飞去重、已下载同版本零流量复用、多镜像回退与协作取消；
  * - 后台自动清理 `<= currentVersionCode` 的旧 `.apk` 与孤立 `.tmp` 文件。
  */
 class AppUpdateCoordinator(
@@ -49,6 +49,8 @@ class AppUpdateCoordinator(
 
     private val checkInFlight = AtomicBoolean(false)
     private val downloadInFlight = AtomicBoolean(false)
+    /** 进程内（协调器单例）自动检查是否已尝试；手动检查不占用该标记。 */
+    private val autoCheckAttemptedInSession = AtomicBoolean(false)
 
     @Volatile
     private var activeCancelSignal: AtomicBoolean? = null
@@ -71,8 +73,19 @@ class AppUpdateCoordinator(
         }
 
         if (!manual) {
+            if (!preferenceStore.isAutoCheckUpdateEnabled()) {
+                return
+            }
+            if (autoCheckAttemptedInSession.get()) {
+                return
+            }
             val lastCheck = preferenceStore.getLastUpdateCheckMs()
-            if (!AppUpdatePolicy.shouldAutoCheck(lastCheck, nowMs())) {
+            if (!AppUpdatePolicy.shouldAutoCheck(
+                    autoCheckEnabled = true,
+                    lastCheckMs = lastCheck,
+                    nowMs = nowMs(),
+                )
+            ) {
                 return
             }
         }
@@ -89,6 +102,9 @@ class AppUpdateCoordinator(
 
         if (manual) {
             postState(onState, State.Checking)
+        }
+        if (!manual) {
+            autoCheckAttemptedInSession.set(true)
         }
 
         executor.execute {

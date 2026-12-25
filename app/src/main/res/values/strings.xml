@@ -260,6 +260,9 @@
     <!-- 应用内更新（手机 + TV 双端） -->
     <string name="tv_action_check_update">检查更新</string>
     <string name="tv_action_check_update_desc">当前版本 v%1$s</string>
+    <string name="tv_action_auto_check_update">自动检查更新</string>
+    <string name="tv_action_auto_check_update_on">已开启 · 每 24 小时</string>
+    <string name="tv_action_auto_check_update_off">已关闭</string>
     <string name="update_dialog_title">发现新版本 v%1$s</string>
     <string name="update_dialog_title_force">重要版本更新 v%1$s</string>
     <string name="update_dialog_size">安装包大小：%1$s</string>
@@ -308,6 +311,7 @@
     <string name="mobile_settings_group_playback">播放与增强</string>
     <string name="mobile_settings_group_appearance">外观与交互</string>
     <string name="mobile_settings_group_tools">工具与诊断</string>
+    <string name="mobile_settings_group_app_update">应用更新</string>
     <string name="mobile_settings_loading_style_title">加载动图样式</string>
     <string name="mobile_settings_live_enhance_title">直播画质增强（Anime4K）</string>
     <string name="mobile_settings_live_enhance_desc">作用于手机 MGTV 直播</string>
@@ -315,6 +319,10 @@
     <string name="mobile_settings_vod_enhance_desc">作用于影视点播播放</string>
     <string name="mobile_settings_ad_mute_title">广告语音自动静音（KWS）</string>
     <string name="mobile_settings_ad_mute_desc">本地离线检测，不上传音频</string>
+    <string name="mobile_settings_check_update_title">检查更新</string>
+    <string name="mobile_settings_check_update_version">当前版本 v%1$s</string>
+    <string name="mobile_settings_auto_check_update_title">自动检查更新</string>
+    <string name="mobile_settings_auto_check_update_desc">启动时自动检查新版本（每 24 小时最多一次）</string>
     <string name="mobile_settings_diagnostics_desc">只读播放会话与时间线</string>
     <string name="mobile_settings_enhance_dialog_title">选择画质增强档位</string>
     <string name="mobile_settings_loading_dialog_title">选择加载动图样式</string>

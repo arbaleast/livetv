@@ -127,10 +127,11 @@ flowchart TD
 
 应用更新先按候选源拉取清单，再按加速源优先顺序下载安装包。响应防劫持、包大小与摘要校验贯穿两段。
 
-**结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策：可升级、已是最新、已忽略、系统版本过低。`ReleaseMirrorPolicy` 生成清单与安装包候选链，`ReleaseResponsePolicy` 判别 HTML 假响应与 APK 魔数。清单只接受 HTTPS 地址，HTTP 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
+**结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策：可升级、已是最新、已忽略、系统版本过低，并以 `auto_check_update_enabled` 偏好键（默认 `true`）作为自动检查的开关闸门。`AppUpdateCoordinator` 在实例内维护自动检查的会话去重标记，手动检查绕过开关、去重与冷却。`ReleaseMirrorPolicy` 生成清单与安装包候选链，`ReleaseResponsePolicy` 判别 HTML 假响应与 APK 魔数。清单只接受 HTTPS 地址，HTTP 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
 
 **处理**。检查与下载分两段：
 
+- 触发与闸门：首页视图就绪后由 `AppUpdateFlowController.checkAutoIfNeeded` 非阻塞触发自动检查，与频道目录刷新分离；自动检查在开关关闭时于发起网络请求前直接短路，同一会话已尝试过或处于冷却窗口内也直接返回，手动检查不受这些条件限制。
 - 清单候选：生产默认链依次为自有主源、三个公共代理拼接的 GitHub Release 清单、GitHub 清单直连。Debug 人工覆写只访问覆写地址，不混入公网候选。
 - 安装包候选：本地测试地址保持原顺序并去重。公网场景先放自定义非 GitHub 直连源，再放内置代理与清单已有加速源，裸 GitHub 直连统一垫底。重复代理前缀会折叠，不生成双层代理。
 - 响应守卫：清单与安装包都拦截 `text/html`、`application/xhtml+xml` 和 HTML 正文前缀。安装包写入临时文件前还要校验 `PK\x03\x04` 本地文件头；大小不符、下载超限或 SHA-256 不符都会切换下一个源。
@@ -138,8 +139,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Start["首页检查更新"] --> Check["AppUpdateCoordinator.checkForUpdates"]
-    Check --> Guard{"冷却期内 / 已在途？"}
+    Start["首页视图就绪 → AppUpdateFlowController.checkAutoIfNeeded"] --> Check["AppUpdateCoordinator.checkForUpdates"]
+    Manual["手机设置页或电视“检查更新” → AppUpdateFlowController.checkManual"] --> Check
+    Check --> Guard{"自动检查：开关关闭 / 会话内已尝试 / 冷却期内？<br/>自动或手动：已在途？"}
     Guard -- "是" --> Skip["跳过本次检查"]
     Guard -- "否" --> Manifest["按 ReleaseMirrorPolicy 顺序取清单<br/>拦截 HTML 假响应 · 校验 AppUpdateManifest"]
 
@@ -160,7 +162,7 @@ flowchart TD
 
 四态按固定顺序判定：版本不高于当前即最新，系统版本低于下限即不兼容，非手动检查且命中冷却与忽略条件即忽略，其余才可升级。下载先复用已校验的旧包，否则逐个候选源尝试，成功即改名待安装，全部失败才报错。下载限制重定向跳数，禁止 HTTPS 降级到 HTTP，并校验 ZIP 魔数、包大小与摘要。用户取消时立即停止，不继续切换候选源。
 
-**存储**。APK 与临时文件落在应用私有更新目录，校验通过才改名保留；上次检查时间与忽略版本经偏好接口持久化。残留临时文件和旧版本包会定期清理，用户清缓存会取消下载并清空目录。
+**存储**。APK 与临时文件落在应用私有更新目录，校验通过才改名保留；上次检查时间、忽略版本与自动检查开关经偏好接口持久化。残留临时文件和旧版本包会定期清理，用户清缓存会取消下载并清空目录。
 
 ## 日志与设备标识
 
@@ -175,7 +177,7 @@ flowchart TD
 | 频道目录 | `ChannelCatalogStore` 全局快照、双源最新槽位 | 随包 assets 静态名录，只读 | `LiveTvApplication` / `CompositeCatalogCoordinator` | 不保留 | 每次冷启动重新组装，不落盘 |
 | 直播流 | 会话缓存、有效期快照、节点轨迹 | 匿名设备标识 | `StreamRefreshCoordinator` / `MgtvDeviceId` | 内存不保留，设备标识长期保留 | 切台、停播、刷新失败重置会话缓存 |
 | 节目单 | TTL 缓存、在途回调表 | 无 | `CctvEpgStore` | 不保留 | 有效期到期或时钟回拨失效 |
-| 应用更新 | 检查状态机、在途标志 | 私有目录 APK 与临时文件、偏好时间戳 | `AppUpdateCoordinator` / `AppUpdatePolicy` | 保留 | 安装或清理时结束，清缓存会取消下载 |
+| 应用更新 | 检查状态机、在途标志、会话内自动检查去重标记 | 私有目录 APK 与临时文件、偏好时间戳与自动检查开关 | `AppUpdateCoordinator` / `AppUpdatePolicy` / `AppUpdateFlowController` | 保留 | 安装或清理时结束，清缓存会取消下载 |
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
 | Hero 尾帧缓存 | `HeroFrameCache.memory` 与 `ambientMemory` 各自 `LruCache`（每档 `2` 条） | `cacheDir/hero_frames/frame_<sha256(channelId)>.jpg` 与同名 `.meta`；写入先落 `.tmp`，成功后原子改名 | `HeroFrameCache` / `HeroFrameCachePolicy` | 内存不保留，磁盘保留 | `clear(channelId)` 同步清内存与磁盘条目；超出 `30` 条或 `2 MB` 时按最近写入裁剪，并清理残留 `.tmp` 与无图 `.meta`；随清应用缓存或卸载回收 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
