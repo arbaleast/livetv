@@ -32,6 +32,7 @@ import com.livetv.android.domain.vod.VodQualityOutcome
 import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.isSignedMediaSource
 import com.livetv.android.domain.vod.VodSourceResolver
 import com.livetv.android.domain.vod.VodTimelineContinuityAction
 import com.livetv.android.domain.vod.VodTtffRecorder
@@ -780,12 +781,12 @@ internal class VodPlaybackCoordinator(
             PlaybackError.SourceParsing, is PlaybackError.Unknown ->
                 VodPlaybackSwitchTrigger.PERSISTENT_PLAYER_FAILURE
         }
-        val currentUrl = lineCandidates.getOrNull(activeLineIndex)?.url
+        val activeCandidate = lineCandidates.getOrNull(activeLineIndex)
         failoverController.onPlaybackError(
             VodPlaybackErrorContext(
                 error = siteError,
                 trigger = trigger,
-                isSignedUrl = currentUrl?.contains('?') == true,
+                isSignedUrl = isSignedMediaSource(activeCandidate?.url, activeCandidate?.headers.orEmpty()),
                 alreadyRefetched = refetchGeneration > 0L,
                 positionMs = positionProvider(),
                 newDurationMs = durationProvider(),

@@ -1307,7 +1307,10 @@ class PlayerManager(
         val failedUrl = activeSession?.url.orEmpty()
         when (mapped) {
             is PlaybackError.HttpStatus -> when (mapped.code) {
-                401, 403, 410 -> applyVodDecision(controller.onForbidden(failedUrl))
+                // 401/403/410 的同源单次重解析、切线与终态统一由 VodPlaybackFailoverController
+                // 裁决（经 VodPlayerActivity -> VodPlaybackCoordinator），播放器层只采样续播位置并上抛，
+                // 避免播放器层与编排层对同一次错误各穿透一次 forceRefresh。
+                401, 403, 410 -> dispatch(PlaybackEvent.Fatal(mapped))
                 429 -> applyVodDecision(controller.onRateLimited())
                 404 -> applyVodDecision(controller.onLineFailure(failedUrl, StreamResolveError.HTTP_NOT_FOUND))
                 else -> vodLineFailureOrRetry(mapped, controller, failedUrl, StreamResolveError.NETWORK_ERROR)

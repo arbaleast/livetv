@@ -134,22 +134,27 @@ class VodPlayerManagerInstrumentedTest {
 
     @Test
     fun matrix7_401_403_410_forceRefreshThenRecover() {
+        // Phase 0 契约：401/403/410 的同源单次重解析与切线已统一收口至 VodPlaybackFailoverController，
+        // PlayerManager 收到 401/403/410 时直接上抛 Fatal(HttpStatus(code))，不再擅自 forceRefresh。
         listOf(401, 403, 410).forEach { code ->
             server.route("/fail-$code", VodLoopbackServer.Response.status(code))
             val attempts = AtomicInteger(0)
             val resolver = object : VodSourceResolver {
                 override fun resolve(r: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult {
-                    val n = attempts.getAndIncrement()
-                    // 首次给失败线路，forceRefresh 后给可用线路
-                    return if (n == 0 || !forceRefresh) success(candidate("/fail-$code"))
-                    else success(candidate("/vod.mp4"))
+                    attempts.incrementAndGet()
+                    return success(candidate("/fail-$code"))
                 }
             }
             val probe = Probe()
             val pm = newManager(resolver, probe)
             runOnMainSync { pm.listener = probe; pm.start(null); pm.playVod(ref, resolver) }
-            assertTrue("$code 恢复后应起播", await(probe.ready))
-            assertTrue("$code 应触发 forceRefresh", attempts.get() >= 2)
+            assertTrue("$code 应直接上抛 Fatal", await(probe.fatal))
+            assertEquals(
+                "$code 应携带准确 HttpStatus",
+                com.livetv.android.player.PlaybackError.HttpStatus(code),
+                probe.fatalState?.error,
+            )
+            assertEquals("$code 不应由 PlayerManager 擅自 forceRefresh", 1, attempts.get())
             runOnMainSync { pm.release() }
             server.clearRequests()
         }

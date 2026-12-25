@@ -124,7 +124,7 @@ class Ncat22CatalogLoaderAndAdapterTest {
         val initial = controller.initial() as VodSessionController.Decision.PlayLine
         val oldGeneration = initial.loadGeneration
 
-        val reResolve = controller.onForbidden(initial.candidate.url)
+        val reResolve = controller.onForbidden(initial.candidate.url, isSignedUrl = true)
         assertTrue(reResolve is VodSessionController.Decision.ReResolve)
         assertFalse(controller.isLoadCurrent(oldGeneration))
         assertTrue(
@@ -140,7 +140,7 @@ class Ncat22CatalogLoaderAndAdapterTest {
         val recoveredLine = recovered as VodSessionController.Decision.PlayLine
         assertNotEquals(initial.candidate.url, recoveredLine.candidate.url)
 
-        val exhausted = controller.onForbidden(recoveredLine.candidate.url)
+        val exhausted = controller.onForbidden(recoveredLine.candidate.url, isSignedUrl = true)
         assertTrue(exhausted is VodSessionController.Decision.Fatal)
         assertEquals(
             StreamResolveError.HTTP_FORBIDDEN,

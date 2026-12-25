@@ -147,10 +147,11 @@ class VodSessionController(
      *   并触发一次 `forceRefresh` 重解析；重取预算耗尽后沿游标降级至下一可用候选。
      * - 非签名 401/403（`isSignedUrl = false`）：归类为明确无权限/地区限制，立即停止，
      *   不重试也不通过切线规避。
+     * 默认 fail-closed：未携带明确签名信号（[isSignedMediaSource]）时不触发重解析。
      */
     fun onForbidden(
         failedUrl: String,
-        isSignedUrl: Boolean = true,
+        isSignedUrl: Boolean = false,
         alreadyRefetched: Boolean = reResolveBudget <= 0,
     ): Decision {
         failedUrls += failedUrl.ifBlank { currentUrl ?: failedUrl }
@@ -159,7 +160,7 @@ class VodSessionController(
         }
         val classified = classifyHttp403(
             stage = VodRequestStage.MEDIA,
-            isSignedUrl = true,
+            isSignedUrl = isSignedUrl,
             alreadyRefetched = alreadyRefetched,
         )
         return when (classified) {

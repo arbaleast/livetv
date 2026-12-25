@@ -86,7 +86,7 @@ class VodProtocolTest {
         val stale = candidate("stale.example.test", 20)
         val controller = VodSessionController(listOf(stale), sessionGeneration = 3L)
         controller.initial(0L)
-        val reResolve = controller.onForbidden(stale.url)
+        val reResolve = controller.onForbidden(stale.url, isSignedUrl = true)
         assertTrue(reResolve is VodSessionController.Decision.ReResolve)
 
         val fresh = candidate("fresh.example.test", 30)
@@ -94,7 +94,7 @@ class VodProtocolTest {
                 as VodSessionController.Decision.PlayLine
         assertEquals("https://fresh.example.test/hls/index.m3u8", applied.candidate.url)
         // 重解析预算已用尽，再次禁止不再重解析，直接进入 Fatal（无其他候选）
-        val again = controller.onForbidden(applied.candidate.url)
+        val again = controller.onForbidden(applied.candidate.url, isSignedUrl = true)
         assertTrue(again is VodSessionController.Decision.Fatal)
     }
 
@@ -201,10 +201,10 @@ class VodProtocolTest {
         val stale = candidate("stale.example.test", 20)
         val controller = VodSessionController(listOf(stale))
         controller.initial(0L)
-        assertTrue(controller.onForbidden(stale.url) is VodSessionController.Decision.ReResolve)
+        assertTrue(controller.onForbidden(stale.url, isSignedUrl = true) is VodSessionController.Decision.ReResolve)
         controller.onReResolveResult(VodResolveResult.Failure(StreamResolveError.NETWORK_ERROR))
         controller.markRecovered()
-        assertTrue(controller.onForbidden(stale.url) is VodSessionController.Decision.ReResolve)
+        assertTrue(controller.onForbidden(stale.url, isSignedUrl = true) is VodSessionController.Decision.ReResolve)
     }
 
     // 12) 重解析返回同一失败地址或失败回包时不提前 Fatal，沿游标切下一条未试候选
@@ -215,14 +215,14 @@ class VodProtocolTest {
         // A：重解析回包仍是已在失败集合里的旧地址 → fresh 为空 → 沿游标切第二条
         val c1 = VodSessionController(listOf(first, second), sessionGeneration = 9L)
         c1.initial(0L)
-        assertTrue(c1.onForbidden(first.url) is VodSessionController.Decision.ReResolve)
+        assertTrue(c1.onForbidden(first.url, isSignedUrl = true) is VodSessionController.Decision.ReResolve)
         val a = c1.onReResolveResult(success(first)) as VodSessionController.Decision.PlayLine
         assertEquals("https://b.example.test/hls/index.m3u8", a.candidate.url)
         assertEquals(9L, a.sessionGeneration)
         // B：重解析失败回包同样沿游标切第二条，不提前 Fatal
         val c2 = VodSessionController(listOf(first, second))
         c2.initial(0L)
-        assertTrue(c2.onForbidden(first.url) is VodSessionController.Decision.ReResolve)
+        assertTrue(c2.onForbidden(first.url, isSignedUrl = true) is VodSessionController.Decision.ReResolve)
         val b = c2.onReResolveResult(VodResolveResult.Failure(StreamResolveError.NETWORK_ERROR))
                 as VodSessionController.Decision.PlayLine
         assertEquals("https://b.example.test/hls/index.m3u8", b.candidate.url)

@@ -1,5 +1,7 @@
 package com.livetv.android.domain.vod
 
+import java.util.Locale
+
 /**
  * 多站 VOD 请求阶段与脱敏错误枚举（纯 Kotlin）。
  *
@@ -68,4 +70,72 @@ fun classifyHttp403(
         return VodSiteError.GeoOrRoleBlocked
     }
     return VodSiteError.HttpStatus(403, stage)
+}
+
+/**
+ * 媒体地址是否携带签名 / 临时鉴权信号（纯函数，无网络与平台依赖）。
+ *
+ * 播放层与编排层共用此判定，避免「默认恒真」与「仅看 URL 是否含 `?`」两套启发式分歧：
+ * 覆盖签名或过期 query 参数、鉴权 Header，以及路径中的签名 / 令牌段。
+ */
+fun isSignedMediaSource(
+    url: String?,
+    headers: Map<String, String> = emptyMap(),
+): Boolean {
+    val signedHeaderKeys = setOf(
+        "authorization",
+        "cookie",
+        "x-sign",
+        "x-signature",
+        "x-token",
+        "x-auth",
+        "x-auth-token",
+        "x-access-token",
+        "x-amz-signature",
+    )
+    if (headers.keys.any { it.lowercase(Locale.US) in signedHeaderKeys }) return true
+
+    val raw = url ?: return false
+    val lower = raw.lowercase(Locale.US)
+    val pathMarkers = listOf(
+        "/sign/",
+        "/signed/",
+        "/signature/",
+        "/token/",
+        "/auth/",
+        "token=",
+        "sign=",
+        "sig=",
+        "auth=",
+    )
+    if (pathMarkers.any { lower.contains(it) }) return true
+
+    val query = raw.substringAfter('?', missingDelimiterValue = "").substringBefore('#')
+    if (query.isEmpty()) return false
+    val signedQueryKeys = setOf(
+        "sign",
+        "signature",
+        "sig",
+        "token",
+        "auth",
+        "authorization",
+        "expires",
+        "expire",
+        "exp",
+        "timestamp",
+        "ts",
+        "nonce",
+        "auth_key",
+        "access_key",
+        "aksign",
+        "sg",
+        "tk2",
+        "pm2",
+        "gm",
+        "pi",
+        "tm",
+    )
+    return query.split('&').any { part ->
+        part.substringBefore('=').lowercase(Locale.US) in signedQueryKeys
+    }
 }

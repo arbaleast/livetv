@@ -75,7 +75,8 @@ class VodStabilitySessionTest {
         val controller = VodSessionController(listOf(c1, c2))
         controller.initial()
 
-        val reResolve = controller.onForbidden(c1.url) as VodSessionController.Decision.ReResolve
+        val reResolve = controller.onForbidden(c1.url, isSignedUrl = true)
+                as VodSessionController.Decision.ReResolve
         assertEquals(2L, reResolve.loadGeneration)
 
         // 重解析返回同一失败地址：必须沿游标切到 c2，不得提前 Fatal
@@ -83,7 +84,7 @@ class VodStabilitySessionTest {
         assertEquals(c2.url, downgraded.candidate.url)
 
         // 预算已用尽：二次 forbidden 走 advanceOrFatal，不再 ReResolve
-        val secondForbidden = controller.onForbidden(c2.url)
+        val secondForbidden = controller.onForbidden(c2.url, isSignedUrl = true)
         assertTrue(secondForbidden is VodSessionController.Decision.PlayLine ||
                 secondForbidden is VodSessionController.Decision.Fatal)
         assertFalse(secondForbidden is VodSessionController.Decision.ReResolve)
@@ -122,7 +123,7 @@ class VodStabilitySessionTest {
         val c2 = candidate("https://b.example.test/2.m3u8", 20)
         val controller = VodSessionController(listOf(c1, c2))
         controller.initial()
-        controller.onForbidden(c1.url)
+        controller.onForbidden(c1.url, isSignedUrl = true)
 
         // 重解析失败：按 Failure.error 沿游标降级，不吞错
         val afterFailure = controller.onReResolveResult(failure(StreamResolveError.NETWORK_ERROR))
@@ -132,10 +133,10 @@ class VodStabilitySessionTest {
         // markRecovered 复位预算：新会话可再触发一次重解析
         val fresh = VodSessionController(listOf(c1, c2))
         fresh.initial()
-        fresh.onForbidden(c1.url)
+        fresh.onForbidden(c1.url, isSignedUrl = true)
         fresh.markRecovered()
         fresh.onLineFailure(c2.url, StreamResolveError.NETWORK_ERROR)
-        val reResolveAgain = fresh.onForbidden(c1.url)
+        val reResolveAgain = fresh.onForbidden(c1.url, isSignedUrl = true)
         assertTrue(reResolveAgain is VodSessionController.Decision.ReResolve ||
                 reResolveAgain is VodSessionController.Decision.PlayLine ||
                 reResolveAgain is VodSessionController.Decision.Fatal)
@@ -147,7 +148,7 @@ class VodStabilitySessionTest {
         val c2 = candidate("https://b.example.test/2.m3u8", 20)
         val controller = VodSessionController(listOf(c1, c2))
         controller.initial()
-        controller.onForbidden(c1.url)
+        controller.onForbidden(c1.url, isSignedUrl = true)
 
         // 重解析返回同 URL 不同优先级，distinctBy{url} 后不得重复入队
         val sameUrlHigherPriority = candidate("https://a.example.test/1.m3u8", 100)
