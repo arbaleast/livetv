@@ -177,11 +177,31 @@ flowchart TD
 | 节目单 | TTL 缓存、在途回调表 | 无 | `CctvEpgStore` | 不保留 | 有效期到期或时钟回拨失效 |
 | 应用更新 | 检查状态机、在途标志 | 私有目录 APK 与临时文件、偏好时间戳 | `AppUpdateCoordinator` / `AppUpdatePolicy` | 保留 | 安装或清理时结束，清缓存会取消下载 |
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
+| Hero 尾帧缓存 | `HeroFrameCache.memory` 与 `ambientMemory` 各自 `LruCache`（每档 `2` 条） | `cacheDir/hero_frames/frame_<sha256(channelId)>.jpg` 与同名 `.meta`；写入先落 `.tmp`，成功后原子改名 | `HeroFrameCache` / `HeroFrameCachePolicy` | 内存不保留，磁盘保留 | `clear(channelId)` 同步清内存与磁盘条目；超出 `30` 条或 `2 MB` 时按最近写入裁剪，并清理残留 `.tmp` 与无图 `.meta`；随清应用缓存或卸载回收 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
 | 点播内容 | 会话控制、候选准备、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存缓存 | 私有持久化目录 `filesDir/vod_metadata/`（`VodMetadataDiskCache`，SWR）、私有缓存 `cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立偏好 `vod_metadata_config_prefs`（`VodMetadataConfigStore`）与 `vod_local_library_prefs`（`VodLocalLibraryStore`）、搜索历史（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 与原始 HTML；[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})占用独立 `cacheDir/vod_media_cache/`，仅允许落盘经 `CacheDataSource` 成功提交的传输层媒体字节区间，严禁落盘签名 URL、播放会话、AES-128 Key、`exo_redir` 重定向元数据及直播流 | `VodMetadataDiskCache` / `VodMetadataConfigStore` / `VodLocalLibraryStore` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodSessionController` / `VodSessionCacheResolver` / `VodCandidatePreparationCoordinator` / `VodOneShotManifestHandoff` / `VodLineNegativeCache` / `VodMediaCache` | 元数据缓存、配置、本地收藏与历史、海报字节、搜索历史与质量统计保留；会话缓存、一次性清单与负缓存不保留；媒体字节区间经提交且未被 LRU 淘汰或系统回收时可跨次复用 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；元数据缓存按 fresh / stale / expired 三态 SWR 刷新、30 天保留期与有界 LRU 容量淘汰，本地收藏与历史按用户清理，海报按写入时间 FIFO 与 TTL 淘汰，质量统计按 schema 清理；媒体缓存按 5 MiB `CacheSpan` LRU 淘汰并逐 key `removeResource(key)` 清理，跳过活跃播放 key |
 | 弹幕关联与缓存（规划中） | `InFlightRequests` 在途请求去重表；正在播放、下载与写入轨道的保护标记；渲染离屏 `Bitmap` 缓存 | 独立偏好 `danmaku_prefs` 保存全局开关、`contentId` 级 `enabledOverride`、按播放源 / 视频版本保存的 `timeOffsetMs`、绑定版本状态 / 确认来源 / 匹配过程状态、远端检查结果与本地缓存状态、完整历史绑定版本与最小证据快照；私有目录 `filesDir/danmaku/` 按 `dandanplay:{episodeId}:v{parserVersion}` 归属弹幕轨道缓存 | `DanmakuSettingsStore` / `DanmakuAssociationStore` / `DanmakuTrackCache` / `InFlightRequests` | 设置、完整绑定版本历史与最小证据快照、轨道缓存保留；在途去重、保护标记与渲染内存态不保留 | 历史绑定版本完整保留，`USER` 确认来源不被失败与过期清除，远端身份失效只标记 `INVALID`；缓存按获取时间 TTL、解析格式版本 `parserVersion`、LRU、容量上限与原子替换清理，正在播放、下载与写入中的轨道不可清理，临时文件写入完成前不可读，解除绑定后下载完成仍允许安全写入 |
 {#storage-boundary-table .wide}
+
+## 应用级缓存管理归类与清理边界（规划中，未实现） {#cache-management-boundary}
+
+手机端一级「缓存管理」总览仅统计与清理 3 个真实分类、5 个自有目录；以下契约处于规划中（未实现）状态，落地验收后再并入[存储边界总表](#storage-boundary-table)的生命周期列。
+
+| 分类 | 自有目录 | 归属与清理契约 |
+|---|---|---|
+| 点播媒体缓存 | `cacheDir/vod_media_cache/` | `VodMediaCache.clearUnusedResources()` 逐 key 清理并跳过活跃播放 key，严禁 `deleteRecursively`；详情见[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}}) |
+| 海报与首帧 | `cacheDir/vod_posters/`、`cacheDir/hero_frames/` | 海报清磁盘并同步清空 `VodPosterCaches` 内存 LRU；首帧规划 `HeroFrameCache.clearAll()`，清磁盘时避开 `.tmp` 原子写入文件并同步清空 `memory` 与 `ambientMemory` 内存 LRU |
+| 目录与元数据 | `cacheDir/vod_snapshots/`、`filesDir/vod_metadata/` | 分别规划 `clearAll()`，由对应归属类按目录边界清理；`filesDir/vod_metadata/` 对应 `VodMetadataDiskCache` |
+
+硬排除清单（严禁纳入统计或一键清理）：
+
+- `cacheDir/updates/`：待安装更新 APK 与 `.tmp`，由 `AppUpdateCoordinator` 独立管理生命周期，清缓存会取消下载，不由缓存管理扫描或删除。
+- `filesDir/loading_copy_cache.json`、`filesDir/vod_source_quality_v1.txt`、`filesDir/perf_session_log.txt`：分别为加载文案缓存、点播源质量统计与性能会话日志，不进入缓存管理统计口径。
+- 全部 `shared_prefs/*`：用户设置、收藏、历史与 TMDB 配置，属于偏好与用户资产，不在缓存清理范围内。
+- 系统 WebView `app_webview/` 磁盘目录：不扫描、不直删，避免破坏 WebView 运行时状态。
+
+规划中的双页界面与视觉口径见[视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})。
 
 ## 改完跑哪些单测
 
@@ -193,6 +213,7 @@ flowchart TD
 | 直播流 | `StreamRefreshCoordinatorTest`、`HeaderHostPolicyTest`、`MgtvSourceSelectorTest`、`CctvDnStreamResolverTest` |
 | 节目单 | `CctvEpgRepositoryTest`、`CctvEpgScheduleTest`、`CctvEpgStoreTest`、`CctvEpgParserTest` |
 | 应用更新 | `AppUpdateCoordinatorTest`、`AppUpdatePolicyAndParserTest`、`ReleaseMirrorPolicyTest`、`ReleaseResponsePolicyTest` |
+| Hero 尾帧缓存 | `HeroFrameCachePolicyTest`、`HeroFrameVisualPolicyTest`、`HeroAmbientBlurPolicyTest`、`HomeAmbientBackdropTest` |
 | 日志与标识 | `LogSanitizerTest` |
 | 点播内容 | `VodPhase1FoundationTest`、`VodMetadataAndLibraryStoreTest`、`VodStabilitySessionTest`、`VodCandidatePreparationCoordinatorTest`、`VodStabilityConcurrencyTest` |
 

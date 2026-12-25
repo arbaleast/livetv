@@ -228,3 +228,24 @@ Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，
 - 状态切分按 `activeKeys` 互斥划分 `activeBytes` 与 `reclaimableBytes`，严格保证 `totalBytes == activeBytes + reclaimableBytes`；各来源字节按同一口径互斥累加，来源之和与总量一致。
 - 展示名复用现有可读线路展示名映射（`xingfan`、`ikanbot`、`ncat22`、`pomo` 等），未映射的站点键以 `unknown` /「其他来源」兜底，不向界面透出原始站点标识或 URL。
 - 单来源清理只对该来源下非活跃 key 逐 key `removeResource(key)`，跳过 `activeKeys`，严禁目录递归删除；统计读取复用第 8.3 节的 `cache.keys` 单锁预筛与可见性门控，避免与播放线程争用锁。
+
+## 10. 规划中（未实现）：命中率观测与后台预热契约 {#vod-cache-hit-rate-warmup}
+
+本节契约处于规划中（未实现）状态，待落地与真机验收后再转为现状权威，阈值与实测收益届时登记至[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+
+### 10.1 会话级媒体缓存命中率观测
+
+- **精确统计边界**：只统计经过 `CacheDataSource` 的媒体字节。`VodHlsDataSourceFactory` 已将 HLS 清单（`DATA_TYPE_MANIFEST`）与 AES-128 密钥（`DATA_TYPE_DRM`）路由至直连分支，两者绝不进入命中率分母；直播与未启用缓存态不产生计数。
+- **每会话与世代独立归因**：`CacheDataSource.EventListener.onCachedBytesRead` 不携带 `sessionId`、`generation` 或 `DataSpec`，因此每次 `prepareVod()` 必须为当前播放构造绑定不可变 `(sessionId, generation)` 的局部 `CacheDataSource.Factory` 配置与统计接收器，复用底层单例 `SimpleCache` 与只读上游工厂；严禁在并发会话间动态修改共享 Factory 的监听器。写入前强制校验 `generation`，旧世代迟到回调直接丢弃，严禁回退写入全局活跃会话。
+- **命中率计算口径**：指标为会话读取字节命中率，公式写为行内代码 `cachedBytes / (cachedBytes + networkMediaBytes)`；`cachedBytes` 仅累加 `onCachedBytesRead` 的增量读取参数 `cachedBytesRead`，严禁混用缓存总占用 `cacheSizeBytes`。磁盘命中字节由 `CacheDataSource.Factory.setEventListener` 采集；媒体网络字节（`networkMediaBytes`）由仅包裹 `CacheDataSource` 上游的专用 `TransferListener`（`isNetwork == true`）采集，严禁挂在直播与点播共用的 `ScopedHeaderDataSourceFactory` 上。
+- **同会话跨 `generation` 累计**：同一 `sessionId` 内因重解析或故障切线递增 `generation` 时，保留该 `TraceSession` 已确认的磁盘与网络字节累计值；仅匹配当前活跃 `generation` 的回调允许写入，旧世代尾包丢弃。加载线程以 `AtomicLong` 累加，按 `VodTraceRecorder` 的 `sessionId` 与 `generation` 绑定到 `TraceSession.VodCacheSessionMetrics`；纯内存滚动保留，随最近 20 会话淘汰，零磁盘写入，严禁携带 URL、域名、查询串、Token、请求头或签名。
+- **忽略、降级与不完整统计口径**：`onCacheIgnored`（区分 `CACHE_IGNORED_REASON_UNSET_LENGTH` 与 `CACHE_IGNORED_REASON_ERROR`）与 `fallbackUsed` 分别记账，不将 `onCacheIgnored` 等同于应用级故障降级；`fallbackUsed` 仅在 `VodCacheFallbackPolicy` 实际切换纯在线流时置位，不重复计数。触发降级绕过 `CacheDataSource` 后，本次会话标记为统计不完整，诊断摘要命中率展示为 `—` 并标注已降级在线，不拿不完整字节计算百分比。
+- **弹窗展示条件**：`VodPlaybackDiagnosticsDialog`（手机与 TV 共用）在会话摘要行与脱敏导出报告中，展示条件为 `cachedBytes + networkMediaBytes > 0 || ignoredCount > 0 || fallbackUsed`；直播与未启用缓存态零干扰。
+
+### 10.2 SimpleCache 后台预热
+
+- **共享同步初始化与失败边界**：`warmUpAsync(context)` 与正常起播、设置页共用同一同步锁保护的 `getCacheOrNull()` 入口，确保同目录同时只初始化一个 `SimpleCache`；仅捕获 `applicationContext`，严禁持有 `Activity` 或 `View` 引用。初始化成功后不重复执行；任务在进入 `getCacheOrNull()` 前被取消时允许再次触发；一旦 `getCacheOrNull()` 真实初始化失败，沿用第 2.2 节进程周期降级纯在线语义，不再重复建库。
+- **幂等入口与双端触发时机**：`VodMediaCache.warmUpAsync(context)` 通过 `AtomicBoolean` 去重；手机端在首次切入「影视」Tab 或进入点播详情页首帧后、TV 端在进入点播发现页或详情页首帧后，均在页面首帧绘制完成后再投递至后台 IO 线程触发 `getCacheOrNull()`，避免首帧前抢占主线程或 IO；严禁在主线程调用 `getCacheOrNull()`，记录只读预热耗时用于真机验收；纯直播启动与观看路径全程零触发，不影响首页首帧 TTFF。
+
+> [!NOTE] 真机验收待补充
+> 真机验收拆分观测两项指标：应用首页首帧 TTFF 不受预热影响；首次进入点播后的缓存初始化耗时相比冷启动有所改善。未取得真机实测数据前不登记收益数值。
