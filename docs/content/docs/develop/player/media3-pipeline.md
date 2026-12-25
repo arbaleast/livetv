@@ -53,6 +53,8 @@ flowchart TD
 
 `StreamTypeDetector.inferMimeType` 把 `application/vnd.apple.mpegurl` 归一为 HLS MIME。`ProgressiveMediaSourceFactoryHolder.create` 按上表把快速失败集合注入 `NoRetryOnClientErrorPolicy`，直播的 `404` 仍由 Media3 退避重试，点播首次命中 `404` / `410` 即上抛给点播会话裁决。
 
+[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})在明确判定为 HLS 或 Progressive 的点播流上插入 `CacheDataSource`：HLS 经 `VodHlsDataSourceFactory` 仅对 `DATA_TYPE_MEDIA` 启用缓存，清单与 AES-128 Key 直连；Progressive 走同一三层缓存链（`VodUrlValidatingDataSource` → `CacheDataSource` → `ScopedHeaderDataSourceFactory`）；未知流类型 Fail-Closed 直连，直播与 CCTV 4K 解密流保持纯网络直连。
+
 MGTV 签名选源与 `302` 清头见[MGTV 播放接入与 CDN 回源安全]({{< relref "/docs/develop/player/mgtv-playback" >}})，签名与会话刷新见[MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}})，分片解密见[央视直播流本地解密]({{< relref "/docs/develop/player/stream-decrypt" >}})，点播错误裁决见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})。
 
 ## 3. 错误归一、退避重试与世代隔离
@@ -66,6 +68,8 @@ MGTV 签名选源与 `302` 清头见[MGTV 播放接入与 CDN 回源安全]({{< 
 | `onChannelSwitched` | 重置重试预算与源索引，并清空 `retryHandler` 在途消息 |
 
 错误归一只把 Media3 `PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS = 2004` 的原因链解析为 HTTP 状态码，`2001` / `2002` 等其他 Media3 错误码不会被误显示为 HTTP 码；`findInvalidResponseCode` 与 `classifyCause` 均限制 `MAX_CAUSE_DEPTH = 10`，超深原因链按 `UNKNOWN` 收尾。`classifyCause` 将 `SocketTimeoutException` 归为 `TIMEOUT`，`UnknownHostException` / `ConnectException` / 其他 `IOException` 归为 `NETWORK`，`2004` 归为 `SOURCE_PARSING`。重试与阈值基线见[版本基线与运行参数]({{< relref "/docs/reference/parameters#native-playback-threshold-table" >}})。
+
+[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})通过 `NoRetryOnClientErrorPolicy` 对 `Cache.CacheException` 快失败，并由 `VodCacheFallbackPolicy` 按 `currentPosition` 执行单次有界降级纯在线流（`FLAG_IGNORE_CACHE_ON_ERROR` 的 `seenCacheError` 仅绑定单个 `CacheDataSource` 实例，跨请求不会自动持续旁路）；降级后再遇 `Cache.CacheException` 直接上抛 `Fatal`。
 
 ## 4. 扩展挂载点
 

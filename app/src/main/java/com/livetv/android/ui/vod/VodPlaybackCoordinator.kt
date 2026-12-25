@@ -42,6 +42,7 @@ import com.livetv.android.domain.vod.VodWorkLookupSummary
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlayerManager
+import com.livetv.android.media.VodCacheIdentity
 import java.util.concurrent.Executors
 
 /**
@@ -432,7 +433,20 @@ internal class VodPlaybackCoordinator(
                 lineLabel = sourceLabel,
             ),
         )
-        playerManager.playVod(ref, resolver, startPositionMs)
+        playerManager.playVod(
+            ref = ref,
+            resolver = resolver,
+            startPositionMs = startPositionMs,
+            vodCacheIdentity = VodCacheIdentity(
+                siteKey = ref.siteKey,
+                workId = ref.workId,
+                seasonNumber = seasonNumber,
+                episodeNumber = currentEpisodeNumber,
+                providerId = ref.providerId,
+                sourceId = ref.sourceId,
+                episodeId = ref.episodeId,
+            ),
+        )
     }
 
     /**

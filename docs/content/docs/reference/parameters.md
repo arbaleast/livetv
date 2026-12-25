@@ -187,6 +187,18 @@ aliases: ["/docs/develop/parameters"]
 | `POSTER_IO_THREADS` / 海报尺寸规格 | `6` 线程；网格 `w342` / 详情 `w500` | `ui/vod/VodHostWiring` / `data/vod/VodDiscoveryProvider` | 海报复用连接池并发拉取；L1/L1.5 网格降级 `w342` 减小传输体积，L2 详情保留 `w500` |
 {#vod-cache-param-table .wide}
 
+### VOD 磁盘媒体缓存
+
+> 本表参数来自[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})的编码落地，归属 `media/VodMediaCache`、`media/MetadataSanitizingCache`、`media/VodCacheFallbackPolicy` 与 `ui/mobile/MobileSettingsActivity`。
+
+| 参数常量 / 配置 | 当前设定值 | 归属类 / 依赖 | 作用说明 |
+|---|---|---|---|
+| **缓存独占目录** | `cacheDir/vod_media_cache/` | `media/VodMediaCache` | 聚合点播 HLS / Progressive 媒体字节私有缓存目录，不存清单、AES Key、直播流与 `exo_redir` |
+| **容量上限** | 手机 `384 MiB` / TV `192 MiB` | `media/VodMediaCache` | 按设备形态区分的 `LeastRecentlyUsedCacheEvictor` 磁盘容量上限 |
+| **分片淘汰粒度** | `5 MiB`（`5242880` 字节） | `CacheDataSink.DEFAULT_FRAGMENT_SIZE` | `CacheSpan` 最小淘汰粒度；用户清理采用逐 key `removeResource(key)` 并跳过活跃播放 key |
+| **Media3 缓存依赖** | `media3-database:1.4.1`、`media3-datasource:1.4.1` | `app/build.gradle.kts` | 使用 `StandaloneDatabaseProvider` 持久化 `CachedContentIndex` 索引，支持跨进程重启复用 |
+{#vod-media-cache-param-table .wide}
+
 ### 点播播放诊断内存采集
 
 > 本表参数来自[点播数据架构]({{< relref "/docs/develop/data/vod" >}})的播放诊断事件模型，归属 `domain/vod/VodTraceRecorder` 与双端设置弹窗；仅驻留内存，不落盘。

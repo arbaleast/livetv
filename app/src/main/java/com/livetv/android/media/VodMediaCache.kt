@@ -1,0 +1,179 @@
+package com.livetv.android.media
+
+import android.content.Context
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.DatabaseProvider
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.Cache
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import com.livetv.android.util.DeviceUtils
+import java.io.File
+import java.util.UUID
+
+/**
+ * 点播媒体缓存占用与清理结果。
+ *
+ * [bytesBefore] / [bytesAfter] 为清理前后的磁盘占用字节数，
+ * [skippedActiveKeys] 是被活跃播放会话保护而跳过的缓存 key 数。
+ */
+data class VodCacheClearResult(
+    val bytesBefore: Long,
+    val bytesAfter: Long,
+    val skippedActiveKeys: Int,
+) {
+    val clearedBytes: Long get() = (bytesBefore - bytesAfter).coerceAtLeast(0L)
+}
+
+/**
+ * 进程级点播媒体缓存管理器。
+ *
+ * 只在显式访问时惰性初始化一次，目录不可写、锁冲突或索引损坏时记录日志并返回 `null`，
+ * 本进程生命周期内降级为纯在线播放，不反复重试初始化。
+ * 所有公开方法线程安全；调用方应在后台 IO 线程触发初始化与清理。
+ */
+@UnstableApi
+class VodMediaCache internal constructor(
+    private val appContext: Context?,
+    private val cacheDir: File,
+    private val maxBytes: Long,
+    private val injectedCache: Cache? = null,
+    private val databaseProvider: DatabaseProvider? = null,
+) {
+    private val lock = Any()
+    private val activeSessions = HashMap<String, MutableSet<String>>()
+
+    @Volatile
+    private var cache: Cache? = null
+
+    @Volatile
+    private var initializationFailed = false
+
+    /** 测试接缝：允许 Step 3b 注入回环地址安全校验，生产始终为 null。 */
+    @Volatile
+    var urlSafetyCheck: ((String) -> Boolean)? = null
+
+    fun getCacheOrNull(): Cache? {
+        injectedCache?.let { return MetadataSanitizingCache(it) }
+        cache?.let { return it }
+        synchronized(lock) {
+            cache?.let { return it }
+            if (initializationFailed) return null
+            return try {
+                if (!ensureWritableDirectory(cacheDir)) {
+                    initializationFailed = true
+                    null
+                } else {
+                    val provider = databaseProvider ?: appContext?.let { StandaloneDatabaseProvider(it) }
+                    if (provider == null) {
+                        initializationFailed = true
+                        return null
+                    }
+                    val created = SimpleCache(
+                        cacheDir,
+                        LeastRecentlyUsedCacheEvictor(maxBytes),
+                        provider,
+                    )
+                    created.checkInitialization()
+                    MetadataSanitizingCache(created).also { cache = it }
+                }
+            } catch (t: Throwable) {
+                // 目录锁冲突、SQLite 损坏或只读文件系统：本次进程周期不再重试。
+                initializationFailed = true
+                cache?.release()
+                cache = null
+                null
+            }
+        }
+    }
+
+    fun getCacheSpaceBytes(): Long = try {
+        getCacheOrNull()?.cacheSpace ?: 0L
+    } catch (_: Throwable) {
+        0L
+    }
+
+    fun registerActiveSession(): String {
+        val sessionId = UUID.randomUUID().toString()
+        synchronized(lock) {
+            activeSessions[sessionId] = HashSet()
+        }
+        return sessionId
+    }
+
+    fun recordActiveKey(sessionId: String, key: String) {
+        synchronized(lock) {
+            activeSessions.getOrPut(sessionId) { HashSet() }.add(key)
+        }
+    }
+
+    fun unregisterActiveSession(sessionId: String) {
+        synchronized(lock) {
+            activeSessions.remove(sessionId)
+        }
+    }
+
+    /**
+     * 逐 key 清理非活跃缓存；只对单个 key 调用 [Cache.removeResource]，
+     * 绝不对缓存目录或活跃会话资源做递归删除。
+     */
+    fun clearUnusedResources(): VodCacheClearResult {
+        val current = getCacheOrNull() ?: return VodCacheClearResult(0L, 0L, 0)
+        val activeKeys = synchronized(lock) {
+            activeSessions.values.flatten().toSet()
+        }
+        val before = getCacheSpaceBytes()
+        var skipped = 0
+        for (key in current.keys.toList()) {
+            if (key in activeKeys) {
+                skipped++
+                continue
+            }
+            try {
+                current.removeResource(key)
+            } catch (_: Throwable) {
+                // 单个 key 清理失败不影响其余条目。
+            }
+        }
+        val after = getCacheSpaceBytes()
+        return VodCacheClearResult(before, after, skipped)
+    }
+
+    private fun ensureWritableDirectory(dir: File): Boolean {
+        if (dir.exists()) return dir.isDirectory && dir.canWrite()
+        return dir.mkdirs() || (dir.exists() && dir.isDirectory && dir.canWrite())
+    }
+
+    companion object {
+        private const val SUBDIR_NAME = "vod_media_cache"
+        const val DEFAULT_MOBILE_MAX_BYTES = 384L * 1024L * 1024L
+        const val DEFAULT_TV_MAX_BYTES = 192L * 1024L * 1024L
+
+        @Volatile
+        private var instance: VodMediaCache? = null
+
+        fun defaultMaxBytes(isTv: Boolean): Long =
+            if (isTv) DEFAULT_TV_MAX_BYTES else DEFAULT_MOBILE_MAX_BYTES
+
+        fun getInstance(context: Context): VodMediaCache {
+            instance?.let { return it }
+            synchronized(this) {
+                instance?.let { return it }
+                val appContext = context.applicationContext
+                val isTv = runCatching { DeviceUtils.isTvDevice(appContext) }.getOrDefault(false)
+                return VodMediaCache(
+                    appContext = appContext,
+                    cacheDir = File(appContext.cacheDir, SUBDIR_NAME),
+                    maxBytes = defaultMaxBytes(isTv),
+                ).also { instance = it }
+            }
+        }
+
+        /** 测试接缝：Step 3b 注入自定义目录/容量/故障 Cache 后替换进程单例。 */
+        fun installForTesting(manager: VodMediaCache?) {
+            synchronized(this) {
+                instance = manager
+            }
+        }
+    }
+}

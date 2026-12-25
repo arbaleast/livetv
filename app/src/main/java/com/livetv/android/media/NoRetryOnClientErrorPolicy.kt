@@ -3,6 +3,7 @@ package com.livetv.android.media
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.livetv.android.player.RetryPolicy
@@ -34,6 +35,10 @@ class NoRetryOnClientErrorPolicy(
         if (status != null && status in fastFailStatuses) {
             return C.TIME_UNSET
         }
+        // 缓存索引/磁盘读写故障重试不会自愈，按快失败交给上层会话级单次降级处理。
+        if (hasCacheException(loadErrorInfo.exception)) {
+            return C.TIME_UNSET
+        }
         return delegate.getRetryDelayMsFor(loadErrorInfo)
     }
 
@@ -58,6 +63,18 @@ class NoRetryOnClientErrorPolicy(
             depth++
         }
         return null
+    }
+
+    /** 直接抛出或嵌套包装的 [Cache.CacheException]（含 CacheDataSinkException）一律快失败。 */
+    private fun hasCacheException(error: Throwable?): Boolean {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < MAX_CAUSE_DEPTH) {
+            if (current is Cache.CacheException) return true
+            current = current.cause
+            depth++
+        }
+        return false
     }
 
     private companion object {

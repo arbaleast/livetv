@@ -30,6 +30,8 @@ class VodLoopbackServer(
         val host: String,
         val path: String,
         val headers: Map<String, String>,
+        /** 原始查询串（含签名参数），用于签名变更与新鲜度校验。 */
+        val rawQuery: String = "",
     )
 
     /** 一条可编程响应。 */
@@ -79,6 +81,19 @@ class VodLoopbackServer(
     fun requests(): List<Request> = requests.toList()
 
     fun requestCount(path: String): Int = requests.count { it.path == path }
+
+    fun requestsTo(path: String): List<Request> = requests.filter { it.path == path }
+
+    /** 等待至多 [timeoutMs] 毫秒，直到 [predicate] 对已记录请求成立。 */
+    fun awaitRequests(timeoutMs: Long = 8_000L, predicate: (List<Request>) -> Boolean): List<Request> {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val snapshot = requests.toList()
+            if (predicate(snapshot)) return snapshot
+            Thread.sleep(20L)
+        }
+        return requests.toList()
+    }
 
     fun clearRequests() = requests.clear()
 
@@ -134,14 +149,16 @@ class VodLoopbackServer(
             val method = parts.getOrNull(0) ?: "GET"
             val target = parts.getOrNull(1) ?: "/"
             val path = target.substringBefore('?')
-            requests.add(Request(method, headers["host"] ?: "", path, headers.toMap()))
+            val rawQuery = target.substringAfter('?', "").takeIf { it != target }.orEmpty()
+            requests.add(Request(method, headers["host"] ?: "", path, headers.toMap(), rawQuery))
 
             val response = routes[path] ?: Response(404)
             val range = headers["range"]
             val (status, body, extraHeaders) = if (response.status == 206 && !response.ignoreRange && range != null) {
                 sliceRange(body = response.body, range = range, forcedRange = response.contentRange)
             } else if (response.status == 200 && !response.ignoreRange && range != null) {
-                Triple(206, sliceRange(response.body, range, null).second, mapOf("Accept-Ranges" to "bytes"))
+                val sliced = sliceRange(response.body, range, null)
+                Triple(sliced.first, sliced.second, sliced.third)
             } else {
                 Triple(response.status, response.body, emptyMap())
             }

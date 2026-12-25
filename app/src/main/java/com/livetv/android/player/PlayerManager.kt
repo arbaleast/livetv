@@ -17,6 +17,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.effect.GlEffect
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
@@ -50,7 +51,15 @@ import com.livetv.android.media.CctvDecryptDataSourceFactory
 import com.livetv.android.media.CctvNativeDecryptor
 import com.livetv.android.media.NoRetryOnClientErrorPolicy
 import com.livetv.android.media.ScopedHeaderDataSourceFactory
+import com.livetv.android.media.VodCacheIdentity
+import com.livetv.android.media.VodCacheKeyFactory
+import com.livetv.android.media.VodCacheExceptionMatcher
+import com.livetv.android.media.VodCacheFallbackPolicy
+import com.livetv.android.media.VodCacheStreamClassifier
+import com.livetv.android.media.VodHlsDataSourceFactory
+import com.livetv.android.media.VodMediaCache
 import com.livetv.android.media.VodNonRedirectingHttpDataSourceFactory
+import com.livetv.android.media.VodUrlValidatingDataSourceFactory
 import com.livetv.android.util.VideoEnhanceBypassReason
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.VideoEnhancePolicy
@@ -106,6 +115,8 @@ class PlayerManager(
     private val vodUrlSafetyCheckOverride: ((String) -> Boolean)? = null,
     /** 可选自定义 LoadControl；直播路径保持 null（Media3 默认），VOD 播放页注入低首帧配置。 */
     private val loadControl: androidx.media3.exoplayer.LoadControl? = null,
+    /** 测试接缝：Step 3b/单测注入自定义 VodMediaCache（目录、容量、故障 Cache）；生产为 null 走进程单例。 */
+    private val vodMediaCache: VodMediaCache? = null,
 ) {
 
     companion object {
@@ -453,6 +464,13 @@ class PlayerManager(
      */
     private var vodCurrentLineReady: Boolean = false
 
+    /** 当前点播会话的缓存身份；直播链路恒为 null。 */
+    private var vodCacheIdentity: VodCacheIdentity? = null
+    /** 会话级单次媒体缓存降级标记；仅随 start / switchChannel / stop / playVod 复位，markPlaying 绝不复位。 */
+    private val vodCacheFallback = VodCacheFallbackPolicy()
+    /** 当前活跃缓存会话 ID，供清理时跳过活跃 key。 */
+    private var vodCacheSessionId: String? = null
+
     private val adMuteStateMachine = AdMuteStateMachine()
     private val adAudioTapProcessor = AdAudioTapProcessor(adAudioDetector) { signal ->
         retryHandler.post { handleAdAudioSignal(signal) }
@@ -498,6 +516,7 @@ class PlayerManager(
         val oneShotGeneration: Long = -1L,
         val oneShotSessionKey: String? = null,
         val oneShotPlaylistUrl: String? = null,
+        val vodCacheIdentity: VodCacheIdentity? = null,
     )
 
     /**
@@ -594,6 +613,7 @@ class PlayerManager(
         vodOneShotSessionKey = null
         vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
+        resetVodCacheSession()
         if (player == null) {
             enhanceRuntimeTracker.onModeSelected(videoEnhanceMode)
             logCurrentEnhanceRuntime()
@@ -678,6 +698,7 @@ class PlayerManager(
         vodOneShotSessionKey = null
         vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
+        resetVodCacheSession()
         activeVodResolveFuture?.cancel(true)
         activeVodResolveFuture = null
         CctvNativeDecryptor.releaseNativeThreadContext()
@@ -981,6 +1002,7 @@ class PlayerManager(
         vodOneShotSessionKey = null
         vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
+        resetVodCacheSession()
         val generation = generationGate.next()
         // 开启性能会话：世代号与解析代际号同源，切台后的迟到回调按世代号被 Recorder 丢弃。
         // startSession 会自动把上一会话记为 aborted。
@@ -1068,6 +1090,7 @@ class PlayerManager(
         ref: VodEpisodeRef,
         resolver: VodSourceResolver,
         startPositionMs: Long? = null,
+        vodCacheIdentity: VodCacheIdentity? = null,
     ) {
         retryHandler.removeCallbacksAndMessages(null)
         // 同一会话世代内可能再次起播（换线/同源重取/故障转移/5xx 重试），
@@ -1088,6 +1111,9 @@ class PlayerManager(
             // 故障转移/重连会先 stop 清空播放器；VOD 入口必须自行重建，不能依赖直播入口。
             start(null)
         }
+        resetVodCacheSession()
+        this.vodCacheIdentity = vodCacheIdentity
+        vodCacheSessionId = if (vodCacheIdentity != null) cacheManager().registerActiveSession() else null
         vodRef = ref
         vodResolver = resolver
         val generation = generationGate.next()
@@ -1219,6 +1245,7 @@ class PlayerManager(
                     oneShotGeneration = vodOneShotGeneration,
                     oneShotSessionKey = vodOneShotSessionKey,
                     oneShotPlaylistUrl = vodOneShotPlaylistUrl,
+                    vodCacheIdentity = this.vodCacheIdentity,
                 )
                 retryState = RetryPolicy.onChannelSwitched(1)
                 logSink.i(LogTag.PLAYER) {
@@ -1305,6 +1332,22 @@ class PlayerManager(
             if (ready || pos > 0L) controller.notePosition(pos)
         }
         val failedUrl = activeSession?.url.orEmpty()
+        // 媒体缓存异常只降级一次：重建纯在线 MediaSource 并保留已采样续播点；
+        // 降级后再次报错走正常错误路径，不循环重试。
+        if (vodCacheIdentity != null &&
+            vodCacheFallback.onCacheException(VodCacheExceptionMatcher.containsCacheException(error))
+        ) {
+            val resumeMs = player?.currentPosition?.takeIf { it > 0L } ?: controller.resumePositionMs
+            prepareVod(failedUrl, resumeMs, isRetry = true)
+            return
+        }
+        // 降级后的缓存故障不会自愈，直接按终态上抛，避免被归类为网络错误后退避重试循环。
+        if (vodCacheFallback.isFallbackUsed &&
+            VodCacheExceptionMatcher.containsCacheException(error)
+        ) {
+            dispatch(PlaybackEvent.Fatal(mapped))
+            return
+        }
         when (mapped) {
             is PlaybackError.HttpStatus -> when (mapped.code) {
                 // 401/403/410 的同源单次重解析、切线与终态统一由 VodPlaybackFailoverController
@@ -1575,7 +1618,57 @@ class PlayerManager(
             .apply { normalizedMimeType?.let { setMimeType(it) } }
             .build()
         val fastFailStatuses = if (isVod) VOD_FAST_FAIL_HTTP_STATUSES else RetryPolicy.FAST_FAIL_HTTP_STATUSES
+        val streamKind = VodCacheStreamClassifier.classify(url, normalizedMimeType)
+        val vodCache = session?.vodCacheIdentity
+        if (channel == null && isVod && !vodCacheFallback.isFallbackUsed && vodCache != null && streamKind != null) {
+            val manager = cacheManager()
+            val cache = manager.getCacheOrNull()
+            if (cache != null) {
+                val loadErrorPolicy = NoRetryOnClientErrorPolicy(fastFailStatuses = fastFailStatuses)
+                val urlSafetyCheck = vodUrlSafetyCheckOverride
+                    ?: manager.urlSafetyCheck
+                    ?: { candidateUrl -> VodUrlSafetyPolicy.isAllowed(candidateUrl) }
+                val activeKeySink = vodCacheSessionId?.let { sid ->
+                    { key: String -> manager.recordActiveKey(sid, key) }
+                }
+                val keyFactory = VodCacheKeyFactory(streamKind, vodCache, activeKeySink)
+                val cachedFactory = CacheDataSource.Factory()
+                    .setCache(cache)
+                    .setUpstreamDataSourceFactory(dataSourceFactory)
+                    .setCacheKeyFactory(keyFactory)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                if (streamKind == VodCacheStreamClassifier.KIND_HLS) {
+                    val hlsFactory = VodHlsDataSourceFactory(
+                        cachedDataSourceFactory = cachedFactory,
+                        upstreamDataSourceFactory = dataSourceFactory,
+                        requireHttps = true,
+                        urlSafetyCheck = urlSafetyCheck,
+                    )
+                    return HlsMediaSource.Factory(hlsFactory)
+                        .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                        .createMediaSource(mediaItem)
+                }
+                val validatingFactory = VodUrlValidatingDataSourceFactory(
+                    delegate = cachedFactory,
+                    requireHttps = true,
+                    urlSafetyCheck = urlSafetyCheck,
+                )
+                return ProgressiveMediaSource.Factory(validatingFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                    .createMediaSource(mediaItem)
+            }
+        }
+        // 直播、CCTV 4K（channel != null）、降级后或流类型未知：完全保持纯在线链路。
         return ProgressiveMediaSourceFactoryHolder.create(dataSourceFactory, mediaItem, fastFailStatuses)
+    }
+
+    private fun cacheManager(): VodMediaCache = vodMediaCache ?: VodMediaCache.getInstance(appContext)
+
+    private fun resetVodCacheSession() {
+        vodCacheSessionId?.let { cacheManager().unregisterActiveSession(it) }
+        vodCacheSessionId = null
+        vodCacheIdentity = null
+        vodCacheFallback.reset()
     }
 
     // ---------------- 错误与重试调度 ----------------

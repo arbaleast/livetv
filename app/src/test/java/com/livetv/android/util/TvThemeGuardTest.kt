@@ -245,6 +245,15 @@ class TvThemeGuardTest {
             "${mediaRoot}Anime4kCnnGlEffect.kt",
             "${mediaRoot}Anime4kTargetKey.kt",
             "${mediaRoot}CasGlEffect.kt",
+            // Step 3a VodMediaCache 基础设施
+            "${mediaRoot}MetadataSanitizingCache.kt",
+            "${mediaRoot}VodCacheFallbackPolicy.kt",
+            "${mediaRoot}VodCacheIdentity.kt",
+            "${mediaRoot}VodCacheKeyFactory.kt",
+            "${mediaRoot}VodCacheStreamClassifier.kt",
+            "${mediaRoot}VodHlsDataSourceFactory.kt",
+            "${mediaRoot}VodMediaCache.kt",
+            "${mediaRoot}VodUrlValidatingDataSource.kt",
         )
         val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
             .filter { it.startsWith(mediaRoot) }
