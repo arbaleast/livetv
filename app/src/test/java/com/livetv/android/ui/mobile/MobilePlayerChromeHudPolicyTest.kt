@@ -624,8 +624,10 @@ class MobilePlayerChromeHudPolicyTest {
         assertTrue(chrome.contains("android:id=\"@+id/chrome_epg_drawer_panel\""))
         assertTrue(chrome.substringAfter("chrome_epg_drawer_panel").contains("@drawable/bg_cb_drawer_panel"))
 
-        // AC-9: 固定三段 + 同台守卫 + ChannelDrawerAdapter 参数顺序与 TV 分支零破坏
-        assertTrue(controller.contains("ChannelDrawerModel.buildFixedThreeSegments"))
+        // AC-9: 固定双 Tab（央视 / 芒果）+ 同台守卫 + ChannelDrawerAdapter 参数顺序与 TV 分支零破坏
+        assertTrue(controller.contains("ChannelDrawerModel.buildFixedTwoSegments"))
+        assertTrue(controller.contains("ChannelDrawerModel.resolveDefaultTwoTabCategoryId"))
+        assertTrue(controller.contains("ChannelDrawerModel.buildTwoTabRowsCache"))
         assertTrue(controller.contains("shouldCloseDrawerWithoutSwitching"))
         val idxProvider = adapter.indexOf("currentProgramProvider")
         val idxOnClick = adapter.indexOf("onChannelClick: (Channel) -> Unit")

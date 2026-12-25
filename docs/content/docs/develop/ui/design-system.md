@@ -174,7 +174,7 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 | 组件 | 状态入口 | 关键状态契约 |
 |---|---|---|
 | 播放器控制层 | `MobilePlayerChromeController` | 触控轻触显隐；浮层展开期间暂停自动隐藏；进入错误态后自动隐藏计时暂停，恢复播放或切台离开错误态后立即收起错误卡；关闭抽屉、面板与更多层后焦点归还对应入口，详细层级见路由页 |
-| 换台抽屉 | `MobilePlayerChromeController` 与选中分类 | 固定三段分类；无频道分类保留槽位并禁用；非触控端确定键与触控点击都先派发选台再收起，非错误态点击当前频道只收起不重复派发 |
+| 换台抽屉 | `MobilePlayerChromeController` 与选中分类 | 固定双 Tab 分类（央视 / 芒果）与单层胶囊滑块；空分组展示空态不回退“全部”；非触控端确定键与触控点击都先派发选台再收起，非错误态点击当前频道只收起不重复派发 |
 | 更多面板 | `PlayerChromeCapabilities`、`MobilePlayerChromeActionPolicy` | 能力项不足时隐藏入口；广告静音、超分或非默认画面比例任一有效时显示激活点；展开暂停自动隐藏，关闭恢复计时并归还焦点 |
 | 加载层 | `PlayerLoadingRequest`、`PlayerLoadingDebounceController` | 五类场景中 `INITIAL_LOAD`、`CHANNEL_SWITCH`、`RECONNECTING` 立即展示，`BUFFERING` 与 `backgroundLit = true` 延迟确认；展示后保留最短窗口；日志更新不重置防抖；`onStop` 与 `onDestroy` 取消待执行任务 |
 | 错误态 | 播放页错误卡与 `PlaybackState` | 错误卡可见时自动隐藏暂停、焦点不归还主列表；重试、切台恢复播放后收起错误卡并恢复自动隐藏 |
