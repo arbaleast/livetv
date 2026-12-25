@@ -205,9 +205,13 @@ object VodPlaybackDiagnosticsDialog {
             renderSessions()
             Toast.makeText(context, R.string.vod_diag_cleared, Toast.LENGTH_SHORT).show()
         }
+        copyButton.isAllCaps = false
+        clearButton.isAllCaps = false
+        closeButton.isAllCaps = false
         val dialog = AlertDialog.Builder(context)
             .setView(root)
             .create()
+        dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         dialog.setCanceledOnTouchOutside(true)
         dialog.setOnDismissListener { onDismiss?.invoke() }
         closeButton.setOnClickListener { dialog.dismiss() }

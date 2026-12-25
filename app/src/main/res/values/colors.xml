@@ -239,6 +239,14 @@
     <color name="cb_vod_seek_thumb_stroke">#99000000</color>
     <color name="cb_vod_seek_preview_bg">#CC12161C</color>
     <color name="cb_vod_seek_preview_stroke">#24FFFFFF</color>
+    <!-- 手机端统一深炭弹窗与开关独立语义 Token -->
+    <color name="mobile_dialog_surface">#FF1A1E26</color>
+    <color name="mobile_dialog_stroke">#24FFFFFF</color>
+    <color name="mobile_dialog_input_bg">#FF12161C</color>
+    <color name="mobile_dialog_btn_secondary">#26FFFFFF</color>
+    <color name="mobile_dialog_btn_danger">#FFD94B4B</color>
+    <color name="mobile_switch_track_off">#33FFFFFF</color>
+    <color name="mobile_switch_thumb_off">#CCB8C2CC</color>
     <color name="cb_drawer_segment_disabled_text">@color/palette_cb_drawer_segment_disabled_text</color>
     <color name="cb_drawer_playing_bg">@color/palette_cb_drawer_playing_bg</color>
     <color name="cb_drawer_playing_stroke">@color/palette_cb_drawer_playing_stroke</color>

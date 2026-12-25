@@ -231,3 +231,33 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 - 沿用 `MobileSettingsActivity` 的 `@color/mobile_background`、`bg_settings_card`、`mobile_card_background`、`mobile_card_stroke` 与 `item_settings_value_row` 等既有样式与行模板；双页布局零硬编码十六进制色值与裸 `sp`，遵守 `ac2a` 守卫。
 - 规划独立语义色 Token：`mobile_cache_bar_vod`（可回收低饱和冰蓝）、`mobile_cache_bar_vod_active`（活跃高饱和冰蓝）、`mobile_cache_bar_poster`、`mobile_cache_bar_metadata`、`mobile_cache_bar_track`（暗轨）、`mobile_cache_fab_bg`（深灰悬浮胶囊）等；严禁改动既有 `cb_*` 定义，守住 `TvThemeGuardTest` 的 `ac2c` 守卫，手机端不引用 `tv_*`。
 - `MobileCacheManagementActivity` 与 `MobileVodCacheDetailActivity` 须登记 `TvThemeGuardTest` 的 `allowedMobile` 白名单；精确色值与尺寸在落地验收后登记至[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+
+## 8. 手机端统一弹窗与表单控件契约
+
+手机端原生弹窗与设置页表单控件已统一收敛至深炭卡片视觉体系，同时保持电视端既有焦点链与弹窗零回归。
+
+### 8.1 统一弹窗组件与三类形态（`MobileAppDialogs`）
+
+`ui/mobile/MobileAppDialogs.kt` 以 `MobileUpdateDialog` 的透明窗口与深炭圆角卡片（与 `bg_settings_card`、`bg_mobile_update_dialog` 同源表面与描边）为视觉基准，基于 `material:1.12.0` 与 `AppCompat`，统一替代手机端分散调用的 `android.app.AlertDialog` 与 `androidx.appcompat.app.AlertDialog`：
+
+- **单选列表（`showSingleChoiceSheet`）**：用于 `MobileSettingsActivity` 的“加载动图样式”“直播画质增强”“点播画质增强”等单选场景；使用 `bg_mobile_bottom_sheet.xml`，包含顶部抓手条、标题、选项高亮选中态与右侧勾选标记，点选即生效并自动收起。
+- **二次确认（`showConfirm`）**：用于 `MobileCacheManagementActivity` 与 `MobileVodCacheDetailActivity` 的全部清理、单来源清理与调小上限确认弹窗；使用居中深炭卡片 `bg_mobile_dialog_card.xml`，包含标题、说明文案与底部等宽双胶囊按钮（次操作 `bg_mobile_dialog_btn_secondary.xml` + 主操作 `bg_mobile_dialog_btn_primary.xml` 或危险操作 `bg_mobile_dialog_btn_danger.xml`）。
+- **表单输入（`showForm` / `createRoundedInput`）**：用于 `MobileSettingsActivity` 的“TMDB 数据源”配置编辑器；以深色圆角输入框（`bg_mobile_dialog_input.xml`）替代系统默认下划线 `EditText`，内置 `ScrollView` 与 `SOFT_INPUT_ADJUST_RESIZE` 适配，保留提交前输入校验拦截与错误提示。
+- **清理冗余入口**：已移除 `MobileSettingsActivity` 中未再使用的 `showVodCacheClearDialog()` 与 `clearVodCache()` 死代码。
+
+### 8.2 双端共用与电视端零回归边界
+
+- **双端共用诊断弹窗（`VodPlaybackDiagnosticsDialog`）**：已去除系统 `AlertDialog` 默认外框（透明窗口背景）并为底部三枚操作按钮关闭 `isAllCaps`，保持深炭圆角一致；未改动既有 D-Pad `requestFocus()` 焦点链，未在类内引入 `isTvDevice` 分支。
+- **电视端独立弹窗保持不变**：`TvUpdateDialog` 与仅电视端可见的 `VodMetadataSettingsDialog` 未纳入手机端视觉改造范围。
+
+### 8.3 非弹窗设置控件与语义 Token
+
+- **语义色值与资源**：在 `colors.xml` 新增 `mobile_dialog_surface`、`mobile_dialog_stroke`、`mobile_dialog_input_bg`、`mobile_dialog_btn_secondary`、`mobile_dialog_btn_danger`、`mobile_switch_track_off`、`mobile_switch_thumb_off`，配套 `bg_mobile_dialog_*`、`bg_mobile_bottom_sheet.xml` 与 `color_mobile_switch_track.xml` / `color_mobile_switch_thumb.xml`。
+- **`item_settings_switch_row.xml`**：`SwitchCompat` 已绑定 `app:trackTint="@color/color_mobile_switch_track"` 与 `app:thumbTint="@color/color_mobile_switch_thumb"`，与深炭卡片体系一致。
+- **`item_settings_value_row.xml`**：行背景使用 `?attr/selectableItemBackground`，配合父级 `bg_settings_card` 容器的 `clipToOutline = true` 保持圆角裁剪边界，按压涟漪不溢出圆角。
+
+### 8.4 守卫约束与后续收口
+
+- `MobileAppDialogs.kt` 已登记至 `TvThemeGuardTest` 中 `ac2c` 的 `allowedMobile` 白名单。
+- 严禁修改 `colors.xml` 中受 `ac2c` 保护的既有手机主题 Token；全部新增与修改的布局与主题 XML 严禁硬编码十六进制色值或裸 `sp` 字号。
+- `MobileMainActivity` 中 5 处 `BuildConfig.DEBUG` 调试弹窗列为 P2 后续顺手收口项，不阻塞本轮 P0 与 P1 落地。

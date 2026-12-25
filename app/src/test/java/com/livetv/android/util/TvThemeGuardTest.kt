@@ -272,6 +272,7 @@ class TvThemeGuardTest {
             "${mobileRoot}MobilePlayerChromeController.kt",
             "${mobileRoot}MobilePlayerChromePolicy.kt",
             "${mobileRoot}MobilePlayerLoadingOverlay.kt",
+            "${mobileRoot}MobileAppDialogs.kt",
         )
         val touchedMobile = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
             .filter { it.startsWith(mobileRoot) && it !in allowedMobile }
