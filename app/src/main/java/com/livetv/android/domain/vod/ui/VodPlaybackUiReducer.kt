@@ -152,6 +152,11 @@ object VodPlaybackUiReducer {
     /** 归约播放事件。切集或退出后上一会话的迟到事件一律丢弃，不提前清除新会话遮罩。 */
     fun reduce(state: VodPlaybackUiState, event: VodPlaybackEvent): VodPlaybackUiState {
         if (isStale(state, event)) return state
+        // FATAL 为严格终态：仅新会话 LoadStarted 或明确 Ended 可离开；迟到 Ready / FirstFrame / Retrying 不得清除错误态。
+        if (state.view == VodPlaybackViewState.FATAL &&
+            event !is VodPlaybackEvent.LoadStarted &&
+            event !is VodPlaybackEvent.Ended
+        ) return state
         return when (event) {
             is VodPlaybackEvent.LoadStarted -> initial(event.sessionGeneration)
 

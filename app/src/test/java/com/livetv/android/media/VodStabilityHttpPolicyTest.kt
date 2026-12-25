@@ -100,8 +100,9 @@ class VodStabilityHttpPolicyTest {
                 302, true, safety, setOf("a.example.test")
             ),
         )
-        // 直播分支：白名单外拒绝，白名单内明文回源例外保留
-        assertNull(
+        // 直播分支：允许跳转到白名单外，但专用头在下一跳清空；白名单内明文回源例外保留
+        assertEquals(
+            "https://evil.example.test/v",
             VodRedirectGuard.resolve(
                 "https://a.example.test/i", "https://evil.example.test/v", 302, false, null, setOf("a.example.test")
             )

@@ -4,6 +4,8 @@ import com.livetv.android.domain.vod.VodAutoDecisionReason
 import com.livetv.android.domain.vod.VodAutoDecisionStatus
 import com.livetv.android.domain.vod.VodAutoSourceCandidate
 import com.livetv.android.domain.vod.VodAutoSourceSelector
+import com.livetv.android.domain.vod.VodCancellationHandle
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodCircuitBreaker
 import com.livetv.android.domain.vod.VodCircuitLayer
 import com.livetv.android.domain.vod.VodEpisodeRef
@@ -17,7 +19,9 @@ import com.livetv.android.domain.vod.VodSiteGenerationTracker
 import com.livetv.android.domain.vod.VodSourceQualityStore
 import com.livetv.android.domain.vod.VodTraceRecorder
 import com.livetv.android.domain.vod.VodTraceStage
+import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
+import java.util.concurrent.CopyOnWriteArrayList
 
 fun interface VodPreparationCancellable {
     fun cancel()
@@ -25,6 +29,9 @@ fun interface VodPreparationCancellable {
 
 fun interface VodPreparationHandle {
     fun cancel()
+
+    /** 语义化取消入口，等价于 [cancel]。 */
+    fun discard() = cancel()
 }
 
 /** 可注入调度抽象；生产可换成线程池，单测使用假时钟/任务队列。 */
@@ -34,13 +41,27 @@ interface VodPreparationScheduler {
 }
 
 /** 单次准备令牌；取消后准备工作必须尽快停止且不提交结果。 */
-class VodPreparationToken {
+class VodPreparationToken : VodCancellationHandle {
     @Volatile
-    var isCancelled: Boolean = false
+    override var isCancelled: Boolean = false
         private set
 
+    private val closeHandlers = CopyOnWriteArrayList<() -> Unit>()
+
     fun cancel() {
+        if (isCancelled) return
         isCancelled = true
+        closeHandlers.forEach { runCatching { it() } }
+        closeHandlers.clear()
+    }
+
+    /** 注册阻塞资源关闭钩子；令牌已取消时立即执行。 */
+    override fun registerClose(handler: () -> Unit) {
+        if (isCancelled) {
+            runCatching { handler() }
+        } else {
+            closeHandlers.add(handler)
+        }
     }
 }
 
@@ -144,6 +165,7 @@ class VodCandidatePreparationCoordinator(
     private var policyStamp: String = ""
     private var startedAtMs: Long = 0L
     private var finished: Boolean = false
+    private var traceContext: VodTraceContext? = null
     @Volatile
     private var requestSeq: Long = 0L
     private var deadlineTimer: VodPreparationCancellable? = null
@@ -158,6 +180,7 @@ class VodCandidatePreparationCoordinator(
         episodeRef: VodEpisodeRef,
         candidates: List<VodAutoSourceCandidate>,
         policyStamp: String,
+        traceContext: VodTraceContext? = null,
         onOutcome: (VodPreparationOutcome) -> Unit,
     ): VodPreparationHandle {
         val now = clockMs()
@@ -184,6 +207,7 @@ class VodCandidatePreparationCoordinator(
             this.policyStamp = policyStamp
             startedAtMs = now
             finished = false
+            this.traceContext = traceContext
             deadlineTimer = null
             upgradeTimer = null
             this.onOutcome = onOutcome
@@ -232,13 +256,16 @@ class VodCandidatePreparationCoordinator(
             policyStamp = stamp,
         )
         val token = state.token ?: return
+        val trace = synchronized(lock) { traceContext }
         scheduler.execute {
-            if (token.isCancelled || requestSeq != requestId ||
-                !generationTracker.isCurrent(state.key.siteKey, requestGeneration)
-            ) {
-                return@execute
+            VodControlCancellation.withScope(VodControlCancellation.Scope(token = token, trace = trace)) {
+                if (token.isCancelled || requestSeq != requestId ||
+                    !generationTracker.isCurrent(state.key.siteKey, requestGeneration)
+                ) {
+                    return@withScope
+                }
+                onPrepared(requestId, key, token, preparer.prepare(request, token))
             }
-            onPrepared(requestId, key, token, preparer.prepare(request, token))
         }
     }
 
@@ -298,6 +325,8 @@ class VodCandidatePreparationCoordinator(
                     siteKey = key.siteKey,
                     durationMs = (now - startedAtMs).coerceAtLeast(0L),
                     droppedReason = "prepared",
+                    sessionId = traceContext?.sessionId,
+                    generation = traceContext?.generation,
                 )
             }
             if (!safe) {
@@ -318,6 +347,8 @@ class VodCandidatePreparationCoordinator(
             siteKey = key.siteKey,
             droppedReason = reason,
             durationMs = elapsedMs.coerceAtLeast(0L),
+            sessionId = traceContext?.sessionId,
+            generation = traceContext?.generation,
         )
     }
 
@@ -368,6 +399,8 @@ class VodCandidatePreparationCoordinator(
                     siteKey = selected.key().siteKey,
                     droppedReason = "winner",
                     durationMs = elapsed,
+                    sessionId = traceContext?.sessionId,
+                    generation = traceContext?.generation,
                 )
                 onOutcome(
                     VodPreparationOutcome.Success(
@@ -388,6 +421,8 @@ class VodCandidatePreparationCoordinator(
                 siteKey = siteKey,
                 droppedReason = decision.reason.name.lowercase(),
                 durationMs = (nowMs - startedAtMs).coerceAtLeast(0L),
+                sessionId = traceContext?.sessionId,
+                generation = traceContext?.generation,
             )
             onOutcome(VodPreparationOutcome.Failure(decision.reason, generation))
         }
@@ -449,6 +484,8 @@ class VodCandidatePreparationCoordinator(
                 siteKey = siteKey,
                 droppedReason = "cancelled",
                 durationMs = (clockMs() - startedAtMs).coerceAtLeast(0L),
+                sessionId = traceContext?.sessionId,
+                generation = traceContext?.generation,
             )
             onOutcome(VodPreparationOutcome.Discarded(gen))
         }

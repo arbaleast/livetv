@@ -63,7 +63,7 @@ class VodMediaHooksTest {
 
     // 2) VodRedirectGuard：302 落点的 VOD/直播双分支行为判定
     @Test
-    fun `vod redirect guard blocks insecure hops and keeps live host whitelist`() {
+    fun `vod redirect guard blocks insecure hops and only uses live host whitelist for headers`() {
         val safety: (String) -> Boolean = { VodUrlSafetyPolicy.isAllowed(it) }
         assertNull(VodRedirectGuard.resolve("https://a.example.test/i", "/x", 200, true, safety, emptySet()))
         assertNull(VodRedirectGuard.resolve("https://a.example.test/i", "", 302, true, safety, emptySet()))
@@ -77,7 +77,8 @@ class VodMediaHooksTest {
             "https://cdn.example.test/x",
             VodRedirectGuard.resolve("https://a.example.test/i", "https://cdn.example.test/x", 302, true, safety, setOf("a.example.test")),
         )
-        assertNull(
+        assertEquals(
+            "https://evil.example.test/x",
             VodRedirectGuard.resolve("https://a.example.test/i", "https://evil.example.test/x", 302, false, null, setOf("a.example.test"))
         )
         assertEquals(
@@ -214,14 +215,13 @@ class VodMediaHooksTest {
         assertFalse(VodHttpRangeCodec.skipFully(short, 10L))
     }
 
-    // 4) 直播零回归契约：PlayerManager 直播分支保持 DefaultHttpDataSource，VOD 用非跟随工厂
+    // 4) 重定向契约：VOD 与带 Host 白名单的直播动态源都使用非自动跟随工厂
     @Test
     fun `player manager keeps live datasource and wires non redirecting factory for vod`() {
         val pm = source("src/main/java/com/livetv/android/player/PlayerManager.kt")
-        assertTrue(pm.contains("VodNonRedirectingHttpDataSourceFactory(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)"))
-        assertTrue(pm.contains("baseFactory.setAllowCrossProtocolRedirects(false)"))
-        assertTrue(pm.contains("setAllowCrossProtocolRedirects(true)"))
+        assertTrue(pm.contains("VodNonRedirectingHttpDataSourceFactory("))
         assertTrue(pm.contains("requireHttps = isVod"))
+        assertTrue(pm.contains("setAllowCrossProtocolRedirects(true)"))
         assertTrue(pm.contains("VodUrlSafetyPolicy.isAllowed(candidateUrl)"))
         assertTrue(pm.contains("VOD_FAST_FAIL_HTTP_STATUSES"))
     }

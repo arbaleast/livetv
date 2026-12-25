@@ -8,6 +8,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
@@ -33,6 +34,7 @@ import com.livetv.android.domain.perf.PlaybackPerfRecorder
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodPlaybackFailoverController
+import com.livetv.android.domain.vod.VodFatalFailure
 import com.livetv.android.domain.vod.VodPlaybackStatus
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodBackAction
@@ -55,6 +57,7 @@ import com.livetv.android.player.PlayerManager
 import com.livetv.android.player.PlayerManagerListener
 import com.livetv.android.ui.mobile.ChromeMode
 import com.livetv.android.ui.mobile.MobilePlayerChromeController
+import com.livetv.android.ui.mobile.MobilePlayerChromePolicy
 import com.livetv.android.ui.mobile.PlayerChromeCapabilities
 import com.livetv.android.ui.player.VideoEnhanceUiText
 import com.livetv.android.ui.shared.PlayerGestureCapabilities
@@ -104,6 +107,7 @@ class VodPlayerActivity : AppCompatActivity() {
     private var currentIndex: Int = 0
     private var selectedSegmentIndex: Int = 0
     private var sessionGeneration: Long = 0L
+    private var lastFatalFailure: VodFatalFailure? = null
     private var state: VodPlaybackUiState = VodPlaybackUiReducer.initial(0L)
     private var lastRenderedView: VodPlaybackViewState? = null
     private var progressJob: Job? = null
@@ -309,7 +313,11 @@ class VodPlayerActivity : AppCompatActivity() {
                     chrome.setPlaying(state.isPlaying)
                 }
                 is PlaybackState.Error -> {
-                    val handled = coordinator.handlePlaybackError(playback.error, playback.fatal)
+                    val handled = coordinator.handlePlaybackError(
+                        error = playback.error,
+                        fatal = playback.fatal,
+                        generation = sessionGeneration,
+                    )
                     if (playback.fatal && !handled) {
                         dispatch(
                             VodPlaybackEvent.Fatal(
@@ -373,7 +381,13 @@ class VodPlayerActivity : AppCompatActivity() {
                 override fun onAction(action: PlayerAction) {
                     when (action) {
                         PlayerAction.PlayPause -> playerManager.togglePlayPause()
-                        PlayerAction.Reload -> playCurrent()
+                        PlayerAction.Reload -> {
+                            if (coordinator.hasTerminalFailure()) {
+                                coordinator.retryCurrentFromFatalError()
+                            } else {
+                                playCurrent()
+                            }
+                        }
                         is PlayerAction.SetVideoEnhance -> applyVodVideoEnhanceMode(action.mode)
                         else -> Unit
                     }
@@ -454,17 +468,18 @@ class VodPlayerActivity : AppCompatActivity() {
             offlineProvider = ::isNetworkOffline,
             callbacks = object : VodPlaybackCoordinator.Callbacks {
                 override fun onStatusChanged(status: VodPlaybackStatus) = applyPlaybackStatus(status)
-                override fun onFatalError(reason: String) {
+                override fun onFatalError(reason: String, failure: VodFatalFailure) {
                     runOnUiThread {
+                        lastFatalFailure = failure
                         dispatch(
                             VodPlaybackEvent.Fatal(
                                 sessionGeneration,
-                                StreamResolveError.UNSUPPORTED_SOURCE,
+                                failure.error,
                             ),
                         )
                         binding.universalLoadingOverlay.clear()
                         binding.vodBufferCapsule.visibility = View.GONE
-                        chrome.showError(reason, showRetry = true)
+                        chrome.showError(fatalMessage(failure), showRetry = true)
                     }
                 }
 
@@ -678,6 +693,9 @@ class VodPlayerActivity : AppCompatActivity() {
     private fun applyWindowInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.vodPlayerRoot) { _, insets ->
             chrome.applyCutoutInsets(insets)
+            if (::gestureController.isInitialized) {
+                gestureController.updateWindowInsets(insets)
+            }
             val safe = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
             )
@@ -811,6 +829,8 @@ class VodPlayerActivity : AppCompatActivity() {
 
                 override fun onToggleLockHint() = chrome.onSingleTapWhileLocked()
 
+                override fun onLockedDragIntercepted() = chrome.onLockedDragIntercepted()
+
                 override fun onTogglePlayPause() {
                     playerManager.togglePlayPause()
                     binding.vodPlayerView.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
@@ -824,7 +844,11 @@ class VodPlayerActivity : AppCompatActivity() {
                     chrome.showHudMeter(MobilePlayerChromeController.HudIcon.VOLUME, percent)
                 }
 
-                override fun onDragEnded() = chrome.hideHudDelayed(MobilePlayerChromeController.HUD_METER_FADE_DELAY_MS)
+                override fun onVerticalAdjustmentStarted() {
+                    chrome.hideControls()
+                }
+
+                override fun onDragEnded() = chrome.hideHudDelayed(MobilePlayerChromePolicy.HUD_METER_FADE_DELAY_MS)
 
                 override fun onSeekPreview(
                     targetPositionMs: Long,
@@ -978,6 +1002,7 @@ class VodPlayerActivity : AppCompatActivity() {
     private fun resetPlaybackSession(generation: Long) {
         playerPlaybackState = Player.STATE_IDLE
         sessionGeneration = generation
+        lastFatalFailure = null
         diagnosticBuffer.startSession(generation)
         seekBufferingLogVisible = false
         seekDiagnosticBuffer.clear()
@@ -989,6 +1014,40 @@ class VodPlayerActivity : AppCompatActivity() {
         chrome.setVodProgress(positionMs = null, durationMs = null)
         dispatch(VodPlaybackEvent.LoadStarted(generation))
     }
+
+    /** 弹窗文案统一来自 strings.xml：主因为归一后的真实故障，次要文案仅在无备选自动换源时追加。 */
+    private fun fatalMessage(failure: VodFatalFailure): String {
+        val primary = getString(primaryErrorRes(failure.error, failure.causeClass))
+        return if (failure.noAlternative) {
+            primary + "\n" + getString(R.string.vod_error_no_alternative)
+        } else {
+            primary
+        }
+    }
+
+    private fun fatalMessageFromError(error: StreamResolveError?): String {
+        val failure = lastFatalFailure
+        return if (failure != null && failure.error == error) {
+            fatalMessage(failure)
+        } else {
+            getString(primaryErrorRes(error, null))
+        }
+    }
+
+    private fun primaryErrorRes(error: StreamResolveError?, causeClass: String?): Int =
+        when (causeClass) {
+            "media_timeout", "timeout" -> R.string.vod_error_reason_timeout
+            "network_timeout" -> R.string.vod_error_reason_network_timeout
+            else -> when (error) {
+                StreamResolveError.HTTP_FORBIDDEN -> R.string.vod_error_reason_forbidden
+                StreamResolveError.HTTP_NOT_FOUND -> R.string.vod_error_reason_not_found
+                StreamResolveError.HTTP_RATE_LIMITED -> R.string.vod_error_reason_rate_limited
+                StreamResolveError.PARSE_ERROR -> R.string.vod_error_reason_parse
+                StreamResolveError.AUTH_UNAVAILABLE -> R.string.vod_error_reason_auth
+                StreamResolveError.UNSUPPORTED_SOURCE -> R.string.vod_error_reason_unsupported
+                StreamResolveError.NETWORK_ERROR, null -> R.string.vod_error_reason_network
+            }
+        }
 
     private fun syncHeaderAndTransport() {
         // 顶栏作品/季/集保持稳定，故障切换期间不闪烁。
@@ -1163,7 +1222,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 binding.vodEndedPanel.visibility = View.GONE
                 setUpNextCardVisible(false)
                 if (viewChanged) {
-                    chrome.showError(VodRetryTextPolicy.textFor(state.fatalError))
+                    chrome.showError(fatalMessageFromError(state.fatalError))
                 }
             }
             VodPlaybackViewState.ENDED -> {
@@ -1221,6 +1280,9 @@ class VodPlayerActivity : AppCompatActivity() {
             previousState = lastUpNextState,
         )
         lastUpNextState = upNext
+        if (isNormalPlaying && ::coordinator.isInitialized) {
+            coordinator.maybePrefetchNextEpisode(state.positionMs ?: 0L, state.durationMs ?: 0L)
+        }
         val obstructed = chrome.isUpNextObstructed()
         val shouldShow = com.livetv.android.domain.vod.ui.VodUpNextCountdownPolicy.shouldDisplayCard(upNext, obstructed) && hasNext
         if (shouldShow) {

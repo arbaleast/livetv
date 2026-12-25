@@ -102,4 +102,17 @@ class VodSeekDiagnosticsTest {
             buffer.lines(),
         )
     }
+
+    @Test
+    fun `repeated completion for same task replaces row in place`() {
+        val buffer = VodSeekDiagnosticBuffer()
+        buffer.onLoadStarted(VodSeekLoadKind.VIDEO, 301L)
+        buffer.onLoadCompleted(VodSeekLoadKind.VIDEO, 2_048L, 320L, 301L)
+        buffer.onLoadCompleted(VodSeekLoadKind.VIDEO, 2_048L, 320L, 301L)
+
+        assertEquals(
+            listOf("视频分片加载完成 (2KB, 320ms)"),
+            buffer.lines(),
+        )
+    }
 }

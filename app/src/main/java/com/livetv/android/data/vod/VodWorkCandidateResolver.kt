@@ -18,6 +18,8 @@ import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSeasonAvailabilityResult
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceContext
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.VodWorkLookupSummary
@@ -327,6 +329,7 @@ class VodWorkCandidateResolver(
             seasonNumber = seasonNum,
             expectedTitleByNumber = request.expectedTitleByNumber,
             forceRefresh = request.forceRefresh,
+            trace = VodControlCancellation.currentTrace(),
         )
 
         val listener: (SeasonProgressSnapshot) -> Unit = { snap ->
@@ -364,6 +367,7 @@ class VodWorkCandidateResolver(
         seasonNumber: Int,
         expectedTitleByNumber: Map<Int, String>,
         forceRefresh: Boolean,
+        trace: VodTraceContext? = null,
     ): InFlightSeasonQuery {
         if (!forceRefresh) {
             inFlightQueries[cacheKey]?.let { return it }
@@ -405,48 +409,55 @@ class VodWorkCandidateResolver(
         var remaining = applicableSites.size
 
         for ((siteIdx, siteKey, loader) in applicableSites) {
+            val scope = VodControlCancellation.current()
             siteExecutor.execute {
-                val siteStartedMs = clockMs()
-                val siteResult = try {
-                    querySingleSite(
-                        siteIdx = siteIdx,
-                        siteKey = siteKey,
-                        loader = loader,
-                        queries = queries,
-                        year = year,
-                        seriesYear = seriesYear,
-                        verifiedAliases = verifiedAliases,
-                        mediaType = mediaType,
-                        seasonNumber = seasonNumber,
-                        expectedTitleByNumber = expectedTitleByNumber,
-                    )
-                } catch (_: Throwable) {
-                    SiteQueryResult(siteKey = siteKey, succeeded = false, droppedReason = "exception")
-                }
-                VodTraceRecorder.record(
-                    stage = VodTraceStage.B,
-                    siteKey = siteKey,
-                    durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
-                    droppedReason = siteResult.droppedReason
-                        ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
-                )
-                var progressToEmit: SeasonProgressSnapshot? = null
-                var finalOutcome: SeasonQueryOutcome? = null
-
-                synchronized(lock) {
-                    if (siteResult.succeeded) {
-                        completedSites += siteResult.siteKey
-                        availableEpisodes.addAll(siteResult.availableEpisodes)
-                        allEntries.addAll(siteResult.entries)
-                        if (siteResult.hasUnmappedSourceEntries) {
-                            hasUnmapped = true
-                        }
-                    } else {
-                        failedSites += siteResult.siteKey
+                VodControlCancellation.withScope(scope) {
+                    if (scope?.isCancelled == true) return@withScope
+                    val siteStartedMs = clockMs()
+                    val siteResult = try {
+                        querySingleSite(
+                            siteIdx = siteIdx,
+                            siteKey = siteKey,
+                            loader = loader,
+                            queries = queries,
+                            year = year,
+                            seriesYear = seriesYear,
+                            verifiedAliases = verifiedAliases,
+                            mediaType = mediaType,
+                            seasonNumber = seasonNumber,
+                            expectedTitleByNumber = expectedTitleByNumber,
+                        )
+                    } catch (_: Throwable) {
+                        SiteQueryResult(siteKey = siteKey, succeeded = false, droppedReason = "exception")
                     }
-                    created.siteResults.add(siteResult)
-                    collectDeliveries(created, siteResult)
-                    remaining -= 1
+                    if (scope?.isCancelled == true) return@withScope
+                    VodTraceRecorder.record(
+                        stage = VodTraceStage.B,
+                        siteKey = siteKey,
+                        durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
+                        droppedReason = siteResult.droppedReason
+                            ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
+                        sessionId = trace?.sessionId,
+                        generation = trace?.generation,
+                    )
+                    var progressToEmit: SeasonProgressSnapshot? = null
+                    var finalOutcome: SeasonQueryOutcome? = null
+
+                    synchronized(lock) {
+                        if (siteResult.succeeded) {
+                            completedSites += siteResult.siteKey
+                            availableEpisodes.addAll(siteResult.availableEpisodes)
+                            allEntries.addAll(siteResult.entries)
+                            if (siteResult.hasUnmappedSourceEntries) {
+                                hasUnmapped = true
+                            }
+                        } else {
+                            failedSites += siteResult.siteKey
+                        }
+                        created.siteResults.add(siteResult)
+                        collectDeliveries(created, siteResult)
+                        remaining -= 1
+                    }
                     val isComplete = remaining == 0 && failedSites.isEmpty()
                     val snapshot = SeasonProgressSnapshot(
                         availableEpisodes = availableEpisodes.toSet(),
@@ -469,7 +480,6 @@ class VodWorkCandidateResolver(
                             siteDroppedReasons = reasons,
                         )
                     }
-                }
 
                 progressToEmit?.let { snap ->
                     for (listener in created.listeners) {
@@ -487,6 +497,7 @@ class VodWorkCandidateResolver(
                         inFlightQueries.remove(cacheKey, created)
                         created.future.complete(outcome)
                     }
+                }
                 }
             }
         }
@@ -756,6 +767,7 @@ class VodWorkCandidateResolver(
         onFirstCandidateMeta: ((candidate: VodPlayCandidate, fromCache: Boolean) -> Unit)? = null,
         generation: Long = 0L,
         onStartupEvent: ((com.livetv.android.domain.vod.ui.VodStartupEvent) -> Unit)? = null,
+        trace: VodTraceContext? = null,
     ) {
         val lookupStartMs = clockMs()
         val queries = listOfNotNull(
@@ -868,6 +880,8 @@ class VodWorkCandidateResolver(
                             siteKey = siteKey,
                             durationMs = 0L,
                             droppedReason = "${reason}_cache_hit",
+                            sessionId = trace?.sessionId,
+                            generation = trace?.generation,
                         )
                     }
                     // 命中有效候选缓存：同步回调缓存候选立即起播。
@@ -885,6 +899,7 @@ class VodWorkCandidateResolver(
                         seasonNumber = seasonNum,
                         expectedTitleByNumber = emptyMap(),
                         forceRefresh = false,
+                        trace = trace,
                     )
                     attachSubscriber(
                         refreshQuery,
@@ -908,6 +923,7 @@ class VodWorkCandidateResolver(
             seasonNumber = seasonNum,
             expectedTitleByNumber = emptyMap(),
             forceRefresh = request.forceRefresh,
+            trace = trace,
         )
         // 必须先挂候选订阅（含已完成站点回放），再挂完成监听：保证候选回调总在 onAllCompleted 之前。
         attachSubscriber(
@@ -919,27 +935,33 @@ class VodWorkCandidateResolver(
         val completedOnce = java.util.concurrent.atomic.AtomicBoolean(false)
         val timeoutTask = timeoutScheduler.schedule(
             {
-                if (!completedOnce.compareAndSet(false, true)) return@schedule
-                inFlightQueries.remove(cacheKey, inFlight)
-                val snap = inFlight.latestSnapshot
-                val partialEntries = inFlight.siteResults.toList().flatMap { it.entries }
-                val partialIndex = VodEpisodePlayableIndex.build(partialEntries, sitePriority)
-                val partialCandidates = candidatesForIndex(partialIndex, targetKey, fallbackKey)
-                val completedSites = snap?.completedSites.orEmpty()
-                val failedSites = snap?.failedSites.orEmpty() +
-                    sitePriority.filter { it !in completedSites && catalogLoaderProvider(it) != null }
-                runCatching {
-                    onAllCompleted(
-                        VodWorkLookupSummary(
-                            candidates = partialCandidates,
-                            playableIndex = partialIndex,
-                            completedSites = completedSites,
-                            failedSites = failedSites,
-                            isComplete = false,
-                            cacheHit = false,
-                        ),
-                    )
+                val (snap, siteResultsSnapshot) = synchronized(inFlight.lock) {
+                    if (!completedOnce.compareAndSet(false, true)) return@schedule
+                    inFlightQueries.remove(cacheKey, inFlight)
+                    inFlight.latestSnapshot to ArrayList(inFlight.siteResults)
                 }
+                val completedSites = snap?.completedSites.orEmpty()
+                val fallbackSummary = VodWorkLookupSummary(
+                    candidates = emptyList(),
+                    playableIndex = VodEpisodePlayableIndex.build(emptyList(), sitePriority),
+                    completedSites = completedSites,
+                    failedSites = snap?.failedSites.orEmpty() +
+                        sitePriority.filter { it !in completedSites && catalogLoaderProvider(it) != null },
+                    isComplete = false,
+                    cacheHit = false,
+                )
+                val summary = try {
+                    val partialEntries = siteResultsSnapshot.flatMap { it.entries }
+                    val partialIndex = VodEpisodePlayableIndex.build(partialEntries, sitePriority)
+                    val partialCandidates = candidatesForIndex(partialIndex, targetKey, fallbackKey)
+                    fallbackSummary.copy(
+                        candidates = partialCandidates,
+                        playableIndex = partialIndex,
+                    )
+                } catch (_: Throwable) {
+                    fallbackSummary
+                }
+                runCatching { onAllCompleted(summary) }
             },
             stageBTimeoutMs.coerceAtLeast(1L),
             java.util.concurrent.TimeUnit.MILLISECONDS,

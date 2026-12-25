@@ -6,9 +6,11 @@ import android.os.Looper
 import android.os.SystemClock
 import com.livetv.android.data.vod.VodLocalLibraryStore
 import com.livetv.android.data.vod.VodPreparationOutcome
+import com.livetv.android.data.vod.VodPreparationHandle
 import com.livetv.android.data.vod.VodWorkLookupRequest
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.NoOpLogSink
+import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.VodAutoSourceCandidate
 import com.livetv.android.domain.vod.VodAutoSourceSelector
 import com.livetv.android.domain.vod.VodEpisode
@@ -16,7 +18,9 @@ import com.livetv.android.domain.vod.VodEpisodeKey
 import com.livetv.android.domain.vod.VodEpisodeNumberMatcher
 import com.livetv.android.domain.vod.VodEpisodePlayableIndex
 import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodFirstFrameWatchdog
 import com.livetv.android.domain.vod.VodFailoverDecision
+import com.livetv.android.domain.vod.VodFatalFailure
 import com.livetv.android.domain.vod.VodKeys
 import com.livetv.android.domain.vod.VodLineCandidate
 import com.livetv.android.domain.vod.VodMatchStatus
@@ -37,6 +41,7 @@ import com.livetv.android.domain.vod.VodSourceResolver
 import com.livetv.android.domain.vod.VodTimelineContinuityAction
 import com.livetv.android.domain.vod.VodTtffRecorder
 import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodWorkLookupSummary
 import com.livetv.android.domain.vod.VodWorkSummary
@@ -181,7 +186,7 @@ internal class VodPlaybackCoordinator(
 
     interface Callbacks {
         fun onStatusChanged(status: VodPlaybackStatus)
-        fun onFatalError(reason: String)
+        fun onFatalError(reason: String, failure: VodFatalFailure = VodFatalFailure(reason))
         fun onEpisodeStarted(index: Int, episode: VodEpisode)
         fun onPlaybackSessionStarted(generation: Long)
         fun onStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {}
@@ -195,6 +200,9 @@ internal class VodPlaybackCoordinator(
     }
     @Volatile
     private var activeLookupFuture: java.util.concurrent.Future<*>? = null
+    private var activeLookupToken: com.livetv.android.data.vod.VodPreparationToken? = null
+    @Volatile
+    private var pendingPreparation: VodPreparationHandle? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val sessionPlanner = VodProgressivePlaybackPlanner()
     private val ttffRecorder = VodTtffRecorder(
@@ -217,13 +225,23 @@ internal class VodPlaybackCoordinator(
     private var refetchGeneration: Long = 0L
     private var playStartedAtMs: Long = 0L
     private var firstFrameWatchdog: Runnable? = null
+    private val firstFrameWatchdogState = VodFirstFrameWatchdog(
+        currentEpisodeIndex = { currentIndex },
+        isCurrentSession = { session -> sessionPlanner.isCurrent(session) },
+        hasTerminalFailure = { terminalFailure != null },
+        onTimeout = { generation -> failoverController.onFirstFrameFailed(generation = generation) },
+    )
     private var traceSessionId: String? = null
+    private var firstFrameLocked: Boolean = false
+    private var terminalFailure: VodFatalFailure? = null
 
     private val surface = object : VodPlaybackSurface {
         override fun currentPositionMs(): Long = positionProvider()
         override fun currentDurationMs(): Long? = durationProvider()
 
         override fun cancelPendingPreparations() {
+            discardPendingPreparations()
+            playerManager.clearVodMediaItems()
             playerManager.stop()
         }
 
@@ -321,12 +339,20 @@ internal class VodPlaybackCoordinator(
             )
         }
 
+        override fun requireUserConfirm(reason: String, failure: VodFatalFailure) {
+            terminalCleanup(reason, failure)
+        }
+
         override fun requireUserConfirm(reason: String) {
-            callbacks.onFatalError(reason)
+            requireUserConfirm(reason, VodFatalFailure(reason))
+        }
+
+        override fun reportFatal(reason: String, failure: VodFatalFailure) {
+            terminalCleanup(reason, failure)
         }
 
         override fun reportFatal(reason: String) {
-            callbacks.onFatalError(reason)
+            reportFatal(reason, VodFatalFailure(reason))
         }
     }
 
@@ -342,20 +368,40 @@ internal class VodPlaybackCoordinator(
         failoverController.setStatusListener { status ->
             callbacks.onStatusChanged(status)
         }
+        playerManager.onVodPrepareStarted = { generation ->
+            mainHandler.post {
+                if (sessionPlanner.isCurrent(generation) && terminalFailure == null) {
+                    scheduleFirstFrameWatchdog(currentIndex, generation)
+                }
+            }
+        }
     }
 
     fun currentEpisodeIndex(): Int = currentIndex
 
     fun currentEpisode(): VodEpisode? = ordered.getOrNull(currentIndex)
 
+    private val appContext: Context = context.applicationContext
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private val nextEpisodePrefetcher = com.livetv.android.media.VodNextEpisodePrefetcher()
+    private var activeVodResolver: VodSourceResolver? = null
+    private var activeVodCacheIdentity: VodCacheIdentity? = null
+    private var activeVodEpisodeRef: VodEpisodeRef? = null
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun startEpisode(index: Int, startPositionMs: Long? = null) {
         if (index !in ordered.indices) return
+        nextEpisodePrefetcher.cancel()
+        cancelFirstFrameWatchdog()
+        discardPendingPreparations()
         flushPlayedDuration()
         statsTracker.resetForNewPlayback(resetTotal = true)
         currentIndex = index
         resolvedEpisodeCandidates = emptyList()
         progressiveSessionActive = false
         hasRenderedFirstFrame = false
+        firstFrameLocked = false
+        terminalFailure = null
         lineCandidates = emptyList()
         activeLineIndex = -1
         refetchGeneration = 0L
@@ -404,7 +450,6 @@ internal class VodPlaybackCoordinator(
         }
 
         activeEpisodeRef = resolvedRef
-        scheduleFirstFrameWatchdog(index)
         callbacks.onStartupEvent(
             com.livetv.android.domain.vod.ui.VodStartupEvent.DirectParseStarted(
                 generation = session,
@@ -433,18 +478,26 @@ internal class VodPlaybackCoordinator(
                 lineLabel = sourceLabel,
             ),
         )
+        val cacheIdentity = VodCacheIdentity(
+            siteKey = ref.siteKey,
+            workId = ref.workId,
+            seasonNumber = seasonNumber,
+            episodeNumber = currentEpisodeNumber,
+            providerId = ref.providerId,
+            sourceId = ref.sourceId,
+            episodeId = ref.episodeId,
+        )
+        activeVodEpisodeRef = ref
+        activeVodResolver = resolver
+        activeVodCacheIdentity = cacheIdentity
         playerManager.playVod(
             ref = ref,
             resolver = resolver,
             startPositionMs = startPositionMs,
-            vodCacheIdentity = VodCacheIdentity(
-                siteKey = ref.siteKey,
-                workId = ref.workId,
-                seasonNumber = seasonNumber,
-                episodeNumber = currentEpisodeNumber,
-                providerId = ref.providerId,
-                sourceId = ref.sourceId,
-                episodeId = ref.episodeId,
+            vodCacheIdentity = cacheIdentity,
+            traceContext = VodTraceContext(
+                sessionId = traceSessionId,
+                generation = session.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             ),
         )
     }
@@ -472,35 +525,50 @@ internal class VodPlaybackCoordinator(
             seriesYear = if (seasonNumber >= 2 && seasonAirYear != null) work.year else null,
             verifiedAliases = verifiedAliases,
         )
+        activeLookupToken?.cancel()
+        val lookupToken = com.livetv.android.data.vod.VodPreparationToken()
+        activeLookupToken = lookupToken
+        val lookupTrace = VodTraceContext(
+            sessionId = traceSessionId,
+            generation = session.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+        )
         activeLookupFuture?.cancel(true)
         activeLookupFuture = lookupExecutor.submit {
-            val outcome = runCatching {
-                VodHostWiring.workCandidateResolver().resolveProgressive(
-                    request = request,
-                    onCandidateReady = { candidate, _ ->
-                        mainHandler.post { handleProgressiveCandidate(session, index, resumeMs, candidate) }
-                    },
-                    onAllCompleted = { summary ->
-                        mainHandler.post { handleProgressiveCompleted(session, index, resumeMs, summary) }
-                    },
-                    onFirstCandidateMeta = { candidate, fromCache ->
-                        mainHandler.post {
-                            if (sessionPlanner.isCurrent(session) && currentIndex == index) {
-                                val label = candidate.displayName.trim()
-                                    .ifBlank { readableSourceDisplayName(candidate.siteKey) }
-                                ttffRecorder.onFirstCandidate(label, fromCache)
+            val outcome = com.livetv.android.domain.vod.VodControlCancellation.withScope(
+                com.livetv.android.domain.vod.VodControlCancellation.Scope(
+                    token = lookupToken,
+                    trace = lookupTrace,
+                ),
+            ) {
+                runCatching {
+                    VodHostWiring.workCandidateResolver().resolveProgressive(
+                        request = request,
+                        onCandidateReady = { candidate, _ ->
+                            mainHandler.post { handleProgressiveCandidate(session, index, resumeMs, candidate) }
+                        },
+                        onAllCompleted = { summary ->
+                            mainHandler.post { handleProgressiveCompleted(session, index, resumeMs, summary) }
+                        },
+                        onFirstCandidateMeta = { candidate, fromCache ->
+                            mainHandler.post {
+                                if (sessionPlanner.isCurrent(session) && currentIndex == index) {
+                                    val label = candidate.displayName.trim()
+                                        .ifBlank { readableSourceDisplayName(candidate.siteKey) }
+                                    ttffRecorder.onFirstCandidate(label, fromCache)
+                                }
                             }
-                        }
-                    },
-                    generation = session,
-                    onStartupEvent = { event ->
-                        mainHandler.post {
-                            if (sessionPlanner.isCurrent(session) && currentIndex == index) {
-                                callbacks.onStartupEvent(event)
+                        },
+                        generation = session,
+                        trace = lookupTrace,
+                        onStartupEvent = { event ->
+                            mainHandler.post {
+                                if (sessionPlanner.isCurrent(session) && currentIndex == index) {
+                                    callbacks.onStartupEvent(event)
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
             outcome.onFailure { error ->
                 if (error is InterruptedException || error is java.util.concurrent.CancellationException) {
@@ -515,7 +583,11 @@ internal class VodPlaybackCoordinator(
                             droppedReason = "metadata_failed",
                             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
                         )
-                        callbacks.onFatalError("片源解析异常，请稍后重试")
+                        val message = "片源解析异常，请稍后重试"
+                        terminalCleanup(
+                            message,
+                            VodFatalFailure(message, StreamResolveError.PARSE_ERROR, "parse_error", noAlternative = true),
+                        )
                     }
                 }
             }
@@ -576,7 +648,10 @@ internal class VodPlaybackCoordinator(
                 } else {
                     decision.reason
                 }
-                callbacks.onFatalError(message)
+                terminalCleanup(
+                    message,
+                    VodFatalFailure(message, StreamResolveError.NETWORK_ERROR, "metadata_failed", noAlternative = true),
+                )
             }
             else -> Unit
         }
@@ -597,6 +672,7 @@ internal class VodPlaybackCoordinator(
     ) {
         if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
         hasRenderedFirstFrame = false
+        firstFrameLocked = false
         activeEpisodeRef = candidate.episodeRef
         val failedKeys = sessionPlanner.failedCandidateKeys()
         val autoCandidates = resolvedEpisodeCandidates
@@ -604,7 +680,6 @@ internal class VodPlaybackCoordinator(
             .map { toAutoCandidate(it) }
         val firstAuto = toAutoCandidate(candidate)
         failoverController.beginPlayback(firstAuto, autoCandidates, durationProvider())
-        scheduleFirstFrameWatchdog(index)
         startVodPlayback(
             ref = candidate.episodeRef,
             resolver = timedResolver(candidate.siteKey, session),
@@ -652,8 +727,51 @@ internal class VodPlaybackCoordinator(
         }
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun maybePrefetchNextEpisode(positionMs: Long, durationMs: Long) {
+        val nextIndex = currentIndex + 1
+        val hasNext = nextIndex in ordered.indices
+        val currentIdentity = activeVodCacheIdentity ?: return
+        val resolver = activeVodResolver ?: return
+        val nextEpisode = if (hasNext) ordered[nextIndex] else return
+        val nextEpisodeNumber = VodEpisodeNumberMatcher.resolveEpisodeNumber(
+            rawTitle = nextEpisode.title,
+            expectedSeasonNumber = seasonNumber,
+        ) ?: (nextIndex + 1)
+        val nextRef = nextEpisode.ref
+        val nextIdentity = VodCacheIdentity(
+            siteKey = nextRef.siteKey,
+            workId = nextRef.workId,
+            seasonNumber = seasonNumber,
+            episodeNumber = nextEpisodeNumber,
+            providerId = nextRef.providerId,
+            sourceId = nextRef.sourceId,
+            episodeId = nextRef.episodeId,
+        )
+        val shouldTrigger = com.livetv.android.media.VodNextEpisodePrefetchPolicy.shouldTrigger(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            hasNextInSameSeason = hasNext,
+            isUnmeteredNetwork = com.livetv.android.media.VodNextEpisodePrefetchPolicy.isUnmeteredNetwork(appContext),
+            isCacheFallbackUsed = playerManager.snapshotVodCacheProjection()?.context?.isFallbackUsed == true,
+            alreadyTriggeredForEpisode = nextEpisodePrefetcher.hasTriggered(nextIdentity),
+        )
+        if (!shouldTrigger) return
+        nextEpisodePrefetcher.schedulePrefetch(
+            currentIdentity = currentIdentity,
+            nextRef = nextRef,
+            nextIdentity = nextIdentity,
+            resolver = resolver,
+            upstreamFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory(),
+            cacheManager = com.livetv.android.media.VodMediaCache.getInstance(appContext),
+        )
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun release() {
+        nextEpisodePrefetcher.release()
         cancelFirstFrameWatchdog()
+        discardPendingPreparations()
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
             sessionId = traceSessionId,
@@ -662,18 +780,17 @@ internal class VodPlaybackCoordinator(
             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
         )
         sessionPlanner.cancelSession()
+        activeLookupToken?.cancel()
+        activeLookupToken = null
         activeLookupFuture?.cancel(true)
         activeLookupFuture = null
         lookupExecutor.shutdownNow()
     }
 
-    private fun scheduleFirstFrameWatchdog(episodeIndex: Int) {
+    private fun scheduleFirstFrameWatchdog(episodeIndex: Int, session: Long) {
         cancelFirstFrameWatchdog()
-        val generation = failoverController.currentGeneration()
-        val task = Runnable {
-            if (currentIndex != episodeIndex) return@Runnable
-            failoverController.onFirstFrameFailed(generation = generation)
-        }
+        if (!firstFrameWatchdogState.start(episodeIndex, session)) return
+        val task = Runnable { firstFrameWatchdogState.fire() }
         firstFrameWatchdog = task
         mainHandler.postDelayed(task, FIRST_FRAME_TIMEOUT_MS)
     }
@@ -681,6 +798,51 @@ internal class VodPlaybackCoordinator(
     private fun cancelFirstFrameWatchdog() {
         firstFrameWatchdog?.let { mainHandler.removeCallbacks(it) }
         firstFrameWatchdog = null
+        firstFrameWatchdogState.cancel()
+    }
+
+    private fun discardPendingPreparations() {
+        pendingPreparation?.discard()
+        pendingPreparation = null
+        activeLookupToken?.cancel()
+        activeLookupToken = null
+        activeLookupFuture?.cancel(true)
+        activeLookupFuture = null
+    }
+
+    /** 严格终态：取消看门狗、取消在途 B/C 准备并停播清列，最后记录真实故障并通知 UI。 */
+    private fun terminalCleanup(reason: String, failure: VodFatalFailure) {
+        if (terminalFailure != null) return
+        terminalFailure = failure
+        firstFrameWatchdogState.onTerminalFailure()
+        cancelFirstFrameWatchdog()
+        discardPendingPreparations()
+        playerManager.clearVodMediaItems()
+        playerManager.stop()
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = traceSessionId,
+            siteKey = activeEpisodeRef?.siteKey,
+            errorClass = failure.causeClass ?: "network_error",
+            droppedReason = failure.terminalReason,
+            durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
+        )
+        callbacks.onFatalError(reason, failure)
+    }
+
+    /** 手动点击失败弹窗「重试」：清除单源负缓存与当前会话跳过集，以新世代重起播。 */
+    fun hasTerminalFailure(): Boolean = terminalFailure != null
+
+    fun retryCurrentFromFatalError() {
+        cancelFirstFrameWatchdog()
+        discardPendingPreparations()
+        playerManager.clearVodMediaItems()
+        playerManager.stop()
+        terminalFailure = null
+        failoverController.clearCurrentLineNegativeCache()
+        failoverController.resetSessionAttempts()
+        val index = currentIndex
+        startEpisode(index, startPositionMs = activeResumeMs)
     }
 
     /** 跨集自动连播：借助 `selectNextEpisodeCandidates()` 实现当前提供者缺集时无缝跨源。 */
@@ -692,17 +854,21 @@ internal class VodPlaybackCoordinator(
     }
 
     /** 「换一条」：仅跳过当前会话候选，不写全局负缓存；耗尽时进入终态提示「暂无其他可用线路」。 */
-    fun skipCurrentLine(): VodFailoverDecision = failoverController.skipCurrentCandidate(
-        positionMs = positionProvider(),
-        newDurationMs = durationProvider(),
-        timelineEvidenceVerified = true,
-    ).also {
-        VodTraceRecorder.record(
-            stage = VodTraceStage.E,
-            sessionId = traceSessionId,
-            siteKey = activeEpisodeRef?.siteKey,
-            droppedReason = "skip_line",
-        )
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun skipCurrentLine(): VodFailoverDecision {
+        nextEpisodePrefetcher.cancel()
+        return failoverController.skipCurrentCandidate(
+            positionMs = positionProvider(),
+            newDurationMs = durationProvider(),
+            timelineEvidenceVerified = true,
+        ).also {
+            VodTraceRecorder.record(
+                stage = VodTraceStage.E,
+                sessionId = traceSessionId,
+                siteKey = activeEpisodeRef?.siteKey,
+                droppedReason = "skip_line",
+            )
+        }
     }
 
     fun clearNotice() = failoverController.clearNotice()
@@ -739,7 +905,14 @@ internal class VodPlaybackCoordinator(
      * 处理播放错误；返回 true 表示已由渐进式候选池接管（等待慢源接力或已上报终态），
      * 宿主不得再派发 Fatal 覆盖加载/切源等待态。
      */
-    fun handlePlaybackError(error: PlaybackError, fatal: Boolean = false): Boolean {
+    fun handlePlaybackError(
+        error: PlaybackError,
+        fatal: Boolean = false,
+        generation: Long = activeSession,
+    ): Boolean {
+        if (generation <= 0L || !sessionPlanner.isCurrent(generation) || terminalFailure != null) {
+            return false
+        }
         statsTracker.onPlaybackError()
         if (fatal && progressiveSessionActive && !hasRenderedFirstFrame) {
             val session = activeSession
@@ -752,7 +925,10 @@ internal class VodPlaybackCoordinator(
                     }
                     VodProgressiveDecision.AwaitMoreSources -> return true
                     is VodProgressiveDecision.NoPlayableSource -> {
-                        callbacks.onFatalError(decision.reason)
+                        terminalCleanup(
+                            decision.reason,
+                            VodFatalFailure(decision.reason, StreamResolveError.NETWORK_ERROR, "metadata_empty", noAlternative = true),
+                        )
                         return true
                     }
                     else -> Unit
@@ -806,6 +982,7 @@ internal class VodPlaybackCoordinator(
                 newDurationMs = durationProvider(),
                 timelineEvidenceVerified = false,
                 nowMs = clockMs(),
+                generation = generation,
             ),
         )
         return false
@@ -820,9 +997,12 @@ internal class VodPlaybackCoordinator(
     }
 
     fun onFirstFrameRendered() {
+        if (firstFrameLocked || terminalFailure != null) return
+        firstFrameLocked = true
         cancelFirstFrameWatchdog()
         statsTracker.onFirstFrame()
         hasRenderedFirstFrame = true
+        firstFrameWatchdogState.onFirstFrame()
         ttffRecorder.onFirstFrameRendered()
         failoverController.observeTimeToFirstFrame((clockMs() - playStartedAtMs).coerceAtLeast(0L))
         VodTraceRecorder.record(
@@ -855,6 +1035,7 @@ internal class VodPlaybackCoordinator(
     fun onReady() {
         statsTracker.setOffline(false)
         statsTracker.onPlaybackReady()
+        firstFrameWatchdogState.onReady()
         syncLinesFromManager()
     }
 
@@ -864,8 +1045,11 @@ internal class VodPlaybackCoordinator(
         failoverController.commitObservation(VodQualityOutcome.SUCCESS)
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun onHostStopped() {
+        nextEpisodePrefetcher.cancel()
         cancelFirstFrameWatchdog()
+        discardPendingPreparations()
         flushPlayedDuration()
         saveProgress(positionProvider())
         statsTracker.onHostStopped()
@@ -934,19 +1118,33 @@ internal class VodPlaybackCoordinator(
             generation = siteGeneration,
             sessionKey = sessionKey,
         )
-        VodHostWiring.prepareAutoSource(ref, candidates) { outcome ->
-            if (outcome is VodPreparationOutcome.Success) {
-                playerManager.configureVodOneShot(
-                    handoff = VodHostWiring.oneShotManifestHandoff,
-                    generation = outcome.generation,
-                    sessionKey = VodKeys.sessionKey(
-                        ref,
-                        outcome.candidate.providerId,
-                        VodHostWiring.policyStampFor(ref.siteKey),
-                    ),
-                )
-            }
-        }
+        val prepHandle = VodHostWiring.prepareAutoSource(
+            ref = ref,
+            candidates = candidates,
+            onOutcome = { outcome ->
+                if (outcome is VodPreparationOutcome.Success) {
+                    playerManager.configureVodOneShot(
+                        handoff = VodHostWiring.oneShotManifestHandoff,
+                        generation = outcome.generation,
+                        sessionKey = VodKeys.sessionKey(
+                            ref,
+                            outcome.candidate.providerId,
+                            VodHostWiring.policyStampFor(ref.siteKey),
+                        ),
+                    )
+                }
+            },
+            traceContext = VodTraceContext(
+                sessionId = traceSessionId,
+                generation = activeSession.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+            ),
+        )
+        beginPreparation(prepHandle)
+    }
+
+    private fun beginPreparation(handle: VodPreparationHandle?) {
+        pendingPreparation?.discard()
+        pendingPreparation = handle
     }
 
     private fun readableSourceDisplayName(siteKey: String): String = when (siteKey.trim().lowercase()) {

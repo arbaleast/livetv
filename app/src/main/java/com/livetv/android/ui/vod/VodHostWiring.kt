@@ -59,6 +59,8 @@ import com.livetv.android.domain.vod.VodSiteRegistry
 import com.livetv.android.domain.vod.VodSourceQualityStore
 import com.livetv.android.domain.vod.VodSourceResolver
 import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodControlCancellation
+import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.io.ByteArrayOutputStream
@@ -393,6 +395,9 @@ object VodHostWiring {
      */
     private val candidatePreparer = VodCandidatePreparer { request, token ->
         if (token.isCancelled) return@VodCandidatePreparer null
+        val trace = VodControlCancellation.currentTrace()
+        val cancelScope = VodControlCancellation.Scope(token = token, trace = trace)
+        VodControlCancellation.withScope(cancelScope) {
         val started = SystemClock.elapsedRealtime()
         val targetRef = request.episodeRef.copy(
             providerId = request.candidate.providerId,
@@ -407,6 +412,8 @@ object VodHostWiring {
                     errorClass = resolved.error.traceErrorClass(),
                     droppedReason = "resolve_failed",
                     durationMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
+                    sessionId = trace?.sessionId,
+                    generation = trace?.generation,
                 )
                 return@VodCandidatePreparer null
             }
@@ -417,6 +424,8 @@ object VodHostWiring {
                 siteKey = targetRef.siteKey,
                 droppedReason = "cancelled",
                 durationMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
+                sessionId = trace?.sessionId,
+                generation = trace?.generation,
             )
             return@VodCandidatePreparer null
         }
@@ -427,6 +436,8 @@ object VodHostWiring {
                 siteKey = targetRef.siteKey,
                 droppedReason = "unsafe_url",
                 durationMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
+                sessionId = trace?.sessionId,
+                generation = trace?.generation,
             )
             return@VodCandidatePreparer null
         }
@@ -438,6 +449,7 @@ object VodHostWiring {
             finalPlaylistUrl = prefetched?.second,
             resolveLatencyMs = (SystemClock.elapsedRealtime() - started).coerceAtLeast(0L),
         )
+        }
     }
 
     private fun StreamResolveError.traceErrorClass(): String = when (this) {
@@ -471,13 +483,16 @@ object VodHostWiring {
         ref: VodEpisodeRef,
         candidates: List<VodAutoSourceCandidate>,
         onOutcome: (VodPreparationOutcome) -> Unit,
+        traceContext: VodTraceContext? = null,
     ) = candidatePreparationCoordinator.start(
         ref,
         candidates,
         policyStampFor(ref.siteKey),
-    ) { outcome ->
-        android.os.Handler(android.os.Looper.getMainLooper()).post { onOutcome(outcome) }
-    }
+        onOutcome = { outcome ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post { onOutcome(outcome) }
+        },
+        traceContext = traceContext,
+    )
 
     private fun prefetchManifest(
         url: String,

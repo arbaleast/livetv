@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.ColorInfo
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -25,7 +26,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.livetv.android.domain.logging.LogSanitizer
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
@@ -190,6 +193,7 @@ class PlayerManager(
 
     /** 独立的重试调度器（不复用主线程默认 Handler）。 */
     private val retryHandler = Handler(Looper.getMainLooper())
+    private val playbackTaskToken = Any()
 
     private var player: ExoPlayer? = null
     private var videoEnhanceMode: VideoEnhanceMode = VideoEnhanceMode.OFF
@@ -205,6 +209,9 @@ class PlayerManager(
 
     /** VOD 起播诊断事件回调与当前请求世代（仅 VOD 会话使用，主线程派发）。 */
     var onVodStartupEvent: ((com.livetv.android.domain.vod.ui.VodStartupEvent) -> Unit)? = null
+
+    /** 播放源解析完成、真正进入 [prepareVod] 时回调，携带 VOD 会话世代号；用于首帧看门狗起算。 */
+    var onVodPrepareStarted: ((Long) -> Unit)? = null
     @Volatile
     private var vodStartupGeneration: Long = 0L
     @Volatile
@@ -255,7 +262,7 @@ class PlayerManager(
             }
             if (activeSession?.isVod == true && vodStartupGeneration > 0L) {
                 val gen = vodStartupGeneration
-                retryHandler.post {
+                postPlaybackTask {
                     onVodStartupEvent?.invoke(
                         com.livetv.android.domain.vod.ui.VodStartupEvent.FirstFrameRendered(gen),
                     )
@@ -272,7 +279,7 @@ class PlayerManager(
             val gen = vodStartupGeneration
             when (mediaLoadData.dataType) {
                 C.DATA_TYPE_MANIFEST -> {
-                    retryHandler.post {
+                    postPlaybackTask {
                         onVodStartupEvent?.invoke(
                             com.livetv.android.domain.vod.ui.VodStartupEvent.HlsManifestLoaded(
                                 generation = gen,
@@ -289,7 +296,7 @@ class PlayerManager(
                             C.TRACK_TYPE_AUDIO -> com.livetv.android.domain.vod.ui.VodMediaTrackKind.AUDIO
                             else -> com.livetv.android.domain.vod.ui.VodMediaTrackKind.UNKNOWN
                         }
-                        retryHandler.post {
+                        postPlaybackTask {
                             onVodStartupEvent?.invoke(
                                 com.livetv.android.domain.vod.ui.VodStartupEvent.MediaDataLoaded(
                                     generation = gen,
@@ -351,7 +358,7 @@ class PlayerManager(
             }
             if (activeSession?.isVod == true && vodStartupGeneration > 0L) {
                 val gen = vodStartupGeneration
-                retryHandler.post {
+                postPlaybackTask {
                     onVodStartupEvent?.invoke(
                         com.livetv.android.domain.vod.ui.VodStartupEvent.DecoderInitialized(
                             generation = gen,
@@ -440,6 +447,7 @@ class PlayerManager(
         }
     @Volatile
     private var activeVodResolveFuture: java.util.concurrent.Future<*>? = null
+    private var activeVodResolveToken: com.livetv.android.data.vod.VodPreparationToken? = null
 
     /** 会话代际号：切台时递增，用于丢弃过期的解析结果。 */
     private val generationGate = SessionGenerationGate()
@@ -468,6 +476,7 @@ class PlayerManager(
 
     /** 当前点播会话的缓存身份；直播链路恒为 null。 */
     private var vodCacheIdentity: VodCacheIdentity? = null
+    private var vodTraceContext: com.livetv.android.domain.vod.VodTraceContext? = null
     /** 会话级单次媒体缓存降级标记；仅随 start / switchChannel / stop / playVod 复位，markPlaying 绝不复位。 */
     private val vodCacheFallback = VodCacheFallbackPolicy()
     /** 当前活跃缓存会话 ID，供清理时跳过活跃 key。 */
@@ -475,7 +484,7 @@ class PlayerManager(
 
     private val adMuteStateMachine = AdMuteStateMachine()
     private val adAudioTapProcessor = AdAudioTapProcessor(adAudioDetector) { signal ->
-        retryHandler.post { handleAdAudioSignal(signal) }
+        postPlaybackTask { handleAdAudioSignal(signal) }
     }
     private var volumeFadeRunnable: Runnable? = null
     private val adMuteTickRunnable = object : Runnable {
@@ -669,8 +678,7 @@ class PlayerManager(
      * `onStop` 之后再次 `onStart` 会重新创建播放器实例（符合 Android 生命周期预期）。
      */
     fun stop() {
-        retryHandler.removeCallbacksAndMessages(null)
-        volumeFadeRunnable = null
+        cancelPendingPlaybackTasks()
         generationGate.next()
         resetAdMuteState(AdMuteStateMachine.Event.Stopped)
         onPlayerChanged?.invoke(null)
@@ -701,6 +709,8 @@ class PlayerManager(
         vodOneShotPlaylistUrl = null
         vodCurrentLineReady = false
         resetVodCacheSession()
+        activeVodResolveToken?.cancel()
+        activeVodResolveToken = null
         activeVodResolveFuture?.cancel(true)
         activeVodResolveFuture = null
         CctvNativeDecryptor.releaseNativeThreadContext()
@@ -712,6 +722,11 @@ class PlayerManager(
             perfTraceId = 0L
         }
         dispatch(PlaybackEvent.Released)
+    }
+
+    /** VOD 终态清理：清空在列的媒体项，避免.stop()后迟到的首帧或错误回调。 */
+    fun clearVodMediaItems() {
+        player?.clearMediaItems()
     }
 
     /** 销毁后台解析线程池，应在 `Activity.onDestroy()` 调用。 */
@@ -764,13 +779,41 @@ class PlayerManager(
 
     private fun resetAdMuteState(event: AdMuteStateMachine.Event) {
         retryHandler.removeCallbacks(adMuteTickRunnable)
+        volumeFadeRunnable?.let { retryHandler.removeCallbacks(it) }
+        volumeFadeRunnable = null
         val prev = adMuteStateMachine.state
         val next = adMuteStateMachine.onEvent(event)
+        player?.volume = next.targetVolume
         if (prev != next) {
             logSink.i(LogTag.AD_KWS) {
                 "adMute state=${prev.status}->${next.status} vol=${prev.targetVolume}->${next.targetVolume}"
             }
             emitState()
+        }
+    }
+
+    /** 投递可被 [cancelPendingPlaybackTasks] 统一取消的播放/重试任务，不触碰广告静音 tick。 */
+    private fun postPlaybackTask(delayMs: Long = 0L, task: Runnable) {
+        retryHandler.postAtTime(
+            task,
+            playbackTaskToken,
+            android.os.SystemClock.uptimeMillis() + delayMs.coerceAtLeast(0L),
+        )
+    }
+
+    private fun cancelPendingPlaybackTasks() {
+        retryHandler.removeCallbacksAndMessages(playbackTaskToken)
+    }
+
+    /** 重连/重建线路时按当前静音状态同步音量，并确保静音自动恢复 tick 仍然存活。 */
+    private fun resyncAdMuteState() {
+        val state = adMuteStateMachine.state
+        player?.volume = state.targetVolume
+        retryHandler.removeCallbacks(adMuteTickRunnable)
+        if (state.status == AdMuteStateMachine.Status.MUTED_BY_AD ||
+            state.status == AdMuteStateMachine.Status.USER_OVERRIDDEN_COOLDOWN
+        ) {
+            retryHandler.postDelayed(adMuteTickRunnable, AD_MUTE_TICK_INTERVAL_MS)
         }
     }
 
@@ -896,8 +939,8 @@ class PlayerManager(
             targetPlayer.setVideoEffects(emptyList())
         } else {
             val onRuntimeState: (VideoEnhanceRuntimeState) -> Unit = { state ->
-                retryHandler.post {
-                    if (token != enhanceRuntimeToken) return@post
+                postPlaybackTask {
+                    if (token != enhanceRuntimeToken) return@postPlaybackTask
                     enhanceRuntimeTracker.onEffectState(state)
                     videoInfo = getVideoInfoSnapshot()
                     emitState()
@@ -981,8 +1024,7 @@ class PlayerManager(
      * 保证快速连点时旧频道的解析结果不会覆盖新频道。
      */
     fun switchChannel(channel: Channel, reusePageUrl: String? = null) {
-        retryHandler.removeCallbacksAndMessages(null)
-        volumeFadeRunnable = null
+        cancelPendingPlaybackTasks()
         resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
         // 切台 / 新会话清零点播短结束计数，避免跨台串计数。
         vodAutoAdvancePolicy.reset()
@@ -1022,8 +1064,8 @@ class PlayerManager(
         resolutionExecutor.execute {
             streamCoordinator.resetSession()
             val resolution = resolveSession(channel, reusePageUrl = reusePageUrl)
-            retryHandler.post {
-                if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@post
+            postPlaybackTask {
+                if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@postPlaybackTask
                 applySessionResolution(channel, resolution, PlaybackEvent.SwitchChannel)
             }
         }
@@ -1034,7 +1076,8 @@ class PlayerManager(
      */
     fun manualReset() {
         val channel = currentChannel ?: return
-        retryHandler.removeCallbacksAndMessages(null)
+        cancelPendingPlaybackTasks()
+        resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
         retryState = RetryPolicy.onManualReset(retryState)
         val generation = generationGate.next()
         val previousSession = activeSession
@@ -1047,8 +1090,8 @@ class PlayerManager(
             } else {
                 SessionResolution.Ready(previousSession)
             }
-            retryHandler.post {
-                if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@post
+            postPlaybackTask {
+                if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@postPlaybackTask
                 applySessionResolution(channel, session, PlaybackEvent.Retry)
             }
         }
@@ -1067,8 +1110,8 @@ class PlayerManager(
         resolutionExecutor.execute {
             streamCoordinator.resetSession()
             val resolution = resolveSession(channel, reusePageUrl = null)
-            retryHandler.post {
-                if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@post
+            postPlaybackTask {
+                if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@postPlaybackTask
                 applySessionResolution(channel, resolution, PlaybackEvent.Retry)
             }
         }
@@ -1093,12 +1136,12 @@ class PlayerManager(
         resolver: VodSourceResolver,
         startPositionMs: Long? = null,
         vodCacheIdentity: VodCacheIdentity? = null,
+        traceContext: com.livetv.android.domain.vod.VodTraceContext? = null,
     ) {
-        retryHandler.removeCallbacksAndMessages(null)
+        cancelPendingPlaybackTasks()
         // 同一会话世代内可能再次起播（换线/同源重取/故障转移/5xx 重试），
         // 首帧上报必须按“单次播放尝试”重置，否则第二次出画不会触发淡出。
         vodFirstMediaDataEmitted = false
-        volumeFadeRunnable = null
         resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
         vodAutoAdvancePolicy.reset()
         // VOD 不占用直播频道槽位：currentChannel 置空，直播重试分支不会误触发。
@@ -1115,6 +1158,7 @@ class PlayerManager(
         }
         resetVodCacheSession()
         this.vodCacheIdentity = vodCacheIdentity
+        this.vodTraceContext = traceContext
         vodCacheSessionId = if (vodCacheIdentity != null) cacheManager().registerActiveSession() else null
         vodRef = ref
         vodResolver = resolver
@@ -1127,32 +1171,42 @@ class PlayerManager(
             it.clearMediaItems()
         }
         dispatch(PlaybackEvent.SwitchChannel)
+        activeVodResolveToken?.cancel()
+        val resolveToken = com.livetv.android.data.vod.VodPreparationToken()
+        activeVodResolveToken = resolveToken
         activeVodResolveFuture?.cancel(true)
         activeVodResolveFuture = vodResolutionExecutor.submit {
             // 解析委托来自外部注入，任何未捕获异常都必须转成 Failure，
             // 否则播放线程异常终止会让播放器永久停在 Loading。
             val resolveStartMs = clock.nowMs()
-            val (result, sessionCacheHit) = try {
-                if (resolver is com.livetv.android.data.vod.VodSessionCacheResolver) {
-                    resolver.resolveWithMeta(ref, forceRefresh = false)
-                } else {
-                    resolver.resolve(ref, forceRefresh = false) to false
+            val (result, sessionCacheHit) = com.livetv.android.domain.vod.VodControlCancellation.withScope(
+                com.livetv.android.domain.vod.VodControlCancellation.Scope(
+                    token = resolveToken,
+                    trace = traceContext,
+                ),
+            ) {
+                try {
+                    if (resolver is com.livetv.android.data.vod.VodSessionCacheResolver) {
+                        resolver.resolveWithMeta(ref, forceRefresh = false)
+                    } else {
+                        resolver.resolve(ref, forceRefresh = false) to false
+                    }
+                } catch (e: InterruptedException) {
+                    return@submit
+                } catch (e: java.util.concurrent.CancellationException) {
+                    return@submit
+                } catch (e: Throwable) {
+                    if (!generationGate.isCurrent(generation)) return@submit
+                    VodResolveResult.Failure(
+                        com.livetv.android.domain.stream.StreamResolveError.NETWORK_ERROR,
+                        e.message.orEmpty(),
+                    ) to false
                 }
-            } catch (e: InterruptedException) {
-                return@submit
-            } catch (e: java.util.concurrent.CancellationException) {
-                return@submit
-            } catch (e: Throwable) {
-                if (!generationGate.isCurrent(generation)) return@submit
-                VodResolveResult.Failure(
-                    com.livetv.android.domain.stream.StreamResolveError.NETWORK_ERROR,
-                    e.message.orEmpty(),
-                ) to false
             }
             val resolveElapsedMs = (clock.nowMs() - resolveStartMs).coerceAtLeast(0L)
             val startupGen = vodStartupGeneration
-            retryHandler.post {
-                if (!generationGate.isCurrent(generation) || vodResolver !== resolver) return@post
+            postPlaybackTask {
+                if (!generationGate.isCurrent(generation) || vodResolver !== resolver) return@postPlaybackTask
                 when (result) {
                     is VodResolveResult.Failure ->
                         dispatch(PlaybackEvent.Fatal(mapResolveError(
@@ -1275,10 +1329,10 @@ class PlayerManager(
                                 e.message.orEmpty(),
                             )
                         }
-                    retryHandler.post {
+                    postPlaybackTask {
                         if (!generationGate.isCurrent(generation) || vodController !== controller ||
                             !controller.isLoadCurrent(expectedLoadGen)
-                        ) return@post
+                        ) return@postPlaybackTask
                         applyVodDecision(controller.onReResolveResult(result))
                     }
                 }
@@ -1302,6 +1356,7 @@ class PlayerManager(
      */
     private fun prepareVod(url: String, startPositionMs: Long?, isRetry: Boolean = false) {
         val exoPlayer = player ?: return
+        resyncAdMuteState()
         // 每次准备新线路都会重新进入连接阶段，先清掉上一条线路的 READY 标记，
         // 避免连接期失败时用旧标记采样出 0 覆盖续播点。
         vodCurrentLineReady = false
@@ -1317,13 +1372,20 @@ class PlayerManager(
             exoPlayer.setMediaSource(mediaSource, position)
         }
         exoPlayer.playWhenReady = true
+        if (vodStartupGeneration > 0L) {
+            onVodPrepareStarted?.invoke(vodStartupGeneration)
+        }
         exoPlayer.prepare()
         // 首次起播不误发 Retry：切集已经发过 SwitchChannel，重复 Retry 会污染事件序列。
         if (isRetry) dispatch(PlaybackEvent.Retry)
     }
 
     /** VOD 播放错误处理：采样续播点后交给控制器裁决，本类只执行。 */
-    private fun handleVodPlaybackError(mapped: PlaybackError, generation: Int) {
+    private fun handleVodPlaybackError(
+        mapped: PlaybackError,
+        generation: Int,
+        error: PlaybackException,
+    ) {
         val controller = vodController ?: return
         if (!generationGate.isCurrent(generation)) return
         // 只有当前线路进入过 READY 才采样位置：连接阶段 currentPosition 恒为 0，
@@ -1339,6 +1401,13 @@ class PlayerManager(
         if (vodCacheIdentity != null &&
             vodCacheFallback.onCacheException(VodCacheExceptionMatcher.containsCacheException(error))
         ) {
+            vodTraceContext?.let { ctx ->
+                val sid = ctx.sessionId
+                val gen = ctx.generation
+                if (sid != null && gen != null) {
+                    com.livetv.android.domain.vod.VodTraceRecorder.recordCacheFallbackUsed(sid, gen)
+                }
+            }
             val resumeMs = player?.currentPosition?.takeIf { it > 0L } ?: controller.resumePositionMs
             prepareVod(failedUrl, resumeMs, isRetry = true)
             return
@@ -1398,11 +1467,11 @@ class PlayerManager(
         // 捕获投递时刻的加载世代，回包时拿它跟"当前值"比较；
         // 原实现拿 controller.loadGeneration 跟自己比恒为 true，退避期间切线/重解析后迟到任务会覆盖新线路。
         val expectedLoadGen = controller.loadGeneration
-        retryHandler.postDelayed({
-            if (!generationGate.isCurrent(generation) || vodController !== controller) return@postDelayed
-            if (!controller.isLoadCurrent(expectedLoadGen)) return@postDelayed
+        postPlaybackTask(delayMs) {
+            if (!generationGate.isCurrent(generation) || vodController !== controller) return@postPlaybackTask
+            if (!controller.isLoadCurrent(expectedLoadGen)) return@postPlaybackTask
             prepareVod(url, controller.resumePositionMs, isRetry = true)
-        }, delayMs)
+        }
     }
 
     /** 把一次会话解析结果应用到播放器（**必须在主线程**）。 */
@@ -1515,6 +1584,7 @@ class PlayerManager(
         event: PlaybackEvent = PlaybackEvent.Prepare,
     ) {
         val exoPlayer = player ?: return
+        resyncAdMuteState()
         currentInputIsHdr = false
         currentInputWidth = 0
         currentInputHeight = 0
@@ -1570,16 +1640,19 @@ class PlayerManager(
         // 不放宽 MGTV 明文回源例外；直播路径保持原有分支不变，零回归。
         val isVod = session?.isVod == true
         val httpFactory: DataSource.Factory = if (isVod || allowedHosts.isNotEmpty()) {
-            // P0-1：VOD 分支用非自动跟随的 HttpDataSource，所有 3xx 都回到
-            // ScopedHeaderDataSource 逐跳 HTTPS + URL 安全校验；直播/MGTV 仍用
-            // DefaultHttpDataSource（同协议 302 由底层跟随），行为零回归。
-            val delegate: HttpDataSource.Factory = if (isVod) {
-                VodNonRedirectingHttpDataSourceFactory(CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS).apply {
-                    connectionConfigurator = vodConnectionConfigurator
+            // VOD 与带 Host 白名单的直播动态源都用非自动跟随的 HttpDataSource，
+            // 所有 3xx 都回到 ScopedHeaderDataSource 逐跳校验与重新过滤请求头；
+            // 静态直播源仍走上面的 DefaultHttpDataSource。
+            val delegate: HttpDataSource.Factory =
+                VodNonRedirectingHttpDataSourceFactory(
+                    CONNECT_TIMEOUT_MS,
+                    READ_TIMEOUT_MS,
+                    requireHttps = isVod,
+                ).apply {
+                    if (isVod) {
+                        connectionConfigurator = vodConnectionConfigurator
+                    }
                 }
-            } else {
-                baseFactory.setAllowCrossProtocolRedirects(false)
-            }
             ScopedHeaderDataSourceFactory(
                 delegate = delegate,
                 headers = headers,
@@ -1634,11 +1707,84 @@ class PlayerManager(
                     { key: String -> manager.recordActiveKey(sid, key) }
                 }
                 val keyFactory = VodCacheKeyFactory(streamKind, vodCache, activeKeySink)
+                val traceSid = vodTraceContext?.sessionId
+                val traceGen = vodTraceContext?.generation
+                if (traceSid != null && traceGen != null) {
+                    com.livetv.android.domain.vod.VodTraceRecorder.registerCacheMetricsGeneration(traceSid, traceGen)
+                }
+                val meteredUpstreamFactory = if (traceSid != null && traceGen != null) {
+                    val networkTransferListener = object : androidx.media3.datasource.TransferListener {
+                        override fun onTransferInitializing(
+                            source: androidx.media3.datasource.DataSource,
+                            dataSpec: androidx.media3.datasource.DataSpec,
+                            isNetwork: Boolean,
+                        ) = Unit
+
+                        override fun onTransferStart(
+                            source: androidx.media3.datasource.DataSource,
+                            dataSpec: androidx.media3.datasource.DataSpec,
+                            isNetwork: Boolean,
+                        ) = Unit
+
+                        override fun onBytesTransferred(
+                            source: androidx.media3.datasource.DataSource,
+                            dataSpec: androidx.media3.datasource.DataSpec,
+                            isNetwork: Boolean,
+                            bytesTransferred: Int,
+                        ) {
+                            if (isNetwork && bytesTransferred > 0) {
+                                com.livetv.android.domain.vod.VodTraceRecorder.recordCacheBytes(
+                                    sessionId = traceSid,
+                                    generation = traceGen,
+                                    networkMediaBytesDelta = bytesTransferred.toLong(),
+                                )
+                            }
+                        }
+
+                        override fun onTransferEnd(
+                            source: androidx.media3.datasource.DataSource,
+                            dataSpec: androidx.media3.datasource.DataSpec,
+                            isNetwork: Boolean,
+                        ) = Unit
+                    }
+                    androidx.media3.datasource.DataSource.Factory {
+                        dataSourceFactory.createDataSource().apply {
+                            addTransferListener(networkTransferListener)
+                        }
+                    }
+                } else {
+                    dataSourceFactory
+                }
                 val cachedFactory = CacheDataSource.Factory()
                     .setCache(cache)
-                    .setUpstreamDataSourceFactory(dataSourceFactory)
+                    .setUpstreamDataSourceFactory(meteredUpstreamFactory)
                     .setCacheKeyFactory(keyFactory)
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    .apply {
+                        if (traceSid != null && traceGen != null) {
+                            setEventListener(
+                                object : CacheDataSource.EventListener {
+                                    override fun onCachedBytesRead(cacheSizeBytes: Long, cachedBytesRead: Long) {
+                                        if (cachedBytesRead > 0L) {
+                                            com.livetv.android.domain.vod.VodTraceRecorder.recordCacheBytes(
+                                                sessionId = traceSid,
+                                                generation = traceGen,
+                                                cachedBytesDelta = cachedBytesRead,
+                                            )
+                                        }
+                                    }
+
+                                    override fun onCacheIgnored(reason: Int) {
+                                        com.livetv.android.domain.vod.VodTraceRecorder.recordCacheIgnored(
+                                            sessionId = traceSid,
+                                            generation = traceGen,
+                                            isUnsetLength = reason == CacheDataSource.CACHE_IGNORED_REASON_UNSET_LENGTH,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
                 if (streamKind == VodCacheStreamClassifier.KIND_HLS) {
                     val hlsFactory = VodHlsDataSourceFactory(
                         cachedDataSourceFactory = cachedFactory,
@@ -1710,6 +1856,7 @@ class PlayerManager(
         vodCacheSessionId?.let { cacheManager().unregisterActiveSession(it) }
         vodCacheSessionId = null
         vodCacheIdentity = null
+        vodTraceContext = null
         vodCacheFallback.reset()
     }
 
@@ -1741,7 +1888,7 @@ class PlayerManager(
         }
         // VOD 会话：错误交给 VodSessionController 决定切线/重解析/终态，与直播重试策略完全隔离。
         if (activeSession?.isVod == true && vodController != null) {
-            handleVodPlaybackError(mapped, generationGate.current())
+            handleVodPlaybackError(mapped, generationGate.current(), error)
             return
         }
         if (mapped is PlaybackError.HttpStatus && activeSession?.dynamic == true) {
@@ -1754,8 +1901,8 @@ class PlayerManager(
                         mapped.code,
                         preferredDefinition = DEFAULT_PREFERRED_DEFINITION,
                     )
-                    retryHandler.post {
-                        if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@post
+                    postPlaybackTask {
+                        if (!generationGate.isCurrent(generation) || currentChannel !== channel) return@postPlaybackTask
                         when (action) {
                             is StreamRefreshCoordinator.RefreshAction.Reconnect ->
                                 applyResolvedStream(action.stream)
@@ -1842,7 +1989,8 @@ class PlayerManager(
      * - 没有备用源 → `Fatal`，进入 `PlaybackState.Error(fatal = true)` 等用户手动重置。
      */
     private fun handleFastFail(mapped: PlaybackError) {
-        retryHandler.removeCallbacksAndMessages(null)
+        cancelPendingPlaybackTasks()
+        resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
         when (val outcome = RetryPolicy.onFailure(retryState, mapped)) {
             is RetryPolicy.RetryOutcome.SwitchSource -> {
                 retryState = retryState.copy(sourceIndex = outcome.index, retryCount = 0)
@@ -1868,11 +2016,11 @@ class PlayerManager(
             dispatch(PlaybackEvent.Fatal(PlaybackError.SourceParsing))
             return
         }
-        retryHandler.postDelayed({
+        postPlaybackTask(delayMs) {
             if (generationGate.isCurrent(expectedGeneration) && currentChannel === expectedChannel) {
                 prepare(url, expectedChannel, PlaybackEvent.Retry)
             }
-        }, delayMs)
+        }
     }
 
     /**
@@ -1968,7 +2116,7 @@ class PlayerManager(
         if (Looper.myLooper() == Looper.getMainLooper()) {
             dispatchOnMain(action)
         } else {
-            retryHandler.post { dispatchOnMain(action) }
+            postPlaybackTask { dispatchOnMain(action) }
         }
     }
 
@@ -2005,6 +2153,10 @@ class PlayerManager(
 
     /** 派发纯策略层事件并更新状态。 */
     private fun dispatch(event: PlaybackEvent) {
+        if (event is PlaybackEvent.Fatal) {
+            cancelPendingPlaybackTasks()
+            resetAdMuteState(AdMuteStateMachine.Event.ChannelSwitched)
+        }
         playbackState = PlaybackReducer.reduce(playbackState, event)
         emitState()
     }

@@ -158,7 +158,7 @@ object VodPlaybackDiagnosticsDialog {
                     isClickable = true
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, bodyTextSize)
                     setTextColor(primaryColor)
-                    text = context.getString(
+                    val baseSummary = context.getString(
                         R.string.vod_diag_session_summary,
                         session.sessionId,
                         session.outcomeSummary,
@@ -167,6 +167,8 @@ object VodPlaybackDiagnosticsDialog {
                         session.generation,
                         session.events.size,
                     )
+                    val cacheSummary = session.cacheMetrics.formatSummaryLine()
+                    text = if (cacheSummary != null) "$baseSummary\n$cacheSummary" else baseSummary
                     contentDescription = text
                     isSelected = session.sessionId == selectedSessionId
                     setOnClickListener {

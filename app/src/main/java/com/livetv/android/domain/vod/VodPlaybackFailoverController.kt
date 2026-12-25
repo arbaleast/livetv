@@ -1,5 +1,7 @@
 package com.livetv.android.domain.vod
 
+import com.livetv.android.domain.stream.StreamResolveError
+
 /**
  * VOD 播放模式与只读状态快照（纯 Kotlin，零 Android / Media3 依赖）。
  *
@@ -50,11 +52,27 @@ interface VodPlaybackSurface {
     /** 证据不足或非精确匹配：阻断自动切换，交 UI 确认。 */
     fun requireUserConfirm(reason: String)
 
+    /** 透传原始故障归一结果的重载；实现方应优先实现本重载。 */
+    fun requireUserConfirm(reason: String, failure: VodFatalFailure) = requireUserConfirm(reason)
+
     /** 无任何可用动作时向 UI 报错。 */
     fun reportFatal(reason: String)
 
+    /** 透传原始故障归一结果的重载；实现方应优先实现本重载。 */
+    fun reportFatal(reason: String, failure: VodFatalFailure) = reportFatal(reason)
+
     /** 5xx 退避重试已排期；仅通知脱敏诊断，不参与重试裁决。 */
     fun onRetryScheduled(delayMs: Long, attempt: Int) {}
+}
+
+/** 透传给 UI 的结构化致命故障，保留真实原因而非吞成「无可用 EXACT_MATCH 备选源」。 */
+data class VodFatalFailure(
+    val reason: String,
+    val error: StreamResolveError = StreamResolveError.UNSUPPORTED_SOURCE,
+    val causeClass: String? = null,
+    val noAlternative: Boolean = false,
+) {
+    val terminalReason: String = if (noAlternative) "terminal_failure" else "playback_fatal"
 }
 
 /** 一次播放错误的上下文；所有字段都是脱敏值或时长，不含 URL/凭据。 */
@@ -68,8 +86,8 @@ data class VodPlaybackErrorContext(
     /** 跨源续播的同作品/季/集与版本证据是否已验证。 */
     val timelineEvidenceVerified: Boolean = false,
     val nowMs: Long = 0L,
-    /** 调用方携带的世代号；非空且与控制器当前活跃世代不匹配时静默丢弃。 */
-    val generation: Long? = null,
+    /** 调用方携带的世代号，必传；与控制器当前活跃世代不匹配时静默丢弃。 */
+    val generation: Long,
     /** 用户主动取消产生的错误绝不写入短期负缓存。 */
     val userCancelled: Boolean = false,
 )
@@ -259,7 +277,7 @@ class VodPlaybackFailoverController(
     /** 运行期故障入口：解析成功但首帧失败。 */
     @Synchronized
     fun onFirstFrameFailed(
-        generation: Long? = null,
+        generation: Long = activeGeneration,
         nowMs: Long = clockMs(),
         newDurationMs: Long? = activeDurationMs,
         timelineEvidenceVerified: Boolean = true,
@@ -279,7 +297,7 @@ class VodPlaybackFailoverController(
     @Synchronized
     fun onSustainedRebuffering(
         positionMs: Long = surface.currentPositionMs(),
-        generation: Long? = null,
+        generation: Long = activeGeneration,
         nowMs: Long = clockMs(),
         newDurationMs: Long? = activeDurationMs,
         timelineEvidenceVerified: Boolean = true,
@@ -301,7 +319,7 @@ class VodPlaybackFailoverController(
         error: VodSiteError = VodSiteError.HttpStatus(410, VodRequestStage.MEDIA),
         isSignedUrl: Boolean = false,
         positionMs: Long = surface.currentPositionMs(),
-        generation: Long? = null,
+        generation: Long = activeGeneration,
         nowMs: Long = clockMs(),
         newDurationMs: Long? = activeDurationMs,
         timelineEvidenceVerified: Boolean = true,
@@ -323,7 +341,7 @@ class VodPlaybackFailoverController(
      */
     @Synchronized
     fun onPlaybackError(context: VodPlaybackErrorContext): VodFailoverDecision {
-        if (context.generation != null && context.generation != activeGeneration) {
+        if (context.generation != activeGeneration) {
             return VodFailoverDecision.StaleGenerationIgnored(
                 callbackGeneration = context.generation,
                 activeGeneration = activeGeneration,
@@ -331,6 +349,7 @@ class VodPlaybackFailoverController(
         }
         val current = active ?: return VodFailoverDecision.Failed("无正在播放的线路")
         val nowMs = if (context.nowMs > 0L) context.nowMs else clockMs()
+        val cause = failureFrom(context.error)
 
         // 稳定播放期不因"纸面更高画质"切换。
         if (selector.stablePlaybackSwitchDecision(context.trigger) ==
@@ -351,7 +370,7 @@ class VodPlaybackFailoverController(
             )
             recordStageE(current, cached, context.userCancelled)
             surface.cancelPendingPreparations()
-            return fatal(GEO_OR_PERMISSION_BLOCKED_REASON)
+            return fatal(GEO_OR_PERMISSION_BLOCKED_REASON, cause)
         }
 
         // 2. 签名源 401/403/410 的同源单次重取，严格先于任何换线或跨源切换。
@@ -367,7 +386,7 @@ class VodPlaybackFailoverController(
             surface.cancelPendingPreparations()
             val generation = surface.refetchCurrentSource()
             if (generation < 0L) {
-                return fatal("同源重取不可用")
+                return fatal("同源重取不可用", cause)
             }
             activeGeneration += 1
             emitNotice("签名地址已过期，正在重新解析当前线路")
@@ -385,7 +404,7 @@ class VodPlaybackFailoverController(
                 droppedReason = "rate_limited_cooldown",
             )
             val target = nextExactMatchCandidate(current, nowMs)
-                ?: return fatal(ALL_PROVIDERS_RATE_LIMITED_REASON)
+                ?: return fatal(ALL_PROVIDERS_RATE_LIMITED_REASON, cause.copy(noAlternative = true))
             return applyContinuityDecision(target, context)
         }
 
@@ -423,7 +442,7 @@ class VodPlaybackFailoverController(
 
         // 6. 三级回退链：同源换线 → 跨源换命中（ikanbot → ncat22）→ 兜底回退 xingfan。
         val target = nextExactMatchCandidate(current, nowMs)
-            ?: return blocked("无可用 EXACT_MATCH 备选源")
+            ?: return blocked(cause.reason, cause.copy(noAlternative = true))
 
         return applyContinuityDecision(target, context)
     }
@@ -610,6 +629,14 @@ class VodPlaybackFailoverController(
         negativeCache.invalidate(key.siteKey, key.lineId)
         attemptedKeys.remove(key)
         sessionSkippedKeys.remove(key)
+    }
+
+    /** 手动重试新世代起播前清空本会话尝试过/跳过过的线路标记，保留全局熔断与冷却策略。 */
+    @Synchronized
+    fun resetSessionAttempts() {
+        attemptedKeys.clear()
+        sessionSkippedKeys.clear()
+        notice = null
     }
 
     /** UI 消费提示后清空，不改变当前线路。 */
@@ -822,16 +849,60 @@ class VodPlaybackFailoverController(
         return "id_${java.lang.Long.toUnsignedString(hash, 16)}"
     }
 
-    private fun blocked(reason: String): VodFailoverDecision {
-        surface.requireUserConfirm(reason)
+    private fun blocked(reason: String): VodFailoverDecision =
+        blocked(reason, VodFatalFailure(reason))
+
+    private fun blocked(reason: String, failure: VodFatalFailure): VodFailoverDecision {
+        surface.cancelPendingPreparations()
+        surface.requireUserConfirm(reason, failure)
         emitNotice(reason)
         return VodFailoverDecision.AwaitingUserConfirm(reason)
     }
 
-    private fun fatal(reason: String): VodFailoverDecision {
-        surface.reportFatal(reason)
+    private fun fatal(reason: String): VodFailoverDecision =
+        fatal(reason, VodFatalFailure(reason))
+
+    private fun fatal(reason: String, failure: VodFatalFailure): VodFailoverDecision {
+        surface.cancelPendingPreparations()
+        surface.reportFatal(reason, failure)
         emitNotice(reason)
         return VodFailoverDecision.Failed(reason)
+    }
+
+    private fun failureFrom(error: VodSiteError): VodFatalFailure {
+        val resolved = when (error) {
+            is VodSiteError.Timeout -> StreamResolveError.NETWORK_ERROR to
+                if (error.stage == VodRequestStage.MEDIA) "media_timeout" else "network_timeout"
+            VodSiteError.NetworkUnavailable -> StreamResolveError.NETWORK_ERROR to "network_error"
+            is VodSiteError.HttpStatus -> when (error.code) {
+                403 -> StreamResolveError.HTTP_FORBIDDEN to "http_forbidden"
+                404 -> StreamResolveError.HTTP_NOT_FOUND to "http_not_found"
+                429 -> StreamResolveError.HTTP_RATE_LIMITED to "http_rate_limited"
+                else -> StreamResolveError.UNSUPPORTED_SOURCE to "http_status"
+            }
+            VodSiteError.GeoOrRoleBlocked -> StreamResolveError.HTTP_FORBIDDEN to "http_forbidden"
+            VodSiteError.SignedUrlExpired -> StreamResolveError.AUTH_UNAVAILABLE to "auth_unavailable"
+            is VodSiteError.TlsOrSafetyReject -> StreamResolveError.NETWORK_ERROR to "blocked"
+            is VodSiteError.ContractMismatch -> StreamResolveError.PARSE_ERROR to "parse_error"
+            is VodSiteError.AmbiguousMatch, VodSiteError.NoTrustedMatch ->
+                StreamResolveError.PARSE_ERROR to "match_error"
+            VodSiteError.EmptyPlayableSources -> StreamResolveError.UNSUPPORTED_SOURCE to "metadata_empty"
+        }
+        return VodFatalFailure(
+            reason = reasonFor(resolved.first),
+            error = resolved.first,
+            causeClass = resolved.second,
+        )
+    }
+
+    private fun reasonFor(error: StreamResolveError): String = when (error) {
+        StreamResolveError.NETWORK_ERROR -> "网络连接失败或起播超时"
+        StreamResolveError.HTTP_FORBIDDEN -> "资源访问受限"
+        StreamResolveError.HTTP_NOT_FOUND -> "片源不存在或已下线"
+        StreamResolveError.HTTP_RATE_LIMITED -> "线路请求过于频繁"
+        StreamResolveError.PARSE_ERROR -> "视频播放失败"
+        StreamResolveError.AUTH_UNAVAILABLE -> "播放鉴权不可用"
+        StreamResolveError.UNSUPPORTED_SOURCE -> "当前片源无法播放"
     }
 
     private fun refreshStatusMetadata() {

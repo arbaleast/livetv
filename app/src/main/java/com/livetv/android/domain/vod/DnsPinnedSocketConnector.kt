@@ -262,15 +262,21 @@ class DnsPinnedSocketConnector(
             lastAttemptedIpFamily = ipFamilyOf(address)
             lastIpTier = if (wasCooled) "COOLED" else "FRESH"
             val canonicalIp = address.hostAddress.orEmpty()
+            val cancelScope = VodControlCancellation.current()
+            if (cancelScope?.isCancelled == true) return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+            var connectedSocket: java.net.Socket? = null
             val connected = try {
+                cancelScope?.token?.registerClose { connectedSocket?.let { closeQuietly(it) } }
                 rawSocketFactory(address, port, perAttemptTimeoutMs)
             } catch (_: Exception) {
                 cooldownStore.markBad(normalizedHost, port, canonicalIp)
                 lastError = VodSiteError.NetworkUnavailable
                 continue
             }
+            connectedSocket = connected
 
             val ssl = try {
+                cancelScope?.token?.registerClose { closeQuietly(connected) }
                 tlsWrapper(connected, normalizedHost, port)
             } catch (_: Exception) {
                 closeQuietly(connected)
@@ -281,6 +287,7 @@ class DnsPinnedSocketConnector(
 
             try {
                 ssl.soTimeout = perAttemptTimeoutMs
+                cancelScope?.token?.registerClose { closeQuietly(ssl) }
                 val params = ssl.sslParameters
                 params.endpointIdentificationAlgorithm = "HTTPS"
                 ssl.sslParameters = params
@@ -309,6 +316,11 @@ class DnsPinnedSocketConnector(
                     ipTier = lastIpTier,
                     cooledCount = cooledCount,
                 )
+            }
+            if (cancelScope?.isCancelled == true) {
+                closeQuietly(ssl)
+                closeQuietly(connected)
+                return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
             }
 
             return VodPinnedConnectResult.Connected(

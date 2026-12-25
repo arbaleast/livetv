@@ -14,6 +14,10 @@ import org.junit.Test
  */
 class B1FailoverControllerTest {
 
+    /** 除显式测试过期世代外，均以控制器当前活跃世代投递错误。 */
+    private fun VodPlaybackFailoverController.reportCurrent(context: VodPlaybackErrorContext) =
+        onPlaybackError(context.copy(generation = currentGeneration()))
+
     private class FakeSurface : VodPlaybackSurface {
         var positionMs: Long = 30_000L
         var durationMs: Long? = 120_000L
@@ -87,6 +91,7 @@ class B1FailoverControllerTest {
         positionMs = 30_000L,
         newDurationMs = 120_000L,
         timelineEvidenceVerified = true,
+        generation = 1L,
     )
 
     private fun error(
@@ -103,6 +108,7 @@ class B1FailoverControllerTest {
         positionMs = positionMs,
         newDurationMs = newDurationMs,
         timelineEvidenceVerified = evidence,
+        generation = 1L,
     )
 
     @Test
@@ -112,14 +118,14 @@ class B1FailoverControllerTest {
         val backup = candidate("site-b", "p2")
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-        val first = controller.onPlaybackError(media403(signed = true))
+        val first = controller.reportCurrent(media403(signed = true))
         assertTrue(first is VodFailoverDecision.RefetchedSameSource)
         assertEquals(42L, (first as VodFailoverDecision.RefetchedSameSource).generation)
         assertEquals(1, surface.refetchCount)
         assertNull(surface.applied)
         assertFalse("同源重取先于跨源切换", surface.confirmReason != null)
 
-        val second = controller.onPlaybackError(media403(signed = true, alreadyRefetched = true))
+        val second = controller.reportCurrent(media403(signed = true, alreadyRefetched = true))
         assertTrue(second is VodFailoverDecision.Switched)
         val switched = second as VodFailoverDecision.Switched
         assertEquals("p2", switched.targetProviderId)
@@ -134,7 +140,7 @@ class B1FailoverControllerTest {
         val (controller, surface, _) = fixture()
         val current = candidate("site-a", "p1")
         controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
-        val decision = controller.onPlaybackError(
+        val decision = controller.reportCurrent(
             error(VodSiteError.HttpStatus(401, VodRequestStage.MEDIA), signed = true),
         )
         assertTrue(decision is VodFailoverDecision.RefetchedSameSource)
@@ -153,7 +159,7 @@ class B1FailoverControllerTest {
             val backup = candidate("ncat22", "nc-1")
             controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-            val decision = controller.onPlaybackError(
+            val decision = controller.reportCurrent(
                 error(blockedError, signed = false, evidence = true),
             )
             assertTrue("明确无权限/地区限制应立即停止: $blockedError", decision is VodFailoverDecision.Failed)
@@ -174,7 +180,7 @@ class B1FailoverControllerTest {
             val (controller, surface, _) = fixture()
             val current = candidate("site-a", "p1")
             controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
-            controller.onPlaybackError(error(upstream, signed = true))
+            controller.reportCurrent(error(upstream, signed = true))
             assertEquals("不得重取 $upstream", 0, surface.refetchCount)
         }
     }
@@ -186,7 +192,7 @@ class B1FailoverControllerTest {
         val paper4k = candidate("site-b", "p2").copy(webLabels = setOf("4K", "2160p"))
         controller.beginPlayback(current, listOf(current, paper4k), activeDurationMs = 120_000L)
 
-        val decision = controller.onPlaybackError(
+        val decision = controller.reportCurrent(
             error(
                 VodSiteError.HttpStatus(403, VodRequestStage.MEDIA),
                 trigger = VodPlaybackSwitchTrigger.QUALITY_ONLY,
@@ -204,7 +210,7 @@ class B1FailoverControllerTest {
         val backup = candidate("site-b", "p2")
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-        val decision = controller.onPlaybackError(
+        val decision = controller.reportCurrent(
             error(
                 VodSiteError.NetworkUnavailable,
                 positionMs = 30_000L,
@@ -224,7 +230,7 @@ class B1FailoverControllerTest {
         val backup = candidate("site-b", "p2")
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-        val decision = controller.onPlaybackError(
+        val decision = controller.reportCurrent(
             error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA), newDurationMs = 118_000L, evidence = true),
         )
         assertTrue(decision is VodFailoverDecision.Switched)
@@ -238,7 +244,7 @@ class B1FailoverControllerTest {
         val backup = candidate("site-b", "p2")
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-        val decision = controller.onPlaybackError(
+        val decision = controller.reportCurrent(
             error(VodSiteError.NetworkUnavailable, newDurationMs = 60_000L, evidence = true),
         )
         assertTrue(decision is VodFailoverDecision.Switched)
@@ -252,7 +258,7 @@ class B1FailoverControllerTest {
         val ambiguous = candidate("site-b", "p2", match = VodMatchStatus.AMBIGUOUS)
         controller.beginPlayback(current, listOf(current, ambiguous), activeDurationMs = 120_000L)
 
-        val decision = controller.onPlaybackError(error(VodSiteError.NetworkUnavailable, evidence = true))
+        val decision = controller.reportCurrent(error(VodSiteError.NetworkUnavailable, evidence = true))
         assertTrue(decision is VodFailoverDecision.AwaitingUserConfirm)
         assertNull(surface.applied)
         assertNotNull(surface.confirmReason)
@@ -382,7 +388,7 @@ class B1FailoverControllerTest {
         controller.beginPlayback(ik1, listOf(ik1, ik2, nc1), activeDurationMs = 120_000L)
 
         // ikanbot 返回 429：整个 ikanbot 进入冷却期，直接跳过 ik-2 顺延到独立提供者 ncat22
-        val switched = controller.onPlaybackError(
+        val switched = controller.reportCurrent(
             error(VodSiteError.HttpStatus(429, VodRequestStage.MEDIA), evidence = true),
         )
         assertTrue(switched is VodFailoverDecision.Switched)
@@ -391,7 +397,7 @@ class B1FailoverControllerTest {
         assertFalse("429 不写入永久负缓存", negativeCache.isNegative(stableKey(ik1)))
 
         // ncat22 也返回 429：所有独立提供者均处于冷却期 -> 终态 Failed
-        val allCooled = controller.onPlaybackError(
+        val allCooled = controller.reportCurrent(
             error(VodSiteError.HttpStatus(429, VodRequestStage.MEDIA), evidence = true),
         )
         assertTrue(allCooled is VodFailoverDecision.Failed)
@@ -410,14 +416,14 @@ class B1FailoverControllerTest {
         val backup = candidate("ncat22", "nc-1", displayName = "备线一")
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-        val backoff = controller.onPlaybackError(
+        val backoff = controller.reportCurrent(
             error(VodSiteError.HttpStatus(503, VodRequestStage.MEDIA), evidence = true),
         )
         assertTrue(backoff is VodFailoverDecision.RetryWithBackoff)
         assertEquals(1, (backoff as VodFailoverDecision.RetryWithBackoff).attempt)
         assertNull("退避阶段尚未切源", surface.applied)
 
-        val switched = controller.onPlaybackError(
+        val switched = controller.reportCurrent(
             error(VodSiteError.HttpStatus(503, VodRequestStage.MEDIA), evidence = true),
         )
         assertTrue(switched is VodFailoverDecision.Switched)
@@ -431,7 +437,7 @@ class B1FailoverControllerTest {
         val current = candidate("ikanbot", "ik-1", displayName = "主线一")
         controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
 
-        val backoff = controller.onPlaybackError(
+        val backoff = controller.reportCurrent(
             error(VodSiteError.HttpStatus(503, VodRequestStage.MEDIA), evidence = true),
         )
 
@@ -552,14 +558,14 @@ class B1FailoverControllerTest {
         val backup = candidate("ncat22", "p2")
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-        val first = controller.onPlaybackError(
+        val first = controller.reportCurrent(
             error(VodSiteError.HttpStatus(410, VodRequestStage.MEDIA), signed = true),
         )
         assertTrue(first is VodFailoverDecision.RefetchedSameSource)
         assertEquals(1, surface.refetchCount)
         assertFalse("首次 410 走同源重取，尚不写负缓存", negativeCache.isNegative(stableKey(current)))
 
-        val second = controller.onPlaybackError(
+        val second = controller.reportCurrent(
             VodPlaybackErrorContext(
                 error = VodSiteError.HttpStatus(410, VodRequestStage.MEDIA),
                 trigger = VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK,
@@ -568,6 +574,7 @@ class B1FailoverControllerTest {
                 positionMs = 30_000L,
                 newDurationMs = 120_000L,
                 timelineEvidenceVerified = true,
+                generation = 1L,
             ),
         )
         assertTrue(second is VodFailoverDecision.Switched)
@@ -596,25 +603,25 @@ class B1FailoverControllerTest {
         controller.beginPlayback(ikanbot1, pool, activeDurationMs = 120_000L)
 
         // 1. 同源换线：ikanbot/ik-1 -> ikanbot/ik-2
-        val step1 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        val step1 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
         assertTrue(step1 is VodFailoverDecision.Switched)
         assertEquals("ikanbot", (step1 as VodFailoverDecision.Switched).targetSiteKey)
         assertEquals("ik-2", step1.targetProviderId)
 
         // 2. 跨源换命中：ikanbot 耗尽 -> ncat22/nc-1
-        val step2 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        val step2 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
         assertTrue(step2 is VodFailoverDecision.Switched)
         assertEquals("ncat22", (step2 as VodFailoverDecision.Switched).targetSiteKey)
         assertEquals("nc-1", step2.targetProviderId)
 
         // 3. 回退 xingfan：ncat22 耗尽 -> xingfan/xf-1
-        val step3 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        val step3 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
         assertTrue(step3 is VodFailoverDecision.Switched)
         assertEquals("xingfan", (step3 as VodFailoverDecision.Switched).targetSiteKey)
         assertEquals("xf-1", step3.targetProviderId)
 
         // 4. 全部耗尽 -> 终态等待人工确认
-        val step4 = controller.onPlaybackError(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        val step4 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
         assertTrue(step4 is VodFailoverDecision.AwaitingUserConfirm)
 
         // 确认前三条均以稳定逻辑键记入短期负缓存
@@ -677,16 +684,17 @@ class B1FailoverControllerTest {
         val backup = candidate("ncat22", "nc-1")
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
 
-        controller.onPlaybackError(error(VodSiteError.NetworkUnavailable, evidence = true))
+        controller.reportCurrent(error(VodSiteError.NetworkUnavailable, evidence = true))
         assertFalse("无网/DNS 故障不得写入负缓存", negativeCache.isNegative(stableKey(current)))
 
         controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
-        controller.onPlaybackError(
+        controller.reportCurrent(
             VodPlaybackErrorContext(
                 error = VodSiteError.HttpStatus(403, VodRequestStage.MEDIA),
                 trigger = VodPlaybackSwitchTrigger.UNRECOVERABLE_HTTP_OR_NETWORK,
                 userCancelled = true,
                 timelineEvidenceVerified = true,
+                generation = 1L,
             ),
         )
         assertFalse("用户主动取消不得写入负缓存", negativeCache.isNegative(stableKey(current)))

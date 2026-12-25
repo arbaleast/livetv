@@ -707,4 +707,95 @@ class VodWorkCandidateResolverTest {
             events.any { it.siteKey == "ikanbot" && it.droppedReason == "lookup_ok_cache_hit" },
         )
     }
+
+    @Test
+    fun `stage b timeout under concurrent site completion never throws and completes exactly once`() {
+        val loaders = listOf("ikanbot", "ncat22", "xingfan").associateWith { site ->
+            object : VodCatalogLoader {
+                override fun loadPage(categoryId: String, page: Int): VodPageResult =
+                    VodPageResult.PageError(page, VodLoadError.UPSTREAM)
+
+                override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+                    VodDetailResult.Success(detailWithGroup(site, workId, "s1", "线路", 1))
+
+                override fun searchPage(query: String, page: Int): VodSearchPageResult {
+                    Thread.sleep(2)
+                    val item = work(site, "$site-${query.hashCode()}", query, 2024)
+                    return VodSearchPageResult.Success(page, listOf(item), hasMore = false, totalCount = 1)
+                }
+            }
+        }
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot", "ncat22", "xingfan"),
+            catalogLoaderProvider = { loaders[it] },
+            stageBTimeoutMs = 1L,
+        )
+        val completions = AtomicInteger(0)
+        val rounds = 80
+        repeat(rounds) { index ->
+            val done = CountDownLatch(1)
+            resolver.resolveProgressive(
+                request = VodWorkLookupRequest(
+                    titleZh = "并发超时剧$index",
+                    year = 2024,
+                    mediaType = "tv",
+                    seasonNumber = 1,
+                    episodeNumber = 1,
+                ),
+                onCandidateReady = { _, _ -> },
+                onAllCompleted = {
+                    completions.incrementAndGet()
+                    done.countDown()
+                },
+            )
+            assertTrue("round $index did not complete", done.await(3, TimeUnit.SECONDS))
+        }
+        assertEquals(rounds, completions.get())
+    }
+
+    @Test
+    fun `timed out in-flight query is evicted so the same request launches a fresh search`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gated = GatedCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-retry", "超时重试剧", 2024)),
+            detailByWorkId = mapOf("ik-retry" to detailWithGroup("ikanbot", "ik-retry", "s1", "优选线路", 1)),
+            searchStarted = started,
+            searchRelease = release,
+        )
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot"),
+            catalogLoaderProvider = { if (it == "ikanbot") gated else null },
+            stageBTimeoutMs = 60L,
+        )
+        val request = VodWorkLookupRequest(
+            titleZh = "超时重试剧",
+            year = 2024,
+            mediaType = "tv",
+            seasonNumber = 1,
+            episodeNumber = 1,
+        )
+        val firstDone = CountDownLatch(1)
+        resolver.resolveProgressive(
+            request = request,
+            onCandidateReady = { _, _ -> },
+            onAllCompleted = { firstDone.countDown() },
+        )
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        assertTrue(firstDone.await(2, TimeUnit.SECONDS))
+
+        val secondDone = CountDownLatch(1)
+        resolver.resolveProgressive(
+            request = request,
+            onCandidateReady = { _, _ -> },
+            onAllCompleted = { secondDone.countDown() },
+        )
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (gated.searchCalls.get() < 2 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(5)
+        }
+        assertEquals("timed-out in-flight entry must not be reused", 2, gated.searchCalls.get())
+        release.countDown()
+        assertTrue(secondDone.await(2, TimeUnit.SECONDS))
+    }
 }

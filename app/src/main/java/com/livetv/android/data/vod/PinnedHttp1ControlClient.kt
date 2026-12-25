@@ -1,6 +1,7 @@
 package com.livetv.android.data.vod
 
 import com.livetv.android.domain.vod.DnsPinnedSocketConnector
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodHttpMethod
 import com.livetv.android.domain.vod.VodPinnedConnectResult
 import com.livetv.android.domain.vod.VodRequestHeaderPolicy
@@ -174,6 +175,10 @@ class PinnedHttp1ControlClient(
         contentType: String? = null,
     ): ControlHttpResult {
         val startedMs = clockMs()
+        val cancelScope = VodControlCancellation.current()
+        if (cancelScope?.isCancelled == true) {
+            return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+        }
         val totalBudgetMs = minOf(policy.timeoutMs * 3L / 2L, MAX_RETRY_TOTAL_BUDGET_MS)
         var attempt = 1
         var lastIpFamily = "NONE"
@@ -182,13 +187,22 @@ class PinnedHttp1ControlClient(
         var lastIpTier = "FRESH"
         var lastCooledCount = 0
         var attemptStartMs = startedMs
-        var result = executeInternal(url, policy, endpoint, body, contentType, attempt) { ipFamily, v4, v6, tier, cooled ->
-            lastIpFamily = ipFamily
-            lastDnsV4 = v4
-            lastDnsV6 = v6
-            lastIpTier = tier
-            lastCooledCount = cooled
-        }
+        var result = executeInternal(
+            url = url,
+            policy = policy,
+            endpoint = endpoint,
+            body = body,
+            contentType = contentType,
+            attempt = attempt,
+            onConnectMeta = { ipFamily, v4, v6, tier, cooled ->
+                lastIpFamily = ipFamily
+                lastDnsV4 = v4
+                lastDnsV6 = v6
+                lastIpTier = tier
+                lastCooledCount = cooled
+            },
+            cancelScope = cancelScope,
+        )
         emitNetDiag(
             initialUrl = url,
             stage = policy.stage,
@@ -200,12 +214,17 @@ class PinnedHttp1ControlClient(
             cooledCount = lastCooledCount,
             attempt = attempt,
             durationMs = (clockMs() - attemptStartMs).coerceAtLeast(0L),
+            sessionId = cancelScope?.trace?.sessionId,
+            generation = cancelScope?.trace?.generation,
         )
 
+        if (cancelScope?.isCancelled == true) {
+            return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+        }
         if (maxTransientRetries > 0 && policy.method == VodHttpMethod.GET && shouldRetryTransient(result)) {
             val elapsedMs = (clockMs() - startedMs).coerceAtLeast(0L)
             val remainingBudgetMs = totalBudgetMs - elapsedMs
-            if (remainingBudgetMs >= MIN_RETRY_BUDGET_MS) {
+            if (remainingBudgetMs >= MIN_RETRY_BUDGET_MS && cancelScope?.isCancelled != true) {
                 attempt = 2
                 lastIpFamily = "NONE"
                 lastDnsV4 = 0
@@ -216,13 +235,22 @@ class PinnedHttp1ControlClient(
                 val retryPolicy = policy.copy(
                     timeoutMs = minOf(policy.timeoutMs.toLong(), remainingBudgetMs).toInt(),
                 )
-                result = executeInternal(url, retryPolicy, endpoint, body, contentType, attempt) { ipFamily, v4, v6, tier, cooled ->
-                    lastIpFamily = ipFamily
-                    lastDnsV4 = v4
-                    lastDnsV6 = v6
-                    lastIpTier = tier
-                    lastCooledCount = cooled
-                }
+                result = executeInternal(
+                    url = url,
+                    policy = retryPolicy,
+                    endpoint = endpoint,
+                    body = body,
+                    contentType = contentType,
+                    attempt = attempt,
+                    onConnectMeta = { ipFamily, v4, v6, tier, cooled ->
+                        lastIpFamily = ipFamily
+                        lastDnsV4 = v4
+                        lastDnsV6 = v6
+                        lastIpTier = tier
+                        lastCooledCount = cooled
+                    },
+                    cancelScope = cancelScope,
+                )
                 emitNetDiag(
                     initialUrl = url,
                     stage = policy.stage,
@@ -234,6 +262,8 @@ class PinnedHttp1ControlClient(
                     cooledCount = lastCooledCount,
                     attempt = attempt,
                     durationMs = (clockMs() - attemptStartMs).coerceAtLeast(0L),
+                    sessionId = cancelScope?.trace?.sessionId,
+                    generation = cancelScope?.trace?.generation,
                 )
             }
         }
@@ -261,6 +291,8 @@ class PinnedHttp1ControlClient(
         cooledCount: Int,
         attempt: Int,
         durationMs: Long,
+        sessionId: String? = null,
+        generation: Int? = null,
     ) {
         val origHost = runCatching { URI(initialUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
         val hostClass = classifyHost(origHost)
@@ -324,6 +356,8 @@ class PinnedHttp1ControlClient(
             errorClass = traceError,
             durationMs = durationMs,
             redirect = redirect,
+            sessionId = sessionId,
+            generation = generation,
         )
     }
 
@@ -346,6 +380,7 @@ class PinnedHttp1ControlClient(
         contentType: String? = null,
         attempt: Int = 1,
         onConnectMeta: (String, Int, Int, String, Int) -> Unit = { _, _, _, _, _ -> },
+        cancelScope: VodControlCancellation.Scope? = null,
     ): ControlHttpResult {
         require(policy.stage != VodRequestStage.MEDIA && policy.stage != VodRequestStage.POSTER) {
             "PinnedHttp1ControlClient only supports control-plane stages"
@@ -359,6 +394,9 @@ class PinnedHttp1ControlClient(
         var redirectCount = 0
 
         while (true) {
+            if (cancelScope?.isCancelled == true) {
+                return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+            }
             val uri = try {
                 parseHttpsUrl(currentUrl)
             } catch (e: UnsafeUrlException) {
@@ -388,6 +426,13 @@ class PinnedHttp1ControlClient(
             } catch (_: Exception) {
                 return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
             }
+            if (cancelScope?.isCancelled == true) {
+                when (openResult) {
+                    is PinnedControlConnectResult.Rejected -> Unit
+                    is PinnedControlConnectResult.Opened -> openResult.connection.close()
+                }
+                return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+            }
 
             val connection = when (openResult) {
                 is PinnedControlConnectResult.Rejected -> {
@@ -413,6 +458,7 @@ class PinnedHttp1ControlClient(
             }
 
             try {
+                cancelScope?.token?.registerClose { connection.close() }
                 val requestBytes = buildRequest(
                     uri = uri,
                     method = currentMethod,

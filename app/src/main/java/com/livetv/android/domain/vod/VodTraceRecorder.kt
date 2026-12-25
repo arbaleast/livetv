@@ -13,11 +13,11 @@ object VodTraceRecorder {
     const val MAX_TOTAL_EVENTS: Int = 256
     const val MAX_EVENTS_PER_SESSION: Int = 32
 
-    private val lock = Any()
-    private val sessions = ArrayDeque<TraceSession>()
-    private var totalEvents = 0
-    private var nextSessionSequence = 0L
-    private var activeSessionId: String? = null
+private val lock = Any()
+private val sessions = ArrayDeque<TraceSession>()
+private var totalEvents = 0
+private var nextSessionSequence = 0L
+private var activeSessionId: String? = null
 
     private val codeRegex = Regex("^[A-Za-z][A-Za-z0-9_:-]{0,39}$")
     private val sessionRegex = Regex("^[A-Za-z0-9_-]{1,24}$")
@@ -78,6 +78,11 @@ object VodTraceRecorder {
             if (safeDroppedReason == "host_stopped") {
                 if (session.hostStoppedRecorded) return
                 session.hostStoppedRecorded = true
+            }
+            // 单会话首帧只允许记账一次，避免 Seek / Surface 重建时重复 first_frame 挤爆事件窗口。
+            if (stage == VodTraceStage.D && safeDroppedReason == "first_frame") {
+                if (session.firstFrameRecorded) return
+                session.firstFrameRecorded = true
             }
             val event = VodTraceEvent(
                 sessionId = session.sessionId,
@@ -148,13 +153,85 @@ object VodTraceRecorder {
         )
     }
 
+    /** 注册当前会话的缓存统计活跃世代；允许同会话递增世代并保留累计字节，旧世代迟到回调将被丢弃。 */
+    fun registerCacheMetricsGeneration(sessionId: String, generation: Int) {
+        val safeId = safeSessionId(sessionId) ?: return
+        val safeGen = generation.coerceAtLeast(0)
+        synchronized(lock) {
+            val session = sessions.firstOrNull { it.sessionId == safeId } ?: return
+            if (safeGen > session.currentGeneration) {
+                session.currentGeneration = safeGen
+            }
+        }
+    }
+
+    /**
+     * 按 `(sessionId, generation)` 强校验累加磁盘命中与媒体网络字节；
+     * 严禁回退写入全局活跃会话，旧世代迟到回调直接丢弃。
+     */
+    fun recordCacheBytes(
+        sessionId: String,
+        generation: Int,
+        cachedBytesDelta: Long = 0L,
+        networkMediaBytesDelta: Long = 0L,
+    ) {
+        if (cachedBytesDelta <= 0L && networkMediaBytesDelta <= 0L) return
+        val safeId = safeSessionId(sessionId) ?: return
+        val safeGen = generation.coerceAtLeast(0)
+        synchronized(lock) {
+            val session = sessions.firstOrNull { it.sessionId == safeId } ?: return
+            if (session.currentGeneration != safeGen) return
+            if (cachedBytesDelta > 0L) session.cachedBytes += cachedBytesDelta
+            if (networkMediaBytesDelta > 0L) session.networkMediaBytes += networkMediaBytesDelta
+        }
+    }
+
+    /** 记录 `CacheDataSource.EventListener.onCacheIgnored`（与 `fallbackUsed` 分开记账）。 */
+    fun recordCacheIgnored(
+        sessionId: String,
+        generation: Int,
+        isUnsetLength: Boolean,
+    ) {
+        val safeId = safeSessionId(sessionId) ?: return
+        val safeGen = generation.coerceAtLeast(0)
+        synchronized(lock) {
+            val session = sessions.firstOrNull { it.sessionId == safeId } ?: return
+            if (session.currentGeneration != safeGen) return
+            session.cacheIgnoredCount += 1
+            if (isUnsetLength) {
+                session.cacheIgnoredUnsetLengthCount += 1
+            } else {
+                session.cacheIgnoredErrorCount += 1
+            }
+        }
+    }
+
+    /** 记录 `VodCacheFallbackPolicy` 实际切换纯在线流，标记本次会话统计不完整。 */
+    fun recordCacheFallbackUsed(sessionId: String, generation: Int) {
+        val safeId = safeSessionId(sessionId) ?: return
+        val safeGen = generation.coerceAtLeast(0)
+        synchronized(lock) {
+            val session = sessions.firstOrNull { it.sessionId == safeId } ?: return
+            if (session.currentGeneration != safeGen) return
+            session.fallbackUsed = true
+        }
+    }
+
     fun snapshot(): List<VodTraceSessionSnapshot> = synchronized(lock) {
         sessions.map { session ->
             VodTraceSessionSnapshot(
                 sessionId = session.sessionId,
-                generation = session.generation,
+                generation = session.currentGeneration,
                 startedAtMs = session.startedAtMs,
                 events = session.events.toList(),
+                cacheMetrics = VodCacheSessionMetrics(
+                    cachedBytes = session.cachedBytes,
+                    networkMediaBytes = session.networkMediaBytes,
+                    cacheIgnoredCount = session.cacheIgnoredCount,
+                    cacheIgnoredUnsetLengthCount = session.cacheIgnoredUnsetLengthCount,
+                    cacheIgnoredErrorCount = session.cacheIgnoredErrorCount,
+                    fallbackUsed = session.fallbackUsed,
+                ),
             )
         }
     }
@@ -174,6 +251,9 @@ object VodTraceRecorder {
                 .append(" 胜出=").append(session.winningSiteKey)
                 .append(" gen=").append(session.generation)
                 .append('\n')
+            session.cacheMetrics.formatSummaryLine()?.let { line ->
+                builder.append("  ").append(line).append('\n')
+            }
             for (event in session.events) {
                 builder.append("  ").append(event.stage.name)
                     .append(" elapsedMs=").append((event.timestampMs - session.startedAtMs).coerceAtLeast(0L))
@@ -219,10 +299,74 @@ object VodTraceRecorder {
         val sessionId: String,
         val generation: Int,
         val startedAtMs: Long,
+        var currentGeneration: Int = generation,
         val events: ArrayDeque<VodTraceEvent> = ArrayDeque(),
         var hostStoppedRecorded: Boolean = false,
+        var firstFrameRecorded: Boolean = false,
+        var cachedBytes: Long = 0L,
+        var networkMediaBytes: Long = 0L,
+        var cacheIgnoredCount: Int = 0,
+        var cacheIgnoredUnsetLengthCount: Int = 0,
+        var cacheIgnoredErrorCount: Int = 0,
+        var fallbackUsed: Boolean = false,
     )
 }
+
+/** 单次播放会话的脱敏媒体缓存命中率指标（纯内存，不含 URL / 域名 / Header）。 */
+data class VodCacheSessionMetrics(
+    val cachedBytes: Long = 0L,
+    val networkMediaBytes: Long = 0L,
+    val cacheIgnoredCount: Int = 0,
+    val cacheIgnoredUnsetLengthCount: Int = 0,
+    val cacheIgnoredErrorCount: Int = 0,
+    val fallbackUsed: Boolean = false,
+) {
+    val totalMediaBytes: Long
+        get() = cachedBytes + networkMediaBytes
+
+    val hasAnyActivity: Boolean
+        get() = totalMediaBytes > 0L || cacheIgnoredCount > 0 || fallbackUsed
+
+    /** 降级绕过 CacheDataSource 后统计不完整，返回 null（诊断展示为 "—"）。 */
+    val hitRatePercent: Int?
+        get() {
+            if (fallbackUsed) return null
+            val total = totalMediaBytes
+            if (total <= 0L) return null
+            return ((cachedBytes.toDouble() / total.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        }
+
+    fun formatSummaryLine(): String? {
+        if (!hasAnyActivity) return null
+        val rateText = hitRatePercent?.let { "$it%" } ?: "—"
+        return buildString {
+            append("缓存命中率 ").append(rateText)
+            if (fallbackUsed) append("（已降级在线）")
+            append(" · 磁盘 ").append(formatCompactBytes(cachedBytes))
+            append(" · 网络 ").append(formatCompactBytes(networkMediaBytes))
+            if (cacheIgnoredCount > 0) {
+                append(" · 忽略 ").append(cacheIgnoredCount)
+            }
+        }
+    }
+
+    companion object {
+        fun formatCompactBytes(bytes: Long): String {
+            val safe = bytes.coerceAtLeast(0L)
+            return when {
+                safe >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+                safe >= 1024L -> String.format(java.util.Locale.US, "%.1f KB", safe / 1024.0)
+                else -> "${safe} B"
+            }
+        }
+    }
+}
+
+/** 请求发起时捕获的会话归属，供底层控制面客户端写回原会话，禁止隐式落入全局活跃会话。 */
+data class VodTraceContext(
+    val sessionId: String? = null,
+    val generation: Int? = null,
+)
 
 enum class VodTraceStage {
     A, B, C, D, E;
@@ -252,12 +396,17 @@ data class VodTraceSessionSnapshot(
     val generation: Int,
     val startedAtMs: Long,
     val events: List<VodTraceEvent>,
+    val cacheMetrics: VodCacheSessionMetrics = VodCacheSessionMetrics(),
 ) {
     val totalDurationMs: Long
         get() = (events.maxOfOrNull { it.timestampMs } ?: startedAtMs) - startedAtMs
 
     val outcomeSummary: String
         get() {
+            val explicitTerminal = events.lastOrNull {
+                it.droppedReason == "terminal_failure" && !it.errorClass.isNullOrBlank()
+            }
+            if (explicitTerminal != null) return explicitTerminal.errorClass ?: "failed"
             val dFailure = events.lastOrNull {
                 it.stage == VodTraceStage.D && !it.errorClass.isNullOrBlank() && it.errorClass != "none" && it.errorClass != "ok"
             }
@@ -293,6 +442,8 @@ data class VodTraceSessionSnapshot(
             "playback_fatal",
             "playback_error",
             "no_playable_source",
+            "terminal_failure",
+            "blocked",
         )
     }
 }

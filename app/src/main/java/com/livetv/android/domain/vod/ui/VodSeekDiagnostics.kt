@@ -68,7 +68,7 @@ class VodSeekDiagnosticBuffer(
         if (loadTaskId != null && loadTaskId >= 0L) {
             val index = buffer.indexOfFirst { it.loadTaskId == loadTaskId }
             if (index >= 0) {
-                val updated = Entry(loadTaskId = null, line = line)
+                val updated = Entry(loadTaskId = loadTaskId, line = line)
                 buffer[index] = updated
                 return line
             }

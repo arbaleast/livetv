@@ -2,7 +2,7 @@
 <!--
   VOD L3 播放页（共享 MobilePlayerChrome 双模式：ChromeMode.VOD）。
   直接复用 view_mobile_player_chrome.xml 承担顶底栏、上下独立暗幕、锁屏、亮度/音量 HUD、
-   右侧悬浮暗玻璃选集抽屉与右下角更多线路面板；本布局仅保留 PlayerView、居中动图加载态、轻量缓冲提示与播完操作区。
+   右侧悬浮暗玻璃选集抽屉与右下角更多线路面板；本布局仅保留 PlayerView、底部锚定动图加载态、轻量缓冲提示与播完操作区。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -23,7 +23,7 @@
         android:id="@+id/vodChrome"
         layout="@layout/view_mobile_player_chrome" />
 
-    <!-- 通用加载层：居中大肥鱼动图 + 左上角独立日志插槽，点击穿透 -->
+    <!-- 通用加载层：底部锚定大肥鱼动图 + 左上角独立日志插槽，点击穿透 -->
     <com.livetv.android.ui.shared.playerloading.UniversalPlayerLoadingOverlay
         android:id="@+id/universal_loading_overlay"
         android:layout_width="match_parent"

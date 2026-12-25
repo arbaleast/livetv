@@ -117,10 +117,11 @@ private class ScopedHeaderDataSource(
             if (urlSafetyCheck?.invoke(currentUrl) == false) {
                 throw IOException("VOD media URL rejected by safety policy: ${LogSanitizer.sanitizeUrl(currentUrl)}")
             }
-            val scoped = HeaderHostPolicy.filterHeadersForUrl(
+            val scoped = ScopedHeaderRedirectPolicy.requestHeadersForHop(
                 url = currentUrl,
                 headers = headers,
                 allowedHostSuffixes = allowedHostSuffixes,
+                requireHttps = requireHttps,
             )
             val requestSpec = if (scoped.isEmpty()) spec else spec.withAdditionalHeaders(scoped)
             try {
@@ -182,7 +183,7 @@ private class ScopedHeaderDataSource(
      * 避免把源专用请求头带到第三方。
      */
     private fun nextRedirectUrl(spec: DataSpec, error: HttpDataSource.InvalidResponseCodeException): Uri? {
-        val target = VodRedirectGuard.resolve(
+        val target = ScopedHeaderRedirectPolicy.nextRedirectUrl(
             baseUrl = spec.uri.toString(),
             location = locationOf(error),
             responseCode = error.responseCode,
@@ -211,7 +212,8 @@ private class ScopedHeaderDataSource(
  * 只吃字符串与回调，不依赖 `Uri` / `DataSpec`，便于纯 JVM 单测覆盖 VOD 与直播两条分支：
  * - VOD（`requireHttps` 或 `urlSafetyCheck` 任一启用）：只按 HTTPS 协议 + URL 安全校验决定，
  *   不受 Host 白名单阻断（窄 `allowedHeaderHosts` 只决定专用请求头是否附带，旧头在下一跳清空）；
- * - 直播 / MGTV：保持既有 Host 白名单逻辑，保留明文回源例外，零回归。
+ * - 直播 / MGTV：保留明文回源例外，允许跳转到非白名单 Host，但专用请求头会在下一跳清空；
+ *   白名单只控制请求头是否重新附带。
  */
 internal object VodRedirectGuard {
     fun resolve(
@@ -236,9 +238,39 @@ internal object VodRedirectGuard {
             if (urlSafetyCheck?.invoke(target) == false) return null
             return target
         }
-        if (!HeaderHostPolicy.isHostAllowed(target, allowedHostSuffixes, requireHttps = false)) return null
         return target
     }
+}
+
+/** 逐跳重定向的纯字符串策略入口，生产链路与纯 JVM 回环测试共用。 */
+internal object ScopedHeaderRedirectPolicy {
+    fun requestHeadersForHop(
+        url: String,
+        headers: Map<String, String>,
+        allowedHostSuffixes: Set<String>,
+        requireHttps: Boolean,
+    ): Map<String, String> = HeaderHostPolicy.filterHeadersForUrl(
+        url = url,
+        headers = headers,
+        allowedHostSuffixes = allowedHostSuffixes,
+        requireHttps = requireHttps,
+    )
+
+    fun nextRedirectUrl(
+        baseUrl: String,
+        location: String?,
+        responseCode: Int,
+        requireHttps: Boolean,
+        urlSafetyCheck: ((String) -> Boolean)?,
+        allowedHostSuffixes: Set<String>,
+    ): String? = VodRedirectGuard.resolve(
+        baseUrl = baseUrl,
+        location = location,
+        responseCode = responseCode,
+        requireHttps = requireHttps,
+        urlSafetyCheck = urlSafetyCheck,
+        allowedHostSuffixes = allowedHostSuffixes,
+    )
 }
 
 /**
@@ -450,13 +482,15 @@ internal object VodHttpRangeCodec {
  * [HttpDataSource.InvalidResponseCodeException]（携带 Location 头）回到外层循环，由
  * [VodRedirectGuard] 逐跳判定后才决定是否继续，确保每一跳都经过安全校验。
  *
- * 只用于 VOD 分支；直播/MGTV 仍用 `DefaultHttpDataSource`，行为零回归。
+ * 用于 VOD 与带 Host 白名单的直播动态源（MGTV 等）；两条分支都逐跳回到外层过滤。
+ * 静态直播源仍走 `DefaultHttpDataSource`，行为不变。
  * 连接/读取超时由调用方注入（复用 PlayerManager 既有常量），不在本类写死阈值。
  */
 @UnstableApi
 internal class VodNonRedirectingHttpDataSourceFactory(
     private val connectTimeoutMs: Int,
     private val readTimeoutMs: Int,
+    private val requireHttps: Boolean = true,
 ) : HttpDataSource.Factory {
 
     /**
@@ -468,7 +502,12 @@ internal class VodNonRedirectingHttpDataSourceFactory(
     var connectionConfigurator: ((HttpURLConnection) -> Unit)? = null
 
     override fun createDataSource(): HttpDataSource =
-        VodNonRedirectingHttpDataSource(connectTimeoutMs, readTimeoutMs, connectionConfigurator)
+        VodNonRedirectingHttpDataSource(
+            connectTimeoutMs,
+            readTimeoutMs,
+            connectionConfigurator,
+            requireHttps,
+        )
 
     override fun setDefaultRequestProperties(
         defaultRequestProperties: Map<String, String>,
@@ -480,6 +519,7 @@ private class VodNonRedirectingHttpDataSource(
     private val connectTimeoutMs: Int,
     private val readTimeoutMs: Int,
     private val connectionConfigurator: ((HttpURLConnection) -> Unit)? = null,
+    private val requireHttps: Boolean = true,
 ) : HttpDataSource {
 
     private var connection: HttpURLConnection? = null
@@ -510,6 +550,14 @@ private class VodNonRedirectingHttpDataSource(
     override fun open(dataSpec: DataSpec): Long {
         uri = dataSpec.uri
         currentDataSpec = dataSpec
+        if (requireHttps && !dataSpec.uri.toString().startsWith("https://", ignoreCase = true)) {
+            throw HttpDataSource.HttpDataSourceException(
+                IOException("HTTPS required: ${dataSpec.uri}"),
+                dataSpec,
+                PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+                HttpDataSource.HttpDataSourceException.TYPE_OPEN,
+            )
+        }
         val url = URL(dataSpec.uri.toString())
         val conn = url.openConnection() as HttpURLConnection
         connection = conn
