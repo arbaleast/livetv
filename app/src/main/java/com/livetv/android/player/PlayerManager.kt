@@ -22,6 +22,8 @@ import androidx.media3.effect.GlEffect
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -1323,7 +1325,7 @@ class PlayerManager(
     }
 
     /** VOD 播放错误处理：采样续播点后交给控制器裁决，本类只执行。 */
-    private fun handleVodPlaybackError(mapped: PlaybackError, generation: Int) {
+    private fun handleVodPlaybackError(mapped: PlaybackError, generation: Int, error: PlaybackException) {
         val controller = vodController ?: return
         if (!generationGate.isCurrent(generation)) return
         // 只有当前线路进入过 READY 才采样位置：连接阶段 currentPosition 恒为 0，
@@ -1741,7 +1743,7 @@ class PlayerManager(
         }
         // VOD 会话：错误交给 VodSessionController 决定切线/重解析/终态，与直播重试策略完全隔离。
         if (activeSession?.isVod == true && vodController != null) {
-            handleVodPlaybackError(mapped, generationGate.current())
+            handleVodPlaybackError(mapped, generationGate.current(), error)
             return
         }
         if (mapped is PlaybackError.HttpStatus && activeSession?.dynamic == true) {

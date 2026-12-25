@@ -73,7 +73,7 @@ object MobileAppDialogs {
                 minimumHeight = dp(context, 48)
                 setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
                 setBackgroundResource(
-                    if (selected) R.drawable.bg_cache_limit_chip_selected else R.drawable.bg_cache_limit_chip,
+                    if (selected) R.drawable.bg_mobile_dialog_btn_primary else R.drawable.bg_mobile_dialog_btn_secondary,
                 )
                 isClickable = true
                 isFocusable = true
