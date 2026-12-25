@@ -135,7 +135,7 @@ class VodSearchActivity : AppCompatActivity() {
         } else {
             render()
             binding.vodSearchInput.requestFocus()
-            ensureHotTabLoaded()
+            onEnteredIdleState()
         }
     }
 
@@ -256,6 +256,7 @@ class VodSearchActivity : AppCompatActivity() {
         hotTabView(VodSearchHotTab.ANIME).setOnClickListener { selectHotTab(VodSearchHotTab.ANIME) }
         binding.vodSearchHotChange.setOnClickListener { changeHotBatch() }
         setupHistoryFlow()
+        setupDpadListEntry()
 
         binding.vodSearchRetry.setOnClickListener {
             if (state.query.isNotEmpty()) submitSearch(state.query)
@@ -278,7 +279,7 @@ class VodSearchActivity : AppCompatActivity() {
                     activeGeneration = state.generation
                     historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
                     render()
-                    ensureHotTabLoaded()
+                    onEnteredIdleState()
                 } else if (state.view == VodSearchViewState.IDLE) {
                     applyIdleContent()
                     applyHistoryUi()
@@ -310,6 +311,36 @@ class VodSearchActivity : AppCompatActivity() {
         }
     }
 
+    /** 输入框、顶栏按钮与热门触发控件按向下键时，直接进入对应列表首项。 */
+    private fun setupDpadListEntry() {
+        bindDpadDownToList(binding.vodSearchInput, binding.vodSearchSuggestList)
+        bindDpadDownToList(binding.vodSearchClear, binding.vodSearchSuggestList)
+        bindDpadDownToList(binding.vodSearchSubmit, binding.vodSearchSuggestList)
+        hotTabPairs().forEach { (_, view) ->
+            bindDpadDownToList(view, binding.vodSearchHotList)
+        }
+        bindDpadDownToList(binding.vodSearchHotChange, binding.vodSearchHotList)
+    }
+
+    private fun bindDpadDownToList(view: View, recyclerView: RecyclerView) {
+        view.setOnKeyListener { _, keyCode, event ->
+            if (keyCode != KeyEvent.KEYCODE_DPAD_DOWN || event?.action != KeyEvent.ACTION_DOWN) {
+                return@setOnKeyListener false
+            }
+            focusFirstListItem(recyclerView)
+        }
+    }
+
+    /** 列表外框不可聚焦时，绕过 nextFocusDownId 直接请求首项焦点；不可见或为空返回 false。 */
+    private fun focusFirstListItem(recyclerView: RecyclerView): Boolean {
+        if (recyclerView.visibility != View.VISIBLE || !recyclerView.isShown) return false
+        val child = recyclerView.layoutManager?.findViewByPosition(0)
+            ?: recyclerView.getChildAt(0)
+            ?: return false
+        if (child.visibility != View.VISIBLE || !child.isShown || !child.isFocusable) return false
+        return child.requestFocus()
+    }
+
     private fun clearInputAndReset() {
         if (state.view != VodSearchViewState.IDLE) {
             searchJob?.cancel()
@@ -321,7 +352,7 @@ class VodSearchActivity : AppCompatActivity() {
         }
         binding.vodSearchInput.setText("")
         render()
-        ensureHotTabLoaded()
+        onEnteredIdleState()
         binding.vodSearchInput.requestFocus()
         showKeyboard()
     }
@@ -352,9 +383,15 @@ class VodSearchActivity : AppCompatActivity() {
         historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
         binding.vodSearchInput.setText("")
         render()
-        ensureHotTabLoaded()
+        onEnteredIdleState()
         binding.vodSearchInput.requestFocus()
         hideKeyboard()
+    }
+
+    /** 进入 IDLE 后统一按需补拉当前热门 Tab，避免回退路径各自散落恢复逻辑。 */
+    private fun onEnteredIdleState() {
+        if (state.view != VodSearchViewState.IDLE) return
+        ensureHotTabLoaded()
     }
 
     private fun submitSearch(rawQuery: String) {
@@ -601,7 +638,6 @@ class VodSearchActivity : AppCompatActivity() {
 
     /** 热门区隐藏时回收焦点，避免 TV 端焦点悬空。 */
     private fun recoverHiddenHotFocus() {
-        if (binding.vodSearchHotSection.visibility == View.VISIBLE) return
         if (state.view != VodSearchViewState.IDLE) {
             if (DeviceUtils.isTvDevice(this)) binding.vodSearchInput.requestFocus()
             return
@@ -650,14 +686,17 @@ class VodSearchActivity : AppCompatActivity() {
     /** IDLE 内容区：历史、本地联想、热门发现三者按可见性分派，结果区在无内容时承载提示。 */
     private fun applyIdleContent() {
         val idle = state.view == VodSearchViewState.IDLE
-        val historyVisible = idle && history.isNotEmpty()
         val suggestVisible = idle && suggestions.isNotEmpty()
+        val historyVisible = idle && !suggestVisible && history.isNotEmpty()
         val hotItems = currentHotItems()
-        val hotVisible = idle && !suggestVisible && (hotLoading || hotItems.isNotEmpty())
+        val hotVisible = idle && !suggestVisible && !historyUi.editing &&
+            (hotLoading || hotItems.isNotEmpty())
         val hasIdleContent = historyVisible || suggestVisible || hotVisible
 
         val hotHadFocus = binding.vodSearchHotSection.visibility == View.VISIBLE &&
             isDescendant(binding.root.findFocus(), binding.vodSearchHotSection)
+        val historyHadFocus = binding.vodSearchHistorySection.visibility == View.VISIBLE &&
+            isDescendant(binding.root.findFocus(), binding.vodSearchHistorySection)
         binding.vodSearchIdleScroll.visibility = if (idle && hasIdleContent) View.VISIBLE else View.GONE
         binding.vodSearchResultsPane.visibility = if (!idle || !hasIdleContent) View.VISIBLE else View.GONE
         binding.vodSearchHistorySection.visibility = if (historyVisible) View.VISIBLE else View.GONE
@@ -672,10 +711,11 @@ class VodSearchActivity : AppCompatActivity() {
                 showCenterHint("输入片名关键词开始搜索", showRetry = false)
             }
         }
-        if (hotHadFocus && !hotVisible) {
+        if ((hotHadFocus && !hotVisible) || (historyHadFocus && !historyVisible)) {
             binding.root.post {
                 if (!isFinishing && !isDestroyed &&
-                    binding.vodSearchHotSection.visibility != View.VISIBLE
+                    (binding.vodSearchHotSection.visibility != View.VISIBLE ||
+                        binding.vodSearchHistorySection.visibility != View.VISIBLE)
                 ) {
                     recoverHiddenHotFocus()
                 }
@@ -695,7 +735,7 @@ class VodSearchActivity : AppCompatActivity() {
             if (!loading && entries.isNotEmpty()) View.VISIBLE else View.GONE
         val upTarget = if (showChange) R.id.vodSearchHotChange else hotTabViewId(hotTab)
         hotAdapter.submit(entries, upTarget)
-        binding.vodSearchHotChange.nextFocusDownId = R.id.vodSearchHotList
+        binding.vodSearchHotChange.nextFocusDownId = View.NO_ID
         updateHotTabStyles()
     }
 
@@ -781,7 +821,6 @@ class VodSearchActivity : AppCompatActivity() {
         val hotVisible = binding.vodSearchHotSection.visibility == View.VISIBLE
         val hotTabId = hotTabViewId(hotTab)
         val belowHistoryTarget = when {
-            suggestVisible -> R.id.vodSearchSuggestList
             hotVisible -> hotTabId
             else -> R.id.vodSearchInput
         }
@@ -789,7 +828,7 @@ class VodSearchActivity : AppCompatActivity() {
             state.view == VodSearchViewState.FIRST_PAGE_ERROR -> R.id.vodSearchRetry
             state.view == VodSearchViewState.PARTIAL_RETRY -> R.id.vodSearchTailRetryBtn
             state.view != VodSearchViewState.IDLE -> R.id.vodSearchRecycler
-            suggestVisible -> R.id.vodSearchSuggestList
+            suggestVisible -> View.NO_ID
             historyVisible -> if (historyUi.editing) R.id.vodSearchHistoryDone else R.id.vodSearchHistoryManage
             hotVisible -> hotTabId
             else -> R.id.vodSearchInput
@@ -825,7 +864,7 @@ class VodSearchActivity : AppCompatActivity() {
         hotTabPairs().forEach { (tab, view) ->
             view.nextFocusUpId = hotUpTarget
             view.nextFocusDownId =
-                if (showChange) R.id.vodSearchHotChange else R.id.vodSearchHotList
+                if (showChange) R.id.vodSearchHotChange else View.NO_ID
             if (tab == hotTab) binding.vodSearchHotChange.nextFocusUpId = hotTabId
         }
     }
