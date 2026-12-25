@@ -73,7 +73,11 @@ aliases: ["/docs/develop/parameters"]
 | `DEBOUNCE_MS`（电视连按切台） | `300 ms`（0.3 秒） | `util/TvZapDebouncePolicy` | 电视遥控器连按上下键停手满 0.3 秒才真正发起拉流 |
 | `CHROME_AUTO_HIDE_MS` | `3500 ms`（3.5 秒） | `ui/mobile/MobilePlayerChromePolicy` | 手机播放页触控控制浮层自动收起延迟（错误态不自动收起） |
 | `LOCK_BUTTON_AUTO_HIDE_MS` | `2000 ms`（2 秒） | `ui/mobile/MobilePlayerChromePolicy` | 手机锁屏态下防误触解锁图标自动隐藏延迟 |
+| `LOCK_SHAKE_AMPLITUDE_DP` / `LOCK_SHAKE_DURATION_MS` | `±3 dp` / `180 ms` | `ui/mobile/MobilePlayerChromePolicy` | 锁屏态误触唤出 `chrome_lock` 时的水平晃动振幅与时长（遵守系统动画开关） |
 | `HUD_AUTO_HIDE_DELAY_MS` | `800 ms`（0.8 秒） | `ui/mobile/MobilePlayerChromePolicy` | 亮度与音量滑动调节百分比指示器自动消失延迟 |
+| `PRESSED_SCALE` / `PRESSED_ALPHA` | `0.90f` / `0.70f` | `ui/shared/SpringMotionHelper` | 手机端播控按钮统一按压缩放比例与按下透明度 |
+| `MIN_BRIGHTNESS` / `MAX_BRIGHTNESS` | `0.01f` / `1.0f` | `util/PlayerTouchGestureMath` | 三端统一窗口亮度上下限，线性映射至 HUD `0%..100%` |
+| **四边防误触死区** | 左 / 右 `maxOf(24 dp, safeLeft / safeRight)`、顶 `maxOf(28 dp, safeTop + 12 dp)`、底 `maxOf(24 dp, safeBottom)` | `util/PlayerTouchGestureMath` | 结合 `systemBars`、`displayCutout` 与 `systemGestures` 的手势起手死区 |
 | **画中画安全宽高比区间** | `[101/240, 238/100]`（兜底 `16:9`） | `ui/shared/PlayerTransitionAndPipPolicy` | 将任意视频宽高比安全钳制在 Android 系统允许的 `1:2.39 ~ 2.39:1` 内 |
 {#cctv-web-threshold-table .wide}
 
@@ -107,7 +111,7 @@ aliases: ["/docs/develop/parameters"]
 
 ### 双端视觉与布局阈值
 
-> 本表收录[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})引用的界面 Token 落地值，统一以当前资源定义为准；机制与端侧差异回到该页阅读，真机可读性另行验证。
+> 本表收录[视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})引用的界面 Token 落地值，统一以当前资源定义为准；机制与端侧差异回到该页阅读，真机可读性另行验证。
 
 | Token / 常量 | 当前值 | 归属资源或类 | 作用说明 |
 |---|---|---|---|
@@ -130,7 +134,17 @@ aliases: ["/docs/develop/parameters"]
 | 加载动图列与日志锚点 | 底边均距容器底部 `92 dp + bottomSafeInset`，日志左边距 `16 dp + leftSafeInset`，日志最多 `6` 行、淡出 `300 ms` | `ui/shared/playerloading/UniversalPlayerLoadingOverlay` | 动图列锚点与日志高度解耦，日志行数变化或淡出不推动动图列移动；日志宽度按容器宽度与动图档位约束以避免与动图列重叠 |
 | 通用加载动图资源（女仆款） | `res/drawable-nodpi/loading_whale_frame_00.png` 至 `loading_whale_frame_07.png` + `res/drawable/loading_whale_frames.xml`：`324 × 324`，8 帧，300 ms / 帧，RGBA 真 Alpha，无限循环 | `ui/shared/playerloading/AnimatedLoadingDrawableFactory` | `LoadingCharacterStyle.MAID`；后台异步解码 `AnimationDrawable`，低内存或解码失败降级为简约转圈 |
 | 通用加载动图资源（卫衣款） | `res/drawable-nodpi/loading_hoodie_frame_00.png` 至 `loading_hoodie_frame_07.png` + `res/drawable/loading_hoodie_frames.xml`：`332 × 332`，8 帧，300 ms / 帧，RGBA 真 Alpha，无限循环 | `ui/shared/playerloading/AnimatedLoadingDrawableFactory` | `LoadingCharacterStyle.HOODIE`；与女仆款共用解码与停帧释放链路 |
-| 加载动图样式偏好 | `loading_character_style`：`maid`（默认）/ `hoodie` | `ui/shared/PlayerUiPreferences`、`ui/vod/VodMetadataSettingsDialog` | 持久化于 `livetv_mobile_ui`，双端设置弹窗点击即写入并即时生效 |
+| 加载动图样式偏好 | `loading_character_style`：`maid`（默认）/ `hoodie` | `ui/shared/PlayerUiPreferences`、`ui/mobile/MobileSettingsActivity`、`ui/vod/VodMetadataSettingsDialog` | 持久化于 `livetv_mobile_ui`；手机全屏设置页「外观与交互」与双端设置弹窗点击即写入并即时生效 |
+| 手机全屏设置页 | `mobile_settings_max_width` 600 dp；`mobile_settings_bottom_padding` 24 dp；`mobile_home_grid_content_edge` 16 dp；`mobile_home_top_header_breathing` 8 dp | `res/values/dimens.xml`、`ui/mobile/MobileSettingsActivity` | 内容列宽上限、底部留白；系统栏、挖孔与 IME 变化时重算内边距 |
+| 手机设置卡片与行 | 卡片圆角 `18 dp`、描边 `1 dp`；行最小高度 `72 dp`；图标徽章 `36 dp`；标题 `15 sp` / 副标题 `12 sp` | `res/drawable/bg_settings_card.xml`、`res/layout/item_settings_value_row.xml` | 分组卡片与通用设置行，`clipToOutline` 只在卡片根启用 |
+| 手机升级弹窗 | 宽取 `cb_drawer_panel_portrait_max_width`（`288 dp`）；卡圆角 `20 dp`；内边距 `14 dp`；变更日志高 `140 dp`；按钮高 `40 dp` / 最小宽 `96 dp` | `res/layout/dialog_mobile_update.xml`、`ui/mobile/MobileUpdateDialog` | 系统 `AlertDialog` 的自定义卡、滚动变更日志与顺序按钮 |
+| 电视升级弹窗 | 卡宽 `520 dp`；左右 `48 dp` Overscan 内边距；卡内边距 `24 dp`、底 `22 dp`；变更日志高 `120 dp`；按钮高 `48 dp` / 最小宽 `132 dp`；按钮间距 `14 dp` / `20 dp` | `res/layout/dialog_tv_update.xml`、`ui/tv/TvUpdateDialog` | TV 全屏弹窗卡，遵守 Overscan 与 D-Pad 焦点顺序 |
+| 手机首页频道网格 | `gridSpanCount`：可用宽 `< 360 dp` 为 `1` 列，其余 `(width / 190).coerceIn(2, 5)`；`homeGridSpanCount` / `homeGridSpacingDp`：宽 `≥ 600 dp` 为 `4` 列 / `12 dp`，否则 `2` 列 / `10 dp` | `ui/mobile/MobileChannelList` | 单卡下限 `190 dp`；列数、分类导航形态与间距 |
+| 手机 Hero 高度 | `homeHeroHeightDp`：宽屏按屏高 `38%` 钳制 `[144, 240] dp`，非宽屏按 `42%` 钳制 `[176, 480] dp`；无效高度回退 `320 dp`（宽屏 `148 dp`） | `ui/mobile/MobileChannelList` | Hero 高度随屏高变化，方向不写死像素 |
+| `HeroFrameCachePolicy` 缓存阈值 | `MAX_ENTRIES=30`、`MAX_CACHE_BYTES=2 MB`、`MAX_FRAME_EDGE_PX=640`、`JPEG_QUALITY=75`、`BASELINE_CAPTURE_DELAY_MS=2500 ms`、`CAPTURE_THROTTLE_MS=1000 ms` | `util/HeroFrameCachePolicy` | 稳定首帧基准延迟、节流、长边与质量、内存条数与磁盘 LRU 裁剪 |
+| `HeroFrameCachePolicy` 帧有效性 | `NEAR_BLACK_CHANNEL=12`、`DARK_SCENE_LUMA=18`、`NEAR_BLACK_RATIO_LIMIT=0.995` | `util/HeroFrameCachePolicy` | 近黑占比与平均亮度联合拒收暗场景，另按单色与亮度筛选有效帧 |
+| `HeroFrameVisualPolicy` 裁边 | `MAX_CROP_FRACTION=0.30`（四边上限）、`WIDE_VERTICAL_ANCHOR=0.28`、`EDGE_DARK_RATIO=0.92`、`MIN_REMAINING_FRACTION=0.40` | `util/HeroFrameVisualPolicy` | 暗边探测、单边裁剪上限、宽图偏上锚点与剩余区域下限 |
+| 手机 Hero 淡入 | `HomeAmbientBackdrop.setFrameBitmap` 默认 `280 ms` | `ui/mobile/HomeAmbientBackdrop` | 换帧交叉淡入时长 |
 | `cb_tv_text_channel_number` / `program_title` / `program_time` / `subtitle` | `34` / `26` / `18` / `15 sp` | `res/values/dimens.xml` | TV 独立字阶四档 |
 | TV 频道砖尺寸 | `313 dp × 176 dp` | `ui/ChannelCardPresenter` | TV 首页双色渐变频道砖固定尺寸，比例 `16:9` |
 | 手机首页频道砖比例 | `16:10` | `ui/mobile/MobileChannelBrickLayout` | 手机双色渐变频道砖容器比例 |
@@ -139,7 +153,8 @@ aliases: ["/docs/develop/parameters"]
 | `PlayerTouchGestureStateMachine.MIN_SEEK_COMMIT_DELTA_MS` | `1_000 ms` | `ui/shared/PlayerTouchGesturePolicy` | 手机端横向滑屏寻址最小有效变化阈值，低于该值松手不触发 `seekTo` |
 | `PlayerTouchGestureStateMachine.MAX_FULL_WIDTH_SEEK_SPAN_MS` | `120_000 ms`（`120 s`） | `ui/shared/PlayerTouchGesturePolicy` | 横向滑屏寻址基准满屏跨度上限（再乘 `G(v)`） |
 | `PlayerTouchGestureStateMachine` 速度倍率 `G(v)` | `[1.0, 3.0]`（smoothstep，`300`–`2400 px/s`，EMA `α = 0.35`） | `ui/shared/PlayerTouchGesturePolicy` | 低通平滑水平速度连续倍率，无阶跃突跳 |
-| `MobilePlayerChromeController.HUD_SEEK_FADE_DELAY_MS` / `HUD_METER_FADE_DELAY_MS` | `300 ms` / `400 ms` | `ui/mobile/MobilePlayerChromeController` | 独立手势反馈层寻址浮层 / 亮度音量浮层松手淡出延迟 |
+| `MobilePlayerChromePolicy.HUD_METER_FADE_DELAY_MS` / `HUD_FADE_MS` | `600 ms` / `180 ms` | `ui/mobile/MobilePlayerChromePolicy` | 亮度 / 音量 HUD 松手后延迟隐藏与淡出时长 |
+| `MobilePlayerChromePolicy.HUD_TOP_MARGIN_DP` / `HUD_ENTER_DURATION_MS` / `HUD_ENTER_TRANSLATION_DP` / `HUD_RESUME_DURATION_MS` | `16 dp` / `100 ms` / `4 dp` / `80 ms` | `ui/mobile/MobilePlayerChromePolicy` | 顶部 HUD 距安全区顶部的固定偏移、首次入场与淡出中断后恢复时长 |
 | `cb_canvas` / `cb_focus_outline` / `cb_live_red` / `cb_progress_fill` | 纯黑 / 纯白 / `#FF453A` / 纯白 | `res/values/colors.xml` | Cinematic Broadcast 画布、焦点、直播红与进度填充语义色 |
 | `tv_accent` | 解析为 `cb_focus_outline`（纯白） | `res/values/colors.xml` | TV 语义强调名，不承担蓝色语义 |
 {#ui-visual-token-table .wide}
@@ -194,7 +209,8 @@ aliases: ["/docs/develop/parameters"]
 | 参数常量 / 配置 | 当前设定值 | 归属类 / 依赖 | 作用说明 |
 |---|---|---|---|
 | **缓存独占目录** | `cacheDir/vod_media_cache/` | `media/VodMediaCache` | 聚合点播 HLS / Progressive 媒体字节私有缓存目录，不存清单、AES Key、直播流与 `exo_redir` |
-| **容量上限** | 手机 `384 MiB` / TV `192 MiB` | `media/VodMediaCache` | 按设备形态区分的 `LeastRecentlyUsedCacheEvictor` 磁盘容量上限 |
+| **容量上限** | 手机默认 `384 MiB`（可选 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB`）；TV 固定只读 `192 MiB` | `media/VodMediaCache`、`util/PlayerUiPreferences` | 手机端四档上限持久化于 `PlayerUiPreferences`（非法值回落 `384 MiB`），调小上限时运行期按 LRU 逐 key 裁切非活跃项、不重建活跃 `SimpleCache` |
+| **应用级缓存管理边界** | 3 类 5 自有目录；总览占比条最小可见段宽 `4%`（`0.04f`） | `data/AppCacheManager`、`ui/mobile/CacheUsageBarView` | 仅统计与清理点播媒体缓存、海报与首帧、目录与元数据；严格排除 `cacheDir/updates/`、偏好设置、持久化配置/日志与 `app_webview/` |
 | **分片淘汰粒度** | `5 MiB`（`5242880` 字节） | `CacheDataSink.DEFAULT_FRAGMENT_SIZE` | `CacheSpan` 最小淘汰粒度；用户清理采用逐 key `removeResource(key)` 并跳过活跃播放 key |
 | **Media3 缓存依赖** | `media3-database:1.4.1`、`media3-datasource:1.4.1` | `app/build.gradle.kts` | 使用 `StandaloneDatabaseProvider` 持久化 `CachedContentIndex` 索引，支持跨进程重启复用 |
 | **缓存区间投影节流** | `2000 ms`（可见性门控，PKG110 645 分片热刷中位数 `0 ms` / P95 `1 ms`） | `ui/vod/VodPlayerActivity`、`media/VodCachedRangeProjector` | 仅在完整控制栏或极简底轨可见时后台投影，隐藏即停；Manifest 引用复用零重复 SHA-256 |
@@ -214,6 +230,17 @@ aliases: ["/docs/develop/parameters"]
 | 事件字段边界 | 归一化标识与枚举 | `domain/vod/VodTraceEvent` | 只允许阶段、站点 / 主机类别、地址族、DNS 数量、节点层级、尝试、状态码、错误与丢弃原因、耗时与重定向类别 |
 | 报告字段口径 | `event=` / `dropped=`；`elapsedMs=` / `durationMs=` / `会话总时长=` | `domain/vod/VodTraceRecorder`、`domain/vod/VodTraceStatus` | 生命周期、重试与成功里程碑导出 `event=`，仅淘汰/失败导出 `dropped=`；事件相对时间为 `elapsedMs`，单次操作耗时为 `durationMs`，会话总时长为最后事件时间减 `t=0` |
 {#vod-trace-param-table .wide}
+
+### 点播起播看门狗与诊断归因（规划中，未实现）
+
+> 本表为起播超时边界与诊断归因的规划口径，尚未落入当前实现；机制见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})与[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。落地后按实测校准并原地并入上表。
+
+| 参数 / 规则 | 规划设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| 首帧看门狗超时与起点 | `15000 ms`（15 秒）；自 `PlayerManager.prepareVod()` 完成后起算 | `ui/vod/VodPlaybackCoordinator` | 候选检索与解析耗时不计入该窗口；以 `onRenderedFirstFrame` 为唯一取消点，回调校验发起时捕获的会话世代 |
+| `first_frame` 记账幂等 | 单会话首次 | `domain/vod/VodTraceRecorder` | 同一会话只记录一条首帧里程碑，与起播诊断缓冲的首次锁定对齐 |
+| 会话结果摘要归因 | 无模糊态 | `domain/vod/VodTraceRecorder` | `quality_skip` 后成功出首帧判为 `ok`；阻断终态且无后续成功时输出真实终态错误类别 |
+{#vod-startup-watchdog-param-table .wide}
 
 ### 播放性能监测与 Debug 工具（仅 Debug 包）
 

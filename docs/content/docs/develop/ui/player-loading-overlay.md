@@ -7,7 +7,7 @@ params:
   doc_status: implemented
 ---
 
-跨场景播放器加载层服务于直播起播、直播切台、直播重连、播中缓冲与点播起播，落盘于 `ui/shared/playerloading/`。`WhaleLoadingView` 是全端通用的自定义 View，封装统一状态提交、内置防闪烁、进度条上方水平居中的大肥鱼动图与文案、播中衬底、自适应尺寸和解码降级，并支持在设置弹窗切换两套角色动图风格；`UniversalPlayerLoadingOverlay` 在其外层增加左下角只读线路 / 解码器日志插槽，供直播双端宿主、手机端过渡遮罩与点播播放页共同消费。精确阈值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，焦点与安全区基线见[视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})。
+跨场景播放器加载层服务于直播起播、直播切台、直播重连、播中缓冲与点播起播，落盘于 `ui/shared/playerloading/`。`WhaleLoadingView` 是全端通用的自定义 View，封装统一状态提交、内置防闪烁、进度条上方水平居中的大肥鱼动图与文案、播中衬底、自适应尺寸和解码降级，并支持在手机端设置页与电视端设置弹窗切换两套角色动图风格；`UniversalPlayerLoadingOverlay` 在其外层增加左下角只读线路 / 解码器日志插槽，供直播双端宿主、手机端过渡遮罩与点播播放页共同消费。精确阈值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，焦点与安全区基线见[视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})。
 
 ## 1. 组件分层与依赖方向
 
@@ -46,7 +46,7 @@ params:
 
 动图与文案置于水平居中的垂直列，以固定锚点距进度条上方 `92 dp + bottomSafeInset`，与左下角日志插槽的高度完全解耦；日志行数增减、滚动更新或淡出均不推动动图列上下移动。左下角只读诊断日志同样以 `92 dp + bottomSafeInset` 为底边锚点，按容器宽度约束最大宽度以避开居中动图列，最多 6 行、超出省略，从上向下增长但不影响动图位置。文案紧随动图下方按档位图文间距排列。动图以 `centerCrop` 填充；素材为带真实 Alpha 通道的 PNG 序列帧，边缘自带平滑透明羽化，不做黑底阈值抠图，因此起播纯黑态与黑屏自然融合、播中亮画面缓冲态也不出现黑点噪点或黑影。容器仅按档位圆角做 `clipToOutline` 柔边裁切，`bg_player_loading_medallion.xml` 为纯透明底且无描边与阴影。
 
-视图及全部子视图设置 `clickable = false`、`focusable = false`、`focusableInTouchMode = false` 与 `descendantFocusability = BLOCK_DESCENDANTS`，并重写触摸与按键分发返回 `false`。手机端点击、双击与滑动手势直接穿透至播放器手势层；TV 端不可获焦，卡顿时上下切台与返回键仍由播放页正常消费。
+视图及全部子视图设置 `clickable = false`、`focusable = false`、`focusableInTouchMode = false` 与 `descendantFocusability = BLOCK_DESCENDANTS`，并重写触摸与按键分发返回 `false`。手机端点击、双击与滑动手势直接穿透至播放器手势层；直播与 WebView 加载遮罩的单击由手势层转交 `onOverlayTap` 唤出控制栏，纵向亮度 / 音量手势继续由现有控制器处理，WebView 的非纵向触摸仍交还页面；TV 端不可获焦，卡顿时上下切台与返回键仍由播放页正常消费。
 
 ## 4. 异步解码、内存与降级
 
@@ -57,7 +57,7 @@ params:
 | `MAID`（默认） | 女仆款 | `R.drawable.loading_whale_frames`、`res/drawable-nodpi/loading_whale_frame_00.png` 至 `loading_whale_frame_07.png` | 深蓝女仆装、持碗吃饭的蓝发女孩 4 × 2 精灵表 |
 | `HOODIE` | 卫衣款 | `R.drawable.loading_hoodie_frames`、`res/drawable-nodpi/loading_hoodie_frame_00.png` 至 `loading_hoodie_frame_07.png` | 米色连帽卫衣、鱼发夹的蓝发女孩 4 × 2 精灵表 |
 
-风格偏好由 `PlayerUiPreferences` 以 `loading_character_style` 键持久化于双端共用的 `livetv_mobile_ui` 偏好文件，默认 `maid`，另一取值为 `hoodie`。手机与 TV 共用的设置弹窗提供「加载动图样式」双档切换，点击后立即写入偏好并生效：下一次加载展示直接采用新风格；若当前加载层正在显示，先停止并释放旧 `Drawable`，再按新风格重新解码挂载。替换或新增风格时只需增加透明精灵表导出的帧资源与 `animation-list` 并扩展映射，视图状态机与防抖链路不变。
+风格偏好由 `PlayerUiPreferences` 以 `loading_character_style` 键持久化于双端共用的 `livetv_mobile_ui` 偏好文件，默认 `maid`，另一取值为 `hoodie`。手机端全屏设置页的「外观与交互」分组与电视端设置弹窗提供「加载动图样式」双档切换，点击后立即写入偏好并生效：下一次加载展示直接采用新风格；若当前加载层正在显示，先停止并释放旧 `Drawable`，再按新风格重新解码挂载。替换或新增风格时只需增加透明精灵表导出的帧资源与 `animation-list` 并扩展映射，视图状态机与防抖链路不变。
 
 `AnimatedLoadingDrawableFactory` 在后台共享单线程 `HandlerThread` 上通过 `ContextCompat.getDrawable` 加载 `AnimationDrawable` 序列帧并校验帧数，回传主线程后按视图代际与解码序号校验，仅在当前请求仍有效时先 `setImageDrawable` 绑定 `Callback`、使视图可见，再 `start()`；同一档位与样式的高频 `submit` 只更新文案，不重新解码、不重置 `Drawable`，也不附加额外位移动画，完全由动图自身帧序列表现。`ActivityManager.isLowRamDevice` 为 `true`、解码失败或样式为 `MINIMAL_SPINNER` 时降级为原生转圈；极简 `PIP` 档仅显示文字，不创建动图解码任务。
 
@@ -72,4 +72,4 @@ params:
 | 网页兜底（`CctvWebPlayerActivity`） | 复用 `MobilePlayerLoadingOverlay`，自动获得同一自定义视图 | 同上 |
 | 点播（`VodPlayerActivity` / `activity_vod_player.xml`） | XML 中 `UniversalPlayerLoadingOverlay` 声明 `app:loadingVariant="phone"`，承接起播与首帧后缓冲及唯一诊断日志出口 | `VodStartupDiagnosticBuffer` 的四行只读起播事件流，经 `setDebugLogs(CharSequence)` 渲染并在首帧后淡出；首帧后缓冲由 `VodSeekDiagnosticBuffer` 消费 Media3 真实加载回调形成最多四行滚动日志，复用同一插槽并在恢复就绪后淡出 |
 
-纯 JVM 单元测试覆盖防抖控制器的立即展示、缓冲延迟确认、最短展示、待隐藏取消、过期回调丢弃与尺寸分档判定，以及两套序列帧的 RGBA 真 Alpha、画布尺寸、帧数、帧时长与无烘焙黑底；静态检查覆盖 `player/` 包纯度。`check_docs.js` 校验文档索引与交叉引用；设置弹窗双风格切换即时生效与跨重启保留、亮画面边缘融合、PiP 小窗、TV 焦点穿透与低内存降级需真机验证。
+纯 JVM 单元测试覆盖防抖控制器的立即展示、缓冲延迟确认、最短展示、待隐藏取消、过期回调丢弃与尺寸分档判定，以及两套序列帧的 RGBA 真 Alpha、画布尺寸、帧数、帧时长与无烘焙黑底；静态检查覆盖 `player/` 包纯度。`check_docs.js` 校验文档索引与交叉引用；双端设置入口双风格切换即时生效与跨重启保留、亮画面边缘融合、PiP 小窗、TV 焦点穿透与低内存降级需真机验证。

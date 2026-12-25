@@ -7,7 +7,7 @@ params:
   doc_status: implemented
 ---
 
-本页说明点播在手机端与电视端的页面层级、入口、元数据展示、选集与播放页交互。界面只消费归一化作品资料、统一剧集状态与 `VodSessionController` 会话状态，不持有播放提供者编排、元数据抓取或失效探测逻辑。数据模型见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，后台提供者见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，播放会话见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，验收口径见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。视觉规范见[视觉基线与焦点体系]({{< relref "/docs/develop/ui/design-system" >}})，双端路由见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，运行参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+本页说明点播在手机端与电视端的页面层级、入口、元数据展示、选集与播放页交互。界面只消费归一化作品资料、统一剧集状态与 `VodSessionController` 会话状态，不持有播放提供者编排、元数据抓取或失效探测逻辑。数据模型见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，后台提供者见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，播放会话见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，验收口径见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。视觉规范见[视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})，双端路由见[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})，运行参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
 > [!NOTE] 界面边界
 > 点播的发现、分类、搜索与详情由元数据组织。后台播放提供者不组成独立目录，也不对用户展示为可供切换的来源列表。除设置内的只读播放诊断面板外，界面不展示 `siteKey`、`providerId` 或 `sourceId`，只展示当前实际播放来源的可读名称与实际画质，可按需附带线路标签。
