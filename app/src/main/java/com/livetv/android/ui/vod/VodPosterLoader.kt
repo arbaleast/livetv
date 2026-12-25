@@ -35,6 +35,12 @@ data class VodPosterCancelStats(
     val totalCancelled: Int get() = cancelledInFlightCount + cancelledQueuedCount
 }
 
+/** 共享引擎当前队列快照（仅用于诊断日志）。 */
+data class VodPosterQueueStats(
+    val inFlight: Int,
+    val queued: Int,
+)
+
 /**
  * 纯 Kotlin 字节级 single-flight 与引用计数真取消调度核心（无 Android 依赖，便于纯 JVM 单测）。
  */
@@ -173,6 +179,18 @@ internal class VodPosterFlightCoordinator<T>(
         return VodPosterCancelStats(inFlight, queued)
     }
 
+    /** 当前共享引擎的在途与排队统计（仅用于诊断日志）。 */
+    fun queueStats(): VodPosterQueueStats {
+        var inFlight = 0
+        var queued = 0
+        synchronized(lock) {
+            flights.values.forEach { flight ->
+                if (flight.started.get()) inFlight += 1 else queued += 1
+            }
+        }
+        return VodPosterQueueStats(inFlight, queued)
+    }
+
     private fun abortFlight(flight: InFlight<T>) {
         runCatching { flight.abortHook?.invoke() }
         flight.future?.cancel(true)
@@ -290,7 +308,16 @@ class VodPosterLoader(
         keepExistingDrawable: Boolean = false,
         onResultWithSource: ((Boolean, VodPosterSource) -> Unit)? = null,
         onResult: ((Boolean) -> Unit)? = null,
-    ) = load(LEGACY_SITE_KEY, url, view, targetWidthPx, targetHeightPx, keepExistingDrawable, onResultWithSource, onResult)
+    ) = load(
+        siteKey = LEGACY_SITE_KEY,
+        url = url,
+        view = view,
+        targetWidthPx = targetWidthPx,
+        targetHeightPx = targetHeightPx,
+        keepExistingDrawable = keepExistingDrawable,
+        onResultWithSource = onResultWithSource,
+        onResult = onResult,
+    )
 
     fun load(
         siteKey: String,
@@ -299,6 +326,7 @@ class VodPosterLoader(
         targetWidthPx: Int = 0,
         targetHeightPx: Int = 0,
         keepExistingDrawable: Boolean = false,
+        memoryOnly: Boolean = false,
         onResultWithSource: ((Boolean, VodPosterSource) -> Unit)? = null,
         onResult: ((Boolean) -> Unit)? = null,
     ) {
@@ -326,6 +354,13 @@ class VodPosterLoader(
         }
         if (!keepExistingDrawable) {
             view.setImageResource(placeholderRes)
+        }
+        if (memoryOnly) {
+            // 滚动惯性期间未命中内存的卡片保留占位并解除旧订阅，等滚动静止后按可见区间补齐。
+            view.setTag(null)
+            onResult?.invoke(false)
+            onResultWithSource?.invoke(false, VodPosterSource.NONE)
+            return
         }
         val coordinator = getOrCreateCoordinator(caches, main)
         coordinator.submit(
@@ -379,6 +414,10 @@ class VodPosterLoader(
         }
         return stats
     }
+
+    /** 当前共享引擎的在途与排队统计（仅用于诊断日志）。 */
+    fun queueStats(): VodPosterQueueStats =
+        sharedCoordinator?.queueStats() ?: VodPosterQueueStats(0, 0)
 
     /** 仅取消本页面 Scope，不关闭进程级共享线程池。 */
     fun shutdown() {

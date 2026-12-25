@@ -28,6 +28,11 @@ object VodCatalogPaginationMath {
 
     const val PRELOAD_REMAINING_ROWS: Int = 2
     const val MAX_AUTO_FILL_PAGES: Int = 2
+    const val DISCOVER_PAGE_SIZE: Int = 20
+
+    /** TMDB Discover 每页返回数量基准；返回不足一整页即视为末页。 */
+    fun hasMore(returnedWorkCount: Int, pageSize: Int = DISCOVER_PAGE_SIZE): Boolean =
+        pageSize > 0 && returnedWorkCount >= pageSize
 
     fun remainingRows(
         workCount: Int,

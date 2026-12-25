@@ -185,6 +185,9 @@ aliases: ["/docs/develop/parameters"]
 | `POSTER_CACHE_DIR` | `cacheDir/vod_posters/` | `ui/vod/VodHostWiring` / `data/vod/VodPosterDiskCache` | 海报磁盘缓存私有目录，文件名为规范化 URL 的 `SHA-256` 十六进制，原子写盘 |
 | `POSTER_FAILURE_COOLDOWN_MS` | `60_000 ms`（60 秒） | `ui/vod/VodHostWiring` / `data/vod/VodPosterFailureCooldown` | 海报命中 `403` / `410` 或解码异常清条目后的会话内冷却时长；主动取消不计入冷却 |
 | `POSTER_IO_THREADS` / 海报尺寸规格 | 全局共享 `4` 并发；网格 `w342` / 详情 `w500` | `ui/vod/VodPosterLoader` / `data/vod/VodDiscoveryProvider` | 全局共享海报引擎按 URL 级字节 single-flight 合并与引用计数真取消；L1/L1.5 网格降级 `w342`，L2 详情保留 `w500` |
+| `DISCOVER_PAGE_SIZE` | `20`（条） | `domain/vod/ui/VodCatalogPaginationMath` | TMDB Discover 单页返回数量基准；作品数不足一整页判定 `hasMore = false`，末页后停止续拉 |
+| `PRELOAD_REMAINING_ROWS` | `2`（行） | `domain/vod/ui/VodCatalogPaginationMath` | 网格列表距底端剩余行数不超过该值时触发下一页预加载 |
+| `MAX_AUTO_FILL_PAGES` | `2`（页） | `domain/vod/ui/VodCatalogPaginationMath` | 首屏未填满视口时每分类自动补页上限；达到上限、存在失败页或 `hasMore = false` 时停止 |
 {#vod-cache-param-table .wide}
 
 ### VOD 磁盘媒体缓存
