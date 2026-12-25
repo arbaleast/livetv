@@ -21,10 +21,6 @@ class VodCatalogTabLoadBudgetGuardTest {
     fun `auto fill is scheduled after submitList commit and requires visible children`() {
         val controller = read(controllerPath)
         assertTrue(
-            "releaseRequest 必须在 submitList 提交回调里进入布局后校验",
-            controller.contains("submitList(holder.adapter.currentList) { onWorksCommitted(holder, categoryId) }"),
-        )
-        assertTrue(
             "renderPage 必须在 submitList 提交回调里进入布局后校验",
             controller.contains("submitList(state.works) { onWorksCommitted(holder, categoryId) }"),
         )
@@ -35,6 +31,25 @@ class VodCatalogTabLoadBudgetGuardTest {
         assertTrue(
             "提交回调后需要等布局完成再读取视口高度",
             controller.contains("doOnNextLayout { action() }"),
+        )
+    }
+
+    @Test
+    fun `releaseRequest never re-submits the current list to trigger auto fill`() {
+        val controller = read(controllerPath)
+        val start = controller.indexOf("private fun releaseRequest(")
+        assertTrue("缺少 releaseRequest", start >= 0)
+        val end = controller.indexOf("private fun toPageResult(", start)
+        assertTrue("缺少 toPageResult", end > start)
+        val releaseBody = controller.substring(start, end)
+        assertFalse(
+            "releaseRequest 不得再次 submitList：每次 submitList 都递增 AsyncListDiffer generation，" +
+                "可能作废尚未落地的列表 diff，导致列表停留在空态",
+            releaseBody.contains("adapter.submitList("),
+        )
+        assertTrue(
+            "releaseRequest 应直接调用 onWorksCommitted 做布局后 auto-fill 校验",
+            releaseBody.contains("onWorksCommitted(holder, categoryId)"),
         )
     }
 

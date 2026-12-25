@@ -789,8 +789,10 @@ class VodCatalogPaneController(
         holder.pagination.finishLoading(page, requestToken)
         VodHostWiring.catalogCoordinator.endPageLoad(siteKey, categoryId, page, requestToken)
         renderFooter(holder)
-        // 同类列表提交在 diff 生效后才回调；配合作品空/满页判定，避免空列表时误触发 auto-fill。
-        holder.adapter.submitList(holder.adapter.currentList) { onWorksCommitted(holder, categoryId) }
+        // 请求释放后再按当前布局状态触发一次 auto-fill 检查。
+        // 不可用 submitList(currentList) 重提交：AsyncListDiffer 每次 submitList 都会递增 generation，
+        // 若上一条列表 diff 尚未落地就会被判过期丢弃，列表会一直停留在空态。
+        onWorksCommitted(holder, categoryId)
     }
 
     private fun toPageResult(
