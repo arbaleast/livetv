@@ -50,6 +50,86 @@ data class ChannelDrawerSegment(
 object ChannelDrawerModel {
 
     const val DEFAULT_ALL_LABEL = "全部"
+    const val LABEL_CCTV = "央视"
+    const val LABEL_MANGO = "芒果"
+
+    /**
+     * 根据当前播放频道/源自动决定双 Tab 抽屉的默认落点：
+     * 芒果/卫视频道落「芒果」，央视或未知频道落「央视」。
+     */
+    fun resolveDefaultTwoTabCategoryId(
+        categories: List<ChannelCategory>,
+        currentChannelId: String?,
+    ): String {
+        if (currentChannelId.isNullOrBlank()) return ChannelCategoryPolicy.ID_CCTV
+        if (currentChannelId.startsWith("mgtv:", ignoreCase = true)) {
+            return ChannelCategoryPolicy.ID_SATELLITE
+        }
+        if (currentChannelId.startsWith("cctv:", ignoreCase = true)) {
+            return ChannelCategoryPolicy.ID_CCTV
+        }
+        val merged = ChannelCategoryPolicy.merge(categories)
+        val inMango = merged.any { cat ->
+            cat.id == ChannelCategoryPolicy.ID_SATELLITE &&
+                cat.channels.any { it.id == currentChannelId }
+        }
+        return if (inMango) ChannelCategoryPolicy.ID_SATELLITE else ChannelCategoryPolicy.ID_CCTV
+    }
+
+    /**
+     * 手机端悬浮换台侧边栏固定双 Tab（央视 / 芒果）：
+     * - 移除「全部」，仅保留两个等宽 Tab；
+     * - 即使某分组为空也保持可点击并展示空态，绝不回退塞回「全部」。
+     */
+    fun buildFixedTwoSegments(
+        categories: List<ChannelCategory>,
+        selectedCategoryId: String?,
+        currentChannelId: String? = null,
+    ): List<ChannelDrawerSegment> {
+        val effectiveSelectedId = when (selectedCategoryId) {
+            ChannelCategoryPolicy.ID_CCTV, ChannelCategoryPolicy.ID_SATELLITE -> selectedCategoryId
+            else -> resolveDefaultTwoTabCategoryId(categories, currentChannelId)
+        }
+        return listOf(
+            ChannelDrawerSegment(
+                categoryId = ChannelCategoryPolicy.ID_CCTV,
+                label = LABEL_CCTV,
+                selected = effectiveSelectedId == ChannelCategoryPolicy.ID_CCTV,
+                enabled = true,
+            ),
+            ChannelDrawerSegment(
+                categoryId = ChannelCategoryPolicy.ID_SATELLITE,
+                label = LABEL_MANGO,
+                selected = effectiveSelectedId == ChannelCategoryPolicy.ID_SATELLITE,
+                enabled = true,
+            ),
+        )
+    }
+
+    /**
+     * 内存预缓存「央视」「芒果」两组频道行，切换 Tab 零等待；
+     * 分组为空时返回空列表（由 UI 展示简短空态），不回退到全部频道。
+     */
+    fun buildTwoTabRowsCache(
+        categories: List<ChannelCategory>,
+        currentChannelId: String?,
+    ): Map<String, List<ChannelDrawerRow>> {
+        val merged = ChannelCategoryPolicy.merge(categories)
+        fun rowsFor(categoryId: String, fallbackName: String): List<ChannelDrawerRow> {
+            val target = merged.firstOrNull { it.id == categoryId } ?: return emptyList()
+            return target.channels.map { channel ->
+                ChannelDrawerRow.ChannelItem(
+                    channel = channel,
+                    isCurrent = currentChannelId != null && channel.id == currentChannelId,
+                    categoryName = target.name.ifBlank { fallbackName },
+                )
+            }
+        }
+        return mapOf(
+            ChannelCategoryPolicy.ID_CCTV to rowsFor(ChannelCategoryPolicy.ID_CCTV, LABEL_CCTV),
+            ChannelCategoryPolicy.ID_SATELLITE to rowsFor(ChannelCategoryPolicy.ID_SATELLITE, LABEL_MANGO),
+        )
+    }
 
     /**
      * 生成手机端抽屉顶部的分组筛选胶囊列表：

@@ -38,7 +38,9 @@ import com.livetv.android.domain.epg.CctvEpgTime
 import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.player.PlayerAction
+import com.livetv.android.ui.shared.ChannelCategoryPolicy
 import com.livetv.android.ui.shared.ChannelDrawerAdapter
+import com.livetv.android.ui.shared.SpringMotionHelper
 import com.livetv.android.ui.shared.ChannelDrawerModel
 import com.livetv.android.ui.shared.ChannelDrawerRow
 import com.livetv.android.ui.shared.ChannelDrawerSegment
@@ -148,6 +150,10 @@ internal class MobilePlayerChromeController(
     private var selectedCategoryId: String? = null
     private var currentDrawerRows: List<ChannelDrawerRow> = emptyList()
     private var currentDrawerSegments: List<ChannelDrawerSegment> = emptyList()
+    private var cachedTwoTabRows: Map<String, List<ChannelDrawerRow>> = emptyMap()
+    private val drawerTabScrollMemory = HashMap<String, Int>()
+    private var drawerSegmentAnimator: android.animation.ValueAnimator? = null
+    private var drawerSegmentIndicatorFraction: Float = 0f
     private var drawerFadeSuppressed = false
     private var floatingDrawerMarginEndPx = 0
 
@@ -379,18 +385,46 @@ internal class MobilePlayerChromeController(
         }
         binding.chromeDrawerPanel.clipToOutline = true
 
+        binding.chromeDrawerSegmentIndicator.isSelected = true
         listOf(
-            binding.chromeDrawerSegmentAll to 0,
-            binding.chromeDrawerSegmentCctv to 1,
-            binding.chromeDrawerSegmentSatellite to 2,
+            binding.chromeDrawerSegmentCctv to 0,
+            binding.chromeDrawerSegmentSatellite to 1,
         ).forEach { (segmentView, index) ->
             segmentView.setOnClickListener {
-                val segment = currentDrawerSegments.getOrNull(index) ?: return@setOnClickListener
-                if (!segment.enabled || segment.selected) return@setOnClickListener
-                selectedCategoryId = segment.categoryId
-                renderDrawerData(scrollToCurrent = true)
+                switchDrawerTab(index, animate = true)
             }
         }
+
+        val drawerSwipeSlopPx = (48f * ctx.resources.displayMetrics.density)
+        val drawerSwipeDetector = android.view.GestureDetector(
+            ctx,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onFling(
+                    e1: android.view.MotionEvent?,
+                    e2: android.view.MotionEvent,
+                    velocityX: Float,
+                    velocityY: Float,
+                ): Boolean {
+                    if (mode == ChromeMode.VOD || e1 == null) return false
+                    val dx = e2.x - e1.x
+                    val dy = e2.y - e1.y
+                    if (kotlin.math.abs(dx) > drawerSwipeSlopPx &&
+                        kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
+                    ) {
+                        val targetIndex = if (dx < 0f) 1 else 0
+                        switchDrawerTab(targetIndex, animate = true)
+                        return true
+                    }
+                    return false
+                }
+            },
+        )
+        binding.chromeDrawerList.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(rv: RecyclerView, e: android.view.MotionEvent): Boolean {
+                drawerSwipeDetector.onTouchEvent(e)
+                return false
+            }
+        })
 
         binding.chromeDrawerList.layoutManager = LinearLayoutManager(ctx)
         binding.chromeDrawerList.adapter = drawerAdapter
@@ -2063,7 +2097,8 @@ internal class MobilePlayerChromeController(
             pendingVodDrawerTabIndex = null
             vodCallbacks?.onPrepareDrawer(requested)
         } else {
-            renderDrawerData(scrollToCurrent = true)
+            selectedCategoryId = ChannelDrawerModel.resolveDefaultTwoTabCategoryId(categories, currentChannelId)
+            renderDrawerData(scrollToCurrent = true, animateTabChange = false)
         }
 
         binding.chromeDrawerScrim.animate().cancel()
@@ -2319,38 +2354,83 @@ internal class MobilePlayerChromeController(
         binding.chromeDrawerFadeBottom.alpha = if (canScrollDown) 1f else 0f
     }
 
-    private fun renderDrawerData(scrollToCurrent: Boolean) {
-        val allLabel = binding.chromeRoot.context.getString(R.string.player_drawer_all)
-        val segments = ChannelDrawerModel.buildFixedThreeSegments(
-            categories = categories,
-            selectedCategoryId = selectedCategoryId,
-            allLabel = allLabel,
-        )
-        currentDrawerSegments = segments
-        // 若此前选中的分类当前不可用或为「其他」/未知值，同步复位 selectedCategoryId 到「全部」
-        selectedCategoryId = segments.firstOrNull { it.selected }?.categoryId
-        bindFixedThreeSegments(segments)
-
-        val rows = ChannelDrawerModel.buildFilteredRows(
-            categories = categories,
-            currentChannelId = currentChannelId,
-            selectedCategoryId = selectedCategoryId,
-        )
-        currentDrawerRows = rows
-        binding.chromeDrawerEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        binding.chromeDrawerList.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
-        // 每次展开或切换分段均无条件重绑以刷新内存 EPG 快照，不因频道列表未变而跳过。
-        drawerAdapter.updateRows(rows)
-
-        if (scrollToCurrent) {
-            scrollDrawerToCurrentChannel()
+    private fun switchDrawerTab(index: Int, animate: Boolean) {
+        val segment = currentDrawerSegments.getOrNull(index) ?: return
+        if (!segment.enabled || segment.selected) return
+        val prevCategoryId = selectedCategoryId
+        if (prevCategoryId != null) {
+            val lm = binding.chromeDrawerList.layoutManager as? LinearLayoutManager
+            val firstPos = lm?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
+            if (firstPos >= 0) {
+                drawerTabScrollMemory[prevCategoryId] = firstPos
+            }
         }
-        binding.chromeDrawerList.post { updateDrawerFades() }
+        selectedCategoryId = segment.categoryId
+        renderDrawerData(scrollToCurrent = false, animateTabChange = animate)
     }
 
-    private fun bindFixedThreeSegments(segments: List<ChannelDrawerSegment>) {
+    private fun renderDrawerData(scrollToCurrent: Boolean, animateTabChange: Boolean = false) {
+        val segments = ChannelDrawerModel.buildFixedTwoSegments(
+            categories = categories,
+            selectedCategoryId = selectedCategoryId,
+            currentChannelId = currentChannelId,
+        )
+        currentDrawerSegments = segments
+        val activeIndex = segments.indexOfFirst { it.selected }.coerceAtLeast(0)
+        selectedCategoryId = segments.getOrNull(activeIndex)?.categoryId
+        bindFixedTwoSegments(segments, activeIndex, animate = animateTabChange)
+
+        cachedTwoTabRows = ChannelDrawerModel.buildTwoTabRowsCache(
+            categories = categories,
+            currentChannelId = currentChannelId,
+        )
+        val targetId = selectedCategoryId ?: ChannelCategoryPolicy.ID_CCTV
+        val rows = cachedTwoTabRows[targetId].orEmpty()
+        currentDrawerRows = rows
+
+        val applyRows = {
+            binding.chromeDrawerEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+            binding.chromeDrawerList.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+            drawerAdapter.updateRows(rows)
+            if (scrollToCurrent) {
+                scrollDrawerToCurrentChannel()
+            } else {
+                val savedPos = drawerTabScrollMemory[targetId]
+                val lm = binding.chromeDrawerList.layoutManager as? LinearLayoutManager
+                if (savedPos != null && savedPos in rows.indices) {
+                    lm?.scrollToPositionWithOffset(savedPos, 0)
+                } else {
+                    scrollDrawerToCurrentChannel()
+                }
+            }
+            binding.chromeDrawerList.post { updateDrawerFades() }
+        }
+
+        val targetContentView: View = if (rows.isEmpty()) binding.chromeDrawerEmpty else binding.chromeDrawerList
+        if (animateTabChange && SpringMotionHelper.animationsEnabled(binding.chromeRoot.context)) {
+            binding.chromeDrawerList.animate().cancel()
+            binding.chromeDrawerEmpty.animate().cancel()
+            applyRows()
+            targetContentView.alpha = 0.35f
+            targetContentView.animate()
+                .alpha(1f)
+                .setDuration(135L)
+                .start()
+        } else {
+            binding.chromeDrawerList.animate().cancel()
+            binding.chromeDrawerEmpty.animate().cancel()
+            binding.chromeDrawerList.alpha = 1f
+            binding.chromeDrawerEmpty.alpha = 1f
+            applyRows()
+        }
+    }
+
+    private fun bindFixedTwoSegments(
+        segments: List<ChannelDrawerSegment>,
+        activeIndex: Int,
+        animate: Boolean,
+    ) {
         val slots = listOf(
-            binding.chromeDrawerSegmentAll to binding.chromeDrawerSegmentAllLabel,
             binding.chromeDrawerSegmentCctv to binding.chromeDrawerSegmentCctvLabel,
             binding.chromeDrawerSegmentSatellite to binding.chromeDrawerSegmentSatelliteLabel,
         )
@@ -2363,6 +2443,54 @@ internal class MobilePlayerChromeController(
             container.isFocusable = seg.enabled
             container.isSelected = seg.selected
             container.contentDescription = seg.label
+        }
+        animateDrawerSegmentIndicator(activeIndex, animate)
+    }
+
+    private fun animateDrawerSegmentIndicator(targetIndex: Int, animate: Boolean) {
+        val ctx = binding.chromeRoot.context
+        val targetFraction = targetIndex.coerceIn(0, 1).toFloat()
+        val selectedColor = ContextCompat.getColor(ctx, R.color.cb_inverse_text)
+        val unselectedColor = ContextCompat.getColor(ctx, R.color.cb_drawer_text_secondary)
+        val evaluator = android.animation.ArgbEvaluator()
+
+        fun applyIndicatorPosition(fraction: Float) {
+            drawerSegmentIndicatorFraction = fraction
+            val innerWidth = (binding.chromeDrawerSegments.width -
+                binding.chromeDrawerSegments.paddingStart -
+                binding.chromeDrawerSegments.paddingEnd).coerceAtLeast(0)
+            if (innerWidth > 0) {
+                val slotWidth = innerWidth / 2
+                val lp = binding.chromeDrawerSegmentIndicator.layoutParams
+                if (lp.width != slotWidth) {
+                    lp.width = slotWidth
+                    binding.chromeDrawerSegmentIndicator.layoutParams = lp
+                }
+                binding.chromeDrawerSegmentIndicator.translationX = slotWidth * fraction
+            }
+            val cctvColor = evaluator.evaluate(fraction, selectedColor, unselectedColor) as Int
+            val mangoColor = evaluator.evaluate(fraction, unselectedColor, selectedColor) as Int
+            binding.chromeDrawerSegmentCctvLabel.setTextColor(cctvColor)
+            binding.chromeDrawerSegmentSatelliteLabel.setTextColor(mangoColor)
+        }
+
+        drawerSegmentAnimator?.cancel()
+        if (binding.chromeDrawerSegments.width <= 0) {
+            binding.chromeDrawerSegments.post { applyIndicatorPosition(targetFraction) }
+            return
+        }
+        if (!animate || !SpringMotionHelper.animationsEnabled(ctx)) {
+            applyIndicatorPosition(targetFraction)
+            return
+        }
+        val startFraction = drawerSegmentIndicatorFraction
+        drawerSegmentAnimator = android.animation.ValueAnimator.ofFloat(startFraction, targetFraction).apply {
+            duration = 180L
+            interpolator = androidx.interpolator.view.animation.FastOutSlowInInterpolator()
+            addUpdateListener { anim ->
+                applyIndicatorPosition(anim.animatedValue as Float)
+            }
+            start()
         }
     }
 

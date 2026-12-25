@@ -254,4 +254,48 @@ class ChannelDrawerModelTest {
             segments[2],
         )
     }
+
+    @Test
+    fun `fixed two segments keep only CCTV and Mango and auto-land on active channel source`() {
+        val raw = listOf(
+            category("cctv:general", "综合·新闻", listOf(channel("cctv:cctv1", "CCTV-1 综合"))),
+            category("mgtv:sat", "卫视台", listOf(channel("mgtv:287", "金鹰卡通"))),
+        )
+
+        val cctvSegments = ChannelDrawerModel.buildFixedTwoSegments(
+            categories = raw,
+            selectedCategoryId = null,
+            currentChannelId = "cctv:cctv1",
+        )
+        assertEquals(2, cctvSegments.size)
+        assertEquals(ChannelDrawerSegment(ChannelCategoryPolicy.ID_CCTV, "央视", selected = true, enabled = true), cctvSegments[0])
+        assertEquals(ChannelDrawerSegment(ChannelCategoryPolicy.ID_SATELLITE, "芒果", selected = false, enabled = true), cctvSegments[1])
+
+        val mangoSegments = ChannelDrawerModel.buildFixedTwoSegments(
+            categories = raw,
+            selectedCategoryId = null,
+            currentChannelId = "mgtv:287",
+        )
+        assertEquals(2, mangoSegments.size)
+        assertFalse(mangoSegments[0].selected)
+        assertTrue(mangoSegments[1].selected)
+    }
+
+    @Test
+    fun `two tab cache returns empty list for empty group without falling back to All`() {
+        val cctvOnly = listOf(
+            category("cctv:general", "综合·新闻", listOf(channel("cctv:cctv1", "CCTV-1 综合"))),
+        )
+        val cache = ChannelDrawerModel.buildTwoTabRowsCache(cctvOnly, currentChannelId = "cctv:cctv1")
+        assertEquals(1, cache[ChannelCategoryPolicy.ID_CCTV]?.size)
+        assertTrue(cache[ChannelCategoryPolicy.ID_SATELLITE].orEmpty().isEmpty())
+
+        val segments = ChannelDrawerModel.buildFixedTwoSegments(
+            categories = cctvOnly,
+            selectedCategoryId = ChannelCategoryPolicy.ID_SATELLITE,
+            currentChannelId = "cctv:cctv1",
+        )
+        assertEquals(2, segments.size)
+        assertTrue(segments[1].enabled && segments[1].selected)
+    }
 }

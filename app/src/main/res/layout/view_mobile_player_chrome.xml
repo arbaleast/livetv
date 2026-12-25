@@ -498,7 +498,7 @@
             android:paddingTop="6dp"
             android:paddingBottom="6dp">
 
-            <!-- 顶部分段控制器：固定三项等宽 LinearLayout，原生 48dp 触控热区 + 居中 34dp 深炭凹槽与纯白滑块 -->
+            <!-- 顶部分段控制器：固定双 Tab 等宽（央视 / 芒果），单层胶囊滑块平滑位移 + 颜色插值 -->
             <FrameLayout
                 android:id="@+id/chrome_drawer_segment_container"
                 android:layout_width="match_parent"
@@ -512,6 +512,14 @@
                     android:layout_gravity="center_vertical"
                     android:background="@drawable/bg_cb_drawer_segment_track" />
 
+                <View
+                    android:id="@+id/chrome_drawer_segment_indicator"
+                    android:layout_width="0dp"
+                    android:layout_height="28dp"
+                    android:layout_gravity="center_vertical|start"
+                    android:layout_marginStart="3dp"
+                    android:background="@drawable/bg_cb_drawer_segment_item" />
+
                 <LinearLayout
                     android:id="@+id/chrome_drawer_segments"
                     android:layout_width="match_parent"
@@ -520,30 +528,6 @@
                     android:orientation="horizontal"
                     android:paddingStart="3dp"
                     android:paddingEnd="3dp">
-
-                    <FrameLayout
-                        android:id="@+id/chrome_drawer_segment_all"
-                        android:layout_width="0dp"
-                        android:layout_height="match_parent"
-                        android:layout_weight="1"
-                        android:clickable="true"
-                        android:focusable="true">
-
-                        <TextView
-                            android:id="@+id/chrome_drawer_segment_all_label"
-                            android:layout_width="match_parent"
-                            android:layout_height="28dp"
-                            android:layout_gravity="center"
-                            android:background="@drawable/bg_cb_drawer_segment_item"
-                            android:duplicateParentState="true"
-                            android:ellipsize="end"
-                            android:gravity="center"
-                            android:includeFontPadding="false"
-                            android:maxLines="1"
-                            android:text="@string/player_drawer_all"
-                            android:textColor="@color/color_cb_drawer_segment_text"
-                            android:textSize="@dimen/stage_text_caption" />
-                    </FrameLayout>
 
                     <FrameLayout
                         android:id="@+id/chrome_drawer_segment_cctv"
@@ -558,7 +542,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="28dp"
                             android:layout_gravity="center"
-                            android:background="@drawable/bg_cb_drawer_segment_item"
+                            android:background="@null"
                             android:duplicateParentState="true"
                             android:ellipsize="end"
                             android:gravity="center"
@@ -581,7 +565,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="28dp"
                             android:layout_gravity="center"
-                            android:background="@drawable/bg_cb_drawer_segment_item"
+                            android:background="@null"
                             android:duplicateParentState="true"
                             android:ellipsize="end"
                             android:gravity="center"
