@@ -14,237 +14,526 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
+/** 海报命中来源（脱敏埋点使用，严禁输出原始 URL）。 */
+enum class VodPosterSource(val tag: String) {
+    MEM("mem"),
+    DISK("disk"),
+    NET("net"),
+    COALESCED("coalesced"),
+    NONE("none"),
+}
+
+/** 取消统计结果（用于脱敏埋点与单测断言）。 */
+data class VodPosterCancelStats(
+    val cancelledInFlightCount: Int,
+    val cancelledQueuedCount: Int,
+) {
+    val totalCancelled: Int get() = cancelledInFlightCount + cancelledQueuedCount
+}
+
 /**
- * 海报隔离加载器（ui/vod，图片策略独立通道）。
+ * 纯 Kotlin 字节级 single-flight 与引用计数真取消调度核心（无 Android 依赖，便于纯 JVM 单测）。
+ */
+internal class VodPosterFlightCoordinator<T>(
+    private val executor: ExecutorService,
+    private val fetchBytes: (url: String, isCancelled: () -> Boolean, onCancelHook: (() -> Unit) -> Unit) -> Pair<ByteArray?, Int>,
+    private val diskGet: (cacheKey: String) -> ByteArray?,
+    private val diskPut: (cacheKey: String, bytes: ByteArray) -> Unit,
+    private val diskRemove: (cacheKey: String) -> Unit,
+    private val isCoolingDown: (cacheKey: String) -> Boolean,
+    private val markCooldown: (cacheKey: String) -> Unit,
+    private val decode: (bytes: ByteArray, targetWidthPx: Int, targetHeightPx: Int) -> T?,
+    private val memoryPut: (cacheKey: String, targetWidthPx: Int, value: T) -> Unit,
+    private val deliver: (Subscriber<T>, T?, VodPosterSource) -> Unit,
+) {
+    data class Subscriber<T>(
+        val tokenId: Long,
+        val scopeId: Long,
+        val cacheKey: String,
+        val url: String,
+        val targetWidthPx: Int,
+        val targetHeightPx: Int,
+        val coalesced: Boolean,
+        val callback: (T?, VodPosterSource) -> Unit,
+    )
+
+    private class InFlight<T>(
+        val cacheKey: String,
+        val url: String,
+    ) {
+        val subscribers = LinkedHashMap<Long, Subscriber<T>>()
+        val started = AtomicBoolean(false)
+        val cancelled = AtomicBoolean(false)
+
+        @Volatile
+        var future: Future<*>? = null
+
+        @Volatile
+        var abortHook: (() -> Unit)? = null
+    }
+
+    private val lock = Any()
+    private val flights = HashMap<String, InFlight<T>>()
+    private val tokenToKey = HashMap<Long, String>()
+
+    fun submit(
+        tokenId: Long,
+        scopeId: Long,
+        cacheKey: String,
+        url: String,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+        callback: (T?, VodPosterSource) -> Unit,
+    ): Boolean {
+        val flightToStart: InFlight<T>?
+        val isCoalesced: Boolean
+        synchronized(lock) {
+            val existing = flights[cacheKey]
+            if (existing != null && !existing.cancelled.get()) {
+                isCoalesced = true
+                existing.subscribers[tokenId] = Subscriber(
+                    tokenId, scopeId, cacheKey, url, targetWidthPx, targetHeightPx, true, callback,
+                )
+                tokenToKey[tokenId] = cacheKey
+                flightToStart = null
+            } else {
+                isCoalesced = false
+                val created = InFlight<T>(cacheKey, url)
+                created.subscribers[tokenId] = Subscriber(
+                    tokenId, scopeId, cacheKey, url, targetWidthPx, targetHeightPx, false, callback,
+                )
+                flights[cacheKey] = created
+                tokenToKey[tokenId] = cacheKey
+                flightToStart = created
+            }
+        }
+        if (flightToStart != null) {
+            val future = executor.submit { executeFlight(flightToStart) }
+            synchronized(lock) {
+                if (flightToStart.cancelled.get()) {
+                    future.cancel(true)
+                } else {
+                    flightToStart.future = future
+                }
+            }
+        }
+        return isCoalesced
+    }
+
+    fun cancelToken(tokenId: Long): VodPosterCancelStats {
+        var inFlight = 0
+        var queued = 0
+        var toAbort: InFlight<T>? = null
+        synchronized(lock) {
+            val key = tokenToKey.remove(tokenId) ?: return VodPosterCancelStats(0, 0)
+            val flight = flights[key] ?: return VodPosterCancelStats(0, 0)
+            flight.subscribers.remove(tokenId)
+            if (flight.subscribers.isEmpty()) {
+                flight.cancelled.set(true)
+                flights.remove(key)
+                if (flight.started.get()) inFlight += 1 else queued += 1
+                toAbort = flight
+            }
+        }
+        toAbort?.let { abortFlight(it) }
+        return VodPosterCancelStats(inFlight, queued)
+    }
+
+    fun cancelScope(scopeId: Long, keepUrl: String? = null): VodPosterCancelStats {
+        var inFlight = 0
+        var queued = 0
+        val toAbort = ArrayList<InFlight<T>>()
+        synchronized(lock) {
+            val it = flights.entries.iterator()
+            while (it.hasNext()) {
+                val entry = it.next()
+                val flight = entry.value
+                if (keepUrl != null && flight.url == keepUrl) continue
+                val subIt = flight.subscribers.entries.iterator()
+                while (subIt.hasNext()) {
+                    val sub = subIt.next()
+                    if (sub.value.scopeId == scopeId) {
+                        tokenToKey.remove(sub.key)
+                        subIt.remove()
+                    }
+                }
+                if (flight.subscribers.isEmpty()) {
+                    flight.cancelled.set(true)
+                    it.remove()
+                    if (flight.started.get()) inFlight += 1 else queued += 1
+                    toAbort.add(flight)
+                }
+            }
+        }
+        toAbort.forEach { abortFlight(it) }
+        return VodPosterCancelStats(inFlight, queued)
+    }
+
+    private fun abortFlight(flight: InFlight<T>) {
+        runCatching { flight.abortHook?.invoke() }
+        flight.future?.cancel(true)
+    }
+
+    private fun executeFlight(flight: InFlight<T>) {
+        if (flight.cancelled.get() || Thread.currentThread().isInterrupted) return
+        flight.started.set(true)
+        var bytes: ByteArray? = null
+        var source = VodPosterSource.NONE
+        try {
+            val onDisk = diskGet(flight.cacheKey)
+            if (onDisk != null) {
+                bytes = onDisk
+                source = VodPosterSource.DISK
+            }
+            if (bytes == null && !flight.cancelled.get() && !isCoolingDown(flight.cacheKey)) {
+                val (fetchedBytes, status) = fetchBytes(
+                    flight.url,
+                    { flight.cancelled.get() || Thread.currentThread().isInterrupted },
+                    { hook -> flight.abortHook = hook },
+                )
+                if (flight.cancelled.get() || Thread.currentThread().isInterrupted) {
+                    return
+                }
+                when {
+                    fetchedBytes != null -> {
+                        bytes = fetchedBytes
+                        source = VodPosterSource.NET
+                    }
+                    status == 403 || status == 410 -> {
+                        diskRemove(flight.cacheKey)
+                        markCooldown(flight.cacheKey)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            if (flight.cancelled.get() || Thread.currentThread().isInterrupted) return
+        } finally {
+            flight.abortHook = null
+        }
+
+        val activeSubscribers: List<Subscriber<T>>
+        synchronized(lock) {
+            if (flights[flight.cacheKey] === flight) {
+                flights.remove(flight.cacheKey)
+            }
+            activeSubscribers = flight.subscribers.values.toList()
+            for (sub in activeSubscribers) {
+                tokenToKey.remove(sub.tokenId)
+            }
+            flight.subscribers.clear()
+        }
+        if (activeSubscribers.isEmpty() || flight.cancelled.get()) return
+
+        var wroteDisk = false
+        val decodedBySize = HashMap<Pair<Int, Int>, T?>()
+        var anyDecodeSucceeded = false
+        for (sub in activeSubscribers) {
+            val sizePair = sub.targetWidthPx to sub.targetHeightPx
+            val decoded = if (bytes != null) {
+                decodedBySize.getOrPut(sizePair) {
+                    decode(bytes, sub.targetWidthPx, sub.targetHeightPx)
+                }
+            } else {
+                null
+            }
+            if (decoded != null) {
+                anyDecodeSucceeded = true
+                memoryPut(flight.cacheKey, sub.targetWidthPx, decoded)
+                if (source == VodPosterSource.NET && !wroteDisk && bytes != null) {
+                    diskPut(flight.cacheKey, bytes)
+                    wroteDisk = true
+                }
+            }
+            val effectiveSource = if (decoded == null) {
+                VodPosterSource.NONE
+            } else if (sub.coalesced) {
+                VodPosterSource.COALESCED
+            } else {
+                source
+            }
+            deliver(sub, decoded, effectiveSource)
+        }
+        if (bytes != null && !anyDecodeSucceeded && !flight.cancelled.get()) {
+            diskRemove(flight.cacheKey)
+            if (source == VodPosterSource.NET) {
+                markCooldown(flight.cacheKey)
+            }
+        }
+    }
+}
+
+/**
+ * 海报隔离加载器（ui/vod，全局共享 4 并发引擎 + 页面 Scope 句柄）。
  *
- * 与直播 / 播放器的网络与线程池完全隔离：独立固定线程池 + 主线程回写。取图顺序固定为
- * 内存 LRU、磁盘 LRU、网络；缓存命中同样先过 [VodUrlSafetyPolicy] 的地址校验，
- * 网络路径每跳重定向都做 HTTPS 主机校验，3xx 手动跟随且不继承任何媒体请求头。
- *
- * 自愈：磁盘条目解码失败即删除并回源；回源遇到 403 / 410 或字节无法解码则清条目并进入会话内
- * 短冷却，冷却期内不再回源，直接用占位图。任一环节失败、超大响应或离屏取消都回落占位图，
- * 绝不让半张图或空 ImageView 泄漏到界面。
- *
- * 离屏取消采用 token 标记：列表项复用时先 cancel 旧 token，回写时比对 tag，过期任务直接丢弃。
+ * - 全局共享引擎按 URL 级字节 single-flight 合并并发下载与写盘；
+ * - 每个在途请求维护活跃订阅者引用计数，`cancel(view)` / `cancelScope()` 仅移除订阅，
+ *   订阅者归零时真正中止 `Future` 并 `disconnect()` `HttpURLConnection`，且主动取消不记冷却；
+ * - 内存缓存按 `cacheKey + sizeBucket` 分桶，避免小图与大图互相击穿或覆盖。
  */
 class VodPosterLoader(
-    private val io: ExecutorService = Executors.newFixedThreadPool(VodHostWiring.POSTER_IO_THREADS),
     private val main: Handler = Handler(Looper.getMainLooper()),
     private val placeholderRes: Int = R.drawable.vod_poster_placeholder,
 ) {
     private data class Token(val id: Long)
 
-    private data class Fetched(val bytes: ByteArray?, val status: Int)
+    private val scopeId: Long = scopeSeq.incrementAndGet()
 
-    private val tokenSeq = AtomicLong(0L)
-
-    /**
-     * 兼容入口：未传 siteKey 的旧调用方归入独立占位分区，隔离语义需由带 siteKey 的重载提供。
-     * 新接线一律改用 [load] 的站点重载，避免同 URL 跨站串图。
-     */
     fun load(
         url: String,
         view: ImageView,
         targetWidthPx: Int = 0,
         targetHeightPx: Int = 0,
+        keepExistingDrawable: Boolean = false,
+        onResultWithSource: ((Boolean, VodPosterSource) -> Unit)? = null,
         onResult: ((Boolean) -> Unit)? = null,
-    ) = load(LEGACY_SITE_KEY, url, view, targetWidthPx, targetHeightPx, onResult)
+    ) = load(LEGACY_SITE_KEY, url, view, targetWidthPx, targetHeightPx, keepExistingDrawable, onResultWithSource, onResult)
 
-    /**
-     * 发起一次加载；调用方须在主线程调用，并在列表项回收时调用 [cancel]。
-     * [siteKey] 参与海报缓存键，站点间同 URL 各自独立；[targetWidthPx] / [targetHeightPx]
-     * 为卡片 2:3 目标尺寸，大于 0 时按其采样解码，否则退回按最大边长采样。
-     */
     fun load(
         siteKey: String,
         url: String,
         view: ImageView,
         targetWidthPx: Int = 0,
         targetHeightPx: Int = 0,
+        keepExistingDrawable: Boolean = false,
+        onResultWithSource: ((Boolean, VodPosterSource) -> Unit)? = null,
         onResult: ((Boolean) -> Unit)? = null,
     ) {
+        val previous = view.tag as? Token
+        if (previous != null) {
+            sharedCoordinator?.cancelToken(previous.id)
+        }
         val token = Token(tokenSeq.incrementAndGet())
         view.setTag(token)
         if (url.isBlank() || !VodUrlSafetyPolicy.isAllowed(url)) {
-            view.setImageResource(placeholderRes)
+            if (!keepExistingDrawable) view.setImageResource(placeholderRes)
             onResult?.invoke(false)
+            onResultWithSource?.invoke(false, VodPosterSource.NONE)
             return
         }
         val caches = VodPosterCaches.get(view.context)
-        val key = caches.cacheKey(siteKey, url)
-        val cached = caches.memory.get(key)
-        if (cached != null && !cached.isRecycled && cached.width >= targetWidthPx) {
+        val cacheKey = caches.cacheKey(siteKey, url)
+        val memKey = caches.memoryKey(cacheKey, targetWidthPx)
+        val cached = caches.memory.get(memKey)
+        if (cached != null && !cached.isRecycled) {
             view.setImageBitmap(cached)
             onResult?.invoke(true)
+            onResultWithSource?.invoke(true, VodPosterSource.MEM)
             return
         }
-        view.setImageResource(placeholderRes)
-        io.execute {
-            val outcome = runCatching { resolve(caches, url, key, targetWidthPx, targetHeightPx) }
-            outcome.exceptionOrNull()?.let { error ->
-                Log.w(TAG, "poster resolve failed: ${error.javaClass.simpleName}")
-            }
-            val bitmap = outcome.getOrNull()
-            main.post {
-                // tag 仍是本次 token 才回写；已被取消或复用给别的作品则丢弃本次结果。
-                if (view.tag === token) {
-                    if (bitmap != null) {
-                        view.setImageBitmap(bitmap)
-                        onResult?.invoke(true)
-                    } else {
-                        view.setImageResource(placeholderRes)
-                        onResult?.invoke(false)
-                    }
+        if (!keepExistingDrawable) {
+            view.setImageResource(placeholderRes)
+        }
+        val coordinator = getOrCreateCoordinator(caches, main)
+        coordinator.submit(
+            tokenId = token.id,
+            scopeId = scopeId,
+            cacheKey = cacheKey,
+            url = url,
+            targetWidthPx = targetWidthPx,
+            targetHeightPx = targetHeightPx,
+        ) { bitmap, source ->
+            if (view.tag === token) {
+                if (bitmap != null) {
+                    view.setImageBitmap(bitmap)
+                    onResult?.invoke(true)
+                    onResultWithSource?.invoke(true, source)
+                } else {
+                    if (!keepExistingDrawable) view.setImageResource(placeholderRes)
+                    onResult?.invoke(false)
+                    onResultWithSource?.invoke(false, VodPosterSource.NONE)
                 }
             }
         }
     }
 
-    /** 列表项离屏 / 复用时调用，使在途任务回写作废。 */
-    fun cancel(view: ImageView) {
+    /** 列表项离屏 / 复用时移除订阅，订阅归零时真正中止底层请求。 */
+    fun cancel(view: ImageView): VodPosterCancelStats {
+        val token = view.tag as? Token
         view.setTag(null)
+        val stats = if (token != null) {
+            sharedCoordinator?.cancelToken(token.id) ?: VodPosterCancelStats(0, 0)
+        } else {
+            VodPosterCancelStats(0, 0)
+        }
+        if (stats.totalCancelled > 0) {
+            Log.d(
+                TAG,
+                "cancelled_in_flight_count=${stats.cancelledInFlightCount} cancelled_queued_count=${stats.cancelledQueuedCount}",
+            )
+        }
+        return stats
     }
 
-    /** 页面销毁时关闭独立线程池，避免线程泄漏。缓存由进程级持有者保留。 */
+    /** 暂停或销毁当前页面 Scope 的所有海报请求（可保活 [keepUrl] 给 L2 合并）。 */
+    fun cancelScope(keepUrl: String? = null): VodPosterCancelStats {
+        val stats = sharedCoordinator?.cancelScope(scopeId, keepUrl) ?: VodPosterCancelStats(0, 0)
+        if (stats.totalCancelled > 0) {
+            Log.d(
+                TAG,
+                "scope cancel cancelled_in_flight_count=${stats.cancelledInFlightCount} cancelled_queued_count=${stats.cancelledQueuedCount}",
+            )
+        }
+        return stats
+    }
+
+    /** 仅取消本页面 Scope，不关闭进程级共享线程池。 */
     fun shutdown() {
-        io.shutdown()
+        cancelScope(keepUrl = null)
     }
 
-    private fun resolve(caches: VodPosterCaches, url: String, key: String, tw: Int, th: Int): Bitmap? {
-        var bitmap: Bitmap? = null
-        val onDisk = caches.disk.get(key)
-        if (onDisk != null) {
-            bitmap = decodeSampled(onDisk, tw, th)
-            if (bitmap == null) caches.disk.remove(key)
+    companion object {
+        private const val TAG = "VodPosterLoader"
+        const val SHARED_CONCURRENCY: Int = 4
+        private const val MAX_FETCH_ATTEMPTS: Int = 2
+        private const val RETRY_BACKOFF_MS: Long = 250L
+        private val TRANSIENT_STATUSES: Set<Int> = setOf(408, 425, 429, 500, 502, 503, 504)
+        private const val CONNECT_TIMEOUT_MS: Int = 10_000
+        private const val READ_TIMEOUT_MS: Int = 10_000
+        private const val LEGACY_SITE_KEY: String = "legacy-unscoped"
+
+        private val scopeSeq = AtomicLong(0L)
+        private val tokenSeq = AtomicLong(0L)
+        private val sharedExecutor: ExecutorService = Executors.newFixedThreadPool(SHARED_CONCURRENCY) { r ->
+            Thread(r, "livetv-vod-poster").apply { isDaemon = true }
         }
-        if (bitmap == null && !caches.cooldown.isCoolingDown(key)) {
-            val fetched = fetchWithRetry(url)
-            val bytes = fetched.bytes
-            when {
-                bytes != null -> {
-                    bitmap = decodeSampled(bytes, tw, th)
-                    if (bitmap != null) {
-                        caches.disk.put(key, bytes)
-                    } else {
-                        caches.disk.remove(key)
-                        caches.cooldown.markFailed(key)
-                    }
+
+        @Volatile
+        private var sharedCoordinator: VodPosterFlightCoordinator<Bitmap>? = null
+
+        private fun getOrCreateCoordinator(
+            caches: VodPosterCaches,
+            main: Handler,
+        ): VodPosterFlightCoordinator<Bitmap> {
+            sharedCoordinator?.let { return it }
+            return synchronized(this) {
+                sharedCoordinator ?: VodPosterFlightCoordinator<Bitmap>(
+                    executor = sharedExecutor,
+                    fetchBytes = { url, isCancelled, onCancelHook ->
+                        fetchWithRetry(url, isCancelled, onCancelHook)
+                    },
+                    diskGet = { key -> caches.disk.get(key) },
+                    diskPut = { key, bytes -> caches.disk.put(key, bytes) },
+                    diskRemove = { key -> caches.disk.remove(key) },
+                    isCoolingDown = { key -> caches.cooldown.isCoolingDown(key) },
+                    markCooldown = { key -> caches.cooldown.markFailed(key) },
+                    decode = { bytes, tw, th -> decodeSampled(bytes, tw, th) },
+                    memoryPut = { key, tw, bmp -> caches.memory.put(caches.memoryKey(key, tw), bmp) },
+                    deliver = { sub, bmp, source -> main.post { sub.callback(bmp, source) } },
+                ).also { sharedCoordinator = it }
+            }
+        }
+
+        private fun fetchWithRetry(
+            url: String,
+            isCancelled: () -> Boolean,
+            onCancelHook: (() -> Unit) -> Unit,
+        ): Pair<ByteArray?, Int> {
+            var last: Pair<ByteArray?, Int> = null to -1
+            repeat(MAX_FETCH_ATTEMPTS) { attempt ->
+                if (isCancelled()) return null to -1
+                last = try {
+                    fetchChecked(url, isCancelled, onCancelHook)
+                } catch (error: Exception) {
+                    if (isCancelled()) return null to -1
+                    Log.w(TAG, "poster fetch failed: ${error.javaClass.simpleName}")
+                    null to -1
                 }
-                fetched.status == 403 || fetched.status == 410 -> {
-                    caches.disk.remove(key)
-                    caches.cooldown.markFailed(key)
-                }
-            }
-        }
-        if (bitmap != null) caches.memory.put(key, bitmap)
-        return bitmap
-    }
-
-    /** 逐跳校验的取图：关闭输入流以归还 JDK Keep-Alive 连接池（不调用 disconnect），每跳均过 [VodUrlSafetyPolicy]。 */
-    private fun fetchChecked(url: String): Fetched {
-        var current = url
-        repeat(VodHostWiring.POSTER_MAX_REDIRECTS + 1) {
-            if (!VodUrlSafetyPolicy.isAllowed(current)) return Fetched(null, -1)
-            val connection = URL(current).openConnection() as HttpURLConnection
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = CONNECT_TIMEOUT_MS
-            connection.readTimeout = READ_TIMEOUT_MS
-            connection.requestMethod = "GET"
-            val status = connection.responseCode
-            if (status in 300..399) {
-                val location = connection.getHeaderField("Location")
-                runCatching { connection.inputStream.close() }
-                if (location.isNullOrBlank()) return Fetched(null, status)
-                // 相对重定向按当前 URL 解析成绝对地址，下一跳重新校验主机。
-                current = URL(URL(current), location).toString()
-                return@repeat
-            }
-            if (status !in 200..299) {
-                runCatching { connection.errorStream?.close() }
-                Log.w(TAG, "poster fetch status=$status")
-                return Fetched(null, status)
-            }
-            return connection.inputStream.use { stream ->
-                Fetched(readCapped(stream), status)
-            }
-        }
-        return Fetched(null, -1)
-    }
-
-    /** 对瞬时 HTTP 状态与网络异常做有限重试，避免首屏因偶发失败永久停在占位图。 */
-    private fun fetchWithRetry(url: String): Fetched {
-        var last = Fetched(null, -1)
-        repeat(MAX_FETCH_ATTEMPTS) { attempt ->
-            last = try {
-                fetchChecked(url)
-            } catch (error: Exception) {
-                Log.w(TAG, "poster fetch failed: ${error.javaClass.simpleName}")
-                Fetched(null, -1)
-            }
-            if (last.bytes != null || (last.status != -1 && last.status !in TRANSIENT_STATUSES)) {
-                return last
-            }
-            if (attempt < MAX_FETCH_ATTEMPTS - 1) {
-                try {
-                    Thread.sleep(RETRY_BACKOFF_MS * (attempt + 1))
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
+                if (isCancelled()) return null to -1
+                val (bytes, status) = last
+                if (bytes != null || (status != -1 && status !in TRANSIENT_STATUSES)) {
                     return last
                 }
-            }
-        }
-        return last
-    }
-
-    /** 按字节上限读取，超限直接放弃，避免超大图造成 OOM。 */
-    private fun readCapped(input: InputStream): ByteArray {
-        val out = ByteArrayOutputStream()
-        val chunk = ByteArray(8 * 1024)
-        var total = 0
-        while (true) {
-            val read = input.read(chunk)
-            if (read < 0) break
-            total += read
-            if (total > VodHostWiring.POSTER_MAX_BYTES) throw IllegalStateException("poster too large")
-            out.write(chunk, 0, read)
-        }
-        return out.toByteArray()
-    }
-
-    /** 先读边界再按 2 的幂采样；有卡片目标尺寸时保证解码结果不小于目标，否则按最大边长封顶。 */
-    private fun decodeSampled(bytes: ByteArray, targetWidthPx: Int, targetHeightPx: Int): Bitmap? {
-        return try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            var sample = 1
-            if (targetWidthPx > 0 && targetHeightPx > 0) {
-                while (bounds.outWidth / (sample * 2) >= targetWidthPx &&
-                    bounds.outHeight / (sample * 2) >= targetHeightPx
-                ) {
-                    sample *= 2
+                if (attempt < MAX_FETCH_ATTEMPTS - 1) {
+                    try {
+                        Thread.sleep(RETRY_BACKOFF_MS * (attempt + 1))
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return null to -1
+                    }
                 }
-            } else {
-                val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
-                while (maxEdge / sample > VodHostWiring.POSTER_TARGET_EDGE_PX) sample *= 2
             }
-            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
-        } catch (_: OutOfMemoryError) {
-            null
+            return last
         }
-    }
 
-    private companion object {
-        const val TAG = "VodPosterLoader"
-        const val MAX_FETCH_ATTEMPTS: Int = 2
-        const val RETRY_BACKOFF_MS: Long = 250L
-        val TRANSIENT_STATUSES: Set<Int> = setOf(408, 425, 429, 500, 502, 503, 504)
-        const val CONNECT_TIMEOUT_MS: Int = 10_000
-        const val READ_TIMEOUT_MS: Int = 10_000
-        /** 旧入口的占位站点分区；仅用于尚未传入 siteKey 的遗留调用。 */
-        const val LEGACY_SITE_KEY: String = "legacy-unscoped"
+        private fun fetchChecked(
+            url: String,
+            isCancelled: () -> Boolean,
+            onCancelHook: (() -> Unit) -> Unit,
+        ): Pair<ByteArray?, Int> {
+            var current = url
+            repeat(VodHostWiring.POSTER_MAX_REDIRECTS + 1) {
+                if (isCancelled()) return null to -1
+                if (!VodUrlSafetyPolicy.isAllowed(current)) return null to -1
+                val connection = URL(current).openConnection() as HttpURLConnection
+                onCancelHook { runCatching { connection.disconnect() } }
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = READ_TIMEOUT_MS
+                connection.requestMethod = "GET"
+                val status = connection.responseCode
+                if (isCancelled()) {
+                    runCatching { connection.disconnect() }
+                    return null to -1
+                }
+                if (status in 300..399) {
+                    val location = connection.getHeaderField("Location")
+                    runCatching { connection.inputStream.close() }
+                    if (location.isNullOrBlank()) return null to status
+                    current = URL(URL(current), location).toString()
+                    return@repeat
+                }
+                if (status !in 200..299) {
+                    runCatching { connection.errorStream?.close() }
+                    Log.w(TAG, "poster fetch status=$status")
+                    return null to status
+                }
+                return connection.inputStream.use { stream ->
+                    readCapped(stream, isCancelled) to status
+                }
+            }
+            return null to -1
+        }
+
+        private fun readCapped(input: InputStream, isCancelled: () -> Boolean): ByteArray {
+            val out = ByteArrayOutputStream()
+            val chunk = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                if (isCancelled()) throw InterruptedException("poster load cancelled")
+                val read = input.read(chunk)
+                if (read < 0) break
+                total += read
+                if (total > VodHostWiring.POSTER_MAX_BYTES) throw IllegalStateException("poster too large")
+                out.write(chunk, 0, read)
+            }
+            return out.toByteArray()
+        }
+
+        private fun decodeSampled(bytes: ByteArray, targetWidthPx: Int, targetHeightPx: Int): Bitmap? {
+            return try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+                var sample = 1
+                if (targetWidthPx > 0 && targetHeightPx > 0) {
+                    while (bounds.outWidth / (sample * 2) >= targetWidthPx &&
+                        bounds.outHeight / (sample * 2) >= targetHeightPx
+                    ) {
+                        sample *= 2
+                    }
+                } else {
+                    val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (maxEdge / sample > VodHostWiring.POSTER_TARGET_EDGE_PX) sample *= 2
+                }
+                val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+        }
     }
 }

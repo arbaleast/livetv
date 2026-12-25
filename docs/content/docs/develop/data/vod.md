@@ -93,6 +93,7 @@ flowchart TD
 - **质量记录**：播放层按提供者与来源记录聚合质量统计，用于候选排序；记录不含 URL、Token、Cookie、请求头或用户标识，网络不可用期间的重缓冲不扣分。
 - **错误归一**：元数据错误、提供者反查错误与无候选分别进入元数据失败、映射失败与“暂未找到可播资源”；界面只消费归一后的状态，不读取上游错误文本。
 - **磁盘边界**：落盘只保存可复用的元数据、海报图片、搜索历史与白名单质量聚合；不保存播放地址、签名参数、Cookie、请求头、原始 HTML 或完整查询串。存储位置见[数据架构存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})，容量与有效期见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+- **海报共享调度与真取消**：`VodPosterLoader` 通过共享引擎（全局默认 `4` 并发线程）统一调度各页面 Scope 句柄，禁止多页面各自新建独立线程池。同一 `cacheKey` 的在途字节下载按 URL 级 single-flight 合并，仅下载与写盘一次；每个在途请求维护活跃订阅者集合，`cancel(view)` 与 `cancelScope()` 仅移除订阅，仅当订阅者归零时才 `future.cancel(true)` 并断开当前 `HttpURLConnection`、中断重试等待；主动取消产生的异常严禁重试、严禁写入 `VodPosterFailureCooldown`。内存缓存键纳入尺寸桶（`cacheKey + bucket`），避免小图与大图互相击穿或覆盖。L1 在 `openDetail()` 前调用 `pausePosterLoads(keepUrl)` 保活目标图给 L2 合并并取消其余积压，`MobileMainActivity.onStop()` 调用 `pausePosterLoads(null)` 兜底，`onStart()` 仅恢复当前可见卡片未命中海报。
 
 ## 7. 元数据持久化 SWR
 
