@@ -169,6 +169,18 @@ class VodWorkCandidateResolver(
         Thread(runnable, "vod-stageb-timeout").apply { isDaemon = true }
     }
 
+    private inline fun <T> runCatchingNonCancellation(block: () -> T): T? =
+        try {
+            block()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: java.util.concurrent.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
+
     private fun effectiveWorkKey(workId: String, titleZh: String, year: Int?): String {
         val trimmed = workId.trim()
         if (trimmed.isNotEmpty()) return trimmed
@@ -412,50 +424,67 @@ class VodWorkCandidateResolver(
             val scope = VodControlCancellation.current()
             siteExecutor.execute {
                 VodControlCancellation.withScope(scope) {
-                    if (scope?.isCancelled == true) return@withScope
                     val siteStartedMs = clockMs()
-                    val siteResult = try {
-                        querySingleSite(
-                            siteIdx = siteIdx,
-                            siteKey = siteKey,
-                            loader = loader,
-                            queries = queries,
-                            year = year,
-                            seriesYear = seriesYear,
-                            verifiedAliases = verifiedAliases,
-                            mediaType = mediaType,
-                            seasonNumber = seasonNumber,
-                            expectedTitleByNumber = expectedTitleByNumber,
-                        )
-                    } catch (_: Throwable) {
-                        SiteQueryResult(siteKey = siteKey, succeeded = false, droppedReason = "exception")
+                    var cancelled = scope?.isCancelled == true
+                    val siteResult = if (cancelled) {
+                        null
+                    } else {
+                        try {
+                            querySingleSite(
+                                siteIdx = siteIdx,
+                                siteKey = siteKey,
+                                loader = loader,
+                                queries = queries,
+                                year = year,
+                                seriesYear = seriesYear,
+                                verifiedAliases = verifiedAliases,
+                                mediaType = mediaType,
+                                seasonNumber = seasonNumber,
+                                expectedTitleByNumber = expectedTitleByNumber,
+                            )
+                        } catch (e: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            cancelled = true
+                            null
+                        } catch (_: java.util.concurrent.CancellationException) {
+                            cancelled = true
+                            null
+                        } catch (_: Throwable) {
+                            SiteQueryResult(siteKey = siteKey, succeeded = false, droppedReason = "exception")
+                        }
                     }
-                    if (scope?.isCancelled == true) return@withScope
-                    VodTraceRecorder.record(
-                        stage = VodTraceStage.B,
-                        siteKey = siteKey,
-                        durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
-                        droppedReason = siteResult.droppedReason
-                            ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
-                        sessionId = trace?.sessionId,
-                        generation = trace?.generation,
-                    )
+                    if (!cancelled && scope?.isCancelled == true) {
+                        cancelled = true
+                    }
+                    if (!cancelled && siteResult != null) {
+                        VodTraceRecorder.record(
+                            stage = VodTraceStage.B,
+                            siteKey = siteKey,
+                            durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
+                            droppedReason = siteResult.droppedReason
+                                ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
+                            sessionId = trace?.sessionId,
+                            generation = trace?.generation,
+                        )
+                    }
                     var progressToEmit: SeasonProgressSnapshot? = null
                     var finalOutcome: SeasonQueryOutcome? = null
 
                     synchronized(lock) {
-                        if (siteResult.succeeded) {
-                            completedSites += siteResult.siteKey
-                            availableEpisodes.addAll(siteResult.availableEpisodes)
-                            allEntries.addAll(siteResult.entries)
-                            if (siteResult.hasUnmappedSourceEntries) {
-                                hasUnmapped = true
+                        if (!cancelled && siteResult != null) {
+                            if (siteResult.succeeded) {
+                                completedSites += siteResult.siteKey
+                                availableEpisodes.addAll(siteResult.availableEpisodes)
+                                allEntries.addAll(siteResult.entries)
+                                if (siteResult.hasUnmappedSourceEntries) {
+                                    hasUnmapped = true
+                                }
+                            } else {
+                                failedSites += siteResult.siteKey
                             }
-                        } else {
-                            failedSites += siteResult.siteKey
+                            created.siteResults.add(siteResult)
+                            collectDeliveries(created, siteResult)
                         }
-                        created.siteResults.add(siteResult)
-                        collectDeliveries(created, siteResult)
                         remaining -= 1
                     }
                     val isComplete = remaining == 0 && failedSites.isEmpty()
@@ -528,9 +557,9 @@ class VodWorkCandidateResolver(
                 droppedReason = lookup.reason,
             )
             is ExactWorkLookup.Found -> {
-                val detailResult = runCatching {
+                val detailResult = runCatchingNonCancellation {
                     loader.loadDetail(lookup.work.workId, lookup.work.detailPageUrl)
-                }.getOrNull()
+                }
                 if (detailResult !is VodDetailResult.Success) {
                     return SiteQueryResult(
                         siteKey = siteKey,
@@ -647,7 +676,7 @@ class VodWorkCandidateResolver(
             null
         }
         for (query in queries) {
-            val searchResult = runCatching { loader.searchPage(query, 1) }.getOrNull()
+            val searchResult = runCatchingNonCancellation { loader.searchPage(query, 1) }
             if (searchResult !is VodSearchPageResult.Success) {
                 anyFailed = true
                 continue
