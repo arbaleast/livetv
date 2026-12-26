@@ -420,4 +420,21 @@
     <string name="vod_history_poster">作品海报</string>
     <string name="vod_history_delete_failed">删除失败，请稍后重试</string>
     <string name="vod_history_clear_failed">清空失败，请稍后重试</string>
+    <string name="vod_search_action">搜索</string>
+    <string name="vod_search_manage_history">管理搜索历史</string>
+    <string name="vod_search_manage">管理</string>
+    <string name="vod_search_clear_history">清空搜索历史</string>
+    <string name="vod_search_done_manage_history">完成搜索历史管理</string>
+    <string name="vod_search_done">完成</string>
+    <string name="vod_search_expand_history">展开全部搜索历史</string>
+    <string name="vod_search_expand_all">展开全部</string>
+    <string name="vod_search_suggestions">搜索建议</string>
+    <string name="vod_search_hot_title">热门影视</string>
+    <string name="vod_search_hot_refresh">换一批热门影视</string>
+    <string name="vod_search_hot_shuffle">换一换</string>
+    <string name="vod_search_hot_zh">华语热播</string>
+    <string name="vod_search_hot_trending">全球趋势</string>
+    <string name="vod_search_hot_movie">热门电影</string>
+    <string name="vod_search_hot_anime">热门动漫</string>
+    <string name="vod_search_hot_loading">正在加载热门影视…</string>
 </resources>

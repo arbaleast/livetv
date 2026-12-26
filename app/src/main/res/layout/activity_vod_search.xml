@@ -127,14 +127,14 @@
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_cb_inverse_button"
                 android:clickable="true"
-                android:contentDescription="搜索"
+                android:contentDescription="@string/vod_search_action"
                 android:focusable="true"
                 android:gravity="center"
                 android:minWidth="@dimen/cb_inverse_button_min_width"
                 android:nextFocusLeft="@id/vodSearchClear"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
-                android:text="搜索"
+                android:text="@string/vod_search_action"
                 android:textColor="@color/cb_inverse_text"
                 android:textSize="@dimen/stage_text_body"
                 android:textStyle="bold"
@@ -193,7 +193,7 @@
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_vod_search_action"
                             android:clickable="true"
-                            android:contentDescription="管理搜索历史"
+                            android:contentDescription="@string/vod_search_manage_history"
                             android:focusable="true"
                             android:gravity="center"
                             android:minHeight="32dp"
@@ -201,7 +201,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="12dp"
                             android:paddingBottom="6dp"
-                            android:text="管理"
+                            android:text="@string/vod_search_manage"
                             android:textColor="@color/cb_drawer_text_secondary"
                             android:textSize="@dimen/stage_text_caption" />
 
@@ -211,7 +211,7 @@
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_vod_search_action"
                             android:clickable="true"
-                            android:contentDescription="清空搜索历史"
+                            android:contentDescription="@string/vod_search_clear_history"
                             android:focusable="true"
                             android:gravity="center"
                             android:minHeight="32dp"
@@ -219,7 +219,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="12dp"
                             android:paddingBottom="6dp"
-                            android:text="清空"
+                            android:text="@string/vod_history_clear"
                             android:textColor="@color/cb_drawer_text_secondary"
                             android:textSize="@dimen/stage_text_caption"
                             android:visibility="gone" />
@@ -231,7 +231,7 @@
                             android:layout_marginStart="4dp"
                             android:background="@drawable/bg_vod_search_action"
                             android:clickable="true"
-                            android:contentDescription="完成搜索历史管理"
+                            android:contentDescription="@string/vod_search_done_manage_history"
                             android:focusable="true"
                             android:gravity="center"
                             android:minHeight="32dp"
@@ -239,7 +239,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="12dp"
                             android:paddingBottom="6dp"
-                            android:text="完成"
+                            android:text="@string/vod_search_done"
                             android:textColor="@color/cb_on_dark_text"
                             android:textSize="@dimen/stage_text_caption"
                             android:textStyle="bold"
@@ -259,7 +259,7 @@
                         android:layout_marginTop="6dp"
                         android:background="@drawable/bg_vod_search_action"
                         android:clickable="true"
-                        android:contentDescription="展开全部搜索历史"
+                        android:contentDescription="@string/vod_search_expand_history"
                         android:focusable="true"
                         android:gravity="center"
                         android:minHeight="32dp"
@@ -267,7 +267,7 @@
                         android:paddingTop="6dp"
                         android:paddingEnd="10dp"
                         android:paddingBottom="6dp"
-                        android:text="展开全部"
+                        android:text="@string/vod_search_expand_all"
                         android:textColor="@color/cb_drawer_text_secondary"
                         android:textSize="@dimen/stage_text_caption"
                         android:visibility="gone" />
@@ -289,7 +289,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:paddingBottom="4dp"
-                        android:text="搜索建议"
+                        android:text="@string/vod_search_suggestions"
                         android:textColor="@color/cb_drawer_text_primary"
                         android:textSize="@dimen/stage_text_caption"
                         android:textStyle="bold" />
@@ -330,7 +330,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="热门影视"
+                            android:text="@string/vod_search_hot_title"
                             android:textColor="@color/cb_drawer_text_primary"
                             android:textSize="@dimen/stage_text_caption"
                             android:textStyle="bold" />
@@ -341,7 +341,7 @@
                             android:layout_height="wrap_content"
                             android:background="@drawable/bg_vod_search_action"
                             android:clickable="true"
-                            android:contentDescription="换一批热门影视"
+                            android:contentDescription="@string/vod_search_hot_refresh"
                             android:focusable="true"
                             android:gravity="center"
                             android:minHeight="32dp"
@@ -349,7 +349,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="12dp"
                             android:paddingBottom="6dp"
-                            android:text="换一换"
+                            android:text="@string/vod_search_hot_shuffle"
                             android:textColor="@color/cb_drawer_text_secondary"
                             android:textSize="@dimen/stage_text_caption"
                             android:visibility="gone" />
@@ -375,7 +375,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="8dp"
                             android:paddingBottom="6dp"
-                            android:text="华语热播"
+                            android:text="@string/vod_search_hot_zh"
                             android:textColor="@color/cb_drawer_text_secondary"
                             android:textSize="@dimen/stage_text_caption" />
 
@@ -393,7 +393,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="8dp"
                             android:paddingBottom="6dp"
-                            android:text="全球趋势"
+                            android:text="@string/vod_search_hot_trending"
                             android:textColor="@color/cb_drawer_text_secondary"
                             android:textSize="@dimen/stage_text_caption" />
 
@@ -411,7 +411,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="8dp"
                             android:paddingBottom="6dp"
-                            android:text="热门电影"
+                            android:text="@string/vod_search_hot_movie"
                             android:textColor="@color/cb_drawer_text_secondary"
                             android:textSize="@dimen/stage_text_caption" />
 
@@ -428,7 +428,7 @@
                             android:paddingTop="6dp"
                             android:paddingEnd="8dp"
                             android:paddingBottom="6dp"
-                            android:text="热门动漫"
+                            android:text="@string/vod_search_hot_anime"
                             android:textColor="@color/cb_drawer_text_secondary"
                             android:textSize="@dimen/stage_text_caption" />
                     </LinearLayout>
@@ -439,7 +439,7 @@
                         android:layout_height="wrap_content"
                         android:paddingTop="10dp"
                         android:paddingBottom="10dp"
-                        android:text="正在加载热门影视…"
+                        android:text="@string/vod_search_hot_loading"
                         android:textColor="@color/cb_drawer_text_secondary"
                         android:textSize="@dimen/stage_text_caption"
                         android:visibility="gone" />
