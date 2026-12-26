@@ -199,6 +199,16 @@ class VodWorkCandidateResolver(
             null
         }
 
+    private fun buildEffectiveAliases(
+        titleZh: String,
+        originalTitle: String?,
+        verifiedAliases: List<String>,
+    ): List<String> {
+        val primary = titleZh.trim()
+        val orig = originalTitle?.trim()?.takeIf { it.isNotEmpty() && !it.equals(primary, ignoreCase = true) }
+        return if (orig == null) verifiedAliases else (verifiedAliases + orig).distinct()
+    }
+
     private fun effectiveWorkKey(workId: String, titleZh: String, year: Int?): String {
         val trimmed = workId.trim()
         if (trimmed.isNotEmpty()) return trimmed
@@ -815,13 +825,14 @@ class VodWorkCandidateResolver(
             seasonCache.remove(cacheKey)
         }
 
+        val effectiveAliases = buildEffectiveAliases(request.titleZh, request.originalTitle, request.verifiedAliases)
         val outcome = try {
             (if (request.forceRefresh) null else getCachedOutcome(cacheKey)) ?: getOrStartSeasonQuery(
                 cacheKey = cacheKey,
                 queries = queries,
                 year = request.year,
                 seriesYear = request.seriesYear,
-                verifiedAliases = request.verifiedAliases,
+                verifiedAliases = effectiveAliases,
                 mediaType = mediaType,
                 seasonNumber = seasonNum,
                 expectedTitleByNumber = emptyMap(),

@@ -242,13 +242,14 @@ object XingfanParser {
             val year = yearRegex.find(subtitle)?.value?.toIntOrNull()
                 ?: paragraphs.firstNotNullOfOrNull { yearRegex.find(it)?.value?.toIntOrNull() }
                 ?: yearRegex.find(badge)?.value?.toIntOrNull()
+            val cleanedTitle = cleanSearchCardTitleNoise(title, year)
             works.putIfAbsent(
                 workId,
                 VodWorkSummary(
                     siteKey = siteKey,
                     workId = workId,
                     categoryId = categoryId,
-                    title = title,
+                    title = cleanedTitle,
                     posterUrl = poster,
                     detailPageUrl = detailPath.toAbsolute(siteKey),
                     badgeText = badge,
@@ -284,6 +285,35 @@ object XingfanParser {
             ?.let { cleanInlineText(it) }?.takeIf { it.isNotBlank() }?.let { return it }
         return SEARCH_P_RE.find(body)?.g(1)?.let { cleanInlineText(it) }.orEmpty()
     }
+
+    /** 仅剥离搜索卡片尾部明确噪音（括号内画质/语种/更新状态、尾画质词、与卡片年份一致的尾年份），不动副标题与本体。 */
+    internal fun cleanSearchCardTitleNoise(rawTitle: String, cardYear: Int?): String {
+        var current = rawTitle.trim()
+        if (current.isEmpty()) return current
+        while (true) {
+            val next = current
+                .replace(TRAILING_BRACKET_NOISE_RE, "")
+                .replace(TRAILING_WORD_NOISE_RE, "")
+                .trim()
+            if (next == current || next.isEmpty()) break
+            current = next
+        }
+        if (cardYear != null) {
+            val yearSuffix = Regex("\\s+$cardYear$")
+            val stripped = current.replace(yearSuffix, "").trim()
+            if (stripped.isNotEmpty()) current = stripped
+        }
+        return current.ifEmpty { rawTitle.trim() }
+    }
+
+    private val TRAILING_BRACKET_NOISE_RE = Regex(
+        """\s*[\[\(（【](?:HD|BD|TC|TS|4K|1080P|720P|蓝光|超清|高清|抢先版|未删减|国语|粤语|中字|中英双字|双字|国语中字|更新至[^\]\)）】]*|全\d+集)[\]\)）】]\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TRAILING_WORD_NOISE_RE = Regex(
+        """\s+(?:HD中字|HD|1080P|720P|4K|TC|BD|国语中字|国语|粤语|中字|蓝光)\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /** 详情页：解析规范片名、主海报、元信息、简介、可读源名与按源隔离的选集列表。 */
     fun parseDetailPage(

@@ -495,6 +495,7 @@ object Ncat22Parser {
             val year = yearRegex.find(meta.firstOrNull().orEmpty())?.value?.toIntOrNull()
                 ?: meta.drop(1).firstNotNullOfOrNull { yearRegex.find(it)?.value?.toIntOrNull() }
                 ?: yearRegex.find(card.text())?.value?.toIntOrNull()
+            val cleanedTitle = com.livetv.android.domain.vod.XingfanParser.cleanSearchCardTitleNoise(title, year)
             val area = meta.getOrNull(1)
             val genres = meta.getOrNull(2)
                 ?.split(',', '，')
@@ -517,7 +518,7 @@ object Ncat22Parser {
                 siteKey = Ncat22SiteProfile.SITE_KEY,
                 workId = workId,
                 categoryId = categoryId,
-                title = title,
+                title = cleanedTitle,
                 posterUrl = posterUrl,
                 detailPageUrl = baseUrl.trimEnd('/') + detailPath,
                 year = year,
