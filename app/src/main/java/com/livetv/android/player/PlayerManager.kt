@@ -1325,14 +1325,33 @@ class PlayerManager(
                 // 已切线或已再次重解析，迟到回包沿用已过期的 controller 覆写新线路。
                 val expectedLoadGen = decision.loadGeneration
                 dispatch(PlaybackEvent.Retry)
-                resolutionExecutor.execute {
-                    val result = runCatching { resolver.resolve(ref, forceRefresh = true) }
-                        .getOrElse { e ->
+                activeVodResolveToken?.cancel()
+                val resolveToken = com.livetv.android.domain.vod.VodPreparationToken()
+                activeVodResolveToken = resolveToken
+                activeVodResolveFuture?.cancel(true)
+                val traceContext = vodTraceContext
+                activeVodResolveFuture = vodResolutionExecutor.submit {
+                    val result = com.livetv.android.domain.vod.VodControlCancellation.withScope(
+                        com.livetv.android.domain.vod.VodControlCancellation.Scope(
+                            token = resolveToken,
+                            trace = traceContext,
+                        ),
+                    ) {
+                        try {
+                            resolver.resolve(ref, forceRefresh = true)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            return@submit
+                        } catch (_: java.util.concurrent.CancellationException) {
+                            return@submit
+                        } catch (e: Throwable) {
+                            if (!generationGate.isCurrent(generation)) return@submit
                             VodResolveResult.Failure(
                                 com.livetv.android.domain.stream.StreamResolveError.NETWORK_ERROR,
                                 e.message.orEmpty(),
                             )
                         }
+                    }
                     postPlaybackTask {
                         if (!generationGate.isCurrent(generation) || vodController !== controller ||
                             !controller.isLoadCurrent(expectedLoadGen)
