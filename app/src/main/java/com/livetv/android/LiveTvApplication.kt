@@ -54,6 +54,25 @@ import java.io.File
  */
 class LiveTvApplication : Application() {
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    override fun onCreate() {
+        super.onCreate()
+        com.livetv.android.media.VodMediaCache.configureMobileMaxBytesProvider { ctx ->
+            PlayerUiPreferences.getVodMediaCacheMaxBytes(ctx)
+        }
+        com.livetv.android.data.cache.AppCacheManager.configureMemoryClearDelegate(
+            object : com.livetv.android.data.cache.AppCacheManager.MemoryCacheClearDelegate {
+                override fun clearPosterMemory(context: android.content.Context) {
+                    com.livetv.android.ui.vod.VodPosterCaches.get(context).memory.clear()
+                }
+
+                override fun clearHeroMemory(context: android.content.Context) {
+                    com.livetv.android.ui.mobile.HeroFrameCache(context).clearAll()
+                }
+            },
+        )
+    }
+
     /**
      * 应用级分模块日志端口：Debug 走 Logcat（支持按模块裁剪），Release 剥离 d/i。
      */

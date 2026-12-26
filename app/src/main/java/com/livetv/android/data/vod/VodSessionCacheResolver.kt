@@ -74,9 +74,9 @@ class VodSessionCacheResolver(
         resolveWithMeta(ref, forceRefresh).first
 
     /** 解析并返回 `(结果, sessionCacheHit)`，供起播诊断区分「解析缓存命中」与「候选缓存」。 */
-    fun resolveWithMeta(
+    override fun resolveWithMeta(
         ref: VodEpisodeRef,
-        forceRefresh: Boolean = false,
+        forceRefresh: Boolean,
     ): Pair<VodResolveResult, Boolean> {
         val key = VodKeys.sessionKey(ref, ref.providerId, policyStamp)
         val now = clockMs()

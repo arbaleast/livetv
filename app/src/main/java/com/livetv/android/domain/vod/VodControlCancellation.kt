@@ -1,9 +1,36 @@
 package com.livetv.android.domain.vod
 
+import java.util.concurrent.CopyOnWriteArrayList
+
 /** 中止信号与阻塞资源关闭钩子，由准备层的令牌实现。 */
 interface VodCancellationHandle {
     val isCancelled: Boolean
     fun registerClose(handler: () -> Unit)
+}
+
+/** 单次准备/解析令牌；取消后在途工作必须尽快停止且不提交结果。 */
+class VodPreparationToken : VodCancellationHandle {
+    @Volatile
+    override var isCancelled: Boolean = false
+        private set
+
+    private val closeHandlers = CopyOnWriteArrayList<() -> Unit>()
+
+    fun cancel() {
+        if (isCancelled) return
+        isCancelled = true
+        closeHandlers.forEach { runCatching { it() } }
+        closeHandlers.clear()
+    }
+
+    /** 注册阻塞资源关闭钩子；令牌已取消时立即执行。 */
+    override fun registerClose(handler: () -> Unit) {
+        if (isCancelled) {
+            runCatching { handler() }
+        } else {
+            closeHandlers.add(handler)
+        }
+    }
 }
 
 /**

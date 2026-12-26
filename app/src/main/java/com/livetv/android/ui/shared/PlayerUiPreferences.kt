@@ -31,7 +31,7 @@ internal interface PlayerUiPreferenceBackend {
  */
 internal class PlayerUiPreferenceStore(
     private val backend: PlayerUiPreferenceBackend,
-) {
+) : com.livetv.android.data.settings.PlayerUiBackupStore {
     fun getLastPlayedChannelId(): String? =
         backend.getString(KEY_LAST_PLAYED, null)
 
@@ -56,50 +56,50 @@ internal class PlayerUiPreferenceStore(
     }
 
     /** CCTV 网页控件是否处于显示态（默认 `false`，即纯净模式）。 */
-    fun isCctvWebControlsVisible(): Boolean =
+    override fun isCctvWebControlsVisible(): Boolean =
         backend.getBoolean(KEY_CCTV_WEB_CONTROLS_VISIBLE, false)
 
-    fun setCctvWebControlsVisible(visible: Boolean) {
+    override fun setCctvWebControlsVisible(visible: Boolean) {
         backend.putBoolean(KEY_CCTV_WEB_CONTROLS_VISIBLE, visible)
     }
 
     /** 实时画质增强档位持久化读写（默认 `off`）。 */
-    fun getVideoEnhanceModeStorageValue(): String =
+    override fun getVideoEnhanceModeStorageValue(): String =
         backend.getString(KEY_VIDEO_ENHANCE_MODE, "off") ?: "off"
 
-    fun setVideoEnhanceModeStorageValue(storageValue: String) {
+    override fun setVideoEnhanceModeStorageValue(storageValue: String) {
         backend.putString(KEY_VIDEO_ENHANCE_MODE, storageValue)
     }
 
     /** 点播画质增强档位持久化读写，与直播偏好隔离（默认 `off`）。 */
-    fun getVodVideoEnhanceModeStorageValue(): String =
+    override fun getVodVideoEnhanceModeStorageValue(): String =
         backend.getString(KEY_VOD_VIDEO_ENHANCE_MODE, "off") ?: "off"
 
-    fun setVodVideoEnhanceModeStorageValue(storageValue: String) {
+    override fun setVodVideoEnhanceModeStorageValue(storageValue: String) {
         backend.putString(KEY_VOD_VIDEO_ENHANCE_MODE, storageValue)
     }
 
     /** 视频播放信息悬浮条是否显示（默认 `true`）。 */
-    fun isVideoInfoVisible(): Boolean =
+    override fun isVideoInfoVisible(): Boolean =
         backend.getBoolean(KEY_VIDEO_INFO_VISIBLE, true)
 
-    fun setVideoInfoVisible(visible: Boolean) {
+    override fun setVideoInfoVisible(visible: Boolean) {
         backend.putBoolean(KEY_VIDEO_INFO_VISIBLE, visible)
     }
 
     /** 原生播放器广告语音自动静音开关（默认 `false`）。 */
-    fun isAdAutoMuteEnabled(): Boolean =
+    override fun isAdAutoMuteEnabled(): Boolean =
         backend.getBoolean(KEY_AD_AUTO_MUTE_ENABLED, false)
 
-    fun setAdAutoMuteEnabled(enabled: Boolean) {
+    override fun setAdAutoMuteEnabled(enabled: Boolean) {
         backend.putBoolean(KEY_AD_AUTO_MUTE_ENABLED, enabled)
     }
 
     /** 加载动图角色风格持久化读写（默认 `maid`）。 */
-    fun getLoadingCharacterStyleStorageValue(): String =
+    override fun getLoadingCharacterStyleStorageValue(): String =
         backend.getString(KEY_LOADING_CHARACTER_STYLE, "maid") ?: "maid"
 
-    fun setLoadingCharacterStyleStorageValue(storageValue: String) {
+    override fun setLoadingCharacterStyleStorageValue(storageValue: String) {
         backend.putString(KEY_LOADING_CHARACTER_STYLE, storageValue)
     }
 
@@ -139,7 +139,7 @@ internal class PlayerUiPreferenceStore(
         parseCountMap(backend.getString(KEY_CCTV_CHANNEL_TRANSITIONS, null))
 
     /** 手机端点播媒体缓存上限（字节），非法值自动回落默认 384 MiB。 */
-    fun getVodMediaCacheMaxBytes(): Long {
+    override fun getVodMediaCacheMaxBytes(): Long {
         val raw = backend.getString(KEY_VOD_MEDIA_CACHE_MAX_BYTES, null)?.toLongOrNull()
         return if (raw != null && raw in MOBILE_VOD_CACHE_QUOTA_OPTIONS) {
             raw
@@ -148,7 +148,7 @@ internal class PlayerUiPreferenceStore(
         }
     }
 
-    fun setVodMediaCacheMaxBytes(maxBytes: Long) {
+    override fun setVodMediaCacheMaxBytes(maxBytes: Long) {
         val valid = if (maxBytes in MOBILE_VOD_CACHE_QUOTA_OPTIONS) {
             maxBytes
         } else {
@@ -179,10 +179,10 @@ internal class PlayerUiPreferenceStore(
     }
 
     /** 自动检查更新开关（默认 `true`，手机与电视共享同一个偏好键）。 */
-    fun isAutoCheckUpdateEnabled(): Boolean =
+    override fun isAutoCheckUpdateEnabled(): Boolean =
         backend.getBoolean(KEY_AUTO_CHECK_UPDATE_ENABLED, true)
 
-    fun setAutoCheckUpdateEnabled(enabled: Boolean) {
+    override fun setAutoCheckUpdateEnabled(enabled: Boolean) {
         backend.putBoolean(KEY_AUTO_CHECK_UPDATE_ENABLED, enabled)
     }
 

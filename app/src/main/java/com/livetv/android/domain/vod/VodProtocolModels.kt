@@ -87,4 +87,16 @@ interface VodSourceResolver {
 
     /** 等价于 `resolve(ref, forceRefresh = false)`。 */
     fun resolve(ref: VodEpisodeRef): VodResolveResult = resolve(ref, false)
+
+    /** 带缓存命中元数据的解析入口；默认实现透传 [resolve] 且标记未命中缓存。 */
+    fun resolveWithMeta(ref: VodEpisodeRef, forceRefresh: Boolean = false): Pair<VodResolveResult, Boolean> =
+        resolve(ref, forceRefresh) to false
+}
+
+/** 将站点内部 key 映射为面向 UI / 缓存诊断的脱敏来源展示名（纯领域规则）。 */
+fun readableVodSourceDisplayName(siteKey: String): String = when (siteKey.trim().lowercase()) {
+    "ikanbot" -> "优选线路"
+    "ncat22" -> "高速线路"
+    "xingfan" -> "星帆线路"
+    else -> "其他来源"
 }

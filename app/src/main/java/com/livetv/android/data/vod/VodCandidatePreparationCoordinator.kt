@@ -21,7 +21,6 @@ import com.livetv.android.domain.vod.VodTraceRecorder
 import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
-import java.util.concurrent.CopyOnWriteArrayList
 
 fun interface VodPreparationCancellable {
     fun cancel()
@@ -40,30 +39,8 @@ interface VodPreparationScheduler {
     fun execute(task: () -> Unit): VodPreparationCancellable
 }
 
-/** 单次准备令牌；取消后准备工作必须尽快停止且不提交结果。 */
-class VodPreparationToken : VodCancellationHandle {
-    @Volatile
-    override var isCancelled: Boolean = false
-        private set
-
-    private val closeHandlers = CopyOnWriteArrayList<() -> Unit>()
-
-    fun cancel() {
-        if (isCancelled) return
-        isCancelled = true
-        closeHandlers.forEach { runCatching { it() } }
-        closeHandlers.clear()
-    }
-
-    /** 注册阻塞资源关闭钩子；令牌已取消时立即执行。 */
-    override fun registerClose(handler: () -> Unit) {
-        if (isCancelled) {
-            runCatching { handler() }
-        } else {
-            closeHandlers.add(handler)
-        }
-    }
-}
+/** 单次准备令牌；已下沉至 domain/vod，此处保留短生命周期 typealias 保持外部源码兼容。 */
+typealias VodPreparationToken = com.livetv.android.domain.vod.VodPreparationToken
 
 data class VodPreparationRequest(
     val siteKey: String,

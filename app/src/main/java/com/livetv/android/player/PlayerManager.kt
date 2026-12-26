@@ -451,7 +451,7 @@ class PlayerManager(
         }
     @Volatile
     private var activeVodResolveFuture: java.util.concurrent.Future<*>? = null
-    private var activeVodResolveToken: com.livetv.android.data.vod.VodPreparationToken? = null
+    private var activeVodResolveToken: com.livetv.android.domain.vod.VodPreparationToken? = null
 
     /** 会话代际号：切台时递增，用于丢弃过期的解析结果。 */
     private val generationGate = SessionGenerationGate()
@@ -1176,7 +1176,7 @@ class PlayerManager(
         }
         dispatch(PlaybackEvent.SwitchChannel)
         activeVodResolveToken?.cancel()
-        val resolveToken = com.livetv.android.data.vod.VodPreparationToken()
+        val resolveToken = com.livetv.android.domain.vod.VodPreparationToken()
         activeVodResolveToken = resolveToken
         activeVodResolveFuture?.cancel(true)
         activeVodResolveFuture = vodResolutionExecutor.submit {
@@ -1190,11 +1190,7 @@ class PlayerManager(
                 ),
             ) {
                 try {
-                    if (resolver is com.livetv.android.data.vod.VodSessionCacheResolver) {
-                        resolver.resolveWithMeta(ref, forceRefresh = false)
-                    } else {
-                        resolver.resolve(ref, forceRefresh = false) to false
-                    }
+                    resolver.resolveWithMeta(ref, forceRefresh = false)
                 } catch (e: InterruptedException) {
                     return@submit
                 } catch (e: java.util.concurrent.CancellationException) {

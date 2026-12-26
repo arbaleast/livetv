@@ -467,8 +467,16 @@ class VodMediaCache internal constructor(
             if (siteKey == UNKNOWN_SITE_KEY) {
                 "其他来源"
             } else {
-                com.livetv.android.data.vod.VodWorkCandidateResolver.readableSourceDisplayName(siteKey, null)
+                com.livetv.android.domain.vod.readableVodSourceDisplayName(siteKey)
             }
+
+        @Volatile
+        private var mobileMaxBytesProvider: ((Context) -> Long)? = null
+
+        /** 由应用宿主注入移动端缓存上限读取器，避免 media 层反向依赖 ui 层偏好类。 */
+        fun configureMobileMaxBytesProvider(provider: (Context) -> Long) {
+            mobileMaxBytesProvider = provider
+        }
 
         fun getInstance(context: Context): VodMediaCache {
             instance?.let { return it }
@@ -479,7 +487,7 @@ class VodMediaCache internal constructor(
                 val configuredMaxBytes = if (isTv) {
                     DEFAULT_TV_MAX_BYTES
                 } else {
-                    com.livetv.android.ui.shared.PlayerUiPreferences.getVodMediaCacheMaxBytes(appContext)
+                    mobileMaxBytesProvider?.invoke(appContext) ?: DEFAULT_MOBILE_MAX_BYTES
                 }
                 return VodMediaCache(
                     appContext = appContext,

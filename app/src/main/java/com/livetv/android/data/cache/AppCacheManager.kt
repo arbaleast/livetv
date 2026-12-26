@@ -6,9 +6,6 @@ import androidx.media3.common.util.UnstableApi
 import com.livetv.android.data.vod.VodMetadataDiskCache
 import com.livetv.android.media.VodCacheClearResult
 import com.livetv.android.media.VodMediaCache
-import com.livetv.android.ui.mobile.HeroFrameCache
-import com.livetv.android.ui.vod.VodHostWiring
-import com.livetv.android.ui.vod.VodPosterCaches
 import com.livetv.android.util.HeroFrameCachePolicy
 import java.io.File
 
@@ -61,13 +58,13 @@ class AppCacheManager internal constructor(
         cacheDir = context.applicationContext.cacheDir,
         filesDir = context.applicationContext.filesDir,
         vodMediaCacheProvider = { kotlin.runCatching { VodMediaCache.getInstance(context.applicationContext) }.getOrNull() },
-        onClearPosterMemory = { kotlin.runCatching { VodPosterCaches.get(context.applicationContext).memory.clear() } },
-        onClearHeroMemory = { kotlin.runCatching { HeroFrameCache(context.applicationContext).clearAll() } },
+        onClearPosterMemory = { kotlin.runCatching { memoryClearDelegate?.clearPosterMemory(context.applicationContext) } },
+        onClearHeroMemory = { kotlin.runCatching { memoryClearDelegate?.clearHeroMemory(context.applicationContext) } },
     )
 
-    private val posterDir: File get() = File(cacheDir, VodHostWiring.POSTER_CACHE_DIR)
+    private val posterDir: File get() = File(cacheDir, POSTER_CACHE_DIR)
     private val heroDir: File get() = File(cacheDir, HeroFrameCachePolicy.CACHE_DIR)
-    private val snapshotDir: File get() = File(cacheDir, VodHostWiring.SNAPSHOT_CACHE_DIR)
+    private val snapshotDir: File get() = File(cacheDir, SNAPSHOT_CACHE_DIR)
     private val metadataDir: File get() = File(filesDir, VodMetadataDiskCache.CACHE_DIR_NAME)
 
     fun queryOverviewSnapshot(): AppCacheOverviewSnapshot {
@@ -126,8 +123,23 @@ class AppCacheManager internal constructor(
         return vodCleared + posterHeroCleared + catalogMetaCleared
     }
 
+    /** 供应用宿主注入 UI 层内存缓存清理委托，避免 data 层反向依赖 ui 包。 */
+    interface MemoryCacheClearDelegate {
+        fun clearPosterMemory(context: Context)
+        fun clearHeroMemory(context: Context)
+    }
+
     companion object {
+        const val POSTER_CACHE_DIR: String = "vod_posters"
+        const val SNAPSHOT_CACHE_DIR: String = "vod_snapshots"
         const val DEFAULT_MIN_VISIBLE_FRACTION: Float = 0.04f
+
+        @Volatile
+        private var memoryClearDelegate: MemoryCacheClearDelegate? = null
+
+        fun configureMemoryClearDelegate(delegate: MemoryCacheClearDelegate) {
+            memoryClearDelegate = delegate
+        }
 
         /**
          * 纯函数占比条段宽算法：

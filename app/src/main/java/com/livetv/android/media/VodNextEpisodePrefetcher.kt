@@ -14,7 +14,7 @@ import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
-import com.livetv.android.data.vod.VodPreparationToken
+import com.livetv.android.domain.vod.VodPreparationToken
 import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodSourceResolver

@@ -1,12 +1,54 @@
 package com.livetv.android.data.settings
 
 import com.livetv.android.data.vod.VodMetadataConfigStore
-import com.livetv.android.ui.shared.PlayerUiPreferenceStore
-import com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle
 import com.livetv.android.util.VideoEnhanceMode
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+
+/**
+ * 纯 Kotlin 播放器 UI 偏好备份存储契约（零 Android / UI 依赖）。
+ *
+ * 由 `ui/shared/PlayerUiPreferenceStore` 实现，使 [SettingsBackupCodec] 无需反向引用 `ui/` 包。
+ */
+internal interface PlayerUiBackupStore {
+    fun getVideoEnhanceModeStorageValue(): String
+    fun setVideoEnhanceModeStorageValue(storageValue: String)
+    fun getVodVideoEnhanceModeStorageValue(): String
+    fun setVodVideoEnhanceModeStorageValue(storageValue: String)
+    fun isAdAutoMuteEnabled(): Boolean
+    fun setAdAutoMuteEnabled(enabled: Boolean)
+    fun getLoadingCharacterStyleStorageValue(): String
+    fun setLoadingCharacterStyleStorageValue(storageValue: String)
+    fun getVodMediaCacheMaxBytes(): Long
+    fun setVodMediaCacheMaxBytes(maxBytes: Long)
+    fun isVideoInfoVisible(): Boolean
+    fun setVideoInfoVisible(visible: Boolean)
+    fun isCctvWebControlsVisible(): Boolean
+    fun setCctvWebControlsVisible(visible: Boolean)
+    fun isAutoCheckUpdateEnabled(): Boolean
+    fun setAutoCheckUpdateEnabled(enabled: Boolean)
+
+    companion object {
+        const val KEY_CCTV_WEB_CONTROLS_VISIBLE = "cctv_web_controls_visible"
+        const val KEY_VIDEO_ENHANCE_MODE = "video_enhance_mode"
+        const val KEY_VOD_VIDEO_ENHANCE_MODE = "vod_video_enhance_mode"
+        const val KEY_VIDEO_INFO_VISIBLE = "video_info_visible"
+        const val KEY_AD_AUTO_MUTE_ENABLED = "ad_auto_mute_enabled"
+        const val KEY_LOADING_CHARACTER_STYLE = "loading_character_style"
+        const val KEY_VOD_MEDIA_CACHE_MAX_BYTES = "vod_media_cache_max_bytes"
+        const val KEY_AUTO_CHECK_UPDATE_ENABLED = "auto_check_update_enabled"
+
+        val MOBILE_VOD_CACHE_QUOTA_OPTIONS: List<Long> = listOf(
+            256L * 1024L * 1024L,
+            512L * 1024L * 1024L,
+            1024L * 1024L * 1024L,
+            2048L * 1024L * 1024L,
+        )
+
+        val VALID_LOADING_CHARACTER_STYLES: Set<String> = setOf("maid", "hoodie")
+    }
+}
 
 /** 纯设置配置导入预览（两阶段确认的第一阶段产物）。 */
 data class SettingsBackupPreview(
@@ -90,23 +132,23 @@ internal object SettingsBackupCodec {
     private const val KEY_CUSTOM_IMAGE_BASE_URL = "tmdb_custom_image_base_url"
 
     private val VALID_ENHANCE_VALUES: Set<String> = VideoEnhanceMode.entries.map { it.storageValue }.toSet()
-    private val VALID_LOADING_STYLES: Set<String> = LoadingCharacterStyle.entries.map { it.storageValue }.toSet()
+    private val VALID_LOADING_STYLES: Set<String> = PlayerUiBackupStore.VALID_LOADING_CHARACTER_STYLES
 
     fun exportJson(
-        playerUiStore: PlayerUiPreferenceStore,
+        playerUiStore: PlayerUiBackupStore,
         metadataStore: VodMetadataConfigStore,
         appVersionName: String,
         nowMs: Long = System.currentTimeMillis(),
     ): String {
         val playerUi = JSONObject().apply {
-            put(PlayerUiPreferenceStore.KEY_VIDEO_ENHANCE_MODE, playerUiStore.getVideoEnhanceModeStorageValue())
-            put(PlayerUiPreferenceStore.KEY_VOD_VIDEO_ENHANCE_MODE, playerUiStore.getVodVideoEnhanceModeStorageValue())
-            put(PlayerUiPreferenceStore.KEY_AD_AUTO_MUTE_ENABLED, playerUiStore.isAdAutoMuteEnabled())
-            put(PlayerUiPreferenceStore.KEY_LOADING_CHARACTER_STYLE, playerUiStore.getLoadingCharacterStyleStorageValue())
-            put(PlayerUiPreferenceStore.KEY_VOD_MEDIA_CACHE_MAX_BYTES, playerUiStore.getVodMediaCacheMaxBytes())
-            put(PlayerUiPreferenceStore.KEY_VIDEO_INFO_VISIBLE, playerUiStore.isVideoInfoVisible())
-            put(PlayerUiPreferenceStore.KEY_CCTV_WEB_CONTROLS_VISIBLE, playerUiStore.isCctvWebControlsVisible())
-            put(PlayerUiPreferenceStore.KEY_AUTO_CHECK_UPDATE_ENABLED, playerUiStore.isAutoCheckUpdateEnabled())
+            put(PlayerUiBackupStore.KEY_VIDEO_ENHANCE_MODE, playerUiStore.getVideoEnhanceModeStorageValue())
+            put(PlayerUiBackupStore.KEY_VOD_VIDEO_ENHANCE_MODE, playerUiStore.getVodVideoEnhanceModeStorageValue())
+            put(PlayerUiBackupStore.KEY_AD_AUTO_MUTE_ENABLED, playerUiStore.isAdAutoMuteEnabled())
+            put(PlayerUiBackupStore.KEY_LOADING_CHARACTER_STYLE, playerUiStore.getLoadingCharacterStyleStorageValue())
+            put(PlayerUiBackupStore.KEY_VOD_MEDIA_CACHE_MAX_BYTES, playerUiStore.getVodMediaCacheMaxBytes())
+            put(PlayerUiBackupStore.KEY_VIDEO_INFO_VISIBLE, playerUiStore.isVideoInfoVisible())
+            put(PlayerUiBackupStore.KEY_CCTV_WEB_CONTROLS_VISIBLE, playerUiStore.isCctvWebControlsVisible())
+            put(PlayerUiBackupStore.KEY_AUTO_CHECK_UPDATE_ENABLED, playerUiStore.isAutoCheckUpdateEnabled())
         }
         val vodMetadata = JSONObject().apply {
             put(KEY_TMDB_TOKEN, metadataStore.getTmdbReadAccessToken() ?: JSONObject.NULL)
@@ -205,7 +247,7 @@ internal object SettingsBackupCodec {
                     val key = keys.next()
                     val raw = uiObj.opt(key)
                     when (key) {
-                        PlayerUiPreferenceStore.KEY_VIDEO_ENHANCE_MODE -> {
+                        PlayerUiBackupStore.KEY_VIDEO_ENHANCE_MODE -> {
                             val s = raw as? String
                             if (s != null && s in VALID_ENHANCE_VALUES) {
                                 videoEnhanceMode = s
@@ -214,7 +256,7 @@ internal object SettingsBackupCodec {
                             }
                         }
 
-                        PlayerUiPreferenceStore.KEY_VOD_VIDEO_ENHANCE_MODE -> {
+                        PlayerUiBackupStore.KEY_VOD_VIDEO_ENHANCE_MODE -> {
                             val s = raw as? String
                             if (s != null && s in VALID_ENHANCE_VALUES) {
                                 vodVideoEnhanceMode = s
@@ -223,11 +265,11 @@ internal object SettingsBackupCodec {
                             }
                         }
 
-                        PlayerUiPreferenceStore.KEY_AD_AUTO_MUTE_ENABLED -> {
+                        PlayerUiBackupStore.KEY_AD_AUTO_MUTE_ENABLED -> {
                             if (raw is Boolean) adAutoMuteEnabled = raw else skipped += 1
                         }
 
-                        PlayerUiPreferenceStore.KEY_LOADING_CHARACTER_STYLE -> {
+                        PlayerUiBackupStore.KEY_LOADING_CHARACTER_STYLE -> {
                             val s = raw as? String
                             if (s != null && s in VALID_LOADING_STYLES) {
                                 loadingCharacterStyle = s
@@ -236,28 +278,28 @@ internal object SettingsBackupCodec {
                             }
                         }
 
-                        PlayerUiPreferenceStore.KEY_VOD_MEDIA_CACHE_MAX_BYTES -> {
+                        PlayerUiBackupStore.KEY_VOD_MEDIA_CACHE_MAX_BYTES -> {
                             val num = when (raw) {
                                 is Int -> raw.toLong()
                                 is Long -> raw
                                 else -> null
                             }
-                            if (num != null && num in PlayerUiPreferenceStore.MOBILE_VOD_CACHE_QUOTA_OPTIONS) {
+                            if (num != null && num in PlayerUiBackupStore.MOBILE_VOD_CACHE_QUOTA_OPTIONS) {
                                 vodMediaCacheMaxBytes = num
                             } else {
                                 skipped += 1
                             }
                         }
 
-                        PlayerUiPreferenceStore.KEY_VIDEO_INFO_VISIBLE -> {
+                        PlayerUiBackupStore.KEY_VIDEO_INFO_VISIBLE -> {
                             if (raw is Boolean) videoInfoVisible = raw else skipped += 1
                         }
 
-                        PlayerUiPreferenceStore.KEY_CCTV_WEB_CONTROLS_VISIBLE -> {
+                        PlayerUiBackupStore.KEY_CCTV_WEB_CONTROLS_VISIBLE -> {
                             if (raw is Boolean) cctvWebControlsVisible = raw else skipped += 1
                         }
 
-                        PlayerUiPreferenceStore.KEY_AUTO_CHECK_UPDATE_ENABLED -> {
+                        PlayerUiBackupStore.KEY_AUTO_CHECK_UPDATE_ENABLED -> {
                             if (raw is Boolean) autoCheckUpdateEnabled = raw else skipped += 1
                         }
 
@@ -369,7 +411,7 @@ internal object SettingsBackupCodec {
 
     fun applyImport(
         preview: SettingsBackupPreview,
-        playerUiStore: PlayerUiPreferenceStore,
+        playerUiStore: PlayerUiBackupStore,
         metadataStore: VodMetadataConfigStore,
     ): SettingsBackupApplyResult {
         var applied = 0
