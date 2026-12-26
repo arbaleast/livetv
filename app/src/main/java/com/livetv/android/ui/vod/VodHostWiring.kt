@@ -4,19 +4,10 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.livetv.android.LiveTvApplication
-import com.livetv.android.data.vod.IkanbotCatalogLoader
-import com.livetv.android.data.vod.IkanbotCatalogLoaderAdapter
 import com.livetv.android.data.vod.IkanbotSiteProfile
-import com.livetv.android.data.vod.IkanbotSourceAdapter
-import com.livetv.android.data.vod.Ncat22CatalogLoader
-import com.livetv.android.data.vod.Ncat22CatalogLoaderAdapter
 import com.livetv.android.data.vod.Ncat22SiteProfile
-import com.livetv.android.data.vod.Ncat22SourceAdapter
-import com.livetv.android.data.vod.PomoCatalogLoader
-import com.livetv.android.data.vod.PomoCatalogLoaderAdapter
-import com.livetv.android.data.vod.PomoSiteProfile
-import com.livetv.android.data.vod.PomoSourceAdapter
 import com.livetv.android.data.vod.TmdbMetadataClient
+import com.livetv.android.data.vod.VodBuiltinSitePlugins
 import com.livetv.android.data.vod.VodCandidatePreparationCoordinator
 import com.livetv.android.data.vod.VodCandidatePreparer
 import com.livetv.android.data.vod.VodCatalogCoordinator
@@ -34,10 +25,11 @@ import com.livetv.android.data.vod.VodPreparationResult
 import com.livetv.android.data.vod.VodPreparationScheduler
 import com.livetv.android.data.vod.VodPreparationToken
 import com.livetv.android.data.vod.VodSessionCacheResolver
+import com.livetv.android.data.vod.VodSitePluginAssembly
+import com.livetv.android.data.vod.VodSitePluginDependencies
 import com.livetv.android.data.vod.VodWorkCandidateResolver
 import com.livetv.android.data.vod.VodWatchHistoryRepository
 import com.livetv.android.data.vod.XingfanCatalogLoader
-import com.livetv.android.data.vod.XingfanCatalogLoaderAdapter
 import com.livetv.android.data.vod.XingfanSiteProfile
 import com.livetv.android.data.vod.XingfanSourceAdapter
 import com.livetv.android.domain.vod.VodSourceAdapter
@@ -418,85 +410,12 @@ object VodHostWiring {
 
     /** 播放源解析器（无状态，xingfan 基线）。 */
     val sourceAdapter: XingfanSourceAdapter by lazy {
-        XingfanSourceAdapter(logSink = NoOpLogSink)
-    }
-
-    /** 共享 Ikanbot 控制面 loader，供 siteWiring 与 IkanbotSourceAdapter 复用解析缓存。 */
-    internal val sharedIkanbotCatalogLoader: IkanbotCatalogLoader by lazy {
-        IkanbotCatalogLoader(clockMs = { SystemClock.elapsedRealtime() })
-    }
-
-    /** 四个启用站点的无状态解析器；按 ref.siteKey 分发，不再把其他站回落到星帆。 */
-    private val sourceAdapters: Map<String, VodSourceAdapter> by lazy {
-        mapOf(
-            XingfanSiteProfile.SITE_KEY to sourceAdapter,
-            IkanbotSiteProfile.SITE_KEY to IkanbotSourceAdapter(loader = sharedIkanbotCatalogLoader),
-            Ncat22SiteProfile.SITE_KEY to Ncat22SourceAdapter(),
-            PomoSiteProfile.SITE_KEY to PomoSourceAdapter(),
-        )
-    }
-
-    private val siteProfiles: Map<String, com.livetv.android.domain.vod.VodSiteProfile> by lazy {
-        mapOf(
-            XingfanSiteProfile.SITE_KEY to XingfanSiteProfile.profile(),
-            IkanbotSiteProfile.SITE_KEY to IkanbotSiteProfile.profile(),
-            Ncat22SiteProfile.SITE_KEY to Ncat22SiteProfile.profile(),
-            PomoSiteProfile.SITE_KEY to PomoSiteProfile.profile(),
-        )
-    }
-
-    /** 各站点独立的策略指纹，会话键、一次性清单与缓存均按站点隔离。 */
-    private val siteResolvers: Map<String, VodSourceResolver> by lazy {
-        sourceAdapters.mapValues { (siteKey, adapter) ->
-            VodSessionCacheResolver(
-                adapter = adapter,
-                clockMs = { SystemClock.elapsedRealtime() },
-                ttlMs = SESSION_TTL_MS,
-                maxEntries = SESSION_MAX_ENTRIES,
-                policyStamp = VodKeys.policyStamp(
-                    siteProfiles.getValue(siteKey),
-                ),
-            )
-        }
-    }
-
-    /** 按引用站点取解析器；未注册或被门禁停用的站点明确失败，禁止静默回退星帆。 */
-    fun resolverFor(siteKey: String): VodSourceResolver =
-        if (siteKey in enabledSiteKeys()) {
-            siteResolvers[siteKey]
-        } else {
-            null
-        } ?: object : VodSourceResolver {
-            override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult =
-                VodResolveResult.Failure(
-                    StreamResolveError.UNSUPPORTED_SOURCE,
-                    "vod site disabled or unregistered: $siteKey",
-                )
-        }
-
-    /** 按站点取策略指纹；未启用或未知站点返回空串，由上层在门禁处拒绝。 */
-    fun policyStampFor(siteKey: String): String =
-        if (siteKey in enabledSiteKeys()) {
-            siteProfiles[siteKey]?.let { VodKeys.policyStamp(it) }
-        } else {
-            null
-        }.orEmpty()
-
-    /** 兼容旧调用：xingfan 基线解析器。 */
-    val sessionResolver: VodSourceResolver by lazy {
-        resolverFor(XingfanSiteProfile.SITE_KEY)
-    }
-
-    /** 四站策略 ID 的联合注册表；未注册的策略 ID 在校验期 fail-fast，不回退星帆。 */
-    private val policyRegistry: VodSiteProfileValidator.Registry by lazy {
-        XingfanSiteProfile.registry()
-            .merge(IkanbotSiteProfile.registry())
-            .merge(Ncat22SiteProfile.registry())
-            .merge(PomoSiteProfile.registry())
+        (pluginAssembly.sourceAdapter(XingfanSiteProfile.SITE_KEY) as? XingfanSourceAdapter)
+            ?: XingfanSourceAdapter(logSink = NoOpLogSink)
     }
 
     /**
-     * 生产门禁：默认放行可用优先三源（ikanbot、ncat22、xingfan），pomo 默认关闭（后置观察源）。
+     * 生产门禁集中白名单：默认放行可用优先三源（ikanbot、ncat22、xingfan），pomo 默认关闭（观察源）。
      * 门禁保留为工程启用 / 紧急停用开关（Kill Switch）；测试可调用 [buildVodSiteWiring] 注入自定义门禁。
      */
     val productionSiteGate: VodSiteGate = VodSiteGate { siteKey ->
@@ -507,13 +426,92 @@ object VodHostWiring {
         )
     }
 
-    /** 不可变运行时站点注册表（已过门禁与策略校验）。 */
-    val siteRegistry: VodSiteRegistry by lazy {
-        buildVodSiteRegistry(productionSiteGate, policyRegistry)
+    /** 单点插件装配中心：统一持有注册表、站点配置、策略校验表与按 siteKey 单飞懒实例化的运行时。 */
+    private val pluginAssembly: VodSitePluginAssembly by lazy {
+        VodSitePluginAssembly.build(
+            plugins = VodBuiltinSitePlugins.all,
+            gate = productionSiteGate,
+            deps = VodSitePluginDependencies(
+                clockMs = { SystemClock.elapsedRealtime() },
+            ),
+        )
     }
 
+    /** 各站点独立的会话缓存解析器（按 siteKey 单飞懒包装，绝不提前触发未访问站点的 createRuntime）。 */
+    private val siteResolvers =
+        java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<VodSourceResolver>>()
+
+    /** 按引用站点取解析器；未注册或被门禁停用的站点直接短路返回受控失败，绝不触发懒加载。 */
+    fun resolverFor(siteKey: String): VodSourceResolver {
+        if (!siteRegistry.isEnabled(siteKey)) return unsupportedSiteResolver(siteKey)
+        val existing = siteResolvers[siteKey]
+        val task = if (existing != null) {
+            existing
+        } else {
+            val created = java.util.concurrent.FutureTask<VodSourceResolver> {
+                val adapter = pluginAssembly.sourceAdapterFor(siteKey)
+                    ?: return@FutureTask unsupportedSiteResolver(siteKey)
+                val profile = pluginAssembly.siteProfiles[siteKey]
+                    ?: return@FutureTask unsupportedSiteResolver(siteKey)
+                VodSessionCacheResolver(
+                    adapter = adapter,
+                    clockMs = { SystemClock.elapsedRealtime() },
+                    ttlMs = SESSION_TTL_MS,
+                    maxEntries = SESSION_MAX_ENTRIES,
+                    policyStamp = VodKeys.policyStamp(profile),
+                )
+            }
+            val raced = siteResolvers.putIfAbsent(siteKey, created)
+            if (raced != null) {
+                raced
+            } else {
+                created.run()
+                created
+            }
+        }
+        return try {
+            task.get()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (e: java.util.concurrent.ExecutionException) {
+            siteResolvers.remove(siteKey, task)
+            throw e.cause ?: e
+        }
+    }
+
+    private fun unsupportedSiteResolver(siteKey: String): VodSourceResolver =
+        object : VodSourceResolver {
+            override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult =
+                VodResolveResult.Failure(
+                    StreamResolveError.UNSUPPORTED_SOURCE,
+                    "vod site disabled or unregistered: $siteKey",
+                )
+        }
+
+    /** 按站点取策略指纹；未启用或未知站点返回空串，由上层在门禁处拒绝。 */
+    fun policyStampFor(siteKey: String): String =
+        if (siteKey in enabledSiteKeys()) {
+            pluginAssembly.siteProfiles[siteKey]?.let { VodKeys.policyStamp(it) }
+        } else {
+            null
+        }.orEmpty()
+
+    /** 兼容旧调用：xingfan 基线解析器。 */
+    val sessionResolver: VodSourceResolver by lazy {
+        resolverFor(XingfanSiteProfile.SITE_KEY)
+    }
+
+    /** 联合策略注册表（由插件声明合并，未注册策略 ID 在校验期 fail-fast）。 */
+    private val policyRegistry: VodSiteProfileValidator.Registry
+        get() = pluginAssembly.policyRegistry
+
+    /** 不可变运行时站点注册表（已过门禁与策略校验）。 */
+    val siteRegistry: VodSiteRegistry
+        get() = pluginAssembly.siteRegistry
+
     private val siteWiring: VodSiteWiring by lazy {
-        buildVodSiteWiring(productionSiteGate, siteRegistry)
+        VodSiteWiring(pluginAssembly.siteRegistry, pluginAssembly::catalogLoader)
     }
 
     /** 内存质量统计；无 Context 的调用方（如纯 JVM 编排）使用本实例。 */
@@ -704,11 +702,11 @@ object VodHostWiring {
     @Volatile
     private var cachedWorkCandidateResolver: VodWorkCandidateResolver? = null
 
-    /** L2/L3 共享后台反查三站映射桥接（ikanbot → ncat22 → xingfan），单例保活按季内存缓存。 */
+    /** L2/L3 共享后台反查映射桥接，优先级显式取自 `siteRegistry.enabledSites` 单一数据源。 */
     fun workCandidateResolver(): VodWorkCandidateResolver =
         cachedWorkCandidateResolver ?: synchronized(this) {
             cachedWorkCandidateResolver ?: VodWorkCandidateResolver(
-                sitePriority = VodWorkCandidateResolver.DEFAULT_SITE_PRIORITY,
+                sitePriority = siteRegistry.enabledSites.map { it.siteKey },
                 catalogLoaderProvider = ::catalogLoader,
             ).also { cachedWorkCandidateResolver = it }
         }
@@ -734,8 +732,13 @@ object VodHostWiring {
 /** 按门禁过滤后的站点装配；把注册表与加载器分发收在同一个不可变对象里便于测试注入。 */
 class VodSiteWiring(
     val siteRegistry: VodSiteRegistry,
-    private val loaders: Map<String, VodCatalogLoader>,
+    private val loaderProvider: (String) -> VodCatalogLoader?,
 ) {
+    constructor(
+        siteRegistry: VodSiteRegistry,
+        loaders: Map<String, VodCatalogLoader>,
+    ) : this(siteRegistry, { siteKey -> loaders[siteKey] })
+
     fun enabledSiteKeys(): Set<String> =
         siteRegistry.enabledSites.map { it.siteKey }.toSet()
 
@@ -743,7 +746,7 @@ class VodSiteWiring(
         siteRegistry.enabledSites.filter { it.capabilities.search }.map { it.siteKey }
 
     fun catalogLoader(siteKey: String): VodCatalogLoader? =
-        if (siteRegistry.isEnabled(siteKey)) loaders[siteKey] else null
+        if (siteRegistry.isEnabled(siteKey)) loaderProvider(siteKey) else null
 
     fun primaryCatalogSiteKey(): String? =
         siteRegistry.findBySiteKey(XingfanSiteProfile.SITE_KEY)
@@ -752,20 +755,13 @@ class VodSiteWiring(
             ?: siteRegistry.enabledSites.firstOrNull { it.capabilities.categories }?.siteKey
 }
 
-/** 四站配置的构建期注册顺序：可用优先三源（ikanbot → ncat22 → xingfan）在前，pomo 后置。 */
-fun vodSiteRegistrations(): List<VodSiteRegistration> = listOf(
-    IkanbotSiteProfile.createRegistration(),
-    Ncat22SiteProfile.createRegistration(),
-    XingfanSiteProfile.createRegistration(),
-    PomoSiteProfile.createRegistration(),
-)
+/** 内置站点配置的构建期注册顺序（列表顺序即默认优先级：ikanbot → ncat22 → xingfan → pomo）。 */
+fun vodSiteRegistrations(): List<VodSiteRegistration> =
+    VodBuiltinSitePlugins.all.map { it.registration() }
 
-/** 四站策略 ID 的联合注册表。 */
+/** 内置站点策略 ID 的联合注册表。 */
 fun vodPolicyRegistry(): VodSiteProfileValidator.Registry =
-    XingfanSiteProfile.registry()
-        .merge(IkanbotSiteProfile.registry())
-        .merge(Ncat22SiteProfile.registry())
-        .merge(PomoSiteProfile.registry())
+    VodSitePluginAssembly.mergePolicyRegistry(VodBuiltinSitePlugins.all)
 
 /** 构建不可变站点注册表；未注册策略 ID 或未授权站点在构建期 fail-fast。 */
 fun buildVodSiteRegistry(
@@ -781,22 +777,19 @@ fun buildVodSiteRegistry(
 fun buildVodSiteWiring(
     gate: VodSiteGate = VodHostWiring.productionSiteGate,
     registry: VodSiteRegistry = buildVodSiteRegistry(gate),
-    loaderFactory: (VodSiteRegistration) -> VodCatalogLoader? = { registration ->
-        defaultVodCatalogLoader(registration.siteKey)
-    },
+    loaderFactory: ((VodSiteRegistration) -> VodCatalogLoader?)? = null,
 ): VodSiteWiring {
-    val loaders = LinkedHashMap<String, VodCatalogLoader>()
-    registry.enabledSites.forEach { registration ->
-        loaderFactory(registration)?.let { loaders[registration.siteKey] = it }
-    }
-    return VodSiteWiring(registry, loaders)
+    val assembly = VodSitePluginAssembly.build(
+        plugins = VodBuiltinSitePlugins.all,
+        gate = VodSiteGate { siteKey -> registry.isEnabled(siteKey) },
+        loaderFactory = loaderFactory,
+    )
+    return VodSiteWiring(registry, assembly::catalogLoader)
 }
 
 /** 按 siteKey 构造真实加载器；只被调用方在门禁放行后调用。 */
-fun defaultVodCatalogLoader(siteKey: String): VodCatalogLoader? = when (siteKey) {
-    XingfanSiteProfile.SITE_KEY -> XingfanCatalogLoaderAdapter(XingfanCatalogLoader(logSink = NoOpLogSink))
-    IkanbotSiteProfile.SITE_KEY -> IkanbotCatalogLoaderAdapter(VodHostWiring.sharedIkanbotCatalogLoader)
-    Ncat22SiteProfile.SITE_KEY -> Ncat22CatalogLoaderAdapter(Ncat22CatalogLoader())
-    PomoSiteProfile.SITE_KEY -> PomoCatalogLoaderAdapter(PomoCatalogLoader())
-    else -> null
-}
+fun defaultVodCatalogLoader(siteKey: String): VodCatalogLoader? =
+    VodBuiltinSitePlugins.all
+        .firstOrNull { it.siteKey == siteKey }
+        ?.createRuntime(VodSitePluginDependencies())
+        ?.catalogLoader

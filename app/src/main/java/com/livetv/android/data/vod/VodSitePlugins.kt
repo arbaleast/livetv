@@ -1,0 +1,93 @@
+package com.livetv.android.data.vod
+
+import com.livetv.android.domain.logging.LogSink
+import com.livetv.android.domain.logging.NoOpLogSink
+import com.livetv.android.domain.vod.VodSiteProfileValidator
+import com.livetv.android.domain.vod.VodSiteRegistration
+
+/** 内置站点有序清单：列表顺序即默认优先级（ikanbot → ncat22 → xingfan → pomo）。 */
+object VodBuiltinSitePlugins {
+    val all: List<VodSitePlugin> = listOf(
+        IkanbotSitePlugin(),
+        Ncat22SitePlugin(),
+        XingfanSitePlugin(),
+        PomoSitePlugin(),
+    )
+}
+
+class IkanbotSitePlugin : VodSitePlugin {
+    override val siteKey: String = IkanbotSiteProfile.SITE_KEY
+
+    override fun registration(): VodSiteRegistration = IkanbotSiteProfile.createRegistration()
+
+    override fun validatorRegistry(): VodSiteProfileValidator.Registry = IkanbotSiteProfile.registry()
+
+    override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
+        val sharedLoader = IkanbotCatalogLoader(
+            client = deps.httpFetcher,
+            clockMs = deps.clockMs,
+        )
+        return VodSiteRuntime(
+            catalogLoader = IkanbotCatalogLoaderAdapter(sharedLoader),
+            sourceAdapter = IkanbotSourceAdapter(loader = sharedLoader, clockMs = deps.clockMs),
+        )
+    }
+}
+
+class Ncat22SitePlugin : VodSitePlugin {
+    override val siteKey: String = Ncat22SiteProfile.SITE_KEY
+
+    override fun registration(): VodSiteRegistration = Ncat22SiteProfile.createRegistration()
+
+    override fun validatorRegistry(): VodSiteProfileValidator.Registry = Ncat22SiteProfile.registry()
+
+    override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
+        val sharedLoader = Ncat22CatalogLoader(client = deps.httpFetcher)
+        return VodSiteRuntime(
+            catalogLoader = Ncat22CatalogLoaderAdapter(sharedLoader),
+            sourceAdapter = Ncat22SourceAdapter(loader = sharedLoader, clockMs = deps.clockMs),
+        )
+    }
+}
+
+class XingfanSitePlugin(
+    private val logSink: LogSink = NoOpLogSink,
+) : VodSitePlugin {
+    override val siteKey: String = XingfanSiteProfile.SITE_KEY
+
+    override fun registration(): VodSiteRegistration = XingfanSiteProfile.createRegistration()
+
+    override fun validatorRegistry(): VodSiteProfileValidator.Registry = XingfanSiteProfile.registry()
+
+    override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
+        val fetcher = XingfanPinnedHttpFetcher(client = deps.httpFetcher)
+        val catalogLoader = XingfanCatalogLoader(fetcher = fetcher, logSink = logSink)
+        val sourceAdapter = XingfanSourceAdapter(fetcher = fetcher, logSink = logSink)
+        return VodSiteRuntime(
+            catalogLoader = XingfanCatalogLoaderAdapter(catalogLoader),
+            sourceAdapter = sourceAdapter,
+        )
+    }
+}
+
+class PomoSitePlugin(
+    private val secondaryScheduler: PomoSecondaryScheduler? = null,
+) : VodSitePlugin {
+    override val siteKey: String = PomoSiteProfile.SITE_KEY
+
+    override fun registration(): VodSiteRegistration = PomoSiteProfile.createRegistration()
+
+    override fun validatorRegistry(): VodSiteProfileValidator.Registry = PomoSiteProfile.registry()
+
+    override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
+        val sharedLoader = PomoCatalogLoader(
+            client = deps.httpFetcher,
+            clockMs = deps.clockMs,
+            scheduler = secondaryScheduler,
+        )
+        return VodSiteRuntime(
+            catalogLoader = PomoCatalogLoaderAdapter(sharedLoader),
+            sourceAdapter = PomoSourceAdapter(loader = sharedLoader, clockMs = deps.clockMs),
+        )
+    }
+}
