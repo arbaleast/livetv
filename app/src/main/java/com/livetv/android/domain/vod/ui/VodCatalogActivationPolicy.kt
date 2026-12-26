@@ -10,13 +10,20 @@ package com.livetv.android.domain.vod.ui
  */
 object VodCatalogActivationPolicy {
 
-    enum class Action { NO_OP_IN_FLIGHT, USE_MEMORY, LOAD }
+    enum class Action { NO_OP_IN_FLIGHT, USE_MEMORY, LOAD, NO_OP_INACTIVE }
 
     fun decide(inFlight: Boolean, memoryFresh: Boolean): Action = when {
         inFlight -> Action.NO_OP_IN_FLIGHT
         memoryFresh -> Action.USE_MEMORY
         else -> Action.LOAD
     }
+
+    /**
+     * 生命周期恢复 / 宿主切回可见时的决策：面板不可见时直接短路，避免在后台页发起无意义加载；
+     * 可见时完全复用 [decide] 的请求占用与缓存新鲜度判定。
+     */
+    fun decideResume(panelActive: Boolean, inFlight: Boolean, memoryFresh: Boolean): Action =
+        if (!panelActive) Action.NO_OP_INACTIVE else decide(inFlight, memoryFresh)
 }
 
 /**

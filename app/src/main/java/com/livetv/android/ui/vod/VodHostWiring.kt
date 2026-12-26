@@ -2,6 +2,7 @@ package com.livetv.android.ui.vod
 
 import android.content.Context
 import android.os.SystemClock
+import android.util.Log
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.data.vod.IkanbotCatalogLoader
 import com.livetv.android.data.vod.IkanbotCatalogLoaderAdapter
@@ -20,6 +21,7 @@ import com.livetv.android.data.vod.VodCandidatePreparationCoordinator
 import com.livetv.android.data.vod.VodCandidatePreparer
 import com.livetv.android.data.vod.VodCatalogCoordinator
 import com.livetv.android.data.vod.VodCatalogSnapshotStore
+import com.livetv.android.data.vod.VodDiscoveryResult
 import com.livetv.android.data.vod.VodDiscoveryEntryState
 import com.livetv.android.data.vod.VodDiscoveryProvider
 import com.livetv.android.data.vod.VodLocalLibraryStore
@@ -33,6 +35,7 @@ import com.livetv.android.data.vod.VodPreparationScheduler
 import com.livetv.android.data.vod.VodPreparationToken
 import com.livetv.android.data.vod.VodSessionCacheResolver
 import com.livetv.android.data.vod.VodWorkCandidateResolver
+import com.livetv.android.data.vod.VodWatchHistoryRepository
 import com.livetv.android.data.vod.XingfanCatalogLoader
 import com.livetv.android.data.vod.XingfanCatalogLoaderAdapter
 import com.livetv.android.data.vod.XingfanSiteProfile
@@ -48,8 +51,10 @@ import com.livetv.android.domain.vod.VodAutoSourceCandidate
 import com.livetv.android.domain.vod.VodAutoSourceSelector
 import com.livetv.android.domain.vod.VodCatalogLoader
 import com.livetv.android.domain.vod.VodCircuitBreaker
+import com.livetv.android.domain.vod.VodCrossSiteMediaType
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodKeys
+import com.livetv.android.domain.vod.VodLegacyHistoryMetadata
 import com.livetv.android.domain.vod.VodLineNegativeCache
 import com.livetv.android.domain.vod.VodOneShotManifestHandoff
 import com.livetv.android.domain.vod.VodResolveResult
@@ -65,6 +70,8 @@ import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
+import com.livetv.android.domain.vod.VodWatchHistoryEntry
+import com.livetv.android.domain.vod.VodWatchHistoryPolicy
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -211,6 +218,178 @@ object VodHostWiring {
             localLibraryStoreInstance ?: VodLocalLibraryStore(context.applicationContext)
                 .also { localLibraryStoreInstance = it }
         }
+
+    @Volatile
+    private var watchHistoryRepositoryInstance: VodWatchHistoryRepository? = null
+
+    /** 移动端 VOD 观看历史仓库（v2 单键 JSON，兼容 v1 双写，进程内单例）。 */
+    fun watchHistoryRepository(context: Context): VodWatchHistoryRepository =
+        watchHistoryRepositoryInstance ?: synchronized(this) {
+            val appContext = context.applicationContext
+            watchHistoryRepositoryInstance ?: VodWatchHistoryRepository(
+                context = appContext,
+                legacyStore = localLibraryStore(appContext),
+                metadataLookup = { workId -> legacyHistoryMetadata(appContext, workId) },
+                metadataBackfill = { entry -> backfillHistoryMetadata(appContext, entry) },
+                onWarning = { message ->
+                    Log.w(WATCH_HISTORY_TAG, message.take(WATCH_HISTORY_LOG_MAX_CHARS))
+                },
+            ).also { watchHistoryRepositoryInstance = it }
+        }
+
+    private fun legacyHistoryMetadata(
+        context: Context,
+        legacyWorkId: String,
+    ): VodLegacyHistoryMetadata? {
+        val separator = legacyWorkId.indexOf('|')
+        val siteKey = if (separator > 0) legacyWorkId.substring(0, separator) else null
+        val targetWorkId = if (separator >= 0 && separator + 1 < legacyWorkId.length) {
+            legacyWorkId.substring(separator + 1)
+        } else {
+            legacyWorkId
+        }
+        return snapshotHistoryMetadata(context, siteKey, targetWorkId, legacyWorkId)
+    }
+
+    /**
+     * 对 v2 存量遮罩记录（title 为空/数字 workId、posterUrl 为空）按需单飞回填元数据。
+     *
+     * 优先命中本地目录快照；快照不完整时只在 TMDB 数字 workId 上尝试发现层详情，避免把其他站点
+     * 的数字作品误当 TMDB 命中。无论成功与否，仓库对同一记录每进程最多调用一次。
+     */
+    private fun backfillHistoryMetadata(
+        context: Context,
+        entry: VodWatchHistoryEntry,
+    ): VodLegacyHistoryMetadata? {
+        val rawId = entry.originWorkId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: entry.workKey.removePrefix("legacy:")
+                .takeIf { entry.workKey.startsWith("legacy:") }
+            ?: entry.workKey.substringAfterLast(':').takeIf { it.isNotEmpty() }
+            ?: return null
+        val siteKey = entry.originSiteKey?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (entry.workKey.startsWith("legacy:") || rawId.all(Char::isDigit)) "tmdb" else null
+        val snapshot = snapshotHistoryMetadata(context, siteKey, rawId, entry.workKey)
+        if (snapshot != null && isCompleteHistoryMetadata(snapshot, rawId)) return snapshot
+        if (siteKey != null && !siteKey.equals("tmdb", ignoreCase = true)) return snapshot
+        if (!rawId.all(Char::isDigit)) return snapshot
+
+        val provider = discoveryProvider(context)
+        if (!provider.isConfigured()) return snapshot
+        val mediaTypes = when (entry.mediaType) {
+            VodCrossSiteMediaType.MOVIE -> listOf("movie")
+            VodCrossSiteMediaType.SERIES -> listOf("tv")
+            else -> listOf("tv", "movie")
+        }
+        var network: VodLegacyHistoryMetadata? = null
+        for (mediaType in mediaTypes) {
+            val result = try {
+                provider.loadDetail(mediaType, rawId, forceRefresh = false)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val detail = (result as? VodDiscoveryResult.Success)?.data ?: continue
+            val title = detail.metadata.titleZh.ifBlank { detail.metadata.originalTitle.orEmpty() }
+            val resolvedMediaType = if (detail.mediaType.equals("movie", ignoreCase = true)) {
+                VodCrossSiteMediaType.MOVIE
+            } else {
+                VodCrossSiteMediaType.SERIES
+            }
+            network = VodLegacyHistoryMetadata(
+                title = title.takeIf { it.isNotBlank() },
+                posterUrl = detail.metadata.posterUrl?.takeIf { it.isNotBlank() },
+                mediaType = resolvedMediaType,
+                year = detail.metadata.releaseDate?.take(4)?.toIntOrNull()
+                    ?: detail.seasons.firstOrNull { it.airYear != null }?.airYear,
+                categoryId = if (resolvedMediaType == VodCrossSiteMediaType.MOVIE) "movie" else "tv",
+                siteKey = "tmdb",
+            )
+            break
+        }
+        return mergeHistoryMetadata(snapshot, network)
+    }
+
+    private fun snapshotHistoryMetadata(
+        context: Context,
+        siteKey: String?,
+        targetWorkId: String,
+        legacyWorkId: String,
+    ): VodLegacyHistoryMetadata? {
+        if (siteKey == null || siteKey.equals("tmdb", ignoreCase = true)) {
+            for (categoryId in TMDB_SNAPSHOT_CATEGORIES) {
+                val page = try {
+                    snapshotStore(context).load("tmdb", categoryId)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                val work = page.works.firstOrNull {
+                    it.workId == targetWorkId || it.workId == legacyWorkId
+                } ?: continue
+                return VodLegacyHistoryMetadata(
+                    title = work.title.takeIf { it.isNotBlank() },
+                    posterUrl = work.posterUrl.takeIf { it.isNotBlank() },
+                    mediaType = VodWatchHistoryPolicy.mediaTypeFor("tmdb", categoryId),
+                    year = work.year,
+                    categoryId = categoryId,
+                    siteKey = "tmdb",
+                )
+            }
+        }
+        val registrations = siteRegistry.enabledSites.filter {
+            siteKey == null || it.siteKey == siteKey
+        }
+        for (registration in registrations) {
+            for (category in registration.profile.categories) {
+                val page = try {
+                    snapshotStore(context).load(registration.siteKey, category.categoryId)
+                } catch (_: Exception) {
+                    null
+                } ?: continue
+                val work = page.works.firstOrNull {
+                    it.workId == targetWorkId || it.workId == legacyWorkId
+                } ?: continue
+                return VodLegacyHistoryMetadata(
+                    title = work.title.takeIf { it.isNotBlank() },
+                    posterUrl = work.posterUrl.takeIf { it.isNotBlank() },
+                    mediaType = VodWatchHistoryPolicy.mediaTypeFor(
+                        registration.siteKey,
+                        category.categoryId,
+                    ),
+                    year = work.year,
+                    categoryId = category.categoryId,
+                    siteKey = registration.siteKey,
+                )
+            }
+        }
+        return null
+    }
+
+    private fun isCompleteHistoryMetadata(
+        metadata: VodLegacyHistoryMetadata,
+        workId: String,
+    ): Boolean = !VodWatchHistoryPolicy.isPlaceholderTitle(metadata.title, workId) &&
+        !metadata.posterUrl.isNullOrBlank() &&
+        metadata.mediaType != null &&
+        metadata.year != null
+
+    private fun mergeHistoryMetadata(
+        base: VodLegacyHistoryMetadata?,
+        overlay: VodLegacyHistoryMetadata?,
+    ): VodLegacyHistoryMetadata? {
+        if (base == null) return overlay
+        if (overlay == null) return base
+        return VodLegacyHistoryMetadata(
+            title = overlay.title?.takeIf { it.isNotBlank() } ?: base.title,
+            posterUrl = overlay.posterUrl?.takeIf { it.isNotBlank() } ?: base.posterUrl,
+            mediaType = overlay.mediaType ?: base.mediaType,
+            year = overlay.year ?: base.year,
+            categoryId = overlay.categoryId?.takeIf { it.isNotBlank() } ?: base.categoryId,
+            siteKey = overlay.siteKey?.takeIf { it.isNotBlank() } ?: base.siteKey,
+        )
+    }
+
+    private const val WATCH_HISTORY_TAG: String = "VodWatchHistory"
+    private const val WATCH_HISTORY_LOG_MAX_CHARS: Int = 256
+    private val TMDB_SNAPSHOT_CATEGORIES: List<String> = listOf("movie", "tv", "anime")
 
     /**
      * 兼容入口：既有单站 UI 仍以属性形式访问 xingfan 加载器。

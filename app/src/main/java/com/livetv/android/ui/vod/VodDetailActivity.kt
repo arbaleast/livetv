@@ -623,6 +623,12 @@ class VodDetailActivity : AppCompatActivity() {
             work.copy(
                 title = d.title.ifBlank { work.title },
                 posterUrl = d.posterUrl.ifBlank { work.posterUrl },
+                year = d.year ?: work.year,
+                area = d.area?.takeIf { it.isNotBlank() } ?: work.area,
+                genres = d.genres.ifEmpty { work.genres },
+                tmdbRating = d.tmdbRating ?: work.tmdbRating,
+                doubanRating = d.doubanRating ?: work.doubanRating,
+                titleLogoUrl = d.titleLogoUrl?.takeIf { it.isNotBlank() } ?: work.titleLogoUrl,
             )
         } ?: work
         val activeSeason = state.activeSeasonNumber ?: 1

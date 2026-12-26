@@ -20,13 +20,10 @@ weight: 40
 5. [4K 点播迁原生 Media3]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})：点播洗牌袋、纯 HTTP 解析与原生状态机；当前 `cctv4k` 因 wasm 解密 trap 临时回退 WebView。
 6. [4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})：VOD 导出族分派与会话驱动，当前仅保留设计与离线验证依据。
 7. [点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})：`PlayerManager` VOD 独立入口、Media3 快失败策略、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移。
-8. [Anime4K 实时超分]({{< relref "/docs/develop/player/video-enhancement" >}})：Anime4K v4 CNN 多 Pass、档位与尺寸策略、OFF 直出、护栏与运行态回退。
-9. [端侧 KWS 广告自动静音]({{< relref "/docs/develop/player/ad-audio-mute" >}})：音频旁路、离线关键词检测、四态静音状态机与音量渐变。
-10. [性能监测与 Debug 工具]({{< relref "/docs/develop/player/playback-perf-debug" >}})：双引擎性能打点、结构化日志、HUD 与故障注入。
-
-> [!NOTE] 规划文档
->
-> [VOD 续播与观看历史设计]({{< relref "/docs/develop/player/vod-resume-history" >}})处于规划态，未实现，不纳入上述现行实现阅读顺序。
+8. [移动端 VOD 观看历史与续播]({{< relref "/docs/develop/player/vod-resume-history" >}})：观看历史聚合、短播与完播策略、跨源续播解析、手机继续观看条与历史二级页。
+9. [Anime4K 实时超分]({{< relref "/docs/develop/player/video-enhancement" >}})：Anime4K v4 CNN 多 Pass、档位与尺寸策略、OFF 直出、护栏与运行态回退。
+10. [端侧 KWS 广告自动静音]({{< relref "/docs/develop/player/ad-audio-mute" >}})：音频旁路、离线关键词检测、四态静音状态机与音量渐变。
+11. [性能监测与 Debug 工具]({{< relref "/docs/develop/player/playback-perf-debug" >}})：双引擎性能打点、结构化日志、HUD 与故障注入。
 
 > [!NOTE]
 > 当前 4K 路由事实以[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})和[央视流本地解密]({{< relref "/docs/develop/player/stream-decrypt" >}})为准：`cctv4k` 暂因原生 wasm 解密 trap 回退 WebView，4K 解密页保留为历史实现依据。

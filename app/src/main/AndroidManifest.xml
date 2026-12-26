@@ -89,6 +89,10 @@
             android:exported="false"
             android:theme="@style/Theme.LiveTv.Mobile" />
         <activity
+            android:name=".ui.vod.VodWatchHistoryActivity"
+            android:exported="false"
+            android:theme="@style/Theme.LiveTv.Mobile" />
+        <activity
             android:name=".ui.vod.VodPlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode"
             android:exported="false"

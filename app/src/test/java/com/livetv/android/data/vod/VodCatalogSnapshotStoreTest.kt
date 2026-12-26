@@ -34,7 +34,7 @@ class VodCatalogSnapshotStoreTest {
         siteKey = "site", workId = id, categoryId = "tv", title = title,
         posterUrl = "https://img.example.test/$id.jpg",
         detailPageUrl = "https://www.example.test/detail/$id.html",
-        badgeText = "全24集", subtitle = "大陆 · 2026",
+        badgeText = "全24集", subtitle = "大陆 · 2026", year = 2026,
     )
 
     @Test

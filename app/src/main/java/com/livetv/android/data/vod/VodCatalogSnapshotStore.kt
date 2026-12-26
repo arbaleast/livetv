@@ -62,6 +62,7 @@ class VodCatalogSnapshotStore(
                     listOf(
                         w.siteKey, w.workId, w.categoryId, w.title, w.posterUrl,
                         w.detailPageUrl, w.badgeText, w.subtitle,
+                        w.year?.let { "Y$it" } ?: "N",
                     ).joinToString("\t") { escape(it) },
                 ).append('\n')
             }
@@ -139,11 +140,17 @@ class VodCatalogSnapshotStore(
             val line = lines[i]
             if (line.isEmpty()) continue
             val f = line.split('\t')
-            if (f.size != 8) return null
+            if (f.size != 8 && f.size != 9) return null
+            val year = if (f.size == 9) {
+                val encoded = unescape(f[8])
+                if (encoded == "N") null else encoded.removePrefix("Y").toIntOrNull() ?: return null
+            } else {
+                null
+            }
             works += VodWorkSummary(
                 siteKey = unescape(f[0]), workId = unescape(f[1]), categoryId = unescape(f[2]),
                 title = unescape(f[3]), posterUrl = unescape(f[4]), detailPageUrl = unescape(f[5]),
-                badgeText = unescape(f[6]), subtitle = unescape(f[7]),
+                badgeText = unescape(f[6]), subtitle = unescape(f[7]), year = year,
             )
         }
         if (works.isEmpty()) return null

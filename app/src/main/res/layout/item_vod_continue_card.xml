@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="70dp"
+    android:background="@drawable/bg_vod_poster_card"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:padding="6dp">
+
+    <ImageView
+        android:id="@+id/vodContinuePoster"
+        android:layout_width="38dp"
+        android:layout_height="57dp"
+        android:contentDescription="@string/vod_history_poster"
+        android:scaleType="centerCrop"
+        android:src="@drawable/vod_poster_placeholder" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/vodContinueTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/mobile_text_primary"
+            android:textSize="@dimen/stage_text_subtitle" />
+
+        <TextView
+            android:id="@+id/vodContinueSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/mobile_text_secondary"
+            android:textSize="@dimen/stage_text_micro" />
+
+        <ProgressBar
+            android:id="@+id/vodContinueProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="8dp"
+            android:max="100"
+            android:progressDrawable="@drawable/bg_vod_seek_progress" />
+    </LinearLayout>
+</LinearLayout>

@@ -48,16 +48,16 @@ class VodPlaybackStatsTrackerTest {
     fun `rebuffer requires first frame playing state and is counted once per interval`() {
         val tracker = VodPlaybackStatsTracker()
 
-        assertFalse(tracker.onBufferingStarted())
+        assertFalse(tracker.onBufferingStarted(nowMs = 500L))
         tracker.onFirstFrame()
-        assertFalse(tracker.onBufferingStarted())
+        assertFalse(tracker.onBufferingStarted(nowMs = 600L))
 
         tracker.onPlayingChanged(true, nowMs = 1_000L)
-        assertTrue(tracker.onBufferingStarted())
-        assertFalse(tracker.onBufferingStarted())
+        assertTrue(tracker.onBufferingStarted(nowMs = 2_000L))
+        assertFalse(tracker.onBufferingStarted(nowMs = 2_100L))
 
         tracker.onPlaybackReady()
-        assertTrue(tracker.onBufferingStarted())
+        assertTrue(tracker.onBufferingStarted(nowMs = 2_200L))
     }
 
     @Test
@@ -67,20 +67,20 @@ class VodPlaybackStatsTrackerTest {
         tracker.onPlayingChanged(true, nowMs = 1_000L)
 
         tracker.onSeekStarted()
-        assertFalse(tracker.onBufferingStarted())
+        assertFalse(tracker.onBufferingStarted(nowMs = 1_200L))
         tracker.onPlaybackReady()
         tracker.onSeekCompleted()
-        assertTrue(tracker.onBufferingStarted())
+        assertTrue(tracker.onBufferingStarted(nowMs = 1_300L))
 
         tracker.onPlaybackReady()
         tracker.setOffline(true)
-        assertFalse(tracker.onBufferingStarted())
+        assertFalse(tracker.onBufferingStarted(nowMs = 1_400L))
         tracker.setOffline(false)
-        assertTrue(tracker.onBufferingStarted())
+        assertTrue(tracker.onBufferingStarted(nowMs = 1_500L))
 
         tracker.onPlaybackReady()
         tracker.onPlayingChanged(false, bufferingHint = false, nowMs = 2_000L)
-        assertFalse(tracker.onBufferingStarted())
+        assertFalse(tracker.onBufferingStarted(nowMs = 2_100L))
     }
 
     @Test
@@ -92,7 +92,7 @@ class VodPlaybackStatsTrackerTest {
 
         tracker.onPlaybackReady()
 
-        assertTrue(tracker.onBufferingStarted())
+        assertTrue(tracker.onBufferingStarted(nowMs = 2_000L))
     }
 
     @Test
@@ -102,11 +102,12 @@ class VodPlaybackStatsTrackerTest {
         tracker.onPlayingChanged(true, nowMs = 1_000L)
         tracker.onSeekStarted()
 
-        assertEquals(2_500L, tracker.onPlaybackError(nowMs = 3_500L))
-        assertEquals(2_500L, tracker.playedTotalMs)
+        assertFalse(tracker.onBufferingStarted(nowMs = 2_000L))
+        assertEquals(1_000L, tracker.onPlaybackError(nowMs = 3_500L))
+        assertEquals(1_000L, tracker.playedTotalMs)
 
         tracker.onPlayingChanged(true, nowMs = 4_000L)
-        assertTrue(tracker.onBufferingStarted())
+        assertTrue(tracker.onBufferingStarted(nowMs = 4_500L))
     }
 
     @Test
@@ -116,5 +117,21 @@ class VodPlaybackStatsTrackerTest {
 
         assertFalse(source.contains("observeTimeToFirstByte(loadEventInfo.loadDurationMs)"))
         assertTrue(source.contains("ttfbMs = null"))
+    }
+
+    @Test
+    fun `played total includes active playing interval and buffering start flushes it`() {
+        val tracker = VodPlaybackStatsTracker()
+        tracker.onFirstFrame()
+        tracker.onPlayingChanged(true, nowMs = 1_000L)
+
+        assertEquals(4_500L, tracker.playedTotalAt(nowMs = 5_500L))
+        assertTrue(tracker.onBufferingStarted(nowMs = 5_500L))
+        assertEquals(4_500L, tracker.playedTotalMs)
+        assertEquals(4_500L, tracker.playedTotalAt(nowMs = 9_500L))
+
+        tracker.onPlaybackReady()
+        tracker.onPlayingChanged(true, nowMs = 10_000L)
+        assertEquals(6_000L, tracker.playedTotalAt(nowMs = 11_500L))
     }
 }

@@ -136,6 +136,18 @@ class VodLocalLibraryStore(
         backend.putString(KEY_HISTORY, null)
     }
 
+    /** 仅清理观看历史，保留收藏；供移动端 v2 删除/清空时同步旧入口。 */
+    fun clearWatchHistory() {
+        backend.putString(KEY_HISTORY, null)
+    }
+
+    fun removeWatchHistory(workId: String) {
+        val cleaned = workId.trim()
+        if (cleaned.isEmpty()) return
+        val remaining = loadWatchHistory().filterNot { it.workId == cleaned }
+        saveHistory(remaining)
+    }
+
     private fun saveFavorites(items: List<VodLocalFavorite>) {
         if (items.isEmpty()) {
             backend.putString(KEY_FAVORITES, null)

@@ -7,6 +7,7 @@ import android.os.SystemClock
 import com.livetv.android.data.vod.VodLocalLibraryStore
 import com.livetv.android.data.vod.VodPreparationOutcome
 import com.livetv.android.data.vod.VodPreparationHandle
+import com.livetv.android.data.vod.VodWatchHistoryRepository
 import com.livetv.android.data.vod.VodWorkLookupRequest
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.NoOpLogSink
@@ -47,6 +48,10 @@ import com.livetv.android.domain.vod.httpCodeOrNull
 import com.livetv.android.domain.vod.traceErrorClass
 import com.livetv.android.domain.vod.VodWorkLookupSummary
 import com.livetv.android.domain.vod.VodWorkSummary
+import com.livetv.android.domain.vod.VodHistoryWriteResult
+import com.livetv.android.domain.vod.VodPlaybackWriteToken
+import com.livetv.android.domain.vod.VodWatchHistoryDraft
+import com.livetv.android.domain.vod.VodWatchHistoryPolicy
 import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlayerManager
 import com.livetv.android.media.VodCacheIdentity
@@ -70,6 +75,12 @@ internal class VodPlaybackStatsTracker(
     private var bufferEpisodeActive: Boolean = false
 
     val playedTotalMs: Long get() = totalPlayedMs
+
+    /** 含当前连续播放区间（未落盘部分）的实际有效播放时长。 */
+    fun playedTotalAt(nowMs: Long = clockMs()): Long {
+        val start = playingSinceMs ?: return totalPlayedMs
+        return totalPlayedMs + (nowMs - start).coerceAtLeast(0L)
+    }
 
     fun onPlayingChanged(playing: Boolean, bufferingHint: Boolean = false, nowMs: Long = clockMs()): Long {
         if (!playing && bufferingHint) isBuffering = true
@@ -113,7 +124,9 @@ internal class VodPlaybackStatsTracker(
         if (offline) bufferEpisodeActive = false
     }
 
-    fun onBufferingStarted(): Boolean {
+    fun onBufferingStarted(nowMs: Long = clockMs()): Boolean {
+        // 缓冲开始即截断当前播放区间，避免把缓冲等待计入有效播放时长。
+        flushPlayed(nowMs)
         isBuffering = true
         if (hasRenderedFirstFrame && !isSeeking && !isOffline && wasPlaying && !bufferEpisodeActive) {
             bufferEpisodeActive = true
@@ -195,6 +208,12 @@ internal class VodPlaybackCoordinator(
     }
 
     private val localLibraryStore: VodLocalLibraryStore = VodHostWiring.localLibraryStore(context)
+    private val historyRepository: VodWatchHistoryRepository = VodHostWiring.watchHistoryRepository(context)
+    private val historyWorkKey: String = VodWatchHistoryPolicy.workKeyFor(
+        siteKey = work.siteKey,
+        workId = work.workId,
+        categoryId = work.categoryId,
+    )
     private val qualityStore = VodHostWiring.qualityStore(context)
     private val statsTracker = VodPlaybackStatsTracker(clockMs)
     private val lookupExecutor = Executors.newFixedThreadPool(3) { runnable ->
@@ -238,6 +257,17 @@ internal class VodPlaybackCoordinator(
     private var traceSessionId: String? = null
     private var firstFrameLocked: Boolean = false
     private var terminalFailure: VodFatalFailure? = null
+    private var historyToken: VodPlaybackWriteToken? = null
+    private var historyFlushScheduled: Boolean = false
+    private var historyHydrationRetryCount: Int = 0
+    private var historyEnded: Boolean = false
+    private var historyRestartFromBeginning: Boolean = false
+    private var lastHistoryPositionMs: Long? = null
+    private var lastHistoryDurationMs: Long? = null
+    private val historyFlushRunnable = Runnable {
+        historyFlushScheduled = false
+        flushHistoryProgress()
+    }
 
     private val surface = object : VodPlaybackSurface {
         override fun currentPositionMs(): Long = positionProvider()
@@ -406,7 +436,9 @@ internal class VodPlaybackCoordinator(
         cancelFirstFrameWatchdog()
         discardPendingPreparations()
         flushPlayedDuration()
+        flushHistoryProgress()
         statsTracker.resetForNewPlayback(resetTotal = true)
+        resetHistorySession()
         currentIndex = index
         resolvedEpisodeCandidates = emptyList()
         progressiveSessionActive = false
@@ -439,6 +471,7 @@ internal class VodPlaybackCoordinator(
             ?.positionMs
             ?.takeIf { it > 0L }
         activeResumeMs = resumeMs
+        historyRestartFromBeginning = startPositionMs == 0L
 
         val resolvedRef = resolveEpisodeRefForIndex(episodeNumber, episode.ref)
         val entrySite = resolvedRef.siteKey.trim().lowercase()
@@ -920,15 +953,79 @@ internal class VodPlaybackCoordinator(
         ttffRecorder.onPlayerPageShown()
     }
 
-    fun saveProgress(positionMs: Long) {
-        if (positionMs < 0L || work.workId.isBlank()) return
-        runCatching {
-            localLibraryStore.recordWatchProgress(
-                workId = work.workId,
-                seasonNumber = seasonNumber,
-                episodeNumber = currentEpisodeNumber,
-                positionMs = positionMs,
-            )
+    /** 进度轮询回调：只缓存最新断点并做防抖落盘，不在每帧直接写存储。 */
+    fun onPlaybackProgress(positionMs: Long, durationMs: Long?) {
+        if (positionMs < 0L) return
+        lastHistoryPositionMs = positionMs
+        // duration 在起播早期可能为 UNSET/null；只接受真实正值，避免空值覆盖已就绪的总时长。
+        if (durationMs != null && durationMs > 0L) {
+            lastHistoryDurationMs = durationMs
+        }
+        if (!historyFlushScheduled) {
+            historyFlushScheduled = true
+            mainHandler.postDelayed(historyFlushRunnable, HISTORY_DEBOUNCE_MS)
+        }
+    }
+
+    private fun resetHistorySession() {
+        mainHandler.removeCallbacks(historyFlushRunnable)
+        historyFlushScheduled = false
+        historyEnded = false
+        historyRestartFromBeginning = false
+        lastHistoryPositionMs = null
+        lastHistoryDurationMs = null
+        historyHydrationRetryCount = 0
+    }
+
+    private fun ensureHistoryToken(): VodPlaybackWriteToken {
+        historyToken?.let { return it }
+        synchronized(this) {
+            historyToken?.let { return it }
+            return historyRepository.newPlaybackToken(historyWorkKey).also { historyToken = it }
+        }
+    }
+
+    /**
+     * 将当前集断点提交到 v2 历史仓库。
+     * `completedOverride=true` 用于片尾完播；其余场景按 95%/剩余 30 秒阈值自然判定。
+     */
+    private fun flushHistoryProgress(completedOverride: Boolean? = null) {
+        val token = ensureHistoryToken()
+        val position = lastHistoryPositionMs ?: positionProvider()
+        val duration = lastHistoryDurationMs?.takeIf { it > 0L }
+            ?: durationProvider()?.takeIf { it > 0L }
+        if (position < 0L) return
+        val completed = completedOverride ?: historyEnded ||
+            VodWatchHistoryPolicy.isEpisodeCompleted(position, duration)
+        val episodeNumber = currentEpisodeNumber
+        val draft = VodWatchHistoryDraft(
+            workKey = historyWorkKey,
+            originSiteKey = work.siteKey,
+            originWorkId = work.workId,
+            title = work.title,
+            posterUrl = work.posterUrl.takeIf { it.isNotBlank() },
+            categoryId = work.categoryId,
+            mediaType = VodWatchHistoryPolicy.mediaTypeFor(work.siteKey, work.categoryId),
+            year = work.year,
+            area = work.area,
+            genres = work.genres,
+            verifiedAliases = verifiedAliases,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            episodeName = currentEpisode()?.title,
+            positionMs = position,
+            durationMs = duration,
+            completed = completed,
+            restartFromBeginning = historyRestartFromBeginning,
+        )
+        val result = historyRepository.submitProgress(
+            draft = draft,
+            token = token,
+            actualPlayedMs = statsTracker.playedTotalAt(),
+        )
+        if (result == VodHistoryWriteResult.NOT_HYDRATED && historyHydrationRetryCount < 2) {
+            historyHydrationRetryCount += 1
+            mainHandler.postDelayed(historyFlushRunnable, HISTORY_HYDRATION_RETRY_MS)
         }
     }
 
@@ -1066,6 +1163,11 @@ internal class VodPlaybackCoordinator(
     fun onPlayingChanged(isPlaying: Boolean, isBuffering: Boolean) {
         val total = statsTracker.onPlayingChanged(isPlaying, bufferingHint = isBuffering)
         failoverController.observePlayedDuration(total)
+        if (!isPlaying && !isBuffering) {
+            mainHandler.removeCallbacks(historyFlushRunnable)
+            historyFlushScheduled = false
+            flushHistoryProgress()
+        }
     }
 
     fun onSeekStarted() = statsTracker.onSeekStarted()
@@ -1089,6 +1191,10 @@ internal class VodPlaybackCoordinator(
     fun onEnded() {
         cancelFirstFrameWatchdog()
         flushPlayedDuration()
+        historyEnded = true
+        mainHandler.removeCallbacks(historyFlushRunnable)
+        historyFlushScheduled = false
+        flushHistoryProgress(completedOverride = true)
         failoverController.commitObservation(VodQualityOutcome.SUCCESS)
     }
 
@@ -1098,7 +1204,9 @@ internal class VodPlaybackCoordinator(
         cancelFirstFrameWatchdog()
         discardPendingPreparations()
         flushPlayedDuration()
-        saveProgress(positionProvider())
+        mainHandler.removeCallbacks(historyFlushRunnable)
+        historyFlushScheduled = false
+        flushHistoryProgress()
         statsTracker.onHostStopped()
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
@@ -1205,6 +1313,8 @@ internal class VodPlaybackCoordinator(
 
     companion object {
         const val FIRST_FRAME_TIMEOUT_MS: Long = 15_000L
+        private const val HISTORY_DEBOUNCE_MS: Long = VodWatchHistoryPolicy.PROGRESS_DEBOUNCE_MS
+        private const val HISTORY_HYDRATION_RETRY_MS: Long = 300L
 
         internal fun metadataTraceReason(
             candidateCount: Int,

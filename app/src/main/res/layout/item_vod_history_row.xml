@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:foreground="?attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="112dp"
+    android:orientation="horizontal"
+    android:paddingStart="16dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="10dp">
+
+    <FrameLayout
+        android:layout_width="60dp"
+        android:layout_height="90dp">
+
+        <ImageView
+            android:id="@+id/vodHistoryPoster"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/vod_history_poster"
+            android:scaleType="centerCrop"
+            android:src="@drawable/vod_poster_placeholder" />
+
+        <ProgressBar
+            android:id="@+id/vodHistoryProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_gravity="bottom"
+            android:max="100"
+            android:progressDrawable="@drawable/bg_vod_seek_progress" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/vodHistoryTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/mobile_text_primary"
+            android:textSize="@dimen/stage_text_subtitle" />
+
+        <TextView
+            android:id="@+id/vodHistorySummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/mobile_text_secondary"
+            android:textSize="@dimen/stage_text_body" />
+
+        <TextView
+            android:id="@+id/vodHistoryAux"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/cb_drawer_text_secondary"
+            android:textSize="@dimen/stage_text_micro" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/vodHistoryMore"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:clickable="true"
+        android:contentDescription="@string/vod_history_more"
+        android:focusable="true"
+        android:gravity="center"
+        android:text="@string/vod_history_more_glyph"
+        android:textColor="@color/cb_drawer_text_secondary"
+        android:textSize="@dimen/stage_text_headline" />
+</LinearLayout>

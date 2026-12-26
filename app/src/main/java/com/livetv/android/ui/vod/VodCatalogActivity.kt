@@ -38,7 +38,7 @@ class VodCatalogActivity : AppCompatActivity() {
 
         val controller = VodCatalogPaneController(
             hostActivity = this,
-            binding = binding.vodCatalogPane,
+            binding = SharedVodCatalogPaneViews(binding.vodCatalogPane),
             initialCategoryId = savedInstanceState?.getString(STATE_CATEGORY_ID),
             showTopScrim = false,
         )

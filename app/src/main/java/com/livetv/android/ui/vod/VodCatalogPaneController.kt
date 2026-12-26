@@ -1,11 +1,13 @@
 package com.livetv.android.ui.vod
 
+import android.content.Intent
 import android.os.Parcelable
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
@@ -14,22 +16,30 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.google.android.material.appbar.AppBarLayout
 import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryItem
 import com.livetv.android.data.vod.VodDiscoveryResult
+import com.livetv.android.data.vod.VodWatchHistoryRepository
 import com.livetv.android.databinding.ItemVodCatalogPageBinding
 import com.livetv.android.databinding.ItemVodChipBinding
-import com.livetv.android.databinding.ViewVodCatalogPaneBinding
 import com.livetv.android.domain.vod.VodCategory
+import com.livetv.android.domain.vod.VodContinueWatchingItem
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodWatchHistoryEntry
+import com.livetv.android.domain.vod.VodWatchHistoryPolicy
+import com.livetv.android.domain.vod.VodWatchHistoryState
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodCatalogCachePolicy
 import com.livetv.android.domain.vod.ui.VodCatalogActivationPolicy
@@ -38,16 +48,20 @@ import com.livetv.android.domain.vod.ui.VodCatalogPaginationMath
 import com.livetv.android.domain.vod.ui.VodCatalogPaginationState
 import com.livetv.android.domain.vod.ui.VodCatalogPageRequestState
 import com.livetv.android.domain.vod.ui.VodCatalogPosterLoadPolicy
+import com.livetv.android.domain.vod.ui.VodCatalogRenderPolicy
 import com.livetv.android.domain.vod.ui.VodCatalogScrollPhase
 import com.livetv.android.domain.vod.ui.VodCatalogUiInput
 import com.livetv.android.domain.vod.ui.VodCatalogUiReducer
 import com.livetv.android.domain.vod.ui.VodCatalogUiState
 import com.livetv.android.domain.vod.ui.VodCatalogViewState
+import com.livetv.android.ui.mobile.MobileAppDialogs
 import com.livetv.android.ui.shared.SpringMotionHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 /**
@@ -58,11 +72,12 @@ import kotlin.math.roundToInt
  */
 class VodCatalogPaneController(
     private val hostActivity: AppCompatActivity,
-    private val binding: ViewVodCatalogPaneBinding,
+    private val binding: VodCatalogPaneViews,
     initialCategoryId: String? = null,
     private val showTopScrim: Boolean = true,
     private val onVerticalScroll: ((dy: Int, canScrollVertically: Boolean, isLockedState: Boolean) -> Unit)? = null,
     private val onCategoryStateChanged: ((categories: List<VodCategory>, selectedIndex: Int, isLockedState: Boolean, canScrollVertically: Boolean) -> Unit)? = null,
+    private val enableContinueWatching: Boolean = false,
 ) {
 
     private class CategoryPageHolder(
@@ -81,6 +96,7 @@ class VodCatalogPaneController(
         var pullDistance: Int = 0,
         var posterScrollPhase: VodCatalogScrollPhase = VodCatalogScrollPhase.IDLE,
         var lastViewState: VodCatalogViewState = VodCatalogViewState.FIRST_LOADING,
+        var focusRestorePending: Boolean = false,
     )
 
     /** 顶部挖孔在窗口坐标系中的水平占用范围，用于分类栏上提到屏幕顶端时横向避让。 */
@@ -103,6 +119,7 @@ class VodCatalogPaneController(
     private val scrollStates = HashMap<String, Parcelable?>()
     private var lastFocusedWorkId: String? = null
     private var attached: Boolean = false
+    private var hostActive: Boolean = true
     private var inlineCategoryBarVisible: Boolean = true
     private var lastTopInsetPx: Int = 0
     private var lastSafeBottomPx: Int = 0
@@ -113,6 +130,14 @@ class VodCatalogPaneController(
     private var topCutoutSpans: List<TopCutoutSpan> = emptyList()
     private var headerCollapsed: Boolean = false
     private val categoryCutoutAvoidanceRunnable = Runnable { applyCategoryCutoutAvoidance() }
+    private var watchHistoryRepository: VodWatchHistoryRepository? = null
+    private var continueAdapter: VodContinueWatchingAdapter? = null
+    private var continueHistoryJob: Job? = null
+    private var continueHistoryVisible: Boolean = false
+    private var historyResolveJob: Job? = null
+    private var historyResolvingKey: String? = null
+    private var lastAppBarOffset: Int = 0
+    private val historyTargetResolver by lazy { VodWatchHistoryTargetResolver(hostActivity.applicationContext) }
 
     private val generationOps = object : VodCatalogGenerationPolicy.GenerationOps {
         override fun nextCatalogGeneration(siteKey: String, categoryId: String): Long =
@@ -142,14 +167,12 @@ class VodCatalogPaneController(
         attached = true
         binding.vodPaneTopScrim.visibility = if (showTopScrim) View.VISIBLE else View.GONE
         binding.vodCategoryScroll.visibility = if (inlineCategoryBarVisible) View.VISIBLE else View.GONE
-        binding.vodCategoryScroll.background?.alpha = 0
+        binding.setCategoryBarBackgroundAlpha(0)
+        if (enableContinueWatching) setupContinueWatching()
 
         hostActivity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onResume(owner: LifecycleOwner) {
-                if (attached) {
-                    renderPage(currentCategory.categoryId)
-                    restoreFocusIfNeeded()
-                }
+                resumeVisibleCategoryIfNeeded()
             }
         })
 
@@ -159,14 +182,66 @@ class VodCatalogPaneController(
         activateCategory(currentIndex)
     }
 
+    /**
+     * 宿主切换影视面板可见性：移动端切到「直播」时置 false，切回「影视」时置 true；
+     * TV 独立页无切换入口，保持默认 true。仅在由不可见恢复为可见且宿主处于 RESUMED 时
+     * 按新鲜度策略决定是否加载，避免停留直播 Tab 时后台触发无意义影视加载。
+     */
+    fun setHostActive(active: Boolean) {
+        if (hostActive == active) return
+        hostActive = active
+        if (active && attached &&
+            hostActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
+            resumeVisibleCategoryIfNeeded()
+        }
+    }
+
+    private fun resumeVisibleCategoryIfNeeded() {
+        if (!attached) return
+        val category = currentCategory
+        val holder = pageHolders[category.categoryId] ?: return
+        val memoryFresh = VodCatalogCachePolicy.isMemoryFresh(
+            VodHostWiring.catalogCoordinator.snapshotOf(siteKey, category.categoryId)?.loadedPages,
+        )
+        when (
+            VodCatalogActivationPolicy.decideResume(
+                panelActive = hostActive,
+                inFlight = holder.requestState.inFlight,
+                memoryFresh = memoryFresh,
+            )
+        ) {
+            VodCatalogActivationPolicy.Action.NO_OP_IN_FLIGHT,
+            VodCatalogActivationPolicy.Action.USE_MEMORY -> {
+                renderPage(category.categoryId)
+                restoreFocusIfNeeded()
+            }
+            VodCatalogActivationPolicy.Action.LOAD -> {
+                startPreservingReload(holder, deferFocusRestore = true)
+            }
+            VodCatalogActivationPolicy.Action.NO_OP_INACTIVE -> Unit
+        }
+    }
+
+    private fun startPreservingReload(holder: CategoryPageHolder, deferFocusRestore: Boolean) {
+        saveScrollState(holder)
+        if (deferFocusRestore && lastFocusedWorkId != null) {
+            holder.focusRestorePending = true
+        }
+        holder.pagination.beginReload()
+        renderFooter(holder)
+        loadFromSnapshotThenRefresh(holder)
+    }
+
     fun setInlineCategoryBarVisible(visible: Boolean) {
         inlineCategoryBarVisible = visible
         binding.vodCategoryScroll.visibility = if (visible) View.VISIBLE else View.GONE
         binding.vodCategoryBottomScrim.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) {
-            binding.vodCategoryScroll.background?.alpha = 0
+            binding.setCategoryBarBackgroundAlpha(0)
             binding.vodPaneContent.translationY = 0f
         }
+        refreshContinueVisibility()
         applyCategoryCutoutAvoidance()
         updateRecyclerTopPaddings()
     }
@@ -175,12 +250,14 @@ class VodCatalogPaneController(
     fun setHeaderCollapsed(collapsed: Boolean, collapseOffsetPx: Int, animate: Boolean) {
         headerCollapsed = collapsed
         if (!inlineCategoryBarVisible) {
-            binding.vodCategoryScroll.background?.alpha = 0
+            binding.setCategoryBarBackgroundAlpha(0)
             binding.vodPaneContent.translationY = 0f
             return
         }
         // 收起态分类栏容器向上承接 statusBarTop 区域：用页面同源渐变替代孤立纯黑状态栏遮罩。
-        binding.vodCategoryScroll.background?.alpha = if (collapsed) 255 else 0
+        if (!binding.usesAppBarLayout) {
+            binding.setCategoryBarBackgroundAlpha(if (collapsed) 255 else 0)
+        }
         binding.vodPaneTopScrim.visibility =
             if (!showTopScrim || collapsed) View.GONE else View.VISIBLE
         val targetY = if (collapsed) -collapseOffsetPx.coerceAtLeast(0).toFloat() else 0f
@@ -223,10 +300,20 @@ class VodCatalogPaneController(
         binding.vodPaneContent.setPadding(safeLeftPx, 0, safeRightPx, 0)
         binding.vodCategoryScroll.setPadding(
             binding.vodCategoryScroll.paddingLeft,
-            topPadding,
+            if (binding.usesAppBarLayout) 0 else topPadding,
             binding.vodCategoryScroll.paddingRight,
             binding.vodCategoryScroll.paddingBottom,
         )
+        if (binding.usesAppBarLayout) {
+            binding.appBarLayout?.setPadding(0, topPadding, 0, 0)
+            binding.vodStatusBarMask?.let { mask ->
+                val params = mask.layoutParams
+                if (params.height != safeTopPx) {
+                    params.height = safeTopPx
+                    mask.layoutParams = params
+                }
+            }
+        }
         pageHolders.values.forEach { holder ->
             holder.binding.vodWorkRecycler.setPadding(
                 holder.binding.vodWorkRecycler.paddingLeft,
@@ -241,7 +328,9 @@ class VodCatalogPaneController(
     }
 
     private fun recyclerTopPadding(baseTopPx: Int): Int =
-        if (inlineCategoryBarVisible) baseTopPx else baseTopPx + lastTopInsetPx
+        if (binding.usesAppBarLayout) {
+            baseTopPx
+        } else if (inlineCategoryBarVisible) baseTopPx else baseTopPx + lastTopInsetPx
 
     private fun updateRecyclerTopPaddings() {
         pageHolders.values.forEach { holder ->
@@ -304,6 +393,11 @@ class VodCatalogPaneController(
 
     fun release() {
         binding.vodCategoryScroll.removeCallbacks(categoryCutoutAvoidanceRunnable)
+        continueHistoryJob?.cancel()
+        continueHistoryJob = null
+        cancelHistoryResolve()
+        continueAdapter?.release()
+        continueAdapter = null
         pageHolders.values.forEach { cancelJobs(it) }
         pageHolders.clear()
         posterLoader.shutdown()
@@ -558,9 +652,11 @@ class VodCatalogPaneController(
     }
 
     private fun activateCategory(index: Int) {
-        pageHolders[currentCategory.categoryId]?.binding?.vodWorkRecycler?.layoutManager
-            ?.onSaveInstanceState()
-            ?.let { saved -> scrollStates[currentCategory.categoryId] = saved }
+        cancelHistoryResolve()
+        pageHolders[currentCategory.categoryId]?.let { previousHolder ->
+            saveScrollState(previousHolder)
+            previousHolder.focusRestorePending = false
+        }
 
         currentIndex = index
         val category = currentCategory
@@ -585,11 +681,19 @@ class VodCatalogPaneController(
                 restoreScrollState(holder)
             }
             VodCatalogActivationPolicy.Action.LOAD -> {
-                holder.pagination.beginReload()
-                renderFooter(holder)
-                loadFromSnapshotThenRefresh(holder)
+                holder.focusRestorePending = false
+                startPreservingReload(holder, deferFocusRestore = false)
+            }
+            VodCatalogActivationPolicy.Action.NO_OP_INACTIVE -> {
+                // 分类激活入口本身即代表面板可见，保留分支以满足穷举。
             }
         }
+    }
+
+    private fun saveScrollState(holder: CategoryPageHolder) {
+        holder.binding.vodWorkRecycler.layoutManager
+            ?.onSaveInstanceState()
+            ?.let { saved -> scrollStates[holder.category.categoryId] = saved }
     }
 
     private fun restoreScrollState(holder: CategoryPageHolder) {
@@ -647,10 +751,26 @@ class VodCatalogPaneController(
         val targetId = lastFocusedWorkId ?: return
         val holder = pageHolders[currentCategory.categoryId] ?: return
         val index = holder.adapter.currentList.indexOfFirst { it.workId == targetId }
-        if (index < 0) return
-        holder.binding.vodWorkRecycler.post {
-            holder.binding.vodWorkRecycler.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
+        if (index < 0) {
+            // 列表尚未提交时保持待恢复，提交完成后由 onWorksCommitted 再试。
+            if (holder.adapter.currentList.isEmpty()) holder.focusRestorePending = true
+            return
         }
+        holder.binding.vodWorkRecycler.post {
+            focusWorkAt(holder, index, allowScrollRetry = true)
+        }
+    }
+
+    private fun focusWorkAt(holder: CategoryPageHolder, index: Int, allowScrollRetry: Boolean) {
+        val recycler = holder.binding.vodWorkRecycler
+        val target = recycler.findViewHolderForAdapterPosition(index)?.itemView
+        if (target != null) {
+            target.requestFocus()
+            return
+        }
+        if (!allowScrollRetry || index !in 0 until holder.adapter.itemCount) return
+        recycler.scrollToPosition(index)
+        recycler.post { focusWorkAt(holder, index, allowScrollRetry = false) }
     }
 
     private fun cancelJobs(holder: CategoryPageHolder) {
@@ -929,6 +1049,14 @@ class VodCatalogPaneController(
                 ) setOf(1) else emptySet(),
             ),
         )
+        if (VodCatalogRenderPolicy.shouldPreserveRenderedWorks(state.view, holder.adapter.itemCount)) {
+            // 快照 TTL 过期后的恢复/刷新不得用空列表覆盖已展示列表，保持当前列表与滚动位置，
+            // 待磁盘快照或网络结果返回后再原地 diff 回填。
+            holder.pagination.updateFromUi(state.view, state.hasMore, state.retryPages)
+            renderFooter(holder)
+            showHint(holder, null)
+            return
+        }
         holder.lastViewState = state.view
         holder.pagination.updateFromUi(state.view, state.hasMore, state.retryPages)
         renderFooter(holder)
@@ -955,6 +1083,10 @@ class VodCatalogPaneController(
             if (attached && categoryId == currentCategory.categoryId) {
                 notifyCategoryState(holder)
                 maybeAutoFill(holder)
+                if (holder.focusRestorePending) {
+                    holder.focusRestorePending = false
+                    restoreFocusIfNeeded()
+                }
             }
         }
         if (recycler.isLayoutRequested) {
@@ -1002,6 +1134,7 @@ class VodCatalogPaneController(
 
     /** 暂停当前 L1 列表的海报在途/排队请求；[keepUrl] 非空时保活目标图供 L2 合并。 */
     fun pausePosterLoads(keepUrl: String? = null): VodPosterCancelStats {
+        cancelHistoryResolve()
         val stats = posterLoader.cancelScope(keepUrl)
         Log.i(
             "VodNavPerf",
@@ -1040,6 +1173,195 @@ class VodCatalogPaneController(
             posterName,
         ).toBundle()
         hostActivity.startActivity(intent, options)
+    }
+
+    private fun setupContinueWatching() {
+        if (!enableContinueWatching || continueAdapter != null) return
+        val continueRecycler = binding.vodContinueRecycler ?: return
+        val continueAll = binding.vodContinueAll ?: return
+        val repository = VodHostWiring.watchHistoryRepository(hostActivity)
+        watchHistoryRepository = repository
+        val adapter = VodContinueWatchingAdapter(
+            onClick = ::resumeFromHistory,
+            onLongClick = ::showContinueActions,
+        )
+        continueAdapter = adapter
+        continueRecycler.layoutManager =
+            LinearLayoutManager(hostActivity, RecyclerView.HORIZONTAL, false)
+        continueRecycler.adapter = adapter
+        continueAll.setOnClickListener { openWatchHistoryPage() }
+        setupContinueVerticalDragRelay(continueRecycler)
+        setupAppBarHeaderSync()
+        continueHistoryJob = hostActivity.lifecycleScope.launch {
+            hostActivity.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                repository.state.collect { renderContinueWatching(it) }
+            }
+        }
+    }
+
+    /**
+     * 横滑条内横向拖动交给 RecyclerView 自己处理；竖向拖动则由这里转发给当前分类网格，
+     * 避免父级 AppBarLayout / ViewPager2 抢手势，同时保证与折叠滚动联动。
+     */
+    private fun setupContinueVerticalDragRelay(recycler: RecyclerView) {
+        if (recycler is ContinueWatchingRecyclerView) {
+            recycler.onVerticalDrag = ::scrollCurrentPageBy
+        }
+    }
+
+    /** AppBar 展开（继续观看区重新滑出）时，网格自身未滚动，需要把展开量反馈给宿主顶栏。 */
+    private fun setupAppBarHeaderSync() {
+        val appBar = binding.appBarLayout ?: return
+        appBar.addOnOffsetChangedListener(
+            object : AppBarLayout.OnOffsetChangedListener {
+                override fun onOffsetChanged(appBarLayout: AppBarLayout, verticalOffset: Int) {
+                    val delta = verticalOffset - lastAppBarOffset
+                    lastAppBarOffset = verticalOffset
+                    if (delta <= 0 || !attached) return
+                    val holder = pageHolders[currentCategory.categoryId] ?: return
+                    val recycler = holder.binding.vodWorkRecycler
+                    val canScroll = recycler.canScrollVertically(1) || recycler.canScrollVertically(-1)
+                    onVerticalScroll?.invoke(-delta, canScroll, isHolderHeaderLocked(holder))
+                }
+            },
+        )
+    }
+
+    private fun scrollCurrentPageBy(dy: Int) {
+        if (dy == 0) return
+        val recycler = pageHolders[currentCategory.categoryId]?.binding?.vodWorkRecycler
+            ?: return
+        // 始终交给 RecyclerView 派发嵌套滚动：列表已到顶时 AppBar 仍可借预滚动展开。
+        recycler.scrollBy(0, dy)
+    }
+
+    private fun renderContinueWatching(state: VodWatchHistoryState) {
+        watchHistoryRepository?.requestMetadataBackfill()
+        val items = VodWatchHistoryPolicy.continueWatchingItems(state.entries)
+        continueAdapter?.submit(items)
+        val visible = items.isNotEmpty()
+        if (visible != continueHistoryVisible) {
+            continueHistoryVisible = visible
+            refreshContinueVisibility()
+            updateRecyclerTopPaddings()
+        }
+    }
+
+    private fun isContinueSectionShown(): Boolean =
+        enableContinueWatching && inlineCategoryBarVisible && continueHistoryVisible
+
+    private fun refreshContinueVisibility() {
+        if (!enableContinueWatching) return
+        val shown = isContinueSectionShown()
+        binding.vodContinueContainer?.visibility = if (shown) View.VISIBLE else View.GONE
+        if (!shown) {
+            binding.appBarLayout?.setExpanded(true, false)
+        }
+    }
+
+    private fun openWatchHistoryPage() {
+        cancelHistoryResolve()
+        hostActivity.startActivity(Intent(hostActivity, VodWatchHistoryActivity::class.java))
+    }
+
+    private fun resumeFromHistory(item: VodContinueWatchingItem) {
+        val entry = VodWatchHistoryPolicy.displayEntry(item)
+        if (historyResolvingKey == entry.workKey && historyResolveJob?.isActive == true) return
+        cancelHistoryResolve()
+        historyResolvingKey = entry.workKey
+        Toast.makeText(hostActivity, R.string.vod_history_resolving, Toast.LENGTH_SHORT).show()
+        historyResolveJob = hostActivity.lifecycleScope.launch {
+            val currentJob = coroutineContext[Job]
+            try {
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching { historyTargetResolver.resolve(entry) }.getOrNull()
+                }
+                if (!isActive || !attached || hostActivity.isFinishing || hostActivity.isDestroyed) {
+                    return@launch
+                }
+                when (outcome) {
+                    is VodHistoryResumeOutcome.Play -> {
+                        if (outcome.switchedSource) {
+                            Toast.makeText(
+                                hostActivity,
+                                R.string.vod_history_source_switched_generic,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                        val token = VodNavigationHolder.storePlayer(
+                            work = outcome.work,
+                            ordered = outcome.ordered,
+                            selectedRef = outcome.selectedRef,
+                            seasonNumber = outcome.seasonNumber,
+                            clickAtMs = 0L,
+                            titleLogoUrl = outcome.work.titleLogoUrl,
+                            seasonAirYear = outcome.seasonAirYear,
+                            verifiedAliases = outcome.verifiedAliases,
+                            startPositionMs = outcome.startPositionMs,
+                        )
+                        hostActivity.startActivity(VodPlayerActivity.createIntent(hostActivity, token))
+                    }
+                    is VodHistoryResumeOutcome.OpenDetail -> {
+                        Toast.makeText(hostActivity, outcome.notice, Toast.LENGTH_SHORT).show()
+                        hostActivity.startActivity(
+                            VodDetailActivity.createIntent(hostActivity, outcome.work),
+                        )
+                    }
+                    null -> {
+                        Toast.makeText(
+                            hostActivity,
+                            R.string.vod_history_detail_fallback,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        openHistoryDetail(entry)
+                    }
+                }
+            } finally {
+                if (historyResolveJob === currentJob) {
+                    historyResolveJob = null
+                    historyResolvingKey = null
+                }
+            }
+        }
+    }
+
+    private fun cancelHistoryResolve() {
+        historyResolveJob?.cancel()
+        historyResolveJob = null
+        historyResolvingKey = null
+    }
+
+    private fun showContinueActions(item: VodContinueWatchingItem) {
+        MobileAppDialogs.showSingleChoiceSheet(
+            context = hostActivity,
+            title = VodWatchHistoryPolicy.displayTitle(item.entry),
+            items = listOf(
+                hostActivity.getString(R.string.vod_history_action_detail),
+                hostActivity.getString(R.string.vod_history_action_delete),
+            ),
+            selectedIndex = -1,
+            onSelected = { index ->
+                when (index) {
+                    0 -> openHistoryDetail(item.entry)
+                    1 -> deleteHistory(item.entry)
+                }
+            },
+        )
+    }
+
+    private fun openHistoryDetail(entry: VodWatchHistoryEntry) {
+        hostActivity.startActivity(
+            VodDetailActivity.createIntent(hostActivity, entry.toDetailWorkSummary()),
+        )
+    }
+
+    private fun deleteHistory(entry: VodWatchHistoryEntry) {
+        val ok = watchHistoryRepository?.delete(entry.workKey) ?: false
+        Toast.makeText(
+            hostActivity,
+            if (ok) R.string.vod_history_deleted else R.string.vod_history_delete_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
     }
 
     companion object {

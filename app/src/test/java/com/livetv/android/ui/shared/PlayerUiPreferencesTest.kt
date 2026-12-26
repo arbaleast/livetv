@@ -168,4 +168,22 @@ class PlayerUiPreferencesTest {
         store.setLoadingCharacterStyleStorageValue("unknown")
         assertEquals(LoadingCharacterStyle.MAID, LoadingCharacterStyle.fromStorageValue(PlayerUiPreferenceStore(backend).getLoadingCharacterStyleStorageValue()))
     }
+
+    @Test
+    fun `default home page defaults to live persists and falls back on invalid value`() {
+        val backend = InMemoryStore()
+        val store = PlayerUiPreferenceStore(backend)
+        assertEquals("default_home_page", PlayerUiPreferenceStore.KEY_DEFAULT_HOME_PAGE)
+        assertEquals(DefaultHomePage.LIVE, store.getDefaultHomePage())
+
+        store.setDefaultHomePage(DefaultHomePage.VOD)
+        assertEquals("vod", backend.getString(PlayerUiPreferenceStore.KEY_DEFAULT_HOME_PAGE, null))
+        assertEquals(DefaultHomePage.VOD, PlayerUiPreferenceStore(backend).getDefaultHomePage())
+
+        store.setDefaultHomePage(DefaultHomePage.LIVE)
+        assertEquals(DefaultHomePage.LIVE, PlayerUiPreferenceStore(backend).getDefaultHomePage())
+
+        backend.putString(PlayerUiPreferenceStore.KEY_DEFAULT_HOME_PAGE, "invalid")
+        assertEquals(DefaultHomePage.LIVE, PlayerUiPreferenceStore(backend).getDefaultHomePage())
+    }
 }

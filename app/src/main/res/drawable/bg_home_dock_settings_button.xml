@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 底部 Dock 设置按钮：54dp 触控热区，7dp inset 保持与搜索按钮一致的 40dp 视觉圆。 -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:inset="@dimen/vod_portrait_dock_visual_padding">
+    <ripple android:color="@color/palette_white_26">
+        <item>
+            <shape android:shape="oval">
+                <solid android:color="@color/mobile_home_icon_bg" />
+            </shape>
+        </item>
+    </ripple>
+</inset>

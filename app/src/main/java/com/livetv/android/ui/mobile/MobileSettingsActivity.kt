@@ -33,6 +33,7 @@ import com.livetv.android.data.vod.VodMetadataConfigStore
 import com.livetv.android.media.VodCacheClearResult
 import com.livetv.android.media.VodMediaCache
 import com.livetv.android.ui.player.VideoEnhanceUiText
+import com.livetv.android.ui.shared.DefaultHomePage
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle
 import com.livetv.android.ui.shared.update.AppUpdateFlowController
@@ -230,6 +231,14 @@ class MobileSettingsActivity : AppCompatActivity() {
             addValueRow(
                 card = card,
                 iconRes = R.drawable.ic_home_settings,
+                titleRes = R.string.mobile_settings_default_home_title,
+                subtitle = { defaultHomePageSummary(metadataStore) },
+                onClick = { showDefaultHomePageChooser() },
+                enabled = { metadataStore.isConfigured() },
+            )
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_home_settings,
                 titleRes = R.string.mobile_settings_loading_style_title,
                 subtitle = { loadingStyleSummary() },
                 onClick = { showLoadingStyleChooser() },
@@ -362,21 +371,41 @@ class MobileSettingsActivity : AppCompatActivity() {
         titleRes: Int,
         subtitle: () -> String,
         onClick: () -> Unit,
+        enabled: () -> Boolean = { true },
     ): TextView {
         addDivider(card)
         val row = layoutInflater.inflate(R.layout.item_settings_value_row, card, false)
         row.findViewById<ImageView>(R.id.settingsValueIcon).setImageResource(iconRes)
         row.findViewById<TextView>(R.id.settingsValueTitle).setText(titleRes)
         val subtitleView = row.findViewById<TextView>(R.id.settingsValueSubtitle)
-        subtitleView.text = subtitle()
-        summaryRefreshers += { subtitleView.text = subtitle() }
-        row.setOnClickListener {
-            onClick()
+        val refresh: () -> Unit = {
+            val isEnabled = enabled()
+            row.isEnabled = isEnabled
+            row.isClickable = isEnabled
+            row.alpha = if (isEnabled) 1f else 0.45f
             subtitleView.text = subtitle()
+        }
+        refresh()
+        summaryRefreshers += refresh
+        row.setOnClickListener {
+            if (enabled()) {
+                onClick()
+                refresh()
+            }
         }
         card.addView(row)
         return subtitleView
     }
+
+    /** 固定文案副标题的轻量重载，动态刷新与禁用态语义与主方法一致。 */
+    private fun addValueRow(
+        card: LinearLayout,
+        iconRes: Int,
+        titleRes: Int,
+        subtitle: String,
+        onClick: () -> Unit,
+        enabled: () -> Boolean = { true },
+    ): TextView = addValueRow(card, iconRes, titleRes, { subtitle }, onClick, enabled)
 
     private fun addSwitchRow(
         card: LinearLayout,
@@ -435,6 +464,32 @@ class MobileSettingsActivity : AppCompatActivity() {
                 LoadingCharacterStyle.HOODIE -> R.string.loading_style_hoodie
             },
         )
+
+    private fun defaultHomePageSummary(store: VodMetadataConfigStore): String =
+        if (!store.isConfigured()) {
+            getString(R.string.mobile_settings_default_home_subtitle_unconfigured)
+        } else {
+            getString(
+                when (PlayerUiPreferences.getDefaultHomePage(this)) {
+                    DefaultHomePage.LIVE -> R.string.mobile_home_tab_live
+                    DefaultHomePage.VOD -> R.string.mobile_home_tab_vod
+                },
+            )
+        }
+
+    private fun showDefaultHomePageChooser() {
+        val pages = arrayOf(DefaultHomePage.LIVE, DefaultHomePage.VOD)
+        val labels = listOf(getString(R.string.mobile_home_tab_live), getString(R.string.mobile_home_tab_vod))
+        MobileAppDialogs.showSingleChoiceSheet(
+            context = this,
+            title = getString(R.string.mobile_settings_default_home_title),
+            items = labels,
+            selectedIndex = pages.indexOf(PlayerUiPreferences.getDefaultHomePage(this)),
+        ) { which ->
+            PlayerUiPreferences.setDefaultHomePage(this, pages[which])
+            summaryRefreshers.forEach { it() }
+        }
+    }
 
     private fun showEnhanceChooser(
         titleRes: Int,

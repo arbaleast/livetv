@@ -271,6 +271,7 @@ class TvThemeGuardTest {
             "${mobileRoot}MobileUpdateDialog.kt",
             "${mobileRoot}MobileChannelList.kt",
             "${mobileRoot}MobileMainActivity.kt",
+            "${mobileRoot}MobileHomePagePolicy.kt",
             "${mobileRoot}MobileNativePlayerActivity.kt",
             "${mobileRoot}MobilePlayerChromeController.kt",
             "${mobileRoot}MobilePlayerChromePolicy.kt",

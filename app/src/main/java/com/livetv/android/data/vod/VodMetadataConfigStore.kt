@@ -19,7 +19,7 @@ interface VodKeyValueBackend {
     fun putString(key: String, value: String?)
 }
 
-private class SharedPrefsKeyValueBackend(
+internal class SharedPrefsKeyValueBackend(
     private val prefs: SharedPreferences,
 ) : VodKeyValueBackend {
     override fun getString(key: String): String? = prefs.getString(key, null)

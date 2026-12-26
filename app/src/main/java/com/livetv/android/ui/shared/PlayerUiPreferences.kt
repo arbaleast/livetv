@@ -3,6 +3,17 @@ package com.livetv.android.ui.shared
 import android.content.Context
 import android.content.SharedPreferences
 
+/** 手机首页默认落点：直播 / 影视。 */
+enum class DefaultHomePage(val storageValue: String) {
+    LIVE("live"),
+    VOD("vod");
+
+    companion object {
+        fun fromStorageValue(raw: String?): DefaultHomePage =
+            values().firstOrNull { it.storageValue == raw } ?: LIVE
+    }
+}
+
 /**
  * 轻量偏好读写后端接口（纯 Kotlin，便于纯 JVM 单元测试）。
  */
@@ -90,6 +101,16 @@ internal class PlayerUiPreferenceStore(
 
     fun setLoadingCharacterStyleStorageValue(storageValue: String) {
         backend.putString(KEY_LOADING_CHARACTER_STYLE, storageValue)
+    }
+
+    /** 默认首页持久化读写，非法/未知值回退直播。 */
+    fun getDefaultHomePage(): DefaultHomePage =
+        DefaultHomePage.fromStorageValue(
+            backend.getString(KEY_DEFAULT_HOME_PAGE, DefaultHomePage.LIVE.storageValue),
+        )
+
+    fun setDefaultHomePage(page: DefaultHomePage) {
+        backend.putString(KEY_DEFAULT_HOME_PAGE, page.storageValue)
     }
 
     /** 记录 CCTV 频道访问频次与跳转习惯（from -> to），用于概率命中预热。 */
@@ -226,6 +247,7 @@ internal class PlayerUiPreferenceStore(
         const val KEY_VIDEO_INFO_VISIBLE = "video_info_visible"
         const val KEY_AD_AUTO_MUTE_ENABLED = "ad_auto_mute_enabled"
         const val KEY_LOADING_CHARACTER_STYLE = "loading_character_style"
+        const val KEY_DEFAULT_HOME_PAGE = "default_home_page"
         const val KEY_CCTV_CHANNEL_FREQ = "cctv_channel_freq"
         const val KEY_CCTV_CHANNEL_TRANSITIONS = "cctv_channel_transitions"
         const val KEY_LOADING_COPY_OVERRIDE_URL = "debug_loading_copy_override_url"
@@ -325,6 +347,15 @@ object PlayerUiPreferences {
         style: com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle,
     ) {
         store(context).setLoadingCharacterStyleStorageValue(style.storageValue)
+    }
+
+    /** 读取默认首页（直播 / 影视），非法值回退直播。 */
+    fun getDefaultHomePage(context: Context): DefaultHomePage =
+        store(context).getDefaultHomePage()
+
+    /** 持久化保存默认首页。 */
+    fun setDefaultHomePage(context: Context, page: DefaultHomePage) {
+        store(context).setDefaultHomePage(page)
     }
 
     /** 记录 CCTV 频道访问频次与跳转习惯（from -> to）。 */

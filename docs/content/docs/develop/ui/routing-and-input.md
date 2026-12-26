@@ -231,3 +231,15 @@ flowchart TD
 - **极简底轨浮现**：`supportsSeek == true` 且只读投影非空时，全屏横滑仅淡入极简底轨与顶部预览浮窗，不展开整组控制栏；松手 `400 ms` 后自动收起。落在四边排除区内的 `ACTION_DOWN` 与锁屏态手势不触发底轨浮现，锁屏提示仍按既有规则显示。
 - **TV 端 VOD 与直播输入分界**：`VodPlayerActivity` 的纯 Kotlin `VodDpadSeekPolicy` 只接管 VOD 纯播放态的左右键步进与长按预览提交，与直播 `PlayerKeyPolicy` 的切台、控制条、选台抽屉和 EPG 裁决解耦；两者在 `dispatchKeyEvent` 入口按当前播放会话属性分流，不共享状态或按键计数。锁屏、错误卡与选集浮层可见时，VOD 策略让位给通用返回层级。
 - **防回退协同**：`VodDpadSeekPolicy` 松键提交与 `VodCachedSeekBar` 松手提交共用 `MobilePlayerVodSeekState` 乐观保持窗口，避免播放器上报旧进度覆盖目标位置。
+
+## 6. 规划中（未实现）
+
+> [!IMPORTANT] 规划中
+> 以下手机首页默认页返回策略已落地；默认首页的偏好键、设置入口与冷启动挂载规则见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})第 7.4 节。
+
+### 6.1 手机首页默认页与返回键
+
+- **策略边界**：首页返回键统一由纯 Kotlin 策略 `MobileHomePagePolicy.resolveBackAction(currentPage, effectiveDefaultPage)` 裁决，返回 `HomeBackAction.SWITCH_TO_LIVE` / `SWITCH_TO_VOD` / `EXIT`；有效默认页仅当 `PlayerUiPreferences` 的默认首页偏好为 `VOD` 且 `vodEnabled` 为 true 时为 `VOD`，其余为 `LIVE`。
+- **对称切换**：在非有效默认首页 Tab 按返回时，`OnBackPressedCallback` 接管并复用 `switchHomePage()` 路径切回有效默认首页（默认直播或默认影视）；在有效默认首页 Tab 按返回时禁用该回调，交由系统默认返回退出应用。
+- **既有返回栈优先**：内联搜索态、设置/诊断弹窗、播放页及其选集/控制栏等既有返回层级继续先于首页兜底回调处理；首页策略只处理一级首页 Tab 的兜底切换。
+- **恢复与范围**：横竖屏旋转与进程恢复时保持 `savedInstanceState` 中的当前 Tab，不因默认首页偏好变化被强制重定位；仅修改手机端 `MobileMainActivity`，不改动 TV / Leanback 的返回与焦点逻辑。

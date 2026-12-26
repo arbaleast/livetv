@@ -100,7 +100,10 @@ class VodMultiSiteUiGuardTest {
         val scrolled = activity.substringAfter("override fun onPageScrolled").substringBefore("override fun onPageSelected")
         assertFalse("onPageScrolled 不得提前挂载 VOD 页", scrolled.contains("ensureVodPaneAttached()"))
         val selected = activity.substringAfter("override fun onPageSelected").substringBefore("override fun onPageScrollStateChanged")
-        assertTrue("onPageSelected 必须挂载 VOD 页", selected.contains("ensureVodPaneAttached()"))
+        assertTrue("onPageSelected 必须同步目标页", selected.contains("syncTargetPageEntry("))
+        val targetEntry = activity.substringAfter("private fun syncTargetPageEntry")
+            .substringBefore("private fun resolveInitialHomePage")
+        assertTrue("目标页同步必须挂载 VOD 页", targetEntry.contains("ensureVodPaneAttached()"))
     }
 
     @Test

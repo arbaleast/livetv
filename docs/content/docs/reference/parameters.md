@@ -158,6 +158,12 @@ aliases: ["/docs/develop/parameters"]
 | `MobilePlayerChromePolicy.HUD_TOP_MARGIN_DP` / `HUD_ENTER_DURATION_MS` / `HUD_ENTER_TRANSLATION_DP` / `HUD_RESUME_DURATION_MS` | `16 dp` / `100 ms` / `4 dp` / `80 ms` | `ui/mobile/MobilePlayerChromePolicy` | 顶部 HUD 距安全区顶部的固定偏移、首次入场与淡出中断后恢复时长 |
 | `cb_canvas` / `cb_focus_outline` / `cb_live_red` / `cb_progress_fill` | 纯黑 / 纯白 / `#FF453A` / 纯白 | `res/values/colors.xml` | Cinematic Broadcast 画布、焦点、直播红与进度填充语义色 |
 | `tv_accent` | 解析为 `cb_focus_outline`（纯白） | `res/values/colors.xml` | TV 语义强调名，不承担蓝色语义 |
+| 手机竖屏底部 Dock 几何 | `vod_portrait_dock_height` / `vod_portrait_dock_mode_width` / `vod_portrait_dock_actions_expanded_width` / `vod_portrait_dock_search_touch`：`54` / `136` / `102` / `48 dp`；`vod_portrait_dock_search_start_margin` / `vod_portrait_dock_visual_padding`：`3` / `7 dp` | `res/values/dimens.xml`、`ui/mobile/MobileMainActivity` | 竖屏 Dock 高度、左岛固定宽度、右岛展开宽度与搜索触控宽度；搜索 3 dp 外边距叠加 `bg_home_icon_button` 4 dp inset 与设置 7 dp 视觉内边距相等；横屏与平板布局不引用 |
+| 手机竖屏底部 Dock 留白 | `vod_portrait_dock_bottom_margin` / `vod_portrait_dock_extra_clearance`：`12` / `16 dp`；左右内边距复用 `mobile_home_grid_content_edge` | `res/values/dimens.xml`、`domain/vod/ui/VodPortraitDockPolicy` | 底部悬浮边距与列表底部留白补偿；Dock 左右边缘与直播卡片网格、影视海报网格对齐 |
+| `VodPortraitDockPolicy.EXPAND_DURATION_MS` | `200 ms` | `domain/vod/ui/VodPortraitDockPolicy`、`ui/mobile/MobileMainActivity` | 右岛宽度展开与收起时长，减速曲线；反向打断从当前宽度进度继续 |
+| `SEARCH_REVEAL_START_RATIO` / `searchRevealStartDelayMs()` / `SEARCH_FADE_IN_DURATION_MS` / `SEARCH_FADE_OUT_DURATION_MS` | `0.25` / `50 ms` / `150 ms` / `80 ms` | `domain/vod/ui/VodPortraitDockPolicy`、`ui/mobile/MobileMainActivity` | 搜索图标展开时延（`EXPAND_DURATION_MS × 0.25`）、展开淡入与收起淡出时长；搜索显隐使用独立进度，反向打断从当前 alpha / 位移 / 缩放继续 |
+| `SEARCH_INTERACTIVE_THRESHOLD` | `0.5` | `domain/vod/ui/VodPortraitDockPolicy`、`VodPortraitDockExpandState` | 影视目标下恢复搜索点击、焦点与无障碍暴露的展开进度阈值；收起目标立即关闭 |
+| `SEARCH_TRANSLATION_DP` / `SEARCH_MIN_SCALE` | `10 dp` / `0.85f` | `domain/vod/ui/VodPortraitDockPolicy` | 搜索图标展开位移起点与缩放起点 |
 {#ui-visual-token-table .wide}
 
 ### 央视流本地解密（已落地，参数经真机验证）
@@ -236,6 +242,24 @@ aliases: ["/docs/develop/parameters"]
 | 报告字段口径 | `event=` / `dropped=`；`elapsedMs=` / `durationMs=` / `会话总时长=` | `domain/vod/VodTraceRecorder`、`domain/vod/VodTraceStatus` | 生命周期、重试与成功里程碑导出 `event=`，仅淘汰/失败导出 `dropped=`；事件相对时间为 `elapsedMs`，单次操作耗时为 `durationMs`，会话总时长为最后事件时间减 `t=0` |
 {#vod-trace-param-table .wide}
 
+### 移动端 VOD 观看历史与续播
+
+> 本表来自[移动端 VOD 观看历史与续播]({{< relref "/docs/develop/player/vod-resume-history" >}})的编码落地，归属 `domain/vod/VodWatchHistoryPolicy`、`data/vod/VodWatchHistoryRepository`、`ui/vod/VodPlaybackCoordinator` 与手机端影视视图。
+
+| 参数 / 规则 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| 历史存储结构 | `schemaVersion = 2`；键 `vod_watch_history_v2`、`vod_watch_history_v1`、`vod_watch_history_v1_migrated` | `VodWatchHistoryPolicy`、`VodWatchHistoryRepository` | 位于 `vod_local_library_prefs`；v2 缺失且未迁移时一次性读取 v1，清空后写迁移标记阻止回迁 |
+| 历史容量上限 | `100` 部作品 / 每部作品 `200` 条单集进度 | `VodWatchHistoryPolicy` | 超限按最近播放时间淘汰最旧条目，当前提交的作品与单集保留 |
+| 首屏继续观看数量 | `8` 部作品 | `VodWatchHistoryPolicy`、`VodCatalogPaneController` | 按作品聚合去重后取最近播放的 8 部，横滑展示 |
+| 进度采样周期 | `250 ms` | `ui/vod/VodPlayerActivity` | 播放页读取当前位置与时长并交给 `VodPlaybackCoordinator`，不直接写盘 |
+| 历史落盘防抖 | `1000 ms` | `VodWatchHistoryPolicy.PROGRESS_DEBOUNCE_MS`、`VodPlaybackCoordinator` | 进度提交合并后延迟落盘；暂停、片尾、退出与切集立即 flush；`NOT_HYDRATED` 最多重试 2 次，间隔 `300 ms` |
+| 短播保护阈值 | `5000 ms` | `VodWatchHistoryPolicy.MIN_VALID_PLAYBACK_MS` | 实际播放不足 5 秒时非完播提交不覆盖已有断点或完成态 |
+| 完播判定 | 位置 `>= 95%` 或剩余 `<= 30000 ms` | `VodWatchHistoryPolicy.COMPLETION_RATIO` / `COMPLETION_REMAINING_MS` | 满足任一条件标记已看完；再次续播按已看完规则选择下一集或重播 |
+| 继续观看卡片尺寸 | 宽 `62%` 屏宽、高 `70 dp`；海报 `38 x 57 dp` | `VodWatchHistoryUi`、`res/values/dimens.xml` | 单卡比例与横滑露出下一张卡片，左右边距跟随网格 |
+| 历史行海报尺寸 | `48 x 72 dp` | `res/values/dimens.xml` | 2:3 竖版缩略图，底部贴细进度条 |
+| 历史元数据回填 | 每进程每个 flightKey 最多 `1` 次；TMDB 数字 ID 与 `legacy:<id>` 归一为 `tmdb:<id>` | `VodWatchHistoryRepository`、`VodHostWiring` | 优先查快照，快照不完整再走 TMDB 详情；成功后合并到规范键并落盘，占位标题显示「加载中…」 |
+{#vod-watch-history-param-table .wide}
+
 ### 点播起播看门狗与诊断归因（规划中，未实现）
 
 > 本表为起播超时边界与诊断归因的规划口径，尚未落入当前实现；机制见[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})与[点播数据架构]({{< relref "/docs/develop/data/vod" >}})。落地后按实测校准并原地并入上表。
@@ -275,6 +299,20 @@ aliases: ["/docs/develop/parameters"]
 | 在途请求去重 | `InFlightRequests`，按远端缓存键去重 | `InFlightRequests` | 仅进程内存态，防止并发切集或换源重复拉取同一远端弹幕轨道 |
 | 正式接口门禁 | 不硬编码 `AppSecret` | 审核门禁 | 官方应用审核与客户端凭据安全方案闭环前不发起正式接口请求，避免审核阻塞 |
 {#danmaku-param-table .wide}
+
+### 手机默认首页
+
+> 本表为[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})默认首页的数值与键名基线；默认首页本体已实现，仅「设置备份白名单 12 项」保留为待设置备份合入后单独补齐的规划项。
+
+| 参数项 | 规划设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| 默认首页偏好键 | `default_home_page`，取值 `live`（默认）/ `vod` | `PlayerUiPreferences` / `PlayerUiPreferenceStore` | 持久化于 `livetv_mobile_ui`；未知或非法值安全回退 `live`；枚举 `DefaultHomePage` 为 `LIVE -> "live"`、`VOD -> "vod"` |
+| 有效默认页 | 仅偏好为 `vod` 且 `vodEnabled == true` 时为 `vod`，其余为 `live` | `MobileHomePagePolicy` | TMDB 未配置导致 `vodEnabled == false` 时冷启动静默回退直播，不清空或覆盖底层已存偏好 |
+| 初始页优先级 | 显式起始页 Intent > `savedInstanceState` 恢复页 > 有效默认页 | `MobileHomePagePolicy` | 恢复页或显式页指向影视但门禁关闭时同样回退直播；修改设置返回首页不强行切离当前 Tab；旋转与进程恢复保持原 Tab |
+| 首页返回动作 | `SWITCH_TO_LIVE` / `SWITCH_TO_VOD` / `EXIT` | `MobileHomePagePolicy` | 非有效默认首页按返回切回有效默认首页，有效默认首页按返回放行退出应用 |
+| 设置备份白名单（规划中，待设置备份合入后补齐） | 12 项：`playerUi` 9 项 + `vodMetadata` 3 项；`schemaVersion = 1` | `SettingsBackupCodec` | 新增 `default_home_page`；导入缺该键的旧版 11 项备份不报错、不覆盖现有值，`applicableCount` 只统计实际命中的有效键；当前代码仍为 11 项 |
+| 设置页门禁态 | `VodMetadataConfigStore.isConfigured() == false` 时置灰不可点击，副标题「需先配置 TMDB 数据源」 | `MobileSettingsActivity` / `VodMetadataConfigStore` | 保留底层存储值不清空；数据源保存、清除与备份导入完成后由 `summaryRefreshers` 刷新摘要与可用态 |
+{#mobile-home-page-param-table .wide}
 
 ## 存储边界
 

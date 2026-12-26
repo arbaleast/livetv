@@ -344,6 +344,7 @@ class VodPlayerActivity : AppCompatActivity() {
         com.livetv.android.domain.vod.ui.VodUpNextState(com.livetv.android.domain.vod.ui.VodUpNextPhase.HIDDEN)
     private var upNextAutoAdvanceTriggered: Boolean = false
     private var upNextCardShown: Boolean = false
+    private var initialPlaybackPositionMs: Long? = null
 
     @UnstableApi
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -359,6 +360,7 @@ class VodPlayerActivity : AppCompatActivity() {
         titleLogoUrl = navContext.titleLogoUrl
         logoLoader = VodPosterLoader()
         val selectedRef = navContext.selectedRef
+        initialPlaybackPositionMs = navContext.startPositionMs
         currentIndex = if (selectedRef != null) {
             ordered.indexOfFirst { it.ref == selectedRef }.coerceAtLeast(0)
         } else {
@@ -919,7 +921,13 @@ class VodPlayerActivity : AppCompatActivity() {
 
     private fun playCurrent() {
         if (currentIndex !in ordered.indices) return
-        coordinator.startEpisode(currentIndex)
+        val resumePositionMs = initialPlaybackPositionMs
+        initialPlaybackPositionMs = null
+        if (resumePositionMs == null) {
+            coordinator.startEpisode(currentIndex)
+        } else {
+            coordinator.startEpisode(currentIndex, resumePositionMs)
+        }
         syncHeaderAndTransport()
         chrome.showControls(animate = false)
         render()
@@ -1159,13 +1167,15 @@ class VodPlayerActivity : AppCompatActivity() {
                 ) {
                     val durationRaw = exo.duration
                     val duration = if (durationRaw == C.TIME_UNSET) null else durationRaw
+                    val position = exo.currentPosition.coerceAtLeast(0L)
                     dispatch(
                         VodPlaybackEvent.Progress(
                             sessionGeneration,
-                            exo.currentPosition.coerceAtLeast(0L),
+                            position,
                             duration,
                         ),
                     )
+                    coordinator.onPlaybackProgress(position, duration)
                 }
             }
         }
