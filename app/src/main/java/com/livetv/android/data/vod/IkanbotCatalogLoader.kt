@@ -289,7 +289,7 @@ class IkanbotCatalogLoader(
             }
             is IkanbotDetailResult.Success -> {
                 val detail = result.detail
-                when (val resolved = loadResolve(detail.videoId, detail.mType, allowHalfOpenProbe)) {
+                when (val resolved = loadResolveWithFallback(detail.videoId, detail.mType, allowHalfOpenProbe)) {
                     is IkanbotResolveParseResult.Failure -> VodDetailResult.Success(
                         VodWorkDetail(
                             siteKey = IkanbotSiteProfile.SITE_KEY,
@@ -389,7 +389,7 @@ class IkanbotCatalogLoader(
         return try {
             val fresh = when (val detail = loadPlayDetail(videoId, allowHalfOpenProbe)) {
                 is IkanbotDetailResult.Failure -> IkanbotResolveParseResult.Failure(detail.error)
-                is IkanbotDetailResult.Success -> loadResolve(videoId, detail.detail.mType, allowHalfOpenProbe)
+                is IkanbotDetailResult.Success -> loadResolveWithFallback(videoId, detail.detail.mType, allowHalfOpenProbe)
             }
             if (fresh is IkanbotResolveParseResult.Success) {
                 putCachedResolve(videoId, fresh)
@@ -402,6 +402,36 @@ class IkanbotCatalogLoader(
         } finally {
             inFlightSources.remove(videoId, created)
         }
+    }
+
+    /**
+     * 受限 mtype 探测：
+     * - 页面已提取标准值 `1` 或 `2` 时仅发 1 次 `getResN`（零额外请求）；
+     * - 缺失或非 `1/2` 正整数（如 `3`/`4`）时，最多按 `2 -> 1` 探测 2 次，且每次前检查取消信号。
+     */
+    private fun loadResolveWithFallback(
+        videoId: String,
+        parsedMType: Int?,
+        allowHalfOpenProbe: Boolean,
+    ): IkanbotResolveParseResult {
+        if (parsedMType == 1 || parsedMType == 2) {
+            return loadResolve(videoId, parsedMType, allowHalfOpenProbe)
+        }
+        val candidates = listOf(2, 1)
+        var lastResult: IkanbotResolveParseResult? = null
+        for (candidate in candidates) {
+            if (com.livetv.android.domain.vod.VodControlCancellation.isCancelled()) {
+                return IkanbotResolveParseResult.Failure(VodSiteError.NetworkUnavailable)
+            }
+            val attempt = loadResolve(videoId, candidate, allowHalfOpenProbe)
+            if (attempt is IkanbotResolveParseResult.Success && attempt.groups.isNotEmpty()) {
+                return attempt
+            }
+            lastResult = attempt
+        }
+        return lastResult ?: IkanbotResolveParseResult.Failure(
+            VodSiteError.ContractMismatch(VodRequestStage.RESOLVE, "detail_resolve_empty_mtype_fallback"),
+        )
     }
 
     private fun toPageResult(result: IkanbotCatalogLoadResult): VodPageResult =

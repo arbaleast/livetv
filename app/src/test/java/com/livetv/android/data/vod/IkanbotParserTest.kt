@@ -132,10 +132,9 @@ class IkanbotParserTest {
         val missing = IkanbotParser.parsePlayDetail(
             fixture("play_detail_missing_mtype.html"),
             "tv-2001",
-        ) as IkanbotDetailResult.Failure
-        val error = missing.error as VodSiteError.ContractMismatch
-        assertEquals(VodRequestStage.DETAIL, error.stage)
-        assertEquals("mtype", error.missingField)
+        ) as IkanbotDetailResult.Success
+        assertEquals("tv-2001", missing.detail.videoId)
+        assertNull(missing.detail.mType)
 
         val mismatched = IkanbotParser.parsePlayDetail(
             fixture("play_detail_movie.html"),

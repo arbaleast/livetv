@@ -46,7 +46,7 @@ data class IkanbotCatalogPage(
 
 data class IkanbotPlayDetail(
     val videoId: String,
-    val mType: Int,
+    val mType: Int?,
     val title: String,
     val eToken: String,
 ) {
@@ -363,10 +363,9 @@ object IkanbotParser {
         }
 
         val mTypeRaw = field("mtype")
-        val mType = mTypeRaw?.toIntOrNull()?.takeIf { it == 1 || it == 2 }
-            ?: return IkanbotDetailResult.Failure(
-                VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "mtype"),
-            )
+        val mType = mTypeRaw?.toIntOrNull()?.takeIf { it > 0 }
+            ?: Regex("""\bmtype\s*[:=]\s*['"]?(\d+)""", RegexOption.IGNORE_CASE)
+                .find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
 
         val title = field("article_title")
             ?: return IkanbotDetailResult.Failure(

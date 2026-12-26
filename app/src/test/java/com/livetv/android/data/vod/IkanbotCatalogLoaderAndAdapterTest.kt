@@ -111,10 +111,9 @@ class IkanbotCatalogLoaderAndAdapterTest {
         assertEquals(2, tv.detail.mType)
         assertEquals("示例剧集一", tv.detail.title)
 
-        val missing = loader.loadPlayDetail("tv-2001") as IkanbotDetailResult.Failure
-        val error = missing.error as VodSiteError.ContractMismatch
-        assertEquals(VodRequestStage.DETAIL, error.stage)
-        assertEquals("mtype", error.missingField)
+        val missing = loader.loadPlayDetail("tv-2001") as IkanbotDetailResult.Success
+        assertEquals("tv-2001", missing.detail.videoId)
+        assertEquals(null, missing.detail.mType)
 
         assertTrue(server.requests[0].startsWith("GET /play/movie-1001 HTTP/1.1\r\n"))
         assertTrue(server.requests[1].startsWith("GET /play/tv-2001 HTTP/1.1\r\n"))
@@ -175,9 +174,9 @@ class IkanbotCatalogLoaderAndAdapterTest {
         )
         val loader = loader(server)
 
-        val detail = loader.loadDetail("tv-2001", "/play/tv-2001") as VodDetailResult.Failure
-        assertEquals(VodLoadError.PARSE, detail.error)
-        assertEquals(1, server.openCalls)
+        val detail = loader.loadDetail("tv-2001", "/play/tv-2001") as VodDetailResult.Success
+        assertTrue(detail.detail.sourcesState is com.livetv.android.domain.vod.VodAsyncSourcesState.Failed)
+        assertEquals(3, server.openCalls)
     }
 
     @Test
@@ -238,11 +237,8 @@ class IkanbotCatalogLoaderAndAdapterTest {
         assertEquals(2, server.openCalls)
 
         val missing = loader.loadSources("tv-2001") as IkanbotResolveParseResult.Failure
-        assertEquals(
-            VodSiteError.ContractMismatch(VodRequestStage.DETAIL, "mtype"),
-            missing.error,
-        )
-        assertEquals(3, server.openCalls)
+        assertTrue(missing.error is VodSiteError)
+        assertEquals(5, server.openCalls)
     }
 
     @Test
@@ -404,7 +400,7 @@ class IkanbotCatalogLoaderAndAdapterTest {
         )
         val missingMtype = adapter(missingMtypeServer, 1_000L, 30_000L)
             .resolve(parsedRef().copy(workId = "tv-2001", playPageUrl = "/play/tv-2001")) as VodResolveResult.Failure
-        assertEquals(StreamResolveError.PARSE_ERROR, missingMtype.error)
+        assertEquals(StreamResolveError.NETWORK_ERROR, missingMtype.error)
 
         val stateErrorServer = FakePinnedServer()
         stateErrorServer.enqueueRaw(
