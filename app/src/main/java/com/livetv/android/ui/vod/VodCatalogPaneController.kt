@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.SimpleItemAnimator
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
 import com.livetv.android.R
@@ -485,6 +486,8 @@ class VodCatalogPaneController(
             spanCount = spanCount,
         )
         pageBinding.vodWorkRecycler.layoutManager = layoutManager
+        // 海报局部刷新只更新图片内容，关闭 change animation 避免切 Tab / 返回时卡片亮度跳变。
+        (pageBinding.vodWorkRecycler.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
         pageBinding.vodWorkRecycler.adapter = concatAdapter
         pageBinding.vodWorkRecycler.setPadding(
             pageBinding.vodWorkRecycler.paddingLeft,
@@ -736,7 +739,7 @@ class VodCatalogPaneController(
             itemCount = holder.adapter.itemCount,
         ) ?: return
         val refreshedCount = range.last - range.first + 1
-        holder.adapter.notifyItemRangeChanged(range.first, refreshedCount)
+        holder.adapter.notifyItemRangeChanged(range.first, refreshedCount, VodWorkAdapter.PAYLOAD_REFRESH_POSTER)
         Log.i("VodNavPerf", "poster_visible_refill reason=$reason refreshed=$refreshedCount")
         recycler.doOnNextLayout {
             val stats = posterLoader.queueStats()

@@ -40,11 +40,20 @@ class VodWorkAdapter(
         return WorkHolder(binding)
     }
 
-    override fun onBindViewHolder(holder: WorkHolder, position: Int) =
+    override fun onBindViewHolder(holder: WorkHolder, position: Int) {
         holder.bind(getItem(position))
+    }
+
+    override fun onBindViewHolder(holder: WorkHolder, position: Int, payloads: MutableList<Any>) {
+        if (isPosterRefreshOnly(payloads)) {
+            holder.bindPoster(getItem(position))
+        } else {
+            holder.bind(getItem(position))
+        }
+    }
 
     override fun onViewRecycled(holder: WorkHolder) {
-        posterLoader.cancel(holder.binding.vodWorkPoster)
+        posterLoader.reset(holder.binding.vodWorkPoster)
         holder.binding.vodWorkPoster.setImageResource(R.drawable.vod_poster_placeholder)
     }
 
@@ -62,20 +71,7 @@ class VodWorkAdapter(
             binding.vodWorkSubtitle.visibility = if (hasSubtitle) View.VISIBLE else View.GONE
             binding.vodWorkSubtitle.text = work.subtitle
 
-            val targetW = posterTargetWidthPx
-            if (postersEnabled) {
-                posterLoader.load(
-                    siteKey = work.siteKey,
-                    url = work.posterUrl,
-                    view = binding.vodWorkPoster,
-                    targetWidthPx = targetW,
-                    targetHeightPx = targetW * 3 / 2,
-                    memoryOnly = memoryOnlyPosterLoads,
-                )
-            } else {
-                posterLoader.cancel(binding.vodWorkPoster)
-                binding.vodWorkPoster.setImageResource(R.drawable.vod_poster_placeholder)
-            }
+            bindPoster(work)
             binding.root.setOnClickListener {
                 val pos = bindingAdapterPosition
                 if (pos != RecyclerView.NO_POSITION) {
@@ -83,5 +79,42 @@ class VodWorkAdapter(
                 }
             }
         }
+
+        /** 仅刷新海报：不重绑文本、角标与点击监听，由复用策略决定跳过 / 保图 / 重置。 */
+        fun bindPoster(work: VodWorkSummary) {
+            val poster = binding.vodWorkPoster
+            if (!postersEnabled) {
+                posterLoader.reset(poster)
+                poster.setImageResource(R.drawable.vod_poster_placeholder)
+                return
+            }
+            val targetW = posterTargetWidthPx
+            val targetH = targetW * 3 / 2
+            val action = VodPosterReusePolicy.decide(
+                state = posterLoader.targetState(poster),
+                siteKey = work.siteKey,
+                url = work.posterUrl,
+                targetWidthPx = targetW,
+                targetHeightPx = targetH,
+            )
+            if (action == VodPosterReuseAction.SKIP) return
+            posterLoader.load(
+                siteKey = work.siteKey,
+                url = work.posterUrl,
+                view = poster,
+                targetWidthPx = targetW,
+                targetHeightPx = targetH,
+                keepExistingDrawable = action == VodPosterReuseAction.LOAD_KEEP_EXISTING,
+                memoryOnly = memoryOnlyPosterLoads,
+            )
+        }
+    }
+
+    companion object {
+        const val PAYLOAD_REFRESH_POSTER = "vod_refresh_poster"
+
+        /** 仅携带海报局部刷新 payload 时才走轻量绑定，避免触发文本 / 监听全量重绑。 */
+        internal fun isPosterRefreshOnly(payloads: List<Any>): Boolean =
+            payloads.isNotEmpty() && payloads.all { it == PAYLOAD_REFRESH_POSTER }
     }
 }

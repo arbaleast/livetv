@@ -41,6 +41,49 @@ data class VodPosterQueueStats(
     val queued: Int,
 )
 
+/** 单张海报 ImageView 当前绑定目标快照（用于列表复用判定，不暴露内部 Token）。 */
+data class VodPosterTargetState(
+    val siteKey: String,
+    val url: String,
+    val targetWidthPx: Int,
+    val targetHeightPx: Int,
+    val displayed: Boolean,
+)
+
+/** 列表复用时的海报加载动作。 */
+internal enum class VodPosterReuseAction {
+    SKIP,
+    LOAD_KEEP_EXISTING,
+    LOAD_RESET,
+}
+
+/**
+ * 海报目标复用策略：
+ * - 同站点 / 同 URL / 同尺寸且已成功展示：跳过重复加载，保持当前 Drawable；
+ * - 同目标但尚未展示（在途、被取消或仅内存未命中）：重新加载时保留当前 Drawable，避免占位闪烁；
+ * - 目标不同（卡片复用为新作品或尺寸变化）：必须重置占位图后再加载，严禁串图。
+ */
+internal object VodPosterReusePolicy {
+    fun decide(
+        state: VodPosterTargetState?,
+        siteKey: String,
+        url: String,
+        targetWidthPx: Int,
+        targetHeightPx: Int,
+    ): VodPosterReuseAction {
+        val sameTarget = state != null &&
+            state.siteKey == siteKey &&
+            state.url == url &&
+            state.targetWidthPx == targetWidthPx &&
+            state.targetHeightPx == targetHeightPx
+        return when {
+            !sameTarget -> VodPosterReuseAction.LOAD_RESET
+            state?.displayed == true -> VodPosterReuseAction.SKIP
+            else -> VodPosterReuseAction.LOAD_KEEP_EXISTING
+        }
+    }
+}
+
 /**
  * 纯 Kotlin 字节级 single-flight 与引用计数真取消调度核心（无 Android 依赖，便于纯 JVM 单测）。
  */
@@ -296,7 +339,14 @@ class VodPosterLoader(
     private val main: Handler = Handler(Looper.getMainLooper()),
     private val placeholderRes: Int = R.drawable.vod_poster_placeholder,
 ) {
-    private data class Token(val id: Long)
+    private class ViewState(
+        val siteKey: String,
+        val url: String,
+        val targetWidthPx: Int,
+        val targetHeightPx: Int,
+        var tokenId: Long = 0L,
+        var displayed: Boolean = false,
+    )
 
     private val scopeId: Long = scopeSeq.incrementAndGet()
 
@@ -330,14 +380,27 @@ class VodPosterLoader(
         onResultWithSource: ((Boolean, VodPosterSource) -> Unit)? = null,
         onResult: ((Boolean) -> Unit)? = null,
     ) {
-        val previous = view.tag as? Token
-        if (previous != null) {
-            sharedCoordinator?.cancelToken(previous.id)
+        val previous = view.tag as? ViewState
+        if (previous != null && previous.tokenId != 0L) {
+            sharedCoordinator?.cancelToken(previous.tokenId)
         }
-        val token = Token(tokenSeq.incrementAndGet())
-        view.setTag(token)
+        val sameTarget = previous != null &&
+            previous.siteKey == siteKey &&
+            previous.url == url &&
+            previous.targetWidthPx == targetWidthPx &&
+            previous.targetHeightPx == targetHeightPx
+        val state = if (sameTarget && previous != null) {
+            previous
+        } else {
+            ViewState(siteKey, url, targetWidthPx, targetHeightPx)
+        }
+        val tokenId = tokenSeq.incrementAndGet()
+        state.tokenId = tokenId
+        state.displayed = false
+        view.tag = state
         if (url.isBlank() || !VodUrlSafetyPolicy.isAllowed(url)) {
             if (!keepExistingDrawable) view.setImageResource(placeholderRes)
+            state.tokenId = 0L
             onResult?.invoke(false)
             onResultWithSource?.invoke(false, VodPosterSource.NONE)
             return
@@ -348,6 +411,8 @@ class VodPosterLoader(
         val cached = caches.memory.get(memKey)
         if (cached != null && !cached.isRecycled) {
             view.setImageBitmap(cached)
+            state.displayed = true
+            state.tokenId = 0L
             onResult?.invoke(true)
             onResultWithSource?.invoke(true, VodPosterSource.MEM)
             return
@@ -357,27 +422,30 @@ class VodPosterLoader(
         }
         if (memoryOnly) {
             // 滚动惯性期间未命中内存的卡片保留占位并解除旧订阅，等滚动静止后按可见区间补齐。
-            view.setTag(null)
+            state.tokenId = 0L
             onResult?.invoke(false)
             onResultWithSource?.invoke(false, VodPosterSource.NONE)
             return
         }
         val coordinator = getOrCreateCoordinator(caches, main)
         coordinator.submit(
-            tokenId = token.id,
+            tokenId = tokenId,
             scopeId = scopeId,
             cacheKey = cacheKey,
             url = url,
             targetWidthPx = targetWidthPx,
             targetHeightPx = targetHeightPx,
         ) { bitmap, source ->
-            if (view.tag === token) {
+            if (view.tag === state && state.tokenId == tokenId) {
                 if (bitmap != null) {
                     view.setImageBitmap(bitmap)
+                    state.displayed = true
+                    state.tokenId = 0L
                     onResult?.invoke(true)
                     onResultWithSource?.invoke(true, source)
                 } else {
                     if (!keepExistingDrawable) view.setImageResource(placeholderRes)
+                    state.tokenId = 0L
                     onResult?.invoke(false)
                     onResultWithSource?.invoke(false, VodPosterSource.NONE)
                 }
@@ -385,12 +453,25 @@ class VodPosterLoader(
         }
     }
 
-    /** 列表项离屏 / 复用时移除订阅，订阅归零时真正中止底层请求。 */
+    /** 当前 ImageView 上已绑定的海报目标（URL / 尺寸 / 是否已展示），供列表刷新判定复用。 */
+    fun targetState(view: ImageView): VodPosterTargetState? {
+        val state = view.tag as? ViewState ?: return null
+        return VodPosterTargetState(
+            siteKey = state.siteKey,
+            url = state.url,
+            targetWidthPx = state.targetWidthPx,
+            targetHeightPx = state.targetHeightPx,
+            displayed = state.displayed,
+        )
+    }
+
+    /** 列表项离屏 / 暂停时移除订阅，保留目标标记与当前 Drawable 供返回后无闪烁复用。 */
     fun cancel(view: ImageView): VodPosterCancelStats {
-        val token = view.tag as? Token
-        view.setTag(null)
-        val stats = if (token != null) {
-            sharedCoordinator?.cancelToken(token.id) ?: VodPosterCancelStats(0, 0)
+        val state = view.tag as? ViewState
+        val tokenId = state?.tokenId ?: 0L
+        state?.tokenId = 0L
+        val stats = if (tokenId != 0L) {
+            sharedCoordinator?.cancelToken(tokenId) ?: VodPosterCancelStats(0, 0)
         } else {
             VodPosterCancelStats(0, 0)
         }
@@ -401,6 +482,12 @@ class VodPosterLoader(
             )
         }
         return stats
+    }
+
+    /** 列表项回收时取消订阅并清空目标标记，防止复用为新作品时被误判为同图。 */
+    fun reset(view: ImageView) {
+        cancel(view)
+        view.tag = null
     }
 
     /** 暂停或销毁当前页面 Scope 的所有海报请求（可保活 [keepUrl] 给 L2 合并）。 */

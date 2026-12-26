@@ -79,8 +79,16 @@ class VodCatalogTabLoadBudgetGuardTest {
             controller.contains("SCROLL_STATE_FLING"),
         )
         assertTrue(
-            "可见区补齐必须是局部 notifyItemRangeChanged",
-            controller.contains("notifyItemRangeChanged(range.first, refreshedCount)"),
+            "可见区补齐必须是携带海报 payload 的局部 notifyItemRangeChanged",
+            controller.contains(
+                "notifyItemRangeChanged(range.first, refreshedCount, VodWorkAdapter.PAYLOAD_REFRESH_POSTER)",
+            ),
+        )
+        assertTrue(
+            "局部刷新必须关闭 change animation，避免声明期亮度跳变",
+            controller.contains(
+                "(pageBinding.vodWorkRecycler.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false",
+            ),
         )
         assertFalse(
             "分类切页禁止全量 notifyItemRangeChanged(0, itemCount)",
