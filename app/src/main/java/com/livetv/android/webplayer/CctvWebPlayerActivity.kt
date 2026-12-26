@@ -1,6 +1,5 @@
 package com.livetv.android.webplayer
 
-import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -8,10 +7,8 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioManager
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.util.Rational
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -41,6 +38,7 @@ import com.livetv.android.domain.model.Channel
 import com.livetv.android.domain.model.ChannelCategory
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.mobile.ChromeBackAction
+import com.livetv.android.ui.mobile.CctvWebPipController
 import com.livetv.android.ui.mobile.LoadStage
 import com.livetv.android.ui.mobile.LoadingCategoryResolver
 import com.livetv.android.ui.mobile.MobileLoadingScene
@@ -49,9 +47,9 @@ import com.livetv.android.ui.mobile.MobileNativePlayerActivity
 import com.livetv.android.ui.mobile.MobilePlayerChromeController
 import com.livetv.android.ui.mobile.MobilePlayerLoadingOverlay
 import com.livetv.android.ui.shared.PlayerTransitionHelper
+import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.ui.mobile.PlayerChromeCapabilities
-import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.player.NativePlayerHostActivity
 
 /**
@@ -67,7 +65,7 @@ import com.livetv.android.ui.player.NativePlayerHostActivity
  * 分层（阶段三重构）：
  * - [CctvWebEngine]：WebView 实例、页面生命周期、代际门控、首帧轮询、1-Slot 预热池、资源拦截链；
  * - [CrossEngineSwitchCoordinator]：CCTV → MGTV/IPTV 跨引擎尾帧交接；
- * - 本类只保留壳层编排：外框挂载与显示、遮罩/撤幕视觉、收藏/横竖屏/重试入口、亮度手势、PiP、目录加载。
+ * - 本类只保留壳层编排：外框挂载与显示、遮罩/撤幕视觉、收藏/横竖屏/重试入口、亮度手势、目录加载；PiP 编排见 [CctvWebPipController]。
  *
  * 边界约束：
  * - 只注入 [CctvWebViewportFocusScript] 静态常量（由引擎执行），不模拟点击、不改播放状态；
@@ -86,6 +84,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
     private lateinit var gestureController: CctvWebGestureController
     private lateinit var engine: CctvWebEngine
     private lateinit var coordinator: CrossEngineSwitchCoordinator
+    private lateinit var pip: CctvWebPipController
 
     private val generations = CctvWebSwitchGeneration()
     private val app: LiveTvApplication get() = application as LiveTvApplication
@@ -93,7 +92,6 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
 
     private var categories: List<ChannelCategory> = emptyList()
     private var nativeControlsVisible = false
-    private var supportsPip = false
     private var switchingEngine = false
 
     private val backCallback = object : OnBackPressedCallback(true) {
@@ -120,7 +118,6 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
             WebView.setWebContentsDebuggingEnabled(true)
         }
 
-        supportsPip = PlayerTransitionHelper.supportsPictureInPicture(this)
         PlayerTransitionHelper.applyIncomingNoTransitionIfNeeded(this, intent)
         PlayerTransitionHelper.registerActiveMobilePlayer(this) { dismissForOtherEngine() }
         PlayerTransitionHelper.applyInitialOrientation(this, isTvDevice = false, intent = intent) { requestedOrientation = it }
@@ -180,6 +177,19 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         )
         root.addView(touchContainer, matchParent())
         mountChrome()
+        pip = CctvWebPipController(
+            activity = this,
+            engine = engine,
+            chrome = chrome,
+            nativeControlsVisible = { nativeControlsVisible },
+            switchingEngine = { switchingEngine },
+            logSink = { logSink },
+            onExitPip = {
+                applyImmersive()
+                ViewCompat.requestApplyInsets(root)
+            },
+        )
+        chrome.setPipButtonVisible(pip.supportsPip)
         loadingOverlay = MobilePlayerLoadingOverlay(
             context = this,
             parentRoot = root,
@@ -246,7 +256,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         switchingEngine = false
         engine.onHostResume()
         applyImmersive()
-        updateAutoPipParams()
+        pip.updateAutoPipParams()
     }
 
     override fun onPause() {
@@ -313,9 +323,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!isInPictureInPictureMode && canEnterPipNow()) {
-            enterPipIfEligible(fromUserAction = false)
-        }
+        pip.onUserLeaveHint()
     }
 
     override fun onPictureInPictureModeChanged(
@@ -323,25 +331,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         newConfig: Configuration,
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        if (isInPictureInPictureMode) {
-            logSink.i(LogTag.CCTV_WEB) { "entered picture-in-picture mode" }
-            engine.onEnterPip()
-            chrome.setPictureInPictureMode(true)
-            if (nativeControlsVisible) {
-                // 小窗期间临时隐藏官方网页控件避免遮挡视频（不改写持久化偏好）
-                engine.hideNativeControlsInPage()
-            }
-        } else {
-            logSink.i(LogTag.CCTV_WEB) { "exited picture-in-picture mode" }
-            chrome.setPictureInPictureMode(false)
-            if (nativeControlsVisible && !isFinishing && !isDestroyed) {
-                engine.showNativeControlsInPage()
-                chrome.setWebNativeControlsVisible(true)
-            }
-            applyImmersive()
-            ViewCompat.requestApplyInsets(root)
-            updateAutoPipParams()
-        }
+        pip.onPictureInPictureModeChanged(isInPictureInPictureMode)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -384,14 +374,13 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
                     gestureController.isScreenLocked = locked
                 }
                 override fun onToggleWebControls() = toggleNativeControls()
-                override fun onEnterPip() = enterPipIfEligible(fromUserAction = true)
+                override fun onEnterPip() = pip.enterPipIfEligible(fromUserAction = true)
             },
             initialPlaying = false,
         )
         chrome.setTitle(engine.currentChannelName)
         chrome.setCatalog(categories, engine.currentChannelId)
         chrome.setWebNativeControlsVisible(nativeControlsVisible)
-        chrome.setPipButtonVisible(supportsPip)
         gestureController.onVerticalAdjustmentStarted = { chrome.hideControls() }
         updateFavoriteUi()
     }
@@ -583,60 +572,6 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
         chrome.setWebNativeControlsVisible(nativeControls)
     }
 
-    // ---------------- 画中画 ----------------
-
-    private fun canEnterPipNow(): Boolean = PlayerTransitionAndPipPolicy.canEnterPip(
-        isTvDevice = false,
-        supportsPipFeature = supportsPip,
-        isSwitchingEngine = switchingEngine,
-        isErrorState = engine.hasLoadFailure,
-        isPlaybackReady = engine.isPlaying,
-        isFinishingOrDestroyed = isFinishing || isDestroyed,
-    )
-
-    private fun buildPipParams(): PictureInPictureParams {
-        val ratio = PlayerTransitionAndPipPolicy.resolvePipAspectRatio(16, 9)
-        val builder = PictureInPictureParams.Builder()
-            .setAspectRatio(Rational(ratio.numerator, ratio.denominator))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setSeamlessResizeEnabled(true)
-            builder.setAutoEnterEnabled(canEnterPipNow())
-        }
-        return builder.build()
-    }
-
-    private fun updateAutoPipParams() {
-        if (!supportsPip || isFinishing || isDestroyed) return
-        runCatching { setPictureInPictureParams(buildPipParams()) }
-    }
-
-    private fun enterPipIfEligible(fromUserAction: Boolean) {
-        if (!supportsPip) {
-            if (fromUserAction) {
-                Toast.makeText(this, R.string.player_pip_unsupported, Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-        if (!canEnterPipNow()) {
-            if (fromUserAction) {
-                chrome.showHudText(getString(R.string.player_pip_not_ready))
-            }
-            return
-        }
-        chrome.setPictureInPictureMode(true)
-        if (nativeControlsVisible) {
-            engine.hideNativeControlsInPage()
-        }
-        val entered = runCatching { enterPictureInPictureMode(buildPipParams()) }.getOrDefault(false)
-        if (!entered) {
-            chrome.setPictureInPictureMode(false)
-            if (nativeControlsVisible) {
-                engine.showNativeControlsInPage()
-                chrome.setWebNativeControlsVisible(true)
-            }
-        }
-    }
-
     // ---------------- CctvWebEngine.Host ----------------
 
     override fun container(): ViewGroup? = if (::touchContainer.isInitialized) touchContainer else null
@@ -651,7 +586,7 @@ class CctvWebPlayerActivity : AppCompatActivity(), CctvWebEngine.Host, CrossEngi
     override fun decorHeight(): Int = window?.decorView?.height ?: 0
     override fun onGestureRevealed() { gestureController.isRevealed = true }
     override fun onRevealWithoutPlayback() { chrome.showControls(animate = true) }
-    override fun onPipParamsInvalidated() { updateAutoPipParams() }
+    override fun onPipParamsInvalidated() { if (::pip.isInitialized) pip.updateAutoPipParams() }
     override fun hideChromeError() { chrome.hideError() }
     override fun dismissChromeImmediately() { chrome.dismissAllImmediately() }
     override fun dismissAllImmediately() { chrome.dismissAllImmediately() }

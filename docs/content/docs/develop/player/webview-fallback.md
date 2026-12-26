@@ -43,7 +43,7 @@ CCTV 1–17 直播（`cctv:` 前缀）双端默认走原生 Media3 播放，由 
 | 每次切台重新加载 | 核心脚本体积大，切台要等数秒白屏 |
 | 引擎间交接不干净 | 切回原生频道时黑屏闪烁，极端情况旧网页与 ExoPlayer 同时出声（双音轨） |
 
-`webplayer/` 是带独立播放引擎的功能包：`CctvWebPlayerActivity` 承担 Activity 宿主与资源生命周期，`CctvWebEngine` 管理 WebView 加载、内存 LRU 缓存与预热保活，`CctvWebSwitchPolicy` 等承担切台策略，`CrossEngineSwitchCoordinator` 与 `ui/mobile/`、`ui/shared/` 协作完成原生 Media3 与 WebView 的跨引擎交接。
+`webplayer/` 是带独立播放引擎的功能包：`CctvWebPlayerActivity` 承担 Activity 宿主与资源生命周期，画中画准入、参数刷新与进出小窗编排由 `ui/mobile/` 下的 `CctvWebPipController` 承担，`CctvWebEngine` 管理 WebView 加载、内存 LRU 缓存与预热保活，`CctvWebSwitchPolicy` 等承担切台策略，`CrossEngineSwitchCoordinator` 与 `ui/mobile/`、`ui/shared/` 协作完成原生 Media3 与 WebView 的跨引擎交接。
 
 ## 3. 消除页面干扰：先隔离，再聚焦
 
