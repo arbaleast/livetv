@@ -53,19 +53,7 @@ class VodUiReducerTest {
     )
 
     // ------------------------------------------------------------------
-    // 1. 入口隐藏策略
-    // ------------------------------------------------------------------
-    @Test
-    fun `entry stays hidden without validated profile or explicit opt in`() {
-        assertEquals(VodEntryVisibility.HIDDEN, VodEntryVisibilityPolicy.resolve(false, false))
-        assertEquals(VodEntryVisibility.HIDDEN, VodEntryVisibilityPolicy.resolve(true, false))
-        assertEquals(VodEntryVisibility.HIDDEN, VodEntryVisibilityPolicy.resolve(false, true))
-        assertEquals(VodEntryVisibility.VISIBLE, VodEntryVisibilityPolicy.resolve(true, true))
-        assertEquals(VodEntryVisibility.HIDDEN, VodEntryVisibilityPolicy.resolveProduction())
-    }
-
-    // ------------------------------------------------------------------
-    // 2. L1 五态完整流转与边界
+    // 1. L1 五态完整流转与边界
     // ------------------------------------------------------------------
     @Test
     fun `L1 first loading when no snapshot and home in flight`() {

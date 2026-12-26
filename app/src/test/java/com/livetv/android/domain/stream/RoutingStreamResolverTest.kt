@@ -15,7 +15,6 @@ class RoutingStreamResolverTest {
     private val mgtvResolverCalls = mutableListOf<Channel>()
     private val fallbackResolverCalls = mutableListOf<Channel>()
     private val cctvResolverCalls = mutableListOf<Channel>()
-    private val cctv4kVodResolverCalls = mutableListOf<Channel>()
 
     private val mgtvResolver = object : StreamResolver {
         override fun resolve(channel: Channel, preferredDefinition: String?): StreamResolveResult {
@@ -51,23 +50,10 @@ class RoutingStreamResolverTest {
         }
     }
 
-    private val cctv4kVodResolver = object : StreamResolver {
-        override fun resolve(channel: Channel, preferredDefinition: String?): StreamResolveResult {
-            cctv4kVodResolverCalls += channel
-            return StreamResolveResult.Success(
-                ResolvedStream(
-                    url = "https://cdn.example.invalid/cctv4k/index.m3u8",
-                    mimeType = StreamTypeDetector.MIME_HLS,
-                ),
-            )
-        }
-    }
-
     private val router = RoutingStreamResolver(
         mgtvResolver = mgtvResolver,
         fallbackResolver = fallbackResolver,
         cctvResolver = cctvResolver,
-        cctv4kVodResolver = cctv4kVodResolver,
     )
 
     @Test
@@ -111,7 +97,6 @@ class RoutingStreamResolverTest {
         val result = router.resolve(channel, null)
 
         assertTrue(RoutingStreamResolver.isCctvWebViewFallback(channel.id))
-        assertTrue(cctv4kVodResolverCalls.isEmpty())
         assertTrue(cctvResolverCalls.isEmpty())
         assertEquals(1, fallbackResolverCalls.size)
         assertTrue(result is StreamResolveResult.Failure)

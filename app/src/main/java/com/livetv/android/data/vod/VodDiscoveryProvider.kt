@@ -100,16 +100,6 @@ interface VodDiscoveryProvider {
     ): VodDiscoveryResult<VodSeason>
 }
 
-/** 可选豆瓣元数据适配器接口；默认不把未经许可的抓取作为强依赖。 */
-interface DoubanMetadataAdapter {
-    fun fetchSupplement(tmdbId: String, titleHint: String?): VodMetadataSource?
-}
-
-/** 默认空实现：未启用豆瓣适配时返回 null，TMDB 独立降级正常工作。 */
-object NoOpDoubanMetadataAdapter : DoubanMetadataAdapter {
-    override fun fetchSupplement(tmdbId: String, titleHint: String?): VodMetadataSource? = null
-}
-
 /**
  * 基于 [PinnedHttp1ControlClient] 的 TMDB 元数据客户端（支持持久化 SWR 与并发刷新合并）。
  *
@@ -122,7 +112,6 @@ class TmdbMetadataClient(
     private val configStore: VodMetadataConfigStore,
     private val diskCache: VodMetadataDiskCache? = null,
     private val httpClient: PinnedHttp1ControlClient = PinnedHttp1ControlClient(),
-    private val doubanAdapter: DoubanMetadataAdapter = NoOpDoubanMetadataAdapter,
     private val backgroundExecutor: Executor = DEFAULT_REFRESH_EXECUTOR,
     private val logSink: LogSink = NoOpLogSink,
 ) : VodDiscoveryProvider {
@@ -608,8 +597,7 @@ class TmdbMetadataClient(
     private fun parseDetail(obj: JSONObject, mediaType: String, tmdbId: String): VodDiscoveryDetail {
         val imageBase = configStore.effectiveImageBaseUrl()
         val tmdbSource = toMetadataSource(obj, mediaType, imageBase)
-        val doubanSupplement = doubanAdapter.fetchSupplement(tmdbId, tmdbSource.titleZh)
-        val merged = VodMetadataMerger.merge(tmdbSource, doubanSupplement)
+        val merged = VodMetadataMerger.merge(tmdbSource, null)
             ?: throw IllegalArgumentException("missing title in tmdb detail")
         val seasons = mutableListOf<VodSeason>()
         val seasonsArr = obj.optJSONArray("seasons")

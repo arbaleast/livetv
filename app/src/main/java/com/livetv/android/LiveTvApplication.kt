@@ -10,7 +10,6 @@ import com.livetv.android.data.cctv.CctvChannelCatalog
 import com.livetv.android.data.cctv.CctvDnHttpClient
 import com.livetv.android.data.cctv.CctvDnStreamResolver
 import com.livetv.android.data.cctv.CctvEpgRepository
-import com.livetv.android.data.cctv.CctvVod4kResolver
 import com.livetv.android.data.cctv.CctvEpgStore
 import com.livetv.android.data.cctv.FaultInjectingCctvEpgFetcher
 import com.livetv.android.data.cctv.HttpCctvEpgFetcher
@@ -154,9 +153,8 @@ class LiveTvApplication : Application() {
      * 全局播放会话解析器。
      *
      * - `mgtv:` 前缀频道：走 [MgtvStreamResolver]；
-     * - `cctv:cctv4k` 点播轮播：走 [CctvVod4kResolver]（纯 HTTP 换流、原生 ExoPlayer）；
      * - `cctv:` 且为 cctv1–cctv17 直播：走 [CctvDnStreamResolver]（本地 VDN 鉴权换明文 HLS）；
-     * - 其余（未来静态地址）：走 [StaticStreamResolver]。
+     * - 其余（`cctv4k`/`cctv8k` 交由手机端 WebView，静态地址走 [StaticStreamResolver]）。
      *
      * 路由顺序固定：mgtv → cctv4k → cctv 直播 → fallback；cctv4k 优先命中点播解析器，
      * 绝不落入负责直播的 CctvDnStreamResolver。两路直播请求都不携带 Cookie，也不冒用会话；
@@ -173,10 +171,6 @@ class LiveTvApplication : Application() {
             ),
             fallbackResolver = StaticStreamResolver,
             cctvResolver = CctvDnStreamResolver(logSink = logSink),
-            cctv4kVodResolver = CctvVod4kResolver(
-                httpClient = CctvDnHttpClient(),
-                shuffleCoordinator = vodShuffleCoordinator,
-            ),
         )
     }
 

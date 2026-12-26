@@ -24,7 +24,6 @@ class RoutingStreamResolver(
     private val mgtvChannelPrefix: String = MGTV_CHANNEL_PREFIX,
     private val cctvResolver: StreamResolver? = null,
     private val cctvChannelPrefix: String = CCTV_CHANNEL_PREFIX,
-    private val cctv4kVodResolver: StreamResolver? = null,
 ) : StreamResolver {
 
     override fun resolve(
@@ -45,8 +44,6 @@ class RoutingStreamResolver(
 
     private fun resolverFor(channel: Channel): StreamResolver = when {
         isMgtvChannel(channel) -> mgtvResolver
-        isCctv4kVodChannel(channel) && cctv4kVodResolver != null &&
-            isCctvNativePlayable(channel.id) -> cctv4kVodResolver
         isCctvNativeChannel(channel) && cctvResolver != null -> cctvResolver
         else -> fallbackResolver
     }

@@ -721,7 +721,7 @@ object VodHostWiring {
         )
     }
 
-    /** 站点配置是否通过校验，供既有 VodEntryVisibilityPolicy 兼容入口使用。 */
+    /** 站点配置是否通过校验。 */
     fun hasValidatedProfile(): Boolean =
         VodSiteProfileValidator.validate(
             XingfanSiteProfile.profile(),
