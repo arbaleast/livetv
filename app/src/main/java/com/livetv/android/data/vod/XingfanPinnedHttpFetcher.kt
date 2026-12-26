@@ -19,7 +19,7 @@ class XingfanControlRejectedException(message: String) : Exception(message)
  * 解压、瞬态重试与安全拦截都由控制面客户端统一处理。
  */
 class XingfanPinnedHttpFetcher(
-    private val client: PinnedHttp1ControlClient = PinnedHttp1ControlClient(),
+    private val client: VodControlHttpFetcher = PinnedHttp1ControlClient(),
     private val policies: VodSiteRequestPolicies = XingfanSiteProfile.requestPolicies(),
 ) : XingfanHttpFetcher {
 

@@ -35,7 +35,7 @@ sealed interface Ncat22CatalogLoadResult {
  * 收敛为脱敏的 [VodSiteError]/[VodLoadError]，非法 ID 与排除栏目在进入网络前拒绝。
  */
 class Ncat22CatalogLoader(
-    private val client: PinnedHttp1ControlClient = PinnedHttp1ControlClient(),
+    private val client: VodControlHttpFetcher = PinnedHttp1ControlClient(),
     private val endpoint: VodSiteEndpointConfig = Ncat22SiteProfile.ENDPOINT,
     private val policies: VodSiteRequestPolicies = Ncat22SiteProfile.requestPolicies(),
     private val breaker: VodCircuitBreaker? = null,

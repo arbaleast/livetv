@@ -43,7 +43,7 @@ sealed interface IkanbotCatalogLoadResult {
  * e_token 或上游 URL。分类错误、非法游标与非法 videoId 在进入网络前先生成失败结果。
  */
 class IkanbotCatalogLoader(
-    private val client: PinnedHttp1ControlClient = PinnedHttp1ControlClient(),
+    private val client: VodControlHttpFetcher = PinnedHttp1ControlClient(),
     private val endpoint: VodSiteEndpointConfig = IkanbotSiteProfile.ENDPOINT,
     private val policies: VodSiteRequestPolicies = IkanbotSiteProfile.requestPolicies(),
     private val breaker: VodCircuitBreaker? = null,

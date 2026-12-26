@@ -119,7 +119,7 @@ private class PomoDefaultSecondaryScheduler(maxConcurrent: Int) : PomoSecondaryS
  * `fengbao` 直链只在内存索引中保留，不写入 `VodEpisodeRef`。
  */
 class PomoCatalogLoader(
-    private val client: PinnedHttp1ControlClient = PinnedHttp1ControlClient(),
+    private val client: VodControlHttpFetcher = PinnedHttp1ControlClient(),
     private val endpoint: VodSiteEndpointConfig = PomoSiteProfile.ENDPOINT,
     private val policies: VodSiteRequestPolicies = PomoSiteProfile.requestPolicies(),
     private val breaker: VodCircuitBreaker? = null,

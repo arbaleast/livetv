@@ -92,7 +92,7 @@ class PinnedHttp1ControlClient(
     private val maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
     private val maxTransientRetries: Int = 0,
     private val attemptOpener: ((String, Int, Int, Int) -> PinnedControlConnectResult)? = null,
-) {
+) : VodControlHttpFetcher {
     init {
         require(maxRedirects >= 0) { "maxRedirects must not be negative" }
         require(maxTransientRetries >= 0) { "maxTransientRetries must not be negative" }
@@ -147,18 +147,18 @@ class PinnedHttp1ControlClient(
         },
     )
 
-    fun get(
+    override fun get(
         url: String,
         policy: VodRequestPolicy,
         endpoint: VodSiteEndpointConfig,
     ): ControlHttpResult = execute(url, policy.copy(method = VodHttpMethod.GET), endpoint)
 
-    fun post(
+    override fun post(
         url: String,
         policy: VodRequestPolicy,
         endpoint: VodSiteEndpointConfig,
         body: String,
-        contentType: String = "application/json; charset=utf-8",
+        contentType: String,
     ): ControlHttpResult = execute(
         url = url,
         policy = policy.copy(method = VodHttpMethod.POST),
@@ -167,12 +167,12 @@ class PinnedHttp1ControlClient(
         contentType = contentType,
     )
 
-    fun execute(
+    override fun execute(
         url: String,
         policy: VodRequestPolicy,
         endpoint: VodSiteEndpointConfig,
-        body: String? = null,
-        contentType: String? = null,
+        body: String?,
+        contentType: String?,
     ): ControlHttpResult {
         val startedMs = clockMs()
         val cancelScope = VodControlCancellation.current()

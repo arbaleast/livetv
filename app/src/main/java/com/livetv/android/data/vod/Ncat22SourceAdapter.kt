@@ -28,6 +28,15 @@ class Ncat22SourceAdapter(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val ttlMs: Long = DEFAULT_TTL_MS,
 ) : VodSourceAdapter {
+    constructor(
+        fetcher: VodControlHttpFetcher,
+        clockMs: () -> Long = { System.currentTimeMillis() },
+        ttlMs: Long = DEFAULT_TTL_MS,
+    ) : this(
+        loader = Ncat22CatalogLoader(client = fetcher),
+        clockMs = clockMs,
+        ttlMs = ttlMs,
+    )
     init {
         require(ttlMs > 0L) { "ttlMs must be positive" }
     }

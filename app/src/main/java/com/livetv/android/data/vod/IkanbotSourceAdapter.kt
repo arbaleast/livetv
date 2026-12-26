@@ -31,6 +31,15 @@ class IkanbotSourceAdapter(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val ttlMs: Long = DEFAULT_TTL_MS,
 ) : VodSourceAdapter {
+    constructor(
+        fetcher: VodControlHttpFetcher,
+        clockMs: () -> Long = { System.currentTimeMillis() },
+        ttlMs: Long = DEFAULT_TTL_MS,
+    ) : this(
+        loader = IkanbotCatalogLoader(client = fetcher, clockMs = clockMs),
+        clockMs = clockMs,
+        ttlMs = ttlMs,
+    )
     init {
         require(ttlMs > 0L) { "ttlMs must be positive" }
     }
