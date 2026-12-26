@@ -6,6 +6,7 @@ import android.util.Log
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.data.vod.IkanbotSiteProfile
 import com.livetv.android.data.vod.Ncat22SiteProfile
+import com.livetv.android.data.vod.PinnedManifestPrefetchClient
 import com.livetv.android.data.vod.TmdbMetadataClient
 import com.livetv.android.data.vod.VodBuiltinSitePlugins
 import com.livetv.android.data.vod.VodCandidatePreparationCoordinator
@@ -64,10 +65,7 @@ import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import com.livetv.android.domain.vod.VodWatchHistoryEntry
 import com.livetv.android.domain.vod.VodWatchHistoryPolicy
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
@@ -621,7 +619,13 @@ object VodHostWiring {
             )
             return@VodCandidatePreparer null
         }
-        val prefetched = prefetchManifest(mediaUrl, token)
+        val primaryCandidate = session.candidates.firstOrNull()
+        val prefetched = prefetchManifest(
+            url = mediaUrl,
+            token = token,
+            headers = primaryCandidate?.headers.orEmpty(),
+            allowedHeaderHosts = primaryCandidate?.allowedHeaderHosts.orEmpty(),
+        )
         if (token.isCancelled) return@VodCandidatePreparer null
         VodPreparationResult(
             session = session,
@@ -664,40 +668,25 @@ object VodHostWiring {
         traceContext = traceContext,
     )
 
+    private val manifestPrefetchClient: PinnedManifestPrefetchClient by lazy {
+        PinnedManifestPrefetchClient(
+            connectTimeoutMs = PREPARATION_CONNECT_TIMEOUT_MS.toInt(),
+            readTimeoutMs = PREPARATION_READ_TIMEOUT_MS.toInt(),
+            maxManifestBytes = PREPARATION_MAX_MANIFEST_BYTES,
+        )
+    }
+
     private fun prefetchManifest(
         url: String,
         token: VodPreparationToken,
-    ): Pair<String, String>? {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = URL(url).openConnection() as HttpURLConnection
-            connection.connectTimeout = PREPARATION_CONNECT_TIMEOUT_MS.toInt()
-            connection.readTimeout = PREPARATION_READ_TIMEOUT_MS.toInt()
-            connection.instanceFollowRedirects = true
-            connection.useCaches = false
-            val code = connection.responseCode
-            if (code !in 200..299 || token.isCancelled) return null
-            val finalUrl = connection.url.toString()
-            if (!VodUrlSafetyPolicy.isAllowed(finalUrl)) return null
-            val buffer = ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val chunk = ByteArray(8 * 1024)
-                var total = 0
-                while (true) {
-                    val count = input.read(chunk)
-                    if (count < 0 || token.isCancelled) break
-                    total += count
-                    if (total > PREPARATION_MAX_MANIFEST_BYTES) return null
-                    buffer.write(chunk, 0, count)
-                }
-            }
-            if (token.isCancelled) null else buffer.toString(Charsets.UTF_8.name()) to finalUrl
-        } catch (_: Exception) {
-            null
-        } finally {
-            connection?.disconnect()
-        }
-    }
+        headers: Map<String, String> = emptyMap(),
+        allowedHeaderHosts: Set<String> = emptySet(),
+    ): Pair<String, String>? = manifestPrefetchClient.prefetch(
+        url = url,
+        token = token,
+        headers = headers,
+        allowedHeaderHosts = allowedHeaderHosts,
+    )
 
     @Volatile
     private var cachedWorkCandidateResolver: VodWorkCandidateResolver? = null
