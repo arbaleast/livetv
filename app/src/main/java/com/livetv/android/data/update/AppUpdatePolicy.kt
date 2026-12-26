@@ -26,6 +26,14 @@ object AppUpdatePolicy {
     }
 
     /**
+     * 更新检查总闸门：Debug 构建自动检查短路，手动检查与 Release 自动检查放行。
+     */
+    fun shouldStartCheck(
+        manual: Boolean,
+        isDebugBuild: Boolean,
+    ): Boolean = manual || !isDebugBuild
+
+    /**
      * 自动检查闸门：开关关闭时无条件短路；开启时沿用上次检查时间的冷却窗口。
      */
     fun shouldAutoCheck(

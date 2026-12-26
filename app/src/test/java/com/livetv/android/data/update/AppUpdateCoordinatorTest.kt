@@ -79,6 +79,49 @@ class AppUpdateCoordinatorTest {
     }
 
     @Test
+    fun `debug build skips auto check without network while manual check still fetches`() {
+        val prefs = InMemoryUpdatePrefs()
+        val calls = AtomicInteger(0)
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult {
+                calls.incrementAndGet()
+                return ManifestFetchResult.Failed("network")
+            }
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult = ApkDownloadResult.Failed("unused")
+        }
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 2,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "updates_debug_gate"),
+            httpClient = client,
+            preferenceStore = prefs,
+            manifestUrlProvider = { "https://example.com/update.json" },
+            executor = directExecutor,
+            isDebugBuild = true,
+        )
+
+        val autoStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = false) { autoStates.add(it) }
+        assertTrue("Debug 构建自动检查不得回调 UI 状态", autoStates.isEmpty())
+        assertEquals("Debug 构建自动检查不得发起 HTTP 请求", 0, calls.get())
+        assertEquals("Debug 构建自动检查不得写入上次检查时间", 0L, prefs.lastCheckMs)
+
+        val manualStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = true) { manualStates.add(it) }
+        assertEquals("Debug 构建手动检查仍应请求更新清单", 1, calls.get())
+        assertTrue(manualStates.last() is AppUpdateCoordinator.State.Failed)
+        assertTrue((manualStates.last() as AppUpdateCoordinator.State.Failed).manual)
+    }
+
+    @Test
     fun `auto check attempts once per coordinator session while manual retry still works`() {
         val prefs = InMemoryUpdatePrefs()
         val calls = AtomicInteger(0)

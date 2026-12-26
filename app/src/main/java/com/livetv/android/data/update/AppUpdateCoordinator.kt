@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 应用内更新协调器（纯 Kotlin）：
  * - 实时通过 [manifestUrlProvider] 读取地址（不静态缓存 Debug URL）；
  * - 支持自动检查开关、会话级去重、24h 自动检查冷却、`inFlight` 单飞去重、已下载同版本零流量复用、多镜像回退与协作取消；
+ * - Debug 构建仅保留手动检查，自动检查在发起网络请求前短路；
  * - 后台自动清理 `<= currentVersionCode` 的旧 `.apk` 与孤立 `.tmp` 文件。
  */
 class AppUpdateCoordinator(
@@ -27,6 +28,7 @@ class AppUpdateCoordinator(
     private val executor: Executor = DEFAULT_EXECUTOR,
     private val callbackExecutor: Executor = Executor { it.run() },
     private val logSink: LogSink = NoOpLogSink,
+    private val isDebugBuild: Boolean = false,
 ) {
 
     sealed interface State {
@@ -64,6 +66,9 @@ class AppUpdateCoordinator(
         manual: Boolean,
         onState: (State) -> Unit,
     ) {
+        if (!AppUpdatePolicy.shouldStartCheck(manual = manual, isDebugBuild = isDebugBuild)) {
+            return
+        }
         val url = effectiveManifestUrl()
         if (url.isEmpty()) {
             if (manual) {

@@ -233,6 +233,7 @@ class LiveTvApplication : Application() {
             },
             callbackExecutor = { task -> mainHandler.post(task) },
             logSink = logSink,
+            isDebugBuild = BuildConfig.DEBUG,
         )
     }
 

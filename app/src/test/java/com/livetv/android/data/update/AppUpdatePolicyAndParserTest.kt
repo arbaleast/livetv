@@ -142,4 +142,24 @@ class AppUpdatePolicyAndParserTest {
                 is AppUpdatePolicy.Decision.Available,
         )
     }
+
+    @Test
+    fun `debug build skips automatic update check while manual and release automatic checks remain allowed`() {
+        assertFalse(
+            "Debug 构建自动检查应跳过",
+            AppUpdatePolicy.shouldStartCheck(manual = false, isDebugBuild = true),
+        )
+        assertTrue(
+            "Debug 构建手动检查应放行",
+            AppUpdatePolicy.shouldStartCheck(manual = true, isDebugBuild = true),
+        )
+        assertTrue(
+            "Release 构建自动检查应放行",
+            AppUpdatePolicy.shouldStartCheck(manual = false, isDebugBuild = false),
+        )
+        assertTrue(
+            "Release 构建手动检查应放行",
+            AppUpdatePolicy.shouldStartCheck(manual = true, isDebugBuild = false),
+        )
+    }
 }

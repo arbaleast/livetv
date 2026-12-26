@@ -259,12 +259,12 @@
 
     <!-- 应用内更新（手机 + TV 双端） -->
     <string name="tv_action_check_update">检查更新</string>
-    <string name="tv_action_check_update_desc">当前版本 v%1$s</string>
+    <string name="tv_action_check_update_desc">当前版本 %1$s</string>
     <string name="tv_action_auto_check_update">自动检查更新</string>
     <string name="tv_action_auto_check_update_on">已开启 · 每 24 小时</string>
     <string name="tv_action_auto_check_update_off">已关闭</string>
-    <string name="update_dialog_title">发现新版本 v%1$s</string>
-    <string name="update_dialog_title_force">重要版本更新 v%1$s</string>
+    <string name="update_dialog_title">发现新版本 %1$s</string>
+    <string name="update_dialog_title_force">重要版本更新 %1$s</string>
     <string name="update_dialog_size">安装包大小：%1$s</string>
     <string name="update_dialog_changelog_empty">修复已知问题，提升播放稳定性</string>
     <string name="update_action_now">立即更新</string>
@@ -278,7 +278,7 @@
     <string name="update_install_permission_hint">请允许安装来自此来源的应用以完成更新</string>
     <string name="update_install_failed_hint">无法拉起系统安装器，请检查设备权限或安装包</string>
     <string name="update_checking">正在检查更新…</string>
-    <string name="update_up_to_date">当前已是最新版本（v%1$s）</string>
+    <string name="update_up_to_date">当前已是最新版本（%1$s）</string>
     <string name="update_url_not_configured">当前未配置更新源</string>
     <string name="update_check_failed">检查更新失败：%1$s</string>
     <string name="vod_settings_diagnostics">播放诊断</string>
@@ -322,7 +322,7 @@
     <string name="mobile_settings_ad_mute_title">广告语音自动静音（KWS）</string>
     <string name="mobile_settings_ad_mute_desc">本地离线检测，不上传音频</string>
     <string name="mobile_settings_check_update_title">检查更新</string>
-    <string name="mobile_settings_check_update_version">当前版本 v%1$s</string>
+    <string name="mobile_settings_check_update_version">当前版本 %1$s</string>
     <string name="mobile_settings_auto_check_update_title">自动检查更新</string>
     <string name="mobile_settings_auto_check_update_desc">启动时自动检查新版本（每 24 小时最多一次）</string>
     <string name="mobile_settings_diagnostics_desc">只读播放会话与时间线</string>
