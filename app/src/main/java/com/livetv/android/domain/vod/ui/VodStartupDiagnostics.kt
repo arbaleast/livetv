@@ -160,39 +160,64 @@ object VodStartupDiagnosticFormatter {
         is VodStartupEvent.FirstFrameRendered -> "首帧渲染完成"
     }
 
-    /** 首帧后缓冲的清单/分片请求开始文案，与起播诊断同口径且不含 URL 等敏感字段。 */
-    fun formatSeekLoadStarted(kind: VodSeekLoadKind): String? = when (kind) {
-        VodSeekLoadKind.MANIFEST -> "HLS 清单请求中"
-        VodSeekLoadKind.VIDEO -> "视频分片请求中"
-        VodSeekLoadKind.AUDIO -> "音频分片请求中"
-        VodSeekLoadKind.MEDIA -> "媒体分片请求中"
-        VodSeekLoadKind.OTHER -> null
+    /** 首帧后缓冲的活跃请求按类型聚合，只输出计数。 */
+    fun formatBufferActive(counts: Map<VodBufferLoadKind, Int>): String {
+        val order = listOf(
+            VodBufferLoadKind.MANIFEST,
+            VodBufferLoadKind.VIDEO,
+            VodBufferLoadKind.AUDIO,
+            VodBufferLoadKind.MEDIA,
+            VodBufferLoadKind.OTHER,
+        )
+        val parts = order.mapNotNull { kind ->
+            val count = counts[kind] ?: 0
+            if (count <= 0) null else "${bufferKindShortLabel(kind)} $count"
+        }
+        return "请求中：${parts.joinToString(" · ")}"
     }
 
-    /** 首帧后缓冲的清单/分片响应完成文案，只输出真实字节数与耗时。 */
-    fun formatSeekLoadCompleted(
-        kind: VodSeekLoadKind,
+    /** 首帧后缓冲的最近完成文案，只输出真实字节数与耗时。 */
+    fun formatBufferCompleted(
+        kind: VodBufferLoadKind,
         bytesLoaded: Long,
         loadDurationMs: Long,
-    ): String? {
+    ): String {
         val duration = loadDurationMs.coerceAtLeast(0L)
         val size = formatBytes(bytesLoaded)
         return when (kind) {
-            VodSeekLoadKind.MANIFEST -> "HLS 清单响应完成 (${duration}ms)"
-            VodSeekLoadKind.VIDEO -> "视频分片加载完成 ($size, ${duration}ms)"
-            VodSeekLoadKind.AUDIO -> "音频分片加载完成 ($size, ${duration}ms)"
-            VodSeekLoadKind.MEDIA -> "媒体数据加载完成 ($size, ${duration}ms)"
-            VodSeekLoadKind.OTHER -> null
+            VodBufferLoadKind.MANIFEST -> "最近完成：HLS 清单 (${duration}ms)"
+            VodBufferLoadKind.VIDEO -> "最近完成：视频分片 ($size, ${duration}ms)"
+            VodBufferLoadKind.AUDIO -> "最近完成：音频分片 ($size, ${duration}ms)"
+            VodBufferLoadKind.MEDIA -> "最近完成：媒体数据 ($size, ${duration}ms)"
+            VodBufferLoadKind.OTHER -> "最近完成：其他请求 ($size, ${duration}ms)"
         }
     }
 
-    /** 首帧后缓冲的请求失败文案，不输出错误堆栈或请求地址。 */
-    fun formatSeekLoadError(kind: VodSeekLoadKind, loadDurationMs: Long): String? =
-        if (kind == VodSeekLoadKind.OTHER) {
-            null
-        } else {
-            "媒体请求失败 (${loadDurationMs.coerceAtLeast(0L)}ms)"
-        }
+    /** 首帧后缓冲的最近失败文案，不输出错误堆栈或请求地址。 */
+    fun formatBufferError(kind: VodBufferLoadKind, loadDurationMs: Long): String =
+        "最近失败：${bufferKindFullLabel(kind)} (${loadDurationMs.coerceAtLeast(0L)}ms)"
+
+    /** 首帧后缓冲的最新解码器文案，结构上拒绝 URL 形态。 */
+    fun formatBufferDecoder(decoderName: String, initializationDurationMs: Long): String {
+        val decoder = sanitizeLabel(decoderName, fallback = "media3")
+        return "解码器就绪：$decoder (${initializationDurationMs.coerceAtLeast(0L)}ms)"
+    }
+
+    private fun bufferKindShortLabel(kind: VodBufferLoadKind): String = when (kind) {
+        VodBufferLoadKind.MANIFEST -> "清单"
+        VodBufferLoadKind.VIDEO -> "视频"
+        VodBufferLoadKind.AUDIO -> "音频"
+        VodBufferLoadKind.MEDIA -> "媒体"
+        VodBufferLoadKind.OTHER -> "其他"
+    }
+
+    private fun bufferKindFullLabel(kind: VodBufferLoadKind): String = when (kind) {
+        VodBufferLoadKind.MANIFEST -> "HLS 清单"
+        VodBufferLoadKind.VIDEO -> "视频分片"
+        VodBufferLoadKind.AUDIO -> "音频分片"
+        VodBufferLoadKind.MEDIA -> "媒体数据"
+        VodBufferLoadKind.OTHER -> "其他请求"
+    }
 
     internal fun sanitizeLabel(raw: String, fallback: String): String {
         val trimmed = raw.trim()

@@ -230,6 +230,8 @@
     <color name="cb_inverse_text">@color/palette_cb_ink</color>
     <color name="cb_inverse_button_pressed">@color/palette_cb_inverse_pressed</color>
     <color name="cb_on_dark_text">@color/palette_text_white</color>
+    <color name="player_loading_log_success">#FF72D58A</color>
+    <color name="player_loading_log_error">#FFFF6B6B</color>
     <color name="cb_drawer_text_primary">@color/cb_on_dark_text</color>
     <color name="cb_drawer_text_normal">#D9FFFFFF</color>
     <color name="cb_drawer_text_secondary">@color/palette_text_white_b3</color>

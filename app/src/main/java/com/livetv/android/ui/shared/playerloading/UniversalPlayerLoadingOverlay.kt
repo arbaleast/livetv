@@ -4,7 +4,10 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.content.Context
 import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.KeyEvent
@@ -14,7 +17,10 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import com.livetv.android.R
+import com.livetv.android.domain.vod.ui.VodDiagnosticLine
+import com.livetv.android.domain.vod.ui.VodDiagnosticTone
 import kotlin.math.roundToInt
 
 /**
@@ -26,7 +32,7 @@ import kotlin.math.roundToInt
 class UniversalPlayerLoadingOverlay @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-) : FrameLayout(context, attrs) {
+) : FrameLayout(context, attrs), PlayerDiagnosticLogTarget {
 
     private val density = resources.displayMetrics.density
     private val whaleLoadingView: WhaleLoadingView
@@ -126,8 +132,30 @@ class UniversalPlayerLoadingOverlay @JvmOverloads constructor(
         setDebugLogsContent(text, View.VISIBLE)
     }
 
+    /** 以带语义色调的聚合行刷新唯一日志插槽，供 PlayerDiagnosticLogController 使用。 */
+    override fun showDebugLogs(lines: List<VodDiagnosticLine>) {
+        cancelDebugLogsFade()
+        val visible = lines.takeLast(MAX_DEBUG_LOG_LINES)
+        if (visible.isEmpty()) {
+            setDebugLogsContent("", View.GONE)
+            return
+        }
+        setDebugLogsContent(buildDebugLogText(visible), View.VISIBLE)
+    }
+
+    /** 立即清空日志文本并隐藏插槽，先变文本再隐藏，避免加载动图消失后残留孤行。 */
+    override fun clearDebugLogs() {
+        cancelDebugLogsFade()
+        setDebugLogsContent("", View.GONE)
+    }
+
+    /** 首帧后 300 ms 淡出日志插槽。 */
+    override fun fadeOutDebugLogs() {
+        fadeOutDebugLogs(DEFAULT_LOG_FADE_MS)
+    }
+
     /** 首帧后淡出日志插槽；被后续更新取消时保持可见。 */
-    fun fadeOutDebugLogs(durationMs: Long = DEFAULT_LOG_FADE_MS) {
+    fun fadeOutDebugLogs(durationMs: Long) {
         cancelDebugLogsFade()
         if (debugLogsView.visibility != View.VISIBLE) return
         val listener = object : AnimatorListenerAdapter() {
@@ -177,6 +205,39 @@ class UniversalPlayerLoadingOverlay @JvmOverloads constructor(
         debugLogsView.visibility = visibility
     }
 
+    private fun buildDebugLogText(lines: List<VodDiagnosticLine>): CharSequence {
+        val normalColor = ContextCompat.getColor(context, R.color.cb_on_dark_text)
+        val successColor = ContextCompat.getColor(context, R.color.player_loading_log_success)
+        val errorColor = ContextCompat.getColor(context, R.color.player_loading_log_error)
+        val alphas = floatArrayOf(0.40f, 0.60f, 0.78f, 0.95f)
+        val builder = SpannableStringBuilder()
+        lines.forEachIndexed { index, line ->
+            if (index > 0) builder.append('\n')
+            val start = builder.length
+            builder.append(line.text)
+            val end = builder.length
+            val color = when (line.tone) {
+                VodDiagnosticTone.SUCCESS -> successColor
+                VodDiagnosticTone.ERROR -> errorColor
+                VodDiagnosticTone.NORMAL -> {
+                    val alphaSlot = (alphas.size - lines.size + index)
+                        .coerceIn(0, alphas.lastIndex)
+                    ColorUtils.setAlphaComponent(
+                        normalColor,
+                        (alphas[alphaSlot] * 255).toInt(),
+                    )
+                }
+            }
+            builder.setSpan(
+                ForegroundColorSpan(color),
+                start,
+                end,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        return builder
+    }
+
     /** 动图列水平居中并固定在进度条上方，与左下角日志高度完全解耦。 */
     private fun syncContentAnchor() {
         if (released) return
@@ -188,9 +249,14 @@ class UniversalPlayerLoadingOverlay @JvmOverloads constructor(
     /** 约束日志宽度以避开居中动图列，长行按省略号截断。 */
     private fun syncLogMaxWidth() {
         if (released || width <= 0) return
-        val columnLeft = (width - dp(whaleLoadingView.currentWhaleSizeDp())) / 2
-        val logStart = dp(16) + safeLeftPx
-        val maxWidth = (columnLeft - logStart - dp(12)).coerceIn(dp(96), dp(220))
+        val maxWidth = PlayerLoadingDebugLogLayout.maxWidthPx(
+            overlayWidthPx = width,
+            whaleWidthPx = dp(whaleLoadingView.currentWhaleSizeDp()),
+            safeLeftPx = safeLeftPx,
+            startMarginPx = dp(16),
+            gapPx = dp(12),
+            maxWidthPx = dp(220),
+        )
         if (debugLogsView.maxWidth != maxWidth) debugLogsView.maxWidth = maxWidth
     }
 

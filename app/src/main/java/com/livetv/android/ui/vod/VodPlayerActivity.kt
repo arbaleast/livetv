@@ -40,6 +40,7 @@ import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodBackAction
 import com.livetv.android.domain.vod.ui.VodBackLayer
 import com.livetv.android.domain.vod.ui.VodBackStackPolicy
+import com.livetv.android.domain.vod.ui.VodBufferLoadKind
 import com.livetv.android.domain.vod.ui.VodDrawerChunkPolicy
 import com.livetv.android.domain.vod.ui.VodEndedAction
 import com.livetv.android.domain.vod.ui.VodEndedPolicy
@@ -49,6 +50,7 @@ import com.livetv.android.domain.vod.ui.VodPlaybackUiReducer
 import com.livetv.android.domain.vod.ui.VodPlaybackUiState
 import com.livetv.android.domain.vod.ui.VodPlaybackViewState
 import com.livetv.android.domain.vod.ui.VodRetryTextPolicy
+import com.livetv.android.domain.vod.ui.VodStartupDiagnosticBuffer
 import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlaybackState
 import com.livetv.android.player.PlayerAction
@@ -63,6 +65,8 @@ import com.livetv.android.ui.player.VideoEnhanceUiText
 import com.livetv.android.ui.shared.PlayerGestureCapabilities
 import com.livetv.android.ui.shared.PlayerUiPreferences
 import com.livetv.android.ui.shared.PlayerTouchGestureController
+import com.livetv.android.ui.shared.playerloading.PlayerDiagnosticLogController
+import com.livetv.android.ui.shared.playerloading.PlayerDiagnosticPlaybackState
 import com.livetv.android.ui.shared.playerloading.PlayerLoadingRequest
 import com.livetv.android.ui.shared.playerloading.PlayerLoadingState
 import com.livetv.android.util.PlayerTouchGestureMath
@@ -119,9 +123,8 @@ class VodPlayerActivity : AppCompatActivity() {
     private var videoInfoVisible: Boolean = false
     private var pendingVideoEnhanceHud: Boolean = false
     private lateinit var logoLoader: VodPosterLoader
-    private val diagnosticBuffer = com.livetv.android.domain.vod.ui.VodStartupDiagnosticBuffer()
-    private val seekDiagnosticBuffer = com.livetv.android.domain.vod.ui.VodSeekDiagnosticBuffer()
-    private var seekBufferingLogVisible: Boolean = false
+    private lateinit var diagnosticLogs: PlayerDiagnosticLogController
+    private var attachedPlayer: ExoPlayer? = null
     private var hlsTelemetryReqId: Long = 0L
     private var hlsTelemetryStartMs: Long = 0L
     private var hlsManifestLogged: Boolean = false
@@ -135,12 +138,10 @@ class VodPlayerActivity : AppCompatActivity() {
             loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
             mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
         ) {
-            recordSeekDiagnostic {
-                seekDiagnosticBuffer.onLoadStarted(
-                    seekLoadKind(mediaLoadData),
-                    loadEventInfo.loadTaskId,
-                )
-            }
+            diagnosticLogs.onLoadStarted(
+                bufferLoadKind(mediaLoadData),
+                loadEventInfo.loadTaskId,
+            )
         }
 
         override fun onVideoInputFormatChanged(
@@ -156,14 +157,12 @@ class VodPlayerActivity : AppCompatActivity() {
             loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
             mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
         ) {
-            recordSeekDiagnostic {
-                seekDiagnosticBuffer.onLoadCompleted(
-                    seekLoadKind(mediaLoadData),
-                    loadEventInfo.bytesLoaded,
-                    loadEventInfo.loadDurationMs,
-                    loadEventInfo.loadTaskId,
-                )
-            }
+            diagnosticLogs.onLoadCompleted(
+                bufferLoadKind(mediaLoadData),
+                loadEventInfo.bytesLoaded,
+                loadEventInfo.loadDurationMs,
+                loadEventInfo.loadTaskId,
+            )
             val reqId = hlsTelemetryReqId
             if (reqId <= 0L) return
             val elapsedMs = (SystemClock.elapsedRealtime() - hlsTelemetryStartMs).coerceAtLeast(0L)
@@ -183,6 +182,17 @@ class VodPlayerActivity : AppCompatActivity() {
             }
         }
 
+        override fun onLoadCanceled(
+            eventTime: AnalyticsListener.EventTime,
+            loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
+            mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
+        ) {
+            diagnosticLogs.onLoadCanceled(
+                bufferLoadKind(mediaLoadData),
+                loadEventInfo.loadTaskId,
+            )
+        }
+
         override fun onLoadError(
             eventTime: AnalyticsListener.EventTime,
             loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo,
@@ -190,14 +200,18 @@ class VodPlayerActivity : AppCompatActivity() {
             error: java.io.IOException,
             wasCanceled: Boolean,
         ) {
-            if (wasCanceled) return
-            recordSeekDiagnostic {
-                seekDiagnosticBuffer.onLoadError(
-                    seekLoadKind(mediaLoadData),
-                    loadEventInfo.loadDurationMs,
+            if (wasCanceled) {
+                diagnosticLogs.onLoadCanceled(
+                    bufferLoadKind(mediaLoadData),
                     loadEventInfo.loadTaskId,
                 )
+                return
             }
+            diagnosticLogs.onLoadError(
+                bufferLoadKind(mediaLoadData),
+                loadEventInfo.loadDurationMs,
+                loadEventInfo.loadTaskId,
+            )
         }
 
         override fun onVideoDecoderInitialized(
@@ -206,9 +220,7 @@ class VodPlayerActivity : AppCompatActivity() {
             initializedTimestampMs: Long,
             initializationDurationMs: Long,
         ) {
-            recordSeekDiagnostic {
-                seekDiagnosticBuffer.onDecoderInitialized(decoderName, initializationDurationMs)
-            }
+            diagnosticLogs.onDecoderInitialized(decoderName, initializationDurationMs)
             val reqId = hlsTelemetryReqId
             if (reqId <= 0L || hlsDecoderInitLogged) return
             hlsDecoderInitLogged = true
@@ -241,6 +253,7 @@ class VodPlayerActivity : AppCompatActivity() {
         }
 
         override fun onRenderedFirstFrame() {
+            diagnosticLogs.onFirstFrameRendered()
             coordinator.onFirstFrameRendered()
             dispatch(VodPlaybackEvent.FirstFrame(sessionGeneration))
             syncHeaderAndTransport()
@@ -271,17 +284,14 @@ class VodPlayerActivity : AppCompatActivity() {
                     dispatch(VodPlaybackEvent.Ended(sessionGeneration))
                 }
                 Player.STATE_BUFFERING -> {
+                    diagnosticLogs.onPlaybackStateChanged(PlayerDiagnosticPlaybackState.BUFFERING)
                     coordinator.onBuffering()
                     dispatch(VodPlaybackEvent.Buffering(sessionGeneration))
                 }
                 Player.STATE_READY -> {
+                    diagnosticLogs.onPlaybackStateChanged(PlayerDiagnosticPlaybackState.READY)
                     coordinator.onReady()
                     dispatch(VodPlaybackEvent.Ready(sessionGeneration))
-                    if (seekBufferingLogVisible) {
-                        seekBufferingLogVisible = false
-                        seekDiagnosticBuffer.clear()
-                        binding.universalLoadingOverlay.fadeOutDebugLogs()
-                    }
                 }
                 else -> Unit
             }
@@ -372,6 +382,10 @@ class VodPlayerActivity : AppCompatActivity() {
         }
         binding = ActivityVodPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        diagnosticLogs = PlayerDiagnosticLogController(
+            target = binding.universalLoadingOverlay,
+            startupBuffer = VodStartupDiagnosticBuffer(),
+        )
         fullscreen = savedInstanceState == null ||
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         applySystemBars(fullscreen)
@@ -415,6 +429,7 @@ class VodPlayerActivity : AppCompatActivity() {
 
                 override fun onSeekTo(positionMs: Long) {
                     val clamped = VodPlaybackUiReducer.clampSeek(positionMs, state.durationMs) ?: return
+                    diagnosticLogs.onSeekCommitted()
                     coordinator.onSeekStarted()
                     (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                 }
@@ -479,6 +494,7 @@ class VodPlayerActivity : AppCompatActivity() {
                                 failure.error,
                             ),
                         )
+                        diagnosticLogs.clearNow()
                         binding.universalLoadingOverlay.clear()
                         binding.vodBufferCapsule.visibility = View.GONE
                         chrome.showError(fatalMessage(failure), showRetry = true)
@@ -513,6 +529,9 @@ class VodPlayerActivity : AppCompatActivity() {
         playerManager.setVideoEnhanceMode(videoEnhanceMode)
         binding.vodPlayerView.player = null
         playerManager.onPlayerChanged = { exo ->
+            attachedPlayer?.removeListener(exoPlayerListener)
+            attachedPlayer?.removeAnalyticsListener(analyticsListener)
+            attachedPlayer = exo
             binding.vodPlayerView.player = exo
             exo?.addListener(exoPlayerListener)
             exo?.addAnalyticsListener(analyticsListener)
@@ -625,6 +644,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 val clamped = VodPlaybackUiReducer.clampSeek(action.targetMs, durationMs)
                 chrome.finishGestureSeek(clamped)
                 if (clamped != null) {
+                    diagnosticLogs.onSeekCommitted()
                     coordinator.onSeekStarted()
                     (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                     triggerDiskCacheProjectionIfVisible(force = true)
@@ -703,11 +723,9 @@ class VodPlayerActivity : AppCompatActivity() {
             )
             val density = resources.displayMetrics.density
             val compactHorizontal = (16f * density).toInt()
-            val lockStartPad = maxOf(compactHorizontal, safe.left)
-            val compactBottomBarBottom = (12f * density).toInt() + safe.bottom
             val compactBottomBarTopMargin = (-6f * density).toInt()
             binding.universalLoadingOverlay.setSafeAreaInsets(
-                maxOf(compactHorizontal, safe.left),
+                safe.left,
                 safe.bottom,
             )
 
@@ -723,22 +741,10 @@ class VodPlayerActivity : AppCompatActivity() {
                 compactHorizontal,
                 0,
             )
-            binding.vodChrome.chromeBottomBar.setPaddingRelative(
-                compactHorizontal,
-                0,
-                compactHorizontal,
-                compactBottomBarBottom,
-            )
             (binding.vodChrome.chromeBottomBar.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
                 if (lp.topMargin != compactBottomBarTopMargin) {
                     lp.topMargin = compactBottomBarTopMargin
                     binding.vodChrome.chromeBottomBar.layoutParams = lp
-                }
-            }
-            (binding.vodChrome.chromeLock.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
-                if (lp.marginStart != lockStartPad) {
-                    lp.marginStart = lockStartPad
-                    binding.vodChrome.chromeLock.layoutParams = lp
                 }
             }
             (binding.vodUpNextCard.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
@@ -868,6 +874,7 @@ class VodPlayerActivity : AppCompatActivity() {
                     val clamped = VodPlaybackUiReducer.clampSeek(targetPositionMs, durationMs())
                     chrome.finishGestureSeek(clamped)
                     if (clamped != null) {
+                        diagnosticLogs.onSeekCommitted()
                         coordinator.onSeekStarted()
                         (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                     }
@@ -1011,10 +1018,7 @@ class VodPlayerActivity : AppCompatActivity() {
         playerPlaybackState = Player.STATE_IDLE
         sessionGeneration = generation
         lastFatalFailure = null
-        diagnosticBuffer.startSession(generation)
-        seekBufferingLogVisible = false
-        seekDiagnosticBuffer.clear()
-        binding.universalLoadingOverlay.setDebugLogs("")
+        diagnosticLogs.onSessionReset(generation)
         state = VodPlaybackUiReducer.initial(generation)
         lastRenderedView = null
         chrome.hideError()
@@ -1433,6 +1437,7 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        if (::diagnosticLogs.isInitialized) diagnosticLogs.clearNow()
         binding.universalLoadingOverlay.clear()
         if (::gestureController.isInitialized) gestureController.release()
         if (dpadSeekPolicy.onCancel() is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Cancel) {
@@ -1447,75 +1452,28 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun handleStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {
-        if (event.generation != diagnosticBuffer.activeGeneration) return
-        if (event.beginsNewAttempt) diagnosticBuffer.beginAttempt()
-        if (event.beginsNewAttempt) {
-            seekBufferingLogVisible = false
-            seekDiagnosticBuffer.clear()
-        }
-        if (!diagnosticBuffer.append(event)) return
-        binding.universalLoadingOverlay.setDebugLogs(renderDiagnosticLines(diagnosticBuffer.lines()))
-        if (event is com.livetv.android.domain.vod.ui.VodStartupEvent.FirstFrameRendered) {
-            binding.universalLoadingOverlay.fadeOutDebugLogs()
-        }
+        diagnosticLogs.onStartupEvent(event)
     }
 
     @UnstableApi
-    private fun seekLoadKind(
+    private fun bufferLoadKind(
         mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData,
-    ): com.livetv.android.domain.vod.ui.VodSeekLoadKind {
+    ): VodBufferLoadKind {
         val dataType = mediaLoadData.dataType
         if (dataType == C.DATA_TYPE_MANIFEST) {
-            return com.livetv.android.domain.vod.ui.VodSeekLoadKind.MANIFEST
+            return VodBufferLoadKind.MANIFEST
         }
-        if (dataType != C.DATA_TYPE_MEDIA) {
-            return com.livetv.android.domain.vod.ui.VodSeekLoadKind.OTHER
+        if (dataType != C.DATA_TYPE_MEDIA &&
+            dataType != C.DATA_TYPE_MEDIA_INITIALIZATION &&
+            dataType != C.DATA_TYPE_MEDIA_PROGRESSIVE_LIVE
+        ) {
+            return VodBufferLoadKind.OTHER
         }
         return when (mediaLoadData.trackType) {
-            C.TRACK_TYPE_VIDEO -> com.livetv.android.domain.vod.ui.VodSeekLoadKind.VIDEO
-            C.TRACK_TYPE_AUDIO -> com.livetv.android.domain.vod.ui.VodSeekLoadKind.AUDIO
-            else -> com.livetv.android.domain.vod.ui.VodSeekLoadKind.MEDIA
+            C.TRACK_TYPE_VIDEO -> VodBufferLoadKind.VIDEO
+            C.TRACK_TYPE_AUDIO -> VodBufferLoadKind.AUDIO
+            else -> VodBufferLoadKind.MEDIA
         }
-    }
-
-    /** 仅首帧锁定后的真实缓冲期消费 Media3 加载回调，避免在稳定播放期展示请求日志。 */
-    private fun shouldRecordSeekDiagnostic(): Boolean =
-        diagnosticBuffer.firstFrameLocked &&
-            (playerPlaybackState == Player.STATE_BUFFERING || seekBufferingLogVisible)
-
-    private fun recordSeekDiagnostic(produce: () -> String?) {
-        if (!shouldRecordSeekDiagnostic()) return
-        if (produce() == null) return
-        seekBufferingLogVisible = true
-        binding.universalLoadingOverlay.setDebugLogs(
-            renderDiagnosticLines(seekDiagnosticBuffer.lines()),
-        )
-    }
-
-    private fun renderDiagnosticLines(lines: List<String>): CharSequence {
-        if (lines.isEmpty()) return ""
-        val baseColor = androidx.core.content.ContextCompat.getColor(this, R.color.cb_on_dark_text)
-        val alphas = floatArrayOf(0.40f, 0.60f, 0.78f, 0.95f)
-        val builder = android.text.SpannableStringBuilder()
-        val count = lines.size
-        lines.forEachIndexed { idx, line ->
-            if (idx > 0) builder.append('\n')
-            val start = builder.length
-            builder.append(line)
-            val end = builder.length
-            val alphaSlot = (alphas.size - count + idx).coerceIn(0, alphas.lastIndex)
-            val color = androidx.core.graphics.ColorUtils.setAlphaComponent(
-                baseColor,
-                (alphas[alphaSlot] * 255).toInt(),
-            )
-            builder.setSpan(
-                android.text.style.ForegroundColorSpan(color),
-                start,
-                end,
-                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-            )
-        }
-        return builder
     }
 
     private fun bindTitleLogo() {
@@ -1615,6 +1573,7 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::diagnosticLogs.isInitialized) diagnosticLogs.release()
         if (::binding.isInitialized) binding.universalLoadingOverlay.cancelNow()
         if (::binding.isInitialized) binding.universalLoadingOverlay.release()
         if (isFinishing && !isChangingConfigurations && navToken > 0L) {
@@ -1623,11 +1582,9 @@ class VodPlayerActivity : AppCompatActivity() {
         if (::logoLoader.isInitialized) {
             logoLoader.shutdown()
         }
-        if (::binding.isInitialized) {
-            seekBufferingLogVisible = false
-            seekDiagnosticBuffer.clear()
-            binding.universalLoadingOverlay.setDebugLogs("")
-        }
+        attachedPlayer?.removeListener(exoPlayerListener)
+        attachedPlayer?.removeAnalyticsListener(analyticsListener)
+        attachedPlayer = null
         if (::playerManager.isInitialized) {
             playerManager.onVodStartupEvent = null
         }

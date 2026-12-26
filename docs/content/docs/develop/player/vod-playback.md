@@ -66,6 +66,7 @@ params:
 - **起播诊断事件流**：通过强类型白名单事件（`VodStartupEvent`）与 4 行滚动缓冲（`VodStartupDiagnosticBuffer`）向播放页加载遮罩输出真实起播进度，结构上禁止传入 URL、Token、Cookie 或请求头，严禁使用定时器伪造进度：
   - **双缓存语义区分**：`CandidateFound` 标注候选缓存命中（`· 候选缓存`），`MediaResolveCompleted` 标注解析缓存命中（`· 解析缓存命中`），两者独立不混淆；
   - **世代过滤与清理时机**：仅接收匹配当前 `generation` 的事件，旧世代事件直接丢弃；新剧集/新播放请求调用 `startSession(newGeneration)` 时清空；同请求内的切源与重解析保留前序失败记录；收到 `FirstFrameRendered` 后锁定不再追加并通知界面淡出隐藏。
+- **首帧后缓冲诊断聚合**：`PlayerDiagnosticLogController` 消费 Media3 的 `onLoadStarted`、`onLoadCompleted`、`onLoadCanceled`、`onLoadError` 与 `onDecoderInitialized`，由 `VodBufferDiagnosticAggregator` 按清单、视频、音频、媒体或其他分片聚合活跃请求计数，最多输出 3 行：请求中计数、最近完成项、最近失败或最新解码器。同一 `loadTaskId` 原地更新，取消只扣减活跃计数且不生成完成行；缓冲任务表设有上限，防止异常回调导致状态无限增长；恢复 `STATE_READY` 时立即清空聚合器并先清除日志文本再隐藏加载层，不记录 URL、错误堆栈或逐个分片行。
 - **真实规格**：分辨率、MIME 与码率取自播放器的视频尺寸与输入格式回调，不使用网页宣传标签；L3 画质标签只取自 Media3 实际起播轨道信息，L2 不展示未经验证的静态画质标签。
 - **重缓冲**：只统计首帧之后的真实重缓冲与有效播放时长；无网络、用户取消与直播网络切换期间不写入提供者健康分数。
 - **回写范围**：播放结果按提供者与来源聚合写入质量记录，只保存白名单统计与观测时间，不保存 URL、Token、Cookie、请求头或用户标识。质量记录用于后续候选排序，不决定当前会话的中途切换。

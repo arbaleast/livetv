@@ -23,7 +23,7 @@
         android:id="@+id/vodChrome"
         layout="@layout/view_mobile_player_chrome" />
 
-    <!-- 通用加载层：底部锚定大肥鱼动图 + 左上角独立日志插槽，点击穿透 -->
+    <!-- 通用加载层：底部锚定大肥鱼动图 + 左下角独立日志插槽，点击穿透 -->
     <com.livetv.android.ui.shared.playerloading.UniversalPlayerLoadingOverlay
         android:id="@+id/universal_loading_overlay"
         android:layout_width="match_parent"

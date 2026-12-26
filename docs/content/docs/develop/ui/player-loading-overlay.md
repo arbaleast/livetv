@@ -31,7 +31,7 @@ params:
 - 一旦展示，至少保留 `300 ms` 再隐藏；不足时计算剩余时间延后隐藏，期间新请求会取消待隐藏任务。
 - 每次请求自增生成序号，过期定时器回调直接丢弃。`hide()` 遵守最短展示窗口，`cancelNow()` 立即清空所有待执行任务并卸载画面，供 `onStop` 与 `onDestroy` 调用。
 
-主文案可由调用方按场景传入加载提示、切台提示或实时网速；日志插槽内容变化且加载层已展示时可直接刷新日志，不重置防抖计时，也不改变动图列锚点。点播起播诊断流以渐变透明度文本经 `setDebugLogs(CharSequence)` 写入同一下方日志插槽，首帧渲染后 300 ms 淡出；首帧后的拖动进度条缓冲同样复用该插槽与渐变文本样式，内容来自 Media3 真实加载回调（清单与媒体分片请求开始、响应完成、请求失败与解码器就绪），按与起播阶段一致的格式滚动显示最多 4 行，同一加载任务由「请求中」原地更新为「响应完成 / 请求失败」，恢复就绪后按同一 300 ms 淡出，不写入预设的占位文案；宿主不得另建重复日志视图。
+主文案可由调用方按场景传入加载提示、切台提示或实时网速；日志插槽内容变化且加载层已展示时可直接刷新日志，不重置防抖计时，也不改变动图列锚点。点播起播诊断流由 `VodStartupDiagnosticBuffer` 生成最多 4 行时间轴，以错落透明度文本经 `setDebugLogs(CharSequence)` 写入同一下方日志插槽，首帧渲染后 300 ms 淡出；首帧后的拖动进度条缓冲由共享 `PlayerDiagnosticLogController` 驱动，使用 `VodBufferDiagnosticAggregator` 将 Media3 的清单与媒体分片请求按类型聚合为最多 3 行：活跃请求计数、最近完成项、最近失败或最新解码器。同一加载任务按 `loadTaskId` 原地更新，取消只扣减活跃计数，不生成完成行；转换完成与失败使用独立的成功 / 错误色调，正常行保留错落透明度，恢复就绪后由控制层先清除文本再隐藏，不写入预设的占位文案；宿主不得另建重复日志视图。
 
 ## 3. 容器尺寸分档与交互穿透
 
@@ -44,7 +44,7 @@ params:
 | `FULL` | 手机全屏：高度 `≥ 420 dp`，或高度 `≥ 300 dp` 且宽高比 `≥ 1.7` | `110 dp × 110 dp` | `13 sp` | `8 dp` | `20 dp` |
 | `TV` | `tv` 变体且高度 `≥ 180 dp` | `144 dp × 144 dp` | `16 sp` | `12 dp` | `24 dp` |
 
-动图与文案置于水平居中的垂直列，以固定锚点距进度条上方 `92 dp + bottomSafeInset`，与左下角日志插槽的高度完全解耦；日志行数增减、滚动更新或淡出均不推动动图列上下移动。左下角只读诊断日志同样以 `92 dp + bottomSafeInset` 为底边锚点，按容器宽度约束最大宽度以避开居中动图列，最多 6 行、超出省略，从上向下增长但不影响动图位置。文案紧随动图下方按档位图文间距排列。动图以 `centerCrop` 填充；素材为带真实 Alpha 通道的 PNG 序列帧，边缘自带平滑透明羽化，不做黑底阈值抠图，因此起播纯黑态与黑屏自然融合、播中亮画面缓冲态也不出现黑点噪点或黑影。容器仅按档位圆角做 `clipToOutline` 柔边裁切，`bg_player_loading_medallion.xml` 为纯透明底且无描边与阴影。
+动图与文案置于水平居中的垂直列，以固定锚点距进度条上方 `92 dp + bottomSafeInset`，与左下角日志插槽的高度完全解耦；日志行数增减、滚动更新或淡出均不推动动图列上下移动。左下角只读诊断日志同样以 `92 dp + bottomSafeInset` 为底边锚点，按容器宽度约束最大宽度以避开居中动图列，最多 6 行、超出省略，从上向下增长但不影响动图位置；点播诊断流自身先聚合为最多 3 行再写入该插槽。文案紧随动图下方按档位图文间距排列。动图以 `centerCrop` 填充；素材为带真实 Alpha 通道的 PNG 序列帧，边缘自带平滑透明羽化，不做黑底阈值抠图，因此起播纯黑态与黑屏自然融合、播中亮画面缓冲态也不出现黑点噪点或黑影。容器仅按档位圆角做 `clipToOutline` 柔边裁切，`bg_player_loading_medallion.xml` 为纯透明底且无描边与阴影。
 
 视图及全部子视图设置 `clickable = false`、`focusable = false`、`focusableInTouchMode = false` 与 `descendantFocusability = BLOCK_DESCENDANTS`，并重写触摸与按键分发返回 `false`。手机端点击、双击与滑动手势直接穿透至播放器手势层；直播与 WebView 加载遮罩的单击由手势层转交 `onOverlayTap` 唤出控制栏，纵向亮度 / 音量手势继续由现有控制器处理，WebView 的非纵向触摸仍交还页面；TV 端不可获焦，卡顿时上下切台与返回键仍由播放页正常消费。
 
@@ -70,6 +70,6 @@ params:
 | 直播 TV（`activity_player.xml` / `TvPlayerActivity`） | XML 中 `UniversalPlayerLoadingOverlay` 声明 `app:loadingVariant="tv"`，共用宿主 `NativePlayerHostActivity` 仅调用 `render` / `clear` / `cancelNow` / `release`；防抖与尺寸分档内置于 `WhaleLoadingView` | 传入空列表时不渲染 |
 | 直播手机（`MobileNativePlayerActivity`） | `MobilePlayerLoadingOverlay` 的过渡遮罩在无法细分阶段时经 `fallbackToIndeterminate` 调用 `WhaleLoadingView.submit`，并以 `setTierOverride(FULL)` 固定手机全屏档位；切台、重连与网速文案由过渡遮罩自身承载 | 由过渡遮罩既有文案体系承载 |
 | 网页兜底（`CctvWebPlayerActivity`） | 复用 `MobilePlayerLoadingOverlay`，自动获得同一自定义视图 | 同上 |
-| 点播（`VodPlayerActivity` / `activity_vod_player.xml`） | XML 中 `UniversalPlayerLoadingOverlay` 声明 `app:loadingVariant="phone"`，承接起播与首帧后缓冲及唯一诊断日志出口 | `VodStartupDiagnosticBuffer` 的四行只读起播事件流，经 `setDebugLogs(CharSequence)` 渲染并在首帧后淡出；首帧后缓冲由 `VodSeekDiagnosticBuffer` 消费 Media3 真实加载回调形成最多四行滚动日志，复用同一插槽并在恢复就绪后淡出 |
+| 点播（`VodPlayerActivity` / `activity_vod_player.xml`） | XML 中 `UniversalPlayerLoadingOverlay` 声明 `app:loadingVariant="phone"`，承接起播与首帧后缓冲及唯一诊断日志出口 | 起播由 `VodStartupDiagnosticBuffer` 生成四行只读事件流并在首帧后 300 ms 淡出；首帧后缓冲由 `PlayerDiagnosticLogController` 驱动 `VodBufferDiagnosticAggregator`，聚合为最多三行后复用同一插槽，恢复就绪时清除并隐藏 |
 
 纯 JVM 单元测试覆盖防抖控制器的立即展示、缓冲延迟确认、最短展示、待隐藏取消、过期回调丢弃与尺寸分档判定，以及两套序列帧的 RGBA 真 Alpha、画布尺寸、帧数、帧时长与无烘焙黑底；静态检查覆盖 `player/` 包纯度。`check_docs.js` 校验文档索引与交叉引用；双端设置入口双风格切换即时生效与跨重启保留、亮画面边缘融合、PiP 小窗、TV 焦点穿透与低内存降级需真机验证。
