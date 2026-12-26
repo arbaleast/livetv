@@ -693,6 +693,7 @@ internal class VodPlaybackCoordinator(
                 failedSiteCount = summary.failedSites.size,
                 isComplete = summary.isComplete,
                 cacheHit = summary.cacheHit,
+                hasOtherEpisodes = summary.playableIndex.availableKeys().isNotEmpty(),
             ),
             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
         )
@@ -1338,9 +1339,11 @@ internal class VodPlaybackCoordinator(
             failedSiteCount: Int,
             isComplete: Boolean,
             cacheHit: Boolean,
+            hasOtherEpisodes: Boolean = false,
         ): String = when {
             candidateCount > 0 -> if (cacheHit) "metadata_cache_hit" else "metadata_ok"
             failedSiteCount > 0 || !isComplete -> "metadata_failed"
+            hasOtherEpisodes -> "episode_not_found"
             else -> "metadata_empty"
         }
     }

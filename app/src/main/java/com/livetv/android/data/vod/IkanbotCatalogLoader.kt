@@ -277,7 +277,16 @@ class IkanbotCatalogLoader(
         allowHalfOpenProbe: Boolean = false,
     ): VodDetailResult {
         return when (val result = loadPlayDetail(workId, allowHalfOpenProbe)) {
-            is IkanbotDetailResult.Failure -> VodDetailResult.Failure(result.error.toLoadError())
+            is IkanbotDetailResult.Failure -> {
+                val detailCode = when (val err = result.error) {
+                    is VodSiteError.ContractMismatch -> "detail_missing_${err.missingField}"
+                    is VodSiteError.Timeout -> "detail_timeout"
+                    VodSiteError.NetworkUnavailable -> "detail_network"
+                    is VodSiteError.HttpStatus -> "detail_http_${err.code}"
+                    else -> "detail_blocked"
+                }
+                VodDetailResult.Failure(result.error.toLoadError(), detailCode = detailCode)
+            }
             is IkanbotDetailResult.Success -> {
                 val detail = result.detail
                 when (val resolved = loadResolve(detail.videoId, detail.mType, allowHalfOpenProbe)) {

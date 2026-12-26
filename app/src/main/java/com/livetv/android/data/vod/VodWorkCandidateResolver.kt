@@ -586,20 +586,19 @@ class VodWorkCandidateResolver(
                         loader.loadDetail(lookup.work.workId, lookup.work.detailPageUrl)
                     }
                     if (detailResult !is VodDetailResult.Success) {
+                        val failureCode = (detailResult as? VodDetailResult.Failure)?.detailCode ?: "detail_failed"
                         return SiteQueryResult(
                             siteKey = siteKey,
                             succeeded = false,
-                            droppedReason = "detail_failed",
+                            droppedReason = failureCode,
                             searchResultCount = lookup.searchResultCount,
                             matchedCount = lookup.matchedCount,
                         )
                     }
                     detailResult.detail
                 }
-                val groups = (detail.sourcesState as? VodAsyncSourcesState.Loaded)
-                    ?.groups
-                    ?.filter { it.availability != VodSourceAvailability.UNAVAILABLE }
-                    .orEmpty()
+                val rawGroups = (detail.sourcesState as? VodAsyncSourcesState.Loaded)?.groups.orEmpty()
+                val groups = rawGroups.filter { it.availability != VodSourceAvailability.UNAVAILABLE }
 
                 val available = LinkedHashSet<Int>()
                 val entries = ArrayList<Pair<VodEpisodeKey, VodPlayCandidate>>()
@@ -680,6 +679,8 @@ class VodWorkCandidateResolver(
                         entries.isNotEmpty() && hasUnmapped -> "partial_unmapped"
                         entries.isNotEmpty() -> null
                         hasUnmapped -> "unmapped_episode"
+                        groups.isEmpty() && !sawEpisodeRows && rawGroups.isNotEmpty() -> "empty_source_unavailable"
+                        groups.isEmpty() && !sawEpisodeRows && detail.seasons.isNotEmpty() -> "season_not_found"
                         groups.isEmpty() && !sawEpisodeRows -> "empty_source"
                         !sawEpisodeRows -> "empty_episode"
                         else -> "no_candidates"

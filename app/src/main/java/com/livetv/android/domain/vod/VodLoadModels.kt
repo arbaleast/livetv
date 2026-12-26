@@ -47,7 +47,10 @@ data class VodCatalogSnapshot(
 /** L2 详情请求结果；Failure 不覆盖既有有效详情缓存。 */
 sealed interface VodDetailResult {
     data class Success(val detail: VodWorkDetail) : VodDetailResult
-    data class Failure(val error: VodLoadError) : VodDetailResult
+    data class Failure(
+        val error: VodLoadError,
+        val detailCode: String? = null,
+    ) : VodDetailResult
 }
 
 /** L1.5 站内搜索单页请求结果；复用 VodWorkSummary，不另起平行作品模型。 */

@@ -156,11 +156,23 @@ object VodCrossSiteMatcher {
             if (byGenre.isNotEmpty()) narrowed = byGenre
         }
 
+        // 若除 area 外完全一致且至多只有一种非空 area，单侧空 area 归并入同一作品组，避免误判 AMBIGUOUS；
+        // 若存在两个不同非空 area（如“中国大陆” vs “美国”），仍严格按不同 WorkKey 判 AMBIGUOUS。
+        val distinctNonBlankAreas = narrowed.map { normalizeArea(it.candidate.area) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+        val singleEffectiveArea = distinctNonBlankAreas.singleOrNull()
         val workGroups = narrowed.groupBy { item ->
+            val rawArea = normalizeArea(item.candidate.area)
+            val effectiveArea = if (rawArea.isEmpty() && singleEffectiveArea != null) {
+                singleEffectiveArea
+            } else {
+                rawArea
+            }
             WorkKey(
                 title = item.facts.baseTitle,
                 year = item.candidate.year,
-                area = normalizeArea(item.candidate.area),
+                area = effectiveArea,
                 mediaType = if (request.mediaType == VodCrossSiteMediaType.UNKNOWN) {
                     item.candidate.mediaType
                 } else {
@@ -179,7 +191,10 @@ object VodCrossSiteMatcher {
             )
         }
 
-        val sources = workGroups.values.single().map { it.candidate }
+        // 同组内按信息完整度确定性排序（非空 area 优先）
+        val sources = workGroups.values.single()
+            .sortedByDescending { if (normalizeArea(it.candidate.area).isNotEmpty()) 1 else 0 }
+            .map { it.candidate }
         return VodCrossSiteMatchResult(
             status = VodMatchStatus.EXACT_MATCH,
             selected = sources.singleOrNull(),
