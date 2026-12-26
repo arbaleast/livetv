@@ -127,11 +127,11 @@ flowchart TD
 
 应用更新先按候选源拉取清单，再按加速源优先顺序下载安装包。响应防劫持、包大小与摘要校验贯穿两段。
 
-**结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策：可升级、已是最新、已忽略、系统版本过低，并以 `auto_check_update_enabled` 偏好键（默认 `true`）作为自动检查的开关闸门。`AppUpdateCoordinator` 在实例内维护自动检查的会话去重标记，手动检查绕过开关、去重与冷却。`ReleaseMirrorPolicy` 生成清单与安装包候选链，`ReleaseResponsePolicy` 判别 HTML 假响应与 APK 魔数。清单只接受 HTTPS 地址，HTTP 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
+**结构**。`AppUpdateManifest` 是可信升级凭据，含版本、最低系统版本、包大小、摘要与镜像列表；`AppUpdatePolicy` 输出四态决策：可升级、已是最新、已忽略、系统版本过低，并以 `auto_check_update_enabled` 偏好键（默认 `true`）作为自动检查的开关闸门。`AppUpdateCoordinator` 在实例内维护自动检查的会话去重标记，手动检查绕过开关、去重与冷却；Debug 构建的自动检查直接短路，手动检查仍放行。`ReleaseMirrorPolicy` 生成清单与安装包候选链，`ReleaseResponsePolicy` 判别 HTML 假响应与 APK 魔数。清单只接受 HTTPS 地址，HTTP 仅限本机回环供调试与单测，包大小与摘要格式都在解析阶段校验。
 
 **处理**。检查与下载分两段：
 
-- 触发与闸门：首页视图就绪后由 `AppUpdateFlowController.checkAutoIfNeeded` 非阻塞触发自动检查，与频道目录刷新分离；自动检查在开关关闭时于发起网络请求前直接短路，同一会话已尝试过或处于冷却窗口内也直接返回，手动检查不受这些条件限制。
+- 触发与闸门：首页视图就绪后由 `AppUpdateFlowController.checkAutoIfNeeded` 非阻塞触发自动检查，与频道目录刷新分离；Debug 构建的自动检查直接短路，仅保留手动检查；自动检查在开关关闭时于发起网络请求前直接短路，同一会话已尝试过或处于冷却窗口内也直接返回，手动检查不受这些条件限制。
 - 清单候选：生产默认链依次为自有主源、三个公共代理拼接的 GitHub Release 清单、GitHub 清单直连。Debug 人工覆写只访问覆写地址，不混入公网候选。
 - 安装包候选：本地测试地址保持原顺序并去重。公网场景先放自定义非 GitHub 直连源，再放内置代理与清单已有加速源，裸 GitHub 直连统一垫底。重复代理前缀会折叠，不生成双层代理。
 - 响应守卫：清单与安装包都拦截 `text/html`、`application/xhtml+xml` 和 HTML 正文前缀。安装包写入临时文件前还要校验 `PK\x03\x04` 本地文件头；大小不符、下载超限或 SHA-256 不符都会切换下一个源。
@@ -141,7 +141,7 @@ flowchart TD
 flowchart TD
     Start["首页视图就绪 → AppUpdateFlowController.checkAutoIfNeeded"] --> Check["AppUpdateCoordinator.checkForUpdates"]
     Manual["手机设置页或电视“检查更新” → AppUpdateFlowController.checkManual"] --> Check
-    Check --> Guard{"自动检查：开关关闭 / 会话内已尝试 / 冷却期内？<br/>自动或手动：已在途？"}
+    Check --> Guard{"自动检查：Debug 构建 / 开关关闭 / 会话内已尝试 / 冷却期内？<br/>自动或手动：已在途？"}
     Guard -- "是" --> Skip["跳过本次检查"]
     Guard -- "否" --> Manifest["按 ReleaseMirrorPolicy 顺序取清单<br/>拦截 HTML 假响应 · 校验 AppUpdateManifest"]
 

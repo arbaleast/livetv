@@ -5,7 +5,7 @@ description: Android TV 与手机 / 平板双端原生直播客户端的产品�
 weight: 1
 ---
 
-当前文档对应发布基线 **LiveTV v1.0.2**（构建目标 Android 9 及以上、64 位 `arm64-v8a` 架构，基于 Kotlin `1.9.24` 与 AndroidX Media3 `1.4.1`）。
+当前文档对应发布基线 **LiveTV 2026.12.26**（构建目标 Android 9 及以上、64 位 `arm64-v8a` 架构，基于 Kotlin `1.9.24` 与 AndroidX Media3 `1.4.1`）。
 
 > [!WARNING] 项目定位与使用边界
 > **LiveTV 是一款开源 Android 双端媒体播放器客户端。** 应用不运营任何流媒体服务端、账号体系或内容托管服务，安装包内不内置直播流地址或第三方私有鉴权凭据；频道信息与播放内容均由客户端在本地访问第三方网络服务获取。详细说明见[反馈与免责声明]({{< relref "/docs/appendix/feedback" >}})。

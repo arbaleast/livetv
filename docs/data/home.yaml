@@ -5,7 +5,7 @@ sections:
   - cta
 
 hero:
-  eyebrow: "v1.0.2 · Android TV 与手机 / 平板双端"
+  eyebrow: "2026.12.26 · Android TV 与手机 / 平板双端"
   title: "LiveTV"
   lead: "面向 Android TV 与手机 / 平板的单安装包开源媒体播放器客户端。按设备形态自动切换遥控器大屏或触控界面，提供频道浏览、实时画面增强与画中画能力。"
   note: "支持 Android 9 及以上 64 位（arm64-v8a）手机、平板与电视设备"
@@ -59,7 +59,7 @@ steps:
   items:
     - icon: "fa-solid fa-download"
       title: "获取 64 位安装包"
-      desc: "前往发布页下载最新 `livetv-v*-release.apk`，或克隆仓库在本地执行一条构建命令生成安装包。"
+      desc: "前往发布页下载日期版 `livetv-YYYY.MM.DD-release.apk`（如 `livetv-2026.12.26-release.apk`），或克隆仓库在本地执行一条构建命令生成安装包。"
     - icon: "fa-solid fa-mobile-screen-button"
       title: "安装到手机、平板或电视"
       desc: "手机与平板直接在文件管理器点击安装；Android TV 可通过 U 盘或局域网互传工具完成安装。"

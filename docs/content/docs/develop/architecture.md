@@ -38,7 +38,7 @@ flowchart TD
     CctvPlay -->|原生失效| Fallback["手机 CctvWebPlayerActivity 兜底；电视 1–17 不降级"]
 ```
 
-首页视图就绪后还有一条独立的后台支线：`AppUpdateFlowController` 非阻塞触发 `AppUpdateCoordinator` 检查更新，按候选源拉取更新清单，做版本号比对和下载校验。自动检查受偏好开关、会话去重与冷却窗口约束；手机设置页与电视设置卡片的手动检查绕过这些闸门。清单走自有主源与 GitHub Release 镜像，安装包优先走加速源，裸 GitHub 直连垫底；有新版本时由宿主注入的弹窗回调在电视端展示 `TvUpdateDialog`、在手机端展示 `MobileUpdateDialog`，安装回流与未知来源授权统一由编排器托管。
+首页视图就绪后还有一条独立的后台支线：`AppUpdateFlowController` 非阻塞触发 `AppUpdateCoordinator` 检查更新，按候选源拉取更新清单，做版本号比对和下载校验。自动检查受偏好开关、会话去重与冷却窗口约束；Debug 构建跳过自动检查，手机设置页与电视设置卡片的手动检查仍会执行并绕过这些自动检查闸门。清单走自有主源与 GitHub Release 镜像，安装包优先走加速源，裸 GitHub 直连垫底；有新版本时由宿主注入的弹窗回调在电视端展示 `TvUpdateDialog`、在手机端展示 `MobileUpdateDialog`，安装回流与未知来源授权统一由编排器托管。
 
 ## 2. 源码包结构地图
 

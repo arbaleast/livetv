@@ -10,7 +10,7 @@ aliases: ["/docs/install", "/docs/guide/install"]
 
 ## 下载签名安装包
 
-打开 [GitHub Releases 发布页](https://github.com/arbaleast/livetv/releases)，在最新版本的 **Assets** 区域下载以 `.apk` 结尾的文件（例如 `livetv-v1.0.2-release.apk`）。
+打开 [GitHub Releases 发布页](https://github.com/arbaleast/livetv/releases)，在最新版本的 **Assets** 区域下载以 `.apk` 结尾的文件（例如 `livetv-2026.12.26-release.apk`）。
 
 > [!TIP] 认准 `.apk` 后缀
 > 发布页中的 `.json` 或源码压缩包仅供版本校验与开发归档，不是安装包。下载完成后确认文件大小正常、后缀为 `.apk`。
@@ -20,7 +20,7 @@ aliases: ["/docs/install", "/docs/guide/install"]
 {{< tabs group="install-device" default="mobile" >}}
 {{< tab label="手机与平板" value="mobile" >}}
 
-1. 打开系统的“文件管理”或浏览器的“下载内容”，点击刚下载的 `livetv-v*-release.apk`。
+1. 打开系统的“文件管理”或浏览器的“下载内容”，点击刚下载的日期版安装包（文件名形如 `livetv-YYYY.MM.DD-release.apk`）。
 2. 若系统弹出“出于安全考虑，禁止安装此来源的未知应用”，点击**设置**，打开“允许来自此来源的应用”开关，随后返回继续点击**安装**。
 3. 看到“应用安装完成”后，桌面即出现 **LiveTV** 图标。
 
@@ -29,7 +29,7 @@ aliases: ["/docs/install", "/docs/guide/install"]
 
 大多数电视没有内置网页浏览器，推荐用 U 盘拷入安装：
 
-1. 在电脑浏览器下载 `livetv-v*-release.apk`，复制到 U 盘根目录。
+1. 在电脑浏览器下载日期版安装包（文件名形如 `livetv-YYYY.MM.DD-release.apk`），复制到 U 盘根目录。
 2. 将 U 盘插入电视或机顶盒的 USB 接口，打开电视自带的“媒体中心 / 文件管理器 / 高清播放器”。
 3. 找到 U 盘中的 `.apk` 文件并按遥控器 <kbd>确认</kbd> 键。若提示未知来源限制，按屏幕引导前往“设置 → 安全与限制”允许当前文件管理器安装应用，再返回完成安装。
 
@@ -40,7 +40,7 @@ aliases: ["/docs/install", "/docs/guide/install"]
 
 1. 确保手机与电视连接到**同一个家庭 Wi-Fi**（切勿一端连主网络、另一端连访客网络）。
 2. 在电视应用商店安装任意常见的“局域网文件互传 / 电视助手”工具并在电视上打开接收界面。
-3. 在手机上把下载好的 `livetv-v*-release.apk` 发送到电视，在电视端按提示点击安装即可。
+3. 在手机上把下载好的日期版安装包（文件名形如 `livetv-YYYY.MM.DD-release.apk`）发送到电视，在电视端按提示点击安装即可。
 
 {{< /tab >}}
 {{< /tabs >}}
