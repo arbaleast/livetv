@@ -57,7 +57,7 @@ data class VodRequestPolicy(
         get() = siteHeaders
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 10_000
+        const val DEFAULT_TIMEOUT_MS = 8_000
         const val DEFAULT_MAX_RESPONSE_BYTES = 2L * 1024 * 1024
     }
 }

@@ -198,7 +198,7 @@ class Ncat22SiteProfileTest {
         val policies = Ncat22SiteProfile.requestPolicies()
         policies.all.forEach { policy ->
             assertEquals(com.livetv.android.domain.vod.VodHttpMethod.GET, policy.method)
-            assertEquals(10_000, policy.timeoutMs)
+            assertEquals(com.livetv.android.domain.vod.VodRequestPolicy.DEFAULT_TIMEOUT_MS, policy.timeoutMs)
             assertEquals(2L * 1024 * 1024, policy.maxResponseBytes)
         }
         listOf(policies.catalog, policies.detail, policies.resolve, policies.playbackPage).forEach { policy ->

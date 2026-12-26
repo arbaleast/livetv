@@ -413,7 +413,7 @@ class PinnedHttp1ControlClient(
             }
             val openResult = try {
                 val bareHost = host.removePrefix("[").removeSuffix("]")
-                val timeoutArg = connectRemaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                val timeoutArg = connectRemaining.coerceAtMost(MAX_CONNECT_HANDSHAKE_TIMEOUT_MS).toInt()
                 attemptOpener?.invoke(bareHost, port, timeoutArg, attempt)
                     ?: opener.open(bareHost, port, timeoutArg)
             } catch (_: SocketTimeoutException) {
@@ -1019,7 +1019,8 @@ class PinnedHttp1ControlClient(
     companion object {
         const val DEFAULT_MAX_REDIRECTS: Int = 5
         const val DEFAULT_MAX_TRANSIENT_RETRIES: Int = 1
-        const val MAX_RETRY_TOTAL_BUDGET_MS: Long = 18_000L
+        const val MAX_CONNECT_HANDSHAKE_TIMEOUT_MS: Long = 3_800L
+        const val MAX_RETRY_TOTAL_BUDGET_MS: Long = 10_000L
         const val MIN_RETRY_BUDGET_MS: Long = 1_500L
         const val MAX_LINE_BYTES: Int = 8 * 1024
         const val MAX_HEADER_COUNT: Int = 128

@@ -386,7 +386,7 @@ class DnsPinnedSocketConnector(
     }
 
     companion object {
-        const val DEFAULT_TIMEOUT_MS = 10_000
+        const val DEFAULT_TIMEOUT_MS = 3_800
         const val MULTI_ADDRESS_PER_ATTEMPT_CAP_MS = 4_500L
     }
 }
