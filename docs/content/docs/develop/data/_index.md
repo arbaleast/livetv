@@ -22,7 +22,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 | 点播内容 | `VodWork`、`VodExternalId`、`VodMetadata`、`VodSeason`、`VodEpisode`、`VodPlayCandidate` | TMDB / 豆瓣元数据接口 + 后台播放提供者按需反查 | `VodDiscoveryProvider`、`VodMetadataMerger`、`VodSessionController`、`VodCandidatePreparationCoordinator` | 元数据缓存、本地收藏与历史、会话缓存 |
 
 > [!IMPORTANT]
-> 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#3-分层单向依赖红线" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
+> 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#1-源码包职责与依赖守卫" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
 
 ## 点播内容数据
 

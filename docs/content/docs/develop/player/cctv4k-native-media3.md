@@ -20,17 +20,17 @@ params:
 
 `cctv:cctv4k` 是点播轮播频道，不携带静态 `/live/` 地址，也不是 `cctv1`–`cctv17` 的 VDN 直播。`CctvWebChannel` 将 `cctv4k` 识别为 `VOD_4K_POOL` 且不要求桌面 UA；频道配置中的裸 `cctv4k` 由上层补 `cctv:` 前缀，统一标识保持 `cctv:cctv4k`。
 
-`RoutingStreamResolver` 的路由顺序为 `mgtv:` → 满足条件的 `cctv:cctv4k` 原生解析器 → 原生可播 `cctv:` 直播 → 静态 fallback。4K 分支同时要求注入 `CctvVod4kResolver` 且 `isCctvNativePlayable(channel.id)` 为真；后者当前只接受 `cctv1`–`cctv17`，因此 4K 命中 `isCctvWebViewFallback`，不会进入 `CctvVod4kResolver`，也不会误入负责直播的 `CctvDnStreamResolver`。
+`RoutingStreamResolver` 的路由顺序为 `mgtv:` → 原生可播 `cctv:` 直播 → 静态 fallback。`isCctvNativePlayable(channel.id)` 当前只接受 `cctv1`–`cctv17`，因此 4K 命中 `isCctvWebViewFallback`，走手机端 WebView 4K 轮播，不会误入负责直播的 `CctvDnStreamResolver`。
 
 | 端 | 当前行为 | 现行边界 |
 |---|---|---|
 | 手机端 | `isCctvWebViewFallback` 成立时打开 `CctvWebPlayerActivity` | 原生失败或原生路由不具备该频道能力时保留 WebView 兜底；4K 不落入直播解析器 |
 | 电视端 | `TvChannelRoutePolicy.decide` 对 `cctv:cctv4k` 返回 `UnsupportedCctv` | TV 没有 WebView 容器，当前给出不支持提示 |
-| 原生解析器 | `LiveTvApplication` 仍注入 `CctvVod4kResolver`，路由层当前不可达 | 恢复原生时由 `isCctvNativePlayable`、`TvChannelRoutePolicy` 与对应单测一起放行，不能只改其中一处 |
+| 原生解析器 | 不可达的原生 4K 解析器已移除，当前仅保留共享洗牌袋与池资产供 WebView 轮播使用 | 恢复原生时需补齐 VOD 解密并重新接入原生解析器、路由与单测 |
 
 ## 2. 原生点播解析契约
 
-原生解析器 `CctvVod4kResolver` 走无登录、无 Cookie 的纯 HTTP 链路，从进程级洗牌袋取当前期，不依赖 WebView 会话。解析顺序与失败规则如下：
+原生 4K 链路设计为无登录、无 Cookie 的纯 HTTP 链路，从进程级洗牌袋取当前期，不依赖 WebView 会话。解析顺序与失败规则如下：
 
 1. 从洗牌袋取一期点播页地址，发起页面 HTTP GET。
 2. 从 HTML 抽取 `guid = "32位hex"`；抽取失败则视为该期失败并推进下一期。
@@ -51,7 +51,7 @@ params:
 | 模块 | 职责 | 边界 |
 |---|---|---|
 | `domain/stream` | `VodShuffleBag` 洗牌袋、`VodShuffleCoordinator` 进程级状态、`Cctv4kVodPoolProvider` 读接口、`CctvVodUrlPolicy` 官方域校验、`VodAutoAdvancePolicy` 自动续播判定 | 纯 Kotlin，零 `android.*`、零 `org.json`、零 Media3 依赖 |
-| `data/cctv` | `CctvVod4kResolver` 纯 HTTP 解析、`Cctv4kVodPoolLoader` 读资产池并校验官方域 | 只依赖 `domain` 接口，不依赖 `webplayer`；不复制池与袋状态 |
+| `data/cctv` | `Cctv4kVodPoolLoader` 读资产池并校验官方域 | 只依赖 `domain` 接口，不依赖 `webplayer`；不复制池与袋状态 |
 | `webplayer` | 手机端 `CctvWebPlayerActivity` 兜底；共享池数据经 `Cctv4kVodPoolProvider` 注入 | 与 `data/cctv` 平行，不持有第二份池数据和洗牌状态 |
 | `player` | `PlayerManager` 透传解析、维护会话、处理播完推进；向宿主暴露 `vodPageUrl` | 播放目录文件集合由 `PlayerLayerPurityTest` 固定，不新增层级或反向依赖 |
 | `ui` | 手机与电视入口按纯策略选择原生、WebView 或错误提示；原生宿主记录实例内恢复页面 | 只改入口判定和 Lifecycle 传递，不把播控逻辑下沉到界面层 |
@@ -74,7 +74,7 @@ params:
 
 - 手机端当前入口统一走 WebView 兜底；原生路由恢复后，如果原生解析或播控失败，仍由宿主切到 `CctvWebPlayerActivity`，不删除兜底 Activity。
 - 电视端没有 WebView 兜底，当前对 4K 返回不支持提示；若原生恢复，失败时走统一错误 UI，不能隐式切到手机容器。
-- 共享洗牌袋与池数据的行为由 `VodShuffleBag`、`Cctv4kVodPoolLoader`、`CctvVodUrlPolicy` 与 `CctvVod4kResolver` 的纯 JVM 测试覆盖；路由判定分别由 `RoutingStreamResolverTest`、`TvChannelRoutePolicyTest`、`CctvWebChannelTest`、`PlayerTransitionAndPipPolicyTest` 守护。
+- 共享洗牌袋与池数据的行为由 `VodShuffleBag`、`Cctv4kVodPoolLoader` 与 `CctvVodUrlPolicy` 的纯 JVM 测试覆盖；路由判定分别由 `RoutingStreamResolverTest`、`TvChannelRoutePolicyTest`、`CctvWebChannelTest`、`PlayerTransitionAndPipPolicyTest` 守护。
 - `PlayerLayerPurityTest` 校验播放目录不新增文件、纯策略不引入 Android 或 Media3、`data` / `player` / `webplayer` 不反向依赖；`VodAutoAdvancePolicy` 覆盖短结束保护与状态机。
 
 启用原生链路的前置条件包括：闭合 4K wasm 解密 trap，确认原生解密与出画验收通过，同步更新两端路由判定及对应测试，再更新[页面回退说明]({{< relref "/docs/develop/player/webview-fallback" >}})与本文的现状口径。运行阈值统一查[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，本地解密封装与验收记录见[CCTV-4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})及[4K 点播解密审计档案]({{< relref "/docs/archive/cctv4k-vod-decrypt-audit" >}})。

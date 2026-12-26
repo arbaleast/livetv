@@ -185,7 +185,6 @@ flowchart TD
   --tests "*MobilePlayerChromePolicyTest" \
   --tests "*MobileHomeLayoutGuardTest" \
   --tests "*VodNavigationHolderTest" \
-  --tests "*VodEntryVisibilityPolicyTest" \
   --tests "*VodInteractionTest" \
   --console=plain --no-daemon
 ```
