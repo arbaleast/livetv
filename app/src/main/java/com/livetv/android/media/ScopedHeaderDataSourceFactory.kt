@@ -85,10 +85,12 @@ private class ScopedHeaderDataSource(
     private val oneShotSessionKey: String? = null,
     private val oneShotPlaylistUrl: String? = null,
     private val oneShotClockMs: () -> Long = { System.currentTimeMillis() },
+    private val onMediaRequestObserved: ((oneShotHit: Boolean, cdnHash: String?) -> Unit)? = null,
 ) : DataSource by delegate {
 
     /** 命中一次性交接时由内存清单供数；未命中时始终走 delegate 网络路径。 */
     private var memoryDelegate: ByteArrayDataSource? = null
+    private var observedInitialRequest: Boolean = false
 
     override fun open(dataSpec: DataSpec): Long {
         val actualUrl = dataSpec.uri.toString()
@@ -100,6 +102,19 @@ private class ScopedHeaderDataSource(
             actualPlaylistUrl = actualUrl,
             nowMs = oneShotClockMs(),
         )
+        if (!observedInitialRequest) {
+            observedInitialRequest = true
+            val isOneShotHit = resolution is VodOneShotResolution.Hit
+            val cdnHash = com.livetv.android.domain.vod.VodTraceRecorder.hashCdnHost(dataSpec.uri.host)
+            if (requireHttps) {
+                com.livetv.android.domain.vod.VodTraceRecorder.record(
+                    stage = com.livetv.android.domain.vod.VodTraceStage.D,
+                    cacheHit = isOneShotHit,
+                    cdnHash = cdnHash,
+                )
+            }
+            onMediaRequestObserved?.invoke(isOneShotHit, cdnHash)
+        }
         if (resolution is VodOneShotResolution.Hit) {
             val memory = ByteArrayDataSource(resolution.bytes)
             memory.open(dataSpec)

@@ -47,13 +47,24 @@ class VodTtffRecorder(
     private var sourceLabel: String? = null
     private var cacheHit: Boolean? = null
     private var summaryLogged: Boolean = false
+    private var sessionId: String? = null
+    private var generation: Long = 0L
+
+    fun bindSession(sessionId: String?, generation: Long) {
+        synchronized(lock) {
+            this.sessionId = sessionId
+            this.generation = generation
+        }
+    }
 
     fun onPlayerPageShown(nowMs: Long = clockMs()) {
         synchronized(lock) {
             if (pageShownAtMs != null) return
             pageShownAtMs = nowMs
             val a = diff(clickAtMs, nowMs)
-            logSink.i(LogTag.VOD) { "vod_ttff stage=A pageShownMs=${a ?: -1L}" }
+            logSink.i(LogTag.VOD) {
+                "vod_ttff sid=${sessionId ?: "-"} gen=$generation stage=A pageShownMs=${a ?: -1L}"
+            }
         }
     }
 
@@ -65,7 +76,7 @@ class VodTtffRecorder(
             cacheHit = fromCache
             val b = diff(clickAtMs, nowMs)
             logSink.i(LogTag.VOD) {
-                "vod_ttff stage=B firstCandidateMs=${b ?: -1L} source=${sourceLabel ?: "自动线路"} cacheHit=$fromCache"
+                "vod_ttff sid=${sessionId ?: "-"} gen=$generation stage=B firstCandidateMs=${b ?: -1L} source=${sourceLabel ?: "自动线路"} cacheHit=$fromCache"
             }
         }
     }
@@ -76,22 +87,30 @@ class VodTtffRecorder(
             if (firstCandidateAtMs == null) return
             mediaUrlResolvedAtMs = nowMs
             val c = diff(firstCandidateAtMs, nowMs)
-            logSink.i(LogTag.VOD) { "vod_ttff stage=C mediaResolveMs=${c ?: -1L}" }
+            logSink.i(LogTag.VOD) {
+                "vod_ttff sid=${sessionId ?: "-"} gen=$generation stage=C mediaResolveMs=${c ?: -1L}"
+            }
         }
     }
 
-    fun onFirstFrameRendered(nowMs: Long = clockMs()) {
+    fun onFirstFrameRendered(
+        nowMs: Long = clockMs(),
+        lineSwitchCount: Int = 0,
+        siteSwitchCount: Int = 0,
+        watchdogFired: Boolean = false,
+    ) {
         synchronized(lock) {
             if (summaryLogged) return
             firstFrameAtMs = nowMs
             summaryLogged = true
             val snap = snapshotLocked()
             logSink.i(LogTag.VOD) {
-                "vod_ttff stage=D firstFrameMs=${snap.stageDMs ?: -1L} " +
+                "vod_ttff sid=${sessionId ?: "-"} gen=$generation stage=D firstFrameMs=${snap.stageDMs ?: -1L} " +
                     "stageA=${snap.stageAMs ?: -1L} stageB=${snap.stageBMs ?: -1L} " +
                     "stageC=${snap.stageCMs ?: -1L} stageD=${snap.stageDMs ?: -1L} " +
                     "totalMs=${snap.totalMs ?: -1L} source=${snap.sourceLabel ?: "自动线路"} " +
-                    "cacheHit=${snap.cacheHit ?: false}"
+                    "cacheHit=${snap.cacheHit ?: false} lineSwitches=$lineSwitchCount " +
+                    "siteSwitches=$siteSwitchCount watchdog=$watchdogFired"
             }
         }
     }

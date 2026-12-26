@@ -324,7 +324,7 @@ class PinnedHttp1ControlClient(
                 redirect = "none"
             }
         }
-        val line = "stage=${stage.name} hostClass=$hostClass httpCode=$httpCode " +
+        val line = "sid=${sessionId ?: "-"} gen=${generation ?: 0} stage=${stage.name} hostClass=$hostClass httpCode=$httpCode " +
             "errorClass=$errorClass ipFamily=$ipFamily dnsV4=$dnsV4 dnsV6=$dnsV6 " +
             "ipTier=$ipTier cooledCount=$cooledCount attempt=$attempt durationMs=$durationMs redirect=$redirect"
         runCatching { android.util.Log.i("LTV.NetDiag", line) }

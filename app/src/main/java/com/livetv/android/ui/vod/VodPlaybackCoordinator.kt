@@ -245,6 +245,9 @@ internal class VodPlaybackCoordinator(
     private var hasRenderedFirstFrame: Boolean = false
     private var lineCandidates: List<VodLineCandidate> = emptyList()
     private var activeLineIndex: Int = -1
+    private var lineSwitchCount: Int = 0
+    private var siteSwitchCount: Int = 0
+    private var watchdogFired: Boolean = false
     private var refetchGeneration: Long = 0L
     private var playStartedAtMs: Long = 0L
     private var firstFrameWatchdog: Runnable? = null
@@ -252,7 +255,10 @@ internal class VodPlaybackCoordinator(
         currentEpisodeIndex = { currentIndex },
         isCurrentSession = { session -> sessionPlanner.isCurrent(session) },
         hasTerminalFailure = { terminalFailure != null },
-        onTimeout = { generation -> failoverController.onFirstFrameFailed(generation = generation) },
+        onTimeout = { generation ->
+            watchdogFired = true
+            failoverController.onFirstFrameFailed(generation = generation)
+        },
     )
     private var traceSessionId: String? = null
     private var firstFrameLocked: Boolean = false
@@ -326,6 +332,8 @@ internal class VodPlaybackCoordinator(
                     it.sourceId == target.sourceId
             }
             if (matchedPlayCandidate != null) {
+                if (activeEpisodeRef?.siteKey != matchedPlayCandidate.siteKey) siteSwitchCount += 1
+                else lineSwitchCount += 1
                 activeEpisodeRef = matchedPlayCandidate.episodeRef
                 startVodPlayback(
                     ref = matchedPlayCandidate.episodeRef,
@@ -339,6 +347,7 @@ internal class VodPlaybackCoordinator(
             }
             val index = lineCandidates.indexOfFirst { it.url == target.mediaUrl }
             if (index in lineCandidates.indices && index != activeLineIndex) {
+                lineSwitchCount += 1
                 activeLineIndex = index
                 callbacks.onStartupEvent(
                     com.livetv.android.domain.vod.ui.VodStartupEvent.LineConnecting(
@@ -449,6 +458,9 @@ internal class VodPlaybackCoordinator(
         pendingResolveFailureGeneration = 0L
         lineCandidates = emptyList()
         activeLineIndex = -1
+        lineSwitchCount = 0
+        siteSwitchCount = 0
+        watchdogFired = false
         refetchGeneration = 0L
         playStartedAtMs = clockMs()
 
@@ -466,6 +478,7 @@ internal class VodPlaybackCoordinator(
         traceSessionId = VodTraceRecorder.beginSession(
             generation = session.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
         )
+        ttffRecorder.bindSession(traceSessionId, session)
         val resumeMs = startPositionMs ?: localLibraryStore.findProgress(work.workId)
             ?.takeIf { it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber }
             ?.positionMs
@@ -1147,7 +1160,11 @@ internal class VodPlaybackCoordinator(
         statsTracker.onFirstFrame()
         hasRenderedFirstFrame = true
         firstFrameWatchdogState.onFirstFrame()
-        ttffRecorder.onFirstFrameRendered()
+        ttffRecorder.onFirstFrameRendered(
+            lineSwitchCount = lineSwitchCount,
+            siteSwitchCount = siteSwitchCount,
+            watchdogFired = watchdogFired,
+        )
         failoverController.observeTimeToFirstFrame((clockMs() - playStartedAtMs).coerceAtLeast(0L))
         VodTraceRecorder.record(
             stage = VodTraceStage.D,

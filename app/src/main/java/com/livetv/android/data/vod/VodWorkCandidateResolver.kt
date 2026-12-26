@@ -136,9 +136,23 @@ class VodWorkCandidateResolver(
     }
 
     private sealed interface ExactWorkLookup {
-        data class Found(val work: VodWorkSummary) : ExactWorkLookup
-        data class NoMatch(val reason: String) : ExactWorkLookup
-        data class Failed(val reason: String) : ExactWorkLookup
+        val searchResultCount: Int
+        val matchedCount: Int
+        data class Found(
+            val work: VodWorkSummary,
+            override val searchResultCount: Int = 0,
+            override val matchedCount: Int = 1,
+        ) : ExactWorkLookup
+        data class NoMatch(
+            val reason: String,
+            override val searchResultCount: Int = 0,
+            override val matchedCount: Int = 0,
+        ) : ExactWorkLookup
+        data class Failed(
+            val reason: String,
+            override val searchResultCount: Int = 0,
+            override val matchedCount: Int = 0,
+        ) : ExactWorkLookup
     }
 
     private data class SiteQueryResult(
@@ -148,6 +162,9 @@ class VodWorkCandidateResolver(
         val entries: List<Pair<VodEpisodeKey, VodPlayCandidate>> = emptyList(),
         val hasUnmappedSourceEntries: Boolean = false,
         val droppedReason: String? = null,
+        val searchResultCount: Int? = null,
+        val matchedCount: Int? = null,
+        val episodeCount: Int? = null,
     )
 
     private val seasonCache = ConcurrentHashMap<SeasonCacheKey, SeasonCacheEntry>()
@@ -463,6 +480,8 @@ class VodWorkCandidateResolver(
                             durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
                             droppedReason = siteResult.droppedReason
                                 ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
+                            count = siteResult.episodeCount ?: siteResult.searchResultCount,
+                            matchedCount = siteResult.matchedCount,
                             sessionId = trace?.sessionId,
                             generation = trace?.generation,
                         )
@@ -550,11 +569,15 @@ class VodWorkCandidateResolver(
                 siteKey = siteKey,
                 succeeded = false,
                 droppedReason = lookup.reason,
+                searchResultCount = lookup.searchResultCount,
+                matchedCount = lookup.matchedCount,
             )
             is ExactWorkLookup.NoMatch -> SiteQueryResult(
                 siteKey = siteKey,
                 succeeded = true,
                 droppedReason = lookup.reason,
+                searchResultCount = lookup.searchResultCount,
+                matchedCount = lookup.matchedCount,
             )
             is ExactWorkLookup.Found -> {
                 val detailResult = runCatchingNonCancellation {
@@ -645,6 +668,9 @@ class VodWorkCandidateResolver(
                     availableEpisodes = available,
                     entries = entries,
                     hasUnmappedSourceEntries = hasUnmapped,
+                    searchResultCount = lookup.searchResultCount,
+                    matchedCount = lookup.matchedCount,
+                    episodeCount = available.size,
                     droppedReason = when {
                         entries.isNotEmpty() && hasUnmapped -> "partial_unmapped"
                         entries.isNotEmpty() -> null
@@ -670,6 +696,7 @@ class VodWorkCandidateResolver(
         var anyFailed = false
         var sawWorks = false
         var sawAmbiguous = false
+        var totalWorks = 0
         val targetSeason = if (mediaType == VodCrossSiteMediaType.SERIES && seasonNumber > 0) {
             seasonNumber
         } else {
@@ -682,6 +709,7 @@ class VodWorkCandidateResolver(
                 continue
             }
             val works = searchResult.works
+            totalWorks += works.size
             if (works.isEmpty()) continue
             sawWorks = true
             val candidates = works.map { work ->
@@ -709,7 +737,11 @@ class VodWorkCandidateResolver(
                 candidates = candidates,
             )
             if (decision.status == VodMatchStatus.EXACT_MATCH && decision.selected != null) {
-                return ExactWorkLookup.Found(decision.selected.payload)
+                return ExactWorkLookup.Found(
+                    work = decision.selected.payload,
+                    searchResultCount = totalWorks,
+                    matchedCount = 1,
+                )
             }
             if (decision.status == VodMatchStatus.AMBIGUOUS ||
                 (decision.status == VodMatchStatus.EXACT_MATCH && decision.selected == null)
@@ -718,10 +750,10 @@ class VodWorkCandidateResolver(
             }
         }
         return when {
-            anyFailed -> ExactWorkLookup.Failed("lookup_failed")
-            sawAmbiguous -> ExactWorkLookup.NoMatch("ambiguous_match")
-            sawWorks -> ExactWorkLookup.NoMatch("title_year_mismatch")
-            else -> ExactWorkLookup.NoMatch("no_result")
+            anyFailed -> ExactWorkLookup.Failed("lookup_failed", searchResultCount = totalWorks)
+            sawAmbiguous -> ExactWorkLookup.NoMatch("ambiguous_match", searchResultCount = totalWorks)
+            sawWorks -> ExactWorkLookup.NoMatch("title_year_mismatch", searchResultCount = totalWorks)
+            else -> ExactWorkLookup.NoMatch("no_results", searchResultCount = totalWorks)
         }
     }
 

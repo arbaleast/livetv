@@ -65,6 +65,10 @@ private var activeSessionId: String? = null
         droppedReason: String? = null,
         durationMs: Long? = null,
         redirect: String? = null,
+        count: Int? = null,
+        matchedCount: Int? = null,
+        cacheHit: Boolean? = null,
+        cdnHash: String? = null,
         timestampMs: Long = System.currentTimeMillis(),
     ) {
         synchronized(lock) {
@@ -104,6 +108,10 @@ private var activeSessionId: String? = null
                     "none", "same", "cross" -> redirect
                     else -> null
                 },
+                count = count?.coerceAtLeast(0),
+                matchedCount = matchedCount?.coerceAtLeast(0),
+                cacheHit = cacheHit,
+                cdnHash = safeCdnHash(cdnHash),
             )
             while (session.events.size >= MAX_EVENTS_PER_SESSION) {
                 session.events.removeFirst()
@@ -272,6 +280,10 @@ private var activeSessionId: String? = null
                 }
                 appendField(builder, "durationMs", event.durationMs?.toString())
                 appendField(builder, "redirect", event.redirect)
+                appendField(builder, "count", event.count?.toString())
+                appendField(builder, "matched", event.matchedCount?.toString())
+                appendField(builder, "cacheHit", event.cacheHit?.toString())
+                appendField(builder, "cdnHash", event.cdnHash)
                 builder.append('\n')
             }
         }
@@ -292,6 +304,28 @@ private var activeSessionId: String? = null
         val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return value.takeIf { codeRegex.matches(it) }
     }
+
+    private fun safeCdnHash(raw: String?): String? {
+        val value = raw?.trim()?.lowercase(java.util.Locale.US) ?: return null
+        return value.takeIf { cdnHashRegex.matches(it) }
+    }
+
+    /** 将媒体 CDN 主机名脱敏为 8 位小写 SHA-256 短哈希，禁止输出原始域名。 */
+    fun hashCdnHost(host: String?): String? {
+        val normalized = host?.trim()?.lowercase(java.util.Locale.US)?.takeIf { it.isNotEmpty() } ?: return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+        return buildString(8) {
+            for (i in 0 until 4) {
+                val b = digest[i].toInt() and 0xff
+                append(HEX_CHARS[b ushr 4])
+                append(HEX_CHARS[b and 0x0f])
+            }
+        }
+    }
+
+    private const val HEX_CHARS = "0123456789abcdef"
+    private val cdnHashRegex = Regex("^[0-9a-f]{8}$")
 
     private val displayValueRegex = Regex("^[A-Za-z0-9_:-]{1,64}$")
 
@@ -389,6 +423,10 @@ data class VodTraceEvent(
     val droppedReason: String? = null,
     val durationMs: Long? = null,
     val redirect: String? = null,
+    val count: Int? = null,
+    val matchedCount: Int? = null,
+    val cacheHit: Boolean? = null,
+    val cdnHash: String? = null,
 )
 
 data class VodTraceSessionSnapshot(
