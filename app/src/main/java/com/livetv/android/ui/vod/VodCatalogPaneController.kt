@@ -1,16 +1,19 @@
 package com.livetv.android.ui.vod
 
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Parcelable
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityOptionsCompat
@@ -31,6 +34,7 @@ import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryItem
 import com.livetv.android.data.vod.VodDiscoveryResult
 import com.livetv.android.data.vod.VodWatchHistoryRepository
+import com.livetv.android.databinding.ItemMobileVodTabBinding
 import com.livetv.android.databinding.ItemVodCatalogPageBinding
 import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.domain.vod.VodCategory
@@ -123,8 +127,10 @@ class VodCatalogPaneController(
     private var hostActive: Boolean = true
     private var inlineCategoryBarVisible: Boolean = true
     private var lastTopInsetPx: Int = 0
+    private var lastSafeTopPx: Int = 0
     private var lastSafeBottomPx: Int = 0
     private val categoryChipViews = mutableListOf<View>()
+    private var builtCategorySignature: List<String>? = null
     private var categoryCutoutSpacer: View? = null
     private var categoryCutoutSpacerAnchorIndex: Int = -1
     private var categoryCutoutSpacerWidthPx: Int = 0
@@ -138,6 +144,7 @@ class VodCatalogPaneController(
     private var historyResolveJob: Job? = null
     private var historyResolvingKey: String? = null
     private var lastAppBarOffset: Int = 0
+    private var appBarCollapsePx: Int = 0
     private val historyTargetResolver by lazy { VodWatchHistoryTargetResolver(hostActivity.applicationContext) }
 
     private val generationOps = object : VodCatalogGenerationPolicy.GenerationOps {
@@ -147,7 +154,9 @@ class VodCatalogPaneController(
 
     init {
         binding.vodCategoryScroll.setOnScrollChangeListener { _, scrollX, _, oldScrollX, _ ->
-            if (scrollX != oldScrollX && headerCollapsed && inlineCategoryBarVisible) {
+            if (scrollX != oldScrollX && inlineCategoryBarVisible &&
+                (headerCollapsed || binding.usesAppBarLayout)
+            ) {
                 binding.vodCategoryScroll.removeCallbacks(categoryCutoutAvoidanceRunnable)
                 binding.vodCategoryScroll.postDelayed(
                     categoryCutoutAvoidanceRunnable,
@@ -166,7 +175,7 @@ class VodCatalogPaneController(
     fun attachAndLoad() {
         if (attached) return
         attached = true
-        binding.vodPaneTopScrim.visibility = if (showTopScrim) View.VISIBLE else View.GONE
+        updateTopScrimVisibility()
         binding.vodCategoryScroll.visibility = if (inlineCategoryBarVisible) View.VISIBLE else View.GONE
         binding.setCategoryBarBackgroundAlpha(0)
         if (enableContinueWatching) setupContinueWatching()
@@ -180,7 +189,7 @@ class VodCatalogPaneController(
         setupCategoryPager()
         buildCategoryTabs()
         binding.vodCategoryPager.setCurrentItem(currentIndex, false)
-        activateCategory(currentIndex)
+        activateCategory(currentIndex, animateIndicator = false)
     }
 
     /**
@@ -237,12 +246,18 @@ class VodCatalogPaneController(
     fun setInlineCategoryBarVisible(visible: Boolean) {
         inlineCategoryBarVisible = visible
         binding.vodCategoryScroll.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.vodCategoryBottomScrim.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.vodCategoryBottomScrim.visibility =
+            if (visible && !binding.usesAppBarLayout) View.VISIBLE else View.GONE
         if (!visible) {
             binding.setCategoryBarBackgroundAlpha(0)
             binding.vodPaneContent.translationY = 0f
+            appBarCollapsePx = 0
         }
         refreshContinueVisibility()
+        if (binding.usesAppBarLayout) {
+            updateTopScrimVisibility()
+            updateCategoryIndicator(false)
+        }
         applyCategoryCutoutAvoidance()
         updateRecyclerTopPaddings()
     }
@@ -255,10 +270,30 @@ class VodCatalogPaneController(
             binding.vodPaneContent.translationY = 0f
             return
         }
-        // 收起态分类栏容器向上承接 statusBarTop 区域：用页面同源渐变替代孤立纯黑状态栏遮罩。
-        if (!binding.usesAppBarLayout) {
-            binding.setCategoryBarBackgroundAlpha(if (collapsed) 255 else 0)
+        if (binding.usesAppBarLayout) {
+            // 手机端极简顶栏悬浮在列表之上：渐隐遮罩不随外层顶栏收起而消失，
+            // 仅在外层顶栏（横屏 / 平板竖屏）隐藏时让整页上提，使 Tab 栏紧贴状态栏下方。
+            updateTopScrimVisibility()
+            val targetY = if (collapsed) {
+                VodMinimalTopBarMetrics.collapsedTranslationForOuterHeader(
+                    barTopOffsetPx = lastTopInsetPx,
+                    safeTopPx = lastSafeTopPx,
+                    barTopGapPx = topBarTopOffsetGapPx(),
+                    inlineBarVisible = true,
+                )
+            } else {
+                0f
+            }
+            if (animate) {
+                SpringMotionHelper.springTranslationY(binding.vodPaneContent, targetY)
+            } else {
+                binding.vodPaneContent.translationY = targetY
+            }
+            applyCategoryCutoutAvoidance()
+            return
         }
+        // 收起态分类栏容器向上承接 statusBarTop 区域：用页面同源渐变替代孤立纯黑状态栏遮罩。
+        binding.setCategoryBarBackgroundAlpha(if (collapsed) 255 else 0)
         binding.vodPaneTopScrim.visibility =
             if (!showTopScrim || collapsed) View.GONE else View.VISIBLE
         val targetY = if (collapsed) -collapseOffsetPx.coerceAtLeast(0).toFloat() else 0f
@@ -295,6 +330,7 @@ class VodCatalogPaneController(
         topCutoutSpans: List<TopCutoutSpan> = emptyList(),
     ) {
         lastSafeBottomPx = safeBottomPx
+        lastSafeTopPx = safeTopPx
         this.topCutoutSpans = topCutoutSpans
         val topPadding = if (headerTotalHeightPx > 0) headerTotalHeightPx else safeTopPx
         lastTopInsetPx = topPadding
@@ -314,6 +350,7 @@ class VodCatalogPaneController(
                     mask.layoutParams = params
                 }
             }
+            updateTopScrimGeometry()
         }
         pageHolders.values.forEach { holder ->
             holder.binding.vodWorkRecycler.setPadding(
@@ -325,13 +362,117 @@ class VodCatalogPaneController(
             holder.adapter.posterTargetWidthPx =
                 resolvePosterTargetWidthPx(holder.spanCount, holder.binding.vodWorkRecycler)
         }
+        if (binding.usesAppBarLayout) {
+            updateCategoryIndicator(false)
+        }
         binding.vodCategoryTabs.post { applyCategoryCutoutAvoidance() }
     }
 
     private fun recyclerTopPadding(baseTopPx: Int): Int =
         if (binding.usesAppBarLayout) {
-            baseTopPx
+            mobileRecyclerTopPadding(baseTopPx)
         } else if (inlineCategoryBarVisible) baseTopPx else baseTopPx + lastTopInsetPx
+
+    /**
+     * 手机端海报列表顶部内边距：静止态把第一排海报完整让到顶栏（与继续观看区）下方；
+     * AppBar 收起量 [appBarCollapsePx] 直接从继续观看预留中扣除，使内容随折叠上移而不露出底部空白。
+     */
+    private fun mobileRecyclerTopPadding(baseTopPx: Int): Int {
+        if (!inlineCategoryBarVisible) return lastTopInsetPx + baseTopPx
+        val continueHeightPx = if (isContinueSectionShown()) {
+            (continueSectionHeightPx() - appBarCollapsePx).coerceAtLeast(0)
+        } else {
+            0
+        }
+        return VodMinimalTopBarMetrics.listTopPaddingPx(
+            barTopOffsetPx = lastTopInsetPx,
+            barHeightPx = tabTouchHeightPx(),
+            continueHeightPx = continueHeightPx,
+            topGapPx = listTopGapPx(),
+        )
+    }
+
+    private fun tabTouchHeightPx(): Int =
+        hostActivity.resources.getDimensionPixelSize(R.dimen.mobile_vod_top_tab_touch_height)
+
+    private fun continueSectionHeightPx(): Int =
+        hostActivity.resources.getDimensionPixelSize(R.dimen.vod_continue_section_height)
+
+    private fun listTopGapPx(): Int =
+        hostActivity.resources.getDimensionPixelSize(R.dimen.mobile_vod_top_tab_list_gap)
+
+    private fun topBarTopOffsetGapPx(): Int =
+        hostActivity.resources.getDimensionPixelSize(R.dimen.mobile_vod_top_tab_top_offset)
+
+    private fun topScrimBottomExtensionPx(): Int =
+        hostActivity.resources.getDimensionPixelSize(R.dimen.mobile_vod_top_scrim_bottom_extension)
+
+    private fun updateTopScrimVisibility() {
+        if (!binding.usesAppBarLayout) {
+            binding.vodPaneTopScrim.visibility = if (showTopScrim) View.VISIBLE else View.GONE
+            return
+        }
+        binding.vodPaneTopScrim.visibility =
+            if (showTopScrim && inlineCategoryBarVisible) View.VISIBLE else View.GONE
+        updateTopScrimGeometry()
+    }
+
+    /** 顶部渐隐遮罩自屏幕最顶端延伸至顶栏下方约 22dp，高度随安全区与继续观看区显隐联动。 */
+    private fun updateTopScrimGeometry() {
+        if (!binding.usesAppBarLayout) return
+        val height = VodMinimalTopBarMetrics.scrimHeightPx(
+            barTopOffsetPx = lastTopInsetPx,
+            barHeightPx = tabTouchHeightPx(),
+            continueHeightPx = if (isContinueSectionShown()) continueSectionHeightPx() else 0,
+            bottomExtensionPx = topScrimBottomExtensionPx(),
+        )
+        val scrim = binding.vodPaneTopScrim
+        val params = scrim.layoutParams
+        if (params.height != height) {
+            params.height = height
+            scrim.layoutParams = params
+        }
+    }
+
+    /** 短圆角指示条居中于选中 Tab 下方；切换时 200ms 平滑位移，不可见或关闭动画时直接落位。 */
+    private fun updateCategoryIndicator(animate: Boolean) {
+        val indicator = binding.vodCategoryIndicator ?: return
+        if (!inlineCategoryBarVisible) {
+            indicator.animate().cancel()
+            indicator.visibility = View.INVISIBLE
+            return
+        }
+        val selected = categoryChipViews.getOrNull(currentIndex)
+        val laidOut = selected != null && selected.parent === binding.vodCategoryTabs
+        if (!laidOut || selected!!.width <= 0 || indicator.width <= 0) {
+            indicator.visibility = View.INVISIBLE
+            if (laidOut && (binding.vodCategoryTabs.isLayoutRequested ||
+                    !binding.vodCategoryTabs.isLaidOut)
+            ) {
+                binding.vodCategoryTabs.post { updateCategoryIndicator(false) }
+            }
+            return
+        }
+        val targetX = VodMinimalTopBarMetrics.indicatorTranslationX(
+            tabLeftPx = selected!!.left,
+            tabWidthPx = selected.width,
+            indicatorWidthPx = indicator.width,
+        )
+        val wasVisible = indicator.visibility == View.VISIBLE && indicator.isShown
+        indicator.visibility = View.VISIBLE
+        indicator.animate().cancel()
+        val shouldAnimate = animate && wasVisible &&
+            SpringMotionHelper.animationsEnabled(hostActivity)
+        if (shouldAnimate) {
+            indicator.animate()
+                .translationX(targetX)
+                .setDuration(VodMinimalTopBarMetrics.INDICATOR_ANIMATION_MS)
+                .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
+                .start()
+        } else {
+            indicator.translationX = targetX
+        }
+    }
 
     private fun updateRecyclerTopPaddings() {
         pageHolders.values.forEach { holder ->
@@ -560,7 +701,7 @@ class VodCatalogPaneController(
     private fun dpToPx(dp: Int): Int =
         (dp * hostActivity.resources.displayMetrics.density).roundToInt()
 
-    private fun buildCategoryTabs() {
+    private fun buildCategoryTabs(animateIndicator: Boolean = false) {
         categoryCutoutSpacer?.let { spacer ->
             (spacer.parent as? ViewGroup)?.removeView(spacer)
         }
@@ -569,17 +710,78 @@ class VodCatalogPaneController(
         categoryCutoutSpacerWidthPx = 0
         categoryChipViews.clear()
         binding.vodCategoryTabs.removeAllViews()
+        builtCategorySignature = categories.map { it.siteKey + "|" + it.categoryId + "|" + it.name }
         val inflater = LayoutInflater.from(hostActivity)
         categories.forEachIndexed { idx, category ->
             val selected = idx == currentIndex
-            val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodCategoryTabs, false)
-            chipBinding.vodChipText.text = category.name
-            chipBinding.vodChipRoot.isSelected = selected
-            chipBinding.vodChipRoot.setOnClickListener { selectCategoryAt(idx) }
-            binding.vodCategoryTabs.addView(chipBinding.root)
-            categoryChipViews.add(chipBinding.root)
+            if (binding.usesAppBarLayout) {
+                val tabBinding = ItemMobileVodTabBinding.inflate(
+                    inflater,
+                    binding.vodCategoryTabs,
+                    false,
+                )
+                val tab = tabBinding.root
+                tab.text = category.name
+                tab.isSelected = selected
+                tab.typeface = Typeface.create(
+                    tab.typeface,
+                    if (selected) {
+                        VodMinimalTopBarMetrics.TAB_TEXT_WEIGHT_SELECTED
+                    } else {
+                        VodMinimalTopBarMetrics.TAB_TEXT_WEIGHT_UNSELECTED
+                    },
+                    false,
+                )
+                tab.setOnClickListener { selectCategoryAt(idx) }
+                binding.vodCategoryTabs.addView(tab)
+                categoryChipViews.add(tab)
+            } else {
+                val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodCategoryTabs, false)
+                chipBinding.vodChipText.text = category.name
+                chipBinding.vodChipRoot.isSelected = selected
+                chipBinding.vodChipRoot.setOnClickListener { selectCategoryAt(idx) }
+                binding.vodCategoryTabs.addView(chipBinding.root)
+                categoryChipViews.add(chipBinding.root)
+            }
         }
-        binding.vodCategoryTabs.post { applyCategoryCutoutAvoidance() }
+        binding.vodCategoryTabs.doOnNextLayout {
+            updateCategoryIndicator(animateIndicator)
+            applyCategoryCutoutAvoidance()
+        }
+        binding.vodCategoryTabs.post { binding.vodCategoryTabs.requestLayout() }
+    }
+
+    /**
+     * 分类集合未变化时只更新选中态与指示条，避免每次切换都 removeAllViews/addView。
+     * 重建后的子 Tab 若未再经历一次 measure/layout 会停留在 0×0，导致文字不可见。
+     */
+    private fun updateCategoryTabs(animateIndicator: Boolean) {
+        val signature = categories.map { it.siteKey + "|" + it.categoryId + "|" + it.name }
+        if (builtCategorySignature != signature || categoryChipViews.size != categories.size) {
+            buildCategoryTabs(animateIndicator)
+            return
+        }
+        categoryChipViews.forEachIndexed { idx, tab ->
+            val selected = idx == currentIndex
+            tab.isSelected = selected
+            if (binding.usesAppBarLayout) {
+                val textView = tab as? TextView ?: return@forEachIndexed
+                textView.typeface = Typeface.create(
+                    textView.typeface,
+                    if (selected) {
+                        VodMinimalTopBarMetrics.TAB_TEXT_WEIGHT_SELECTED
+                    } else {
+                        VodMinimalTopBarMetrics.TAB_TEXT_WEIGHT_UNSELECTED
+                    },
+                    false,
+                )
+            }
+        }
+        binding.vodCategoryTabs.doOnNextLayout {
+            updateCategoryIndicator(animateIndicator)
+            applyCategoryCutoutAvoidance()
+        }
+        binding.vodCategoryTabs.requestLayout()
     }
 
     /**
@@ -601,32 +803,37 @@ class VodCatalogPaneController(
         categoryCutoutSpacer = null
         categoryCutoutSpacerAnchorIndex = -1
         categoryCutoutSpacerWidthPx = 0
-        if (placement == null || placement.widthPx <= 0) return
-        val anchor = chips.getOrNull(placement.anchorIndex) ?: return
-        val params = LinearLayout.LayoutParams(placement.widthPx, 1)
-        val spacer = Space(hostActivity).apply { layoutParams = params }
-        parent.addView(spacer, parent.indexOfChild(anchor), params)
-        categoryCutoutSpacer = spacer
-        categoryCutoutSpacerAnchorIndex = placement.anchorIndex
-        categoryCutoutSpacerWidthPx = placement.widthPx
+        if (placement != null && placement.widthPx > 0) {
+            val anchor = chips.getOrNull(placement.anchorIndex)
+            if (anchor != null) {
+                val params = LinearLayout.LayoutParams(placement.widthPx, 1)
+                val spacer = Space(hostActivity).apply { layoutParams = params }
+                parent.addView(spacer, parent.indexOfChild(anchor), params)
+                categoryCutoutSpacer = spacer
+                categoryCutoutSpacerAnchorIndex = placement.anchorIndex
+                categoryCutoutSpacerWidthPx = placement.widthPx
+            }
+        }
+        binding.vodCategoryTabs.doOnNextLayout { updateCategoryIndicator(false) }
     }
 
     private fun computeCategoryCutoutPlacement(
         parent: LinearLayout,
         chips: List<View>,
     ): VodCategoryCutoutGeometry.SpacerPlacement? {
-        if (!headerCollapsed || !inlineCategoryBarVisible || chips.isEmpty() ||
-            parent.height <= 0 || chips.any { it.width <= 0 } || topCutoutSpans.isEmpty()
+        if (!inlineCategoryBarVisible || chips.isEmpty() ||
+            parent.height <= 0 || chips.any { it.width <= 0 } || topCutoutSpans.isEmpty() ||
+            (!binding.usesAppBarLayout && !headerCollapsed)
         ) {
             return null
         }
         val clearance = hostActivity.resources.getDimensionPixelSize(
             R.dimen.mobile_home_category_cutout_clearance,
         )
-        val scrollLocation = IntArray(2)
-        binding.vodCategoryScroll.getLocationInWindow(scrollLocation)
-        val tabsOriginXInWindowPx = scrollLocation[0] + parent.left
-        val chipTopInWindowPx = scrollLocation[1] + parent.top
+        val tabsLocation = IntArray(2)
+        parent.getLocationInWindow(tabsLocation)
+        val tabsOriginXInWindowPx = tabsLocation[0] + binding.vodCategoryScroll.scrollX
+        val chipTopInWindowPx = tabsLocation[1]
         val chipMetrics = chips.map { chip ->
             val lp = chip.layoutParams as? ViewGroup.MarginLayoutParams
             VodCategoryCutoutGeometry.ChipMetrics(
@@ -654,7 +861,7 @@ class VodCatalogPaneController(
         )
     }
 
-    private fun activateCategory(index: Int) {
+    private fun activateCategory(index: Int, animateIndicator: Boolean = true) {
         cancelHistoryResolve()
         pageHolders[currentCategory.categoryId]?.let { previousHolder ->
             saveScrollState(previousHolder)
@@ -665,7 +872,7 @@ class VodCatalogPaneController(
         val category = currentCategory
         val holder = getOrCreateHolder(category)
         updatePosterLoadingForHolders(category.categoryId)
-        buildCategoryTabs()
+        updateCategoryTabs(animateIndicator)
         notifyCategoryState(holder)
 
         val memoryFresh = VodCatalogCachePolicy.isMemoryFresh(
@@ -1218,6 +1425,13 @@ class VodCatalogPaneController(
         appBar.addOnOffsetChangedListener(
             object : AppBarLayout.OnOffsetChangedListener {
                 override fun onOffsetChanged(appBarLayout: AppBarLayout, verticalOffset: Int) {
+                    if (binding.usesAppBarLayout) {
+                        val collapsedPx = (-verticalOffset).coerceAtLeast(0)
+                        if (collapsedPx != appBarCollapsePx) {
+                            appBarCollapsePx = collapsedPx
+                            updateRecyclerTopPaddings()
+                        }
+                    }
                     val delta = verticalOffset - lastAppBarOffset
                     lastAppBarOffset = verticalOffset
                     if (delta <= 0 || !attached) return
@@ -1257,6 +1471,7 @@ class VodCatalogPaneController(
         if (!enableContinueWatching) return
         val shown = isContinueSectionShown()
         binding.vodContinueContainer?.visibility = if (shown) View.VISIBLE else View.GONE
+        updateTopScrimGeometry()
         if (!shown) {
             binding.appBarLayout?.setExpanded(true, false)
         }

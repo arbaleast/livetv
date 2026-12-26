@@ -173,4 +173,17 @@
     <dimen name="mobile_home_hero_left_scrim_width">160dp</dimen>
     <dimen name="mobile_settings_max_width">600dp</dimen>
     <dimen name="mobile_settings_bottom_padding">24dp</dimen>
+
+    <!-- 手机影视极简文字顶栏：17sp 统一字号避免切 Tab 宽度抖动；44dp 触控高、11dp 两侧内边距形成 22dp 视觉间距 -->
+    <dimen name="mobile_vod_top_tab_text_size">17sp</dimen>
+    <dimen name="mobile_vod_top_tab_touch_height">44dp</dimen>
+    <dimen name="mobile_vod_top_tab_horizontal_padding">11dp</dimen>
+    <dimen name="mobile_vod_top_tab_vertical_padding">8dp</dimen>
+    <dimen name="mobile_vod_top_tab_top_offset">6dp</dimen>
+    <dimen name="mobile_vod_top_tab_list_gap">8dp</dimen>
+    <dimen name="mobile_vod_top_tab_indicator_width">18dp</dimen>
+    <dimen name="mobile_vod_top_tab_indicator_height">3dp</dimen>
+    <dimen name="mobile_vod_top_tab_indicator_radius">1.5dp</dimen>
+    <dimen name="mobile_vod_top_tab_indicator_bottom_margin">4dp</dimen>
+    <dimen name="mobile_vod_top_scrim_bottom_extension">22dp</dimen>
 </resources>

@@ -21,6 +21,7 @@ interface VodCatalogPaneViews {
     val vodCategoryTabs: LinearLayout
     val vodCategoryPager: ViewPager2
     val vodCategoryBottomScrim: View
+    val vodCategoryIndicator: View?
     val vodContinueContainer: View?
     val vodContinueRecycler: RecyclerView?
     val vodContinueAll: View?
@@ -41,6 +42,7 @@ class SharedVodCatalogPaneViews(
     override val vodCategoryTabs: LinearLayout = binding.vodCategoryTabs
     override val vodCategoryPager: ViewPager2 = binding.vodCategoryPager
     override val vodCategoryBottomScrim: View = binding.vodCategoryBottomScrim
+    override val vodCategoryIndicator: View? = null
     override val vodContinueContainer: View? = null
     override val vodContinueRecycler: RecyclerView? = null
     override val vodContinueAll: View? = null
@@ -63,6 +65,7 @@ class MobileVodCatalogPaneViews(
     override val vodCategoryTabs: LinearLayout = binding.vodCategoryTabs
     override val vodCategoryPager: ViewPager2 = binding.vodCategoryPager
     override val vodCategoryBottomScrim: View = binding.vodCategoryBottomScrim
+    override val vodCategoryIndicator: View = binding.vodCategoryIndicator
     override val vodContinueContainer: View = binding.vodContinueContainer
     override val vodContinueRecycler: RecyclerView = binding.vodContinueRecycler
     override val vodContinueAll: View = binding.vodContinueAll

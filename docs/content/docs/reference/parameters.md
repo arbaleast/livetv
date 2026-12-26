@@ -164,6 +164,7 @@ aliases: ["/docs/develop/parameters"]
 | `SEARCH_REVEAL_START_RATIO` / `searchRevealStartDelayMs()` / `SEARCH_FADE_IN_DURATION_MS` / `SEARCH_FADE_OUT_DURATION_MS` | `0.25` / `50 ms` / `150 ms` / `80 ms` | `domain/vod/ui/VodPortraitDockPolicy`、`ui/mobile/MobileMainActivity` | 搜索图标展开时延（`EXPAND_DURATION_MS × 0.25`）、展开淡入与收起淡出时长；搜索显隐使用独立进度，反向打断从当前 alpha / 位移 / 缩放继续 |
 | `SEARCH_INTERACTIVE_THRESHOLD` | `0.5` | `domain/vod/ui/VodPortraitDockPolicy`、`VodPortraitDockExpandState` | 影视目标下恢复搜索点击、焦点与无障碍暴露的展开进度阈值；收起目标立即关闭 |
 | `SEARCH_TRANSLATION_DP` / `SEARCH_MIN_SCALE` | `10 dp` / `0.85f` | `domain/vod/ui/VodPortraitDockPolicy` | 搜索图标展开位移起点与缩放起点 |
+| 手机影视极简文字顶栏 | `mobile_vod_top_tab_text_size` `17 sp`；`mobile_vod_top_tab_touch_height` `44 dp`；`mobile_vod_top_tab_horizontal_padding` `11 dp`；`mobile_vod_top_tab_vertical_padding` `8 dp`；`mobile_vod_top_tab_top_offset` `6 dp`；`mobile_vod_top_tab_list_gap` `8 dp`；`mobile_vod_top_tab_indicator_width` / `height` / `radius` / `bottom_margin`：`18` / `3` / `1.5` / `4 dp`；`mobile_vod_top_scrim_bottom_extension` `22 dp` | `res/values/dimens.xml`、`ui/vod/VodMinimalTopBarMetrics`、`ui/vod/VodCatalogPaneController` | 选中与未选中统一字号，字重 `600` / `400`，指示条 `200 ms` 平滑位移，系统关闭动画或不可见时直接落位；顶栏左缘与海报网格首列对齐（复用 `mobile_home_grid_content_edge`），列表顶部让位与遮罩高度按实际安全区、Tab 行高与继续观看可见高度计算 |
 {#ui-visual-token-table .wide}
 
 ### 央视流本地解密（已落地，参数经真机验证）

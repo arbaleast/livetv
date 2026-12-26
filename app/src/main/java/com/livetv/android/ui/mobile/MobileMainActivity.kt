@@ -260,6 +260,7 @@ class MobileMainActivity : AppCompatActivity() {
     private var savedVodCategoryId: String? = null
     private var vodPageSlot: FrameLayout? = null
     private var vodPaneController: VodCatalogPaneController? = null
+    private var landscapeVodSubtabsSignature: List<String>? = null
 
     private val homePageBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -505,12 +506,18 @@ class MobileMainActivity : AppCompatActivity() {
 
     private fun syncVodPaneInsets() {
         val controller = vodPaneController ?: return
+        // 竖屏 Dock 模式下外置顶栏整体隐藏，影视极简文字 Tab 改为紧贴状态栏下方 6dp。
+        val vodHeaderTotalHeightPx = if (isPortraitDockActive()) {
+            safeTopPx + resources.getDimensionPixelSize(R.dimen.mobile_vod_top_tab_top_offset)
+        } else {
+            headerInsetPx()
+        }
         controller.applyInsets(
             safeLeftPx = safeLeftPx,
             safeTopPx = safeTopPx,
             safeRightPx = safeRightPx,
             safeBottomPx = effectiveContentBottomInsetPx(),
-            headerTotalHeightPx = headerInsetPx(),
+            headerTotalHeightPx = vodHeaderTotalHeightPx,
             topCutoutSpans = topCutoutSpans,
         )
     }
@@ -1164,7 +1171,15 @@ class MobileMainActivity : AppCompatActivity() {
     }
 
     private fun renderLandscapeVodSubtabs(categories: List<VodCategory>, selectedIndex: Int) {
+        val signature = categories.map { it.siteKey + "|" + it.categoryId + "|" + it.name }
+        if (landscapeVodSubtabsSignature == signature && binding.layoutHomeVodSubtabs.childCount == categories.size) {
+            for (i in 0 until binding.layoutHomeVodSubtabs.childCount) {
+                binding.layoutHomeVodSubtabs.getChildAt(i).isSelected = i == selectedIndex
+            }
+            return
+        }
         binding.layoutHomeVodSubtabs.removeAllViews()
+        landscapeVodSubtabsSignature = signature
         categories.forEachIndexed { idx, category ->
             val chipBinding = ItemVodChipBinding.inflate(
                 layoutInflater,
@@ -1185,6 +1200,7 @@ class MobileMainActivity : AppCompatActivity() {
             }
             binding.layoutHomeVodSubtabs.addView(chipBinding.root)
         }
+        binding.layoutHomeVodSubtabs.post { binding.layoutHomeVodSubtabs.requestLayout() }
     }
 
     private fun handleVodVerticalScroll(
@@ -1908,11 +1924,20 @@ class MobileMainActivity : AppCompatActivity() {
             -headerHeightPx.toFloat(),
             velocityY,
         )
-        vodPaneController?.setHeaderCollapsed(
+        setVodPaneHeaderCollapsed(
             collapsed = true,
             collapseOffsetPx = collapsedHeaderOffsetPx(),
             animate = true,
         )
+    }
+
+    /**
+     * 手机端影视极简文字顶栏始终悬浮在列表之上，仅竖屏 Dock 模式（外置顶栏已整体隐藏）时
+     * 跳过外层顶栏收起联动，避免把整页内容错误上移。
+     */
+    private fun setVodPaneHeaderCollapsed(collapsed: Boolean, collapseOffsetPx: Int, animate: Boolean) {
+        if (isPortraitDockActive()) return
+        vodPaneController?.setHeaderCollapsed(collapsed, collapseOffsetPx, animate)
     }
 
     private fun collapsedHeaderOffsetPx(): Int =
@@ -1927,7 +1952,7 @@ class MobileMainActivity : AppCompatActivity() {
         if (!headerHidden || headerHeightPx <= 0) return
         headerSpring?.cancel()
         binding.layoutTopHeaderContainer.translationY = -headerHeightPx.toFloat()
-        vodPaneController?.setHeaderCollapsed(
+        setVodPaneHeaderCollapsed(
             collapsed = true,
             collapseOffsetPx = collapsedHeaderOffsetPx(),
             animate = false,
@@ -1945,11 +1970,11 @@ class MobileMainActivity : AppCompatActivity() {
                 0f,
                 velocityY,
             )
-            vodPaneController?.setHeaderCollapsed(collapsed = false, collapseOffsetPx = 0, animate = true)
+            setVodPaneHeaderCollapsed(collapsed = false, collapseOffsetPx = 0, animate = true)
         } else {
             headerSpring = null
             binding.layoutTopHeaderContainer.translationY = 0f
-            vodPaneController?.setHeaderCollapsed(collapsed = false, collapseOffsetPx = 0, animate = false)
+            setVodPaneHeaderCollapsed(collapsed = false, collapseOffsetPx = 0, animate = false)
         }
     }
 

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 手机影视极简文字 Tab：统一 17sp，选中/未选中仅由字重与文字色区分 -->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/mobileVodTabText"
+    android:layout_width="wrap_content"
+    android:layout_height="@dimen/mobile_vod_top_tab_touch_height"
+    android:foreground="?attr/selectableItemBackground"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center"
+    android:includeFontPadding="false"
+    android:maxLines="1"
+    android:paddingStart="@dimen/mobile_vod_top_tab_horizontal_padding"
+    android:paddingTop="@dimen/mobile_vod_top_tab_vertical_padding"
+    android:paddingEnd="@dimen/mobile_vod_top_tab_horizontal_padding"
+    android:paddingBottom="@dimen/mobile_vod_top_tab_vertical_padding"
+    android:textColor="@color/color_mobile_vod_top_tab_text"
+    android:textSize="@dimen/mobile_vod_top_tab_text_size" />

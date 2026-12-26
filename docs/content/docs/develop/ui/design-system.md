@@ -165,7 +165,7 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 
 ### 5.2 手机端与共享控件
 
-共享抽屉条目按 Normal、Selected、Focused、Focused + Selected 四态定义：底与描边分别使用 `stage_drawer_item_*` 与 `stage_focus_stroke`，焦点框是独立于选中态的 `stage_focus_stroke_width` 白色描边。抽屉筛选 Chip 与手机分类胶囊按同一组状态给出底、描边与文字色，聚焦或选中时文字为纯白；频道行聚焦缩放使用共享 `cb_focus_scale`。
+共享抽屉条目按 Normal、Selected、Focused、Focused + Selected 四态定义：底与描边分别使用 `stage_drawer_item_*` 与 `stage_focus_stroke`，焦点框是独立于选中态的 `stage_focus_stroke_width` 白色描边。抽屉筛选 Chip 与横屏合并顶栏的分类胶囊按同一组状态给出底、描边与文字色，聚焦或选中时文字为纯白；手机影视页的极简文字 Tab 以字重与文字颜色区分选中态；频道行聚焦缩放使用共享 `cb_focus_scale`。
 
 白底错误主按钮填充纯白，聚焦时使用 `cb_focus_outline` 与 `cb_surface_deep` 组成的中性高对比焦点框，宽度由 `stage_focus_stroke_width` 承载，按压时提高填充亮度，文字使用 `stage_text_on_light`。
 

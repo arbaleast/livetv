@@ -25,13 +25,32 @@ class VodMobileHistoryLayoutGuardTest {
         assertTrue(layout.contains("android:id=\"@+id/vodContinueContainer\""))
         assertTrue(layout.contains("app:layout_scrollFlags=\"scroll|exitUntilCollapsed\""))
         assertTrue(layout.contains("android:id=\"@+id/vodCategoryPager\""))
-        assertTrue(layout.contains("appbar_scrolling_view_behavior"))
+        // 方案 B：分类页全出血铺满至屏幕顶端，不再由 ScrollingViewBehavior 压到顶栏下方。
+        assertFalse(layout.contains("appbar_scrolling_view_behavior"))
         assertTrue(layout.contains("android:id=\"@+id/vodStatusBarMask\""))
+        assertTrue(layout.contains("android:id=\"@+id/vodCategoryIndicator\""))
+        assertTrue(layout.contains("@drawable/bg_mobile_vod_top_scrim"))
+        assertTrue(layout.contains("@dimen/mobile_home_grid_content_edge"))
         assertTrue(
             "继续观看无记录时必须默认 GONE",
             Regex("""android:id="@\+id/vodContinueContainer"[\s\S]*?android:visibility="gone"""")
                 .containsMatchIn(layout),
         )
+        val pagerIndex = layout.indexOf("android:id=\"@+id/vodCategoryPager\"")
+        val scrimIndex = layout.indexOf("android:id=\"@+id/vodPaneTopScrim\"")
+        val appBarIndex = layout.indexOf("android:id=\"@+id/vodAppBar\"")
+        assertTrue("图层顺序：海报网格 → 顶部渐隐遮罩 → 文字 Tab 容器", pagerIndex in 0 until scrimIndex)
+        assertTrue("顶部渐隐遮罩必须压在 Tab 容器之下", scrimIndex in 0 until appBarIndex)
+    }
+
+    @Test
+    fun `mobile vod tab item uses text tokens without capsule background`() {
+        val tab = read("src/main/res/layout/item_mobile_vod_tab.xml")
+        assertTrue(tab.contains("@dimen/mobile_vod_top_tab_text_size"))
+        assertTrue(tab.contains("@dimen/mobile_vod_top_tab_touch_height"))
+        assertTrue(tab.contains("@color/color_mobile_vod_top_tab_text"))
+        assertFalse("极简文字 Tab 不得复用胶囊背景", tab.contains("bg_cb_category_chip"))
+        assertFalse("极简文字 Tab 不得复用分类胶囊布局", tab.contains("item_vod_chip"))
     }
 
     @Test
