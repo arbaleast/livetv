@@ -214,11 +214,20 @@ class Ncat22ParserTest {
             html = fixture("search_missing_token.html"),
             baseUrl = Ncat22SiteProfile.BASE_URL,
         )
+        // Wave 1: 有搜索卡片但缺 token 时放行卡片；无卡片且缺 token 仍拒绝
+        assertTrue(missing is Ncat22SearchParseResult.Success)
+        assertTrue((missing as Ncat22SearchParseResult.Success).page.works.isNotEmpty())
+        assertEquals("", missing.page.token)
+
+        val emptyMissing = Ncat22Parser.parseSearchPage(
+            html = "<html><body><div>no cards</div></body></html>",
+            baseUrl = Ncat22SiteProfile.BASE_URL,
+        )
         assertEquals(
             Ncat22SearchParseResult.Failure(
                 VodSiteError.ContractMismatch(com.livetv.android.domain.vod.VodRequestStage.CATALOG, "t"),
             ),
-            missing,
+            emptyMissing,
         )
     }
 

@@ -69,6 +69,7 @@ data class VodCrossSiteMatchResult<T>(
     val selected: VodCrossSiteCandidate<T>? = null,
     val selectedSources: List<VodCrossSiteCandidate<T>> = emptyList(),
     val candidates: List<VodMatchCandidate> = emptyList(),
+    val rejectReason: String? = null,
 )
 
 /**
@@ -121,7 +122,17 @@ object VodCrossSiteMatcher {
                 )
             }
         }
-        if (evaluated.isEmpty()) return notFound()
+        if (evaluated.isEmpty()) {
+            return notFound(
+                classifyRejectReason(
+                    request = request,
+                    targetFacts = targetFacts,
+                    allowedBaseTitles = allowedBaseTitles,
+                    targetSeason = targetSeason,
+                    candidates = candidates,
+                ),
+            )
+        }
 
         var narrowed = evaluated
         if (targetSeason == 1) {
@@ -358,11 +369,84 @@ object VodCrossSiteMatcher {
 
     private fun lengthPrefix(value: String): String = "${value.length}:$value"
 
+    /**
+     * 严格预筛：仅当候选 `year == null` 且片名/别名、媒体类型、版本标记、季数与集数
+     * 全部满足与 `EXACT_MATCH` 同等严格要求时返回 true，供调用方决定是否查详情页补全年份。
+     */
+    fun <T> isExactCandidateExceptMissingYear(
+        request: VodCrossSiteRequest,
+        candidate: VodCrossSiteCandidate<T>,
+    ): Boolean {
+        if (request.year == null || request.year <= 0 || candidate.year != null) return false
+        val targetFacts = titleFacts(request.title, request.subtitle)
+        if (targetFacts.baseTitle.isEmpty()) return false
+        val allowedBaseTitles = buildSet {
+            add(targetFacts.baseTitle)
+            request.verifiedAliases.forEach { alias ->
+                val aliasBase = titleFacts(alias, null).baseTitle
+                if (aliasBase.isNotEmpty()) add(aliasBase)
+            }
+        }
+        val targetSeason = request.season ?: targetFacts.season
+        val facts = titleFacts(candidate.title, candidate.subtitle)
+        val candidateSeason = candidate.season ?: facts.season
+        return facts.baseTitle.isNotEmpty() &&
+            facts.baseTitle in allowedBaseTitles &&
+            mediaTypeCompatible(request.mediaType, candidate.mediaType) &&
+            markersCompatible(targetFacts, facts) &&
+            seasonCompatible(targetSeason, candidateSeason) &&
+            episodeCompatible(request.episode, candidate.episode)
+    }
+
+    private fun <T> classifyRejectReason(
+        request: VodCrossSiteRequest,
+        targetFacts: TitleFacts,
+        allowedBaseTitles: Set<String>,
+        targetSeason: Int?,
+        candidates: List<VodCrossSiteCandidate<T>>,
+    ): String {
+        var sawYearMissing = false
+        var sawYearMismatch = false
+        var sawSeasonMismatch = false
+        var sawEpisodeMismatch = false
+        var sawTypeMismatch = false
+        for (candidate in candidates) {
+            val facts = titleFacts(candidate.title, candidate.subtitle)
+            if (facts.baseTitle.isEmpty() || facts.baseTitle !in allowedBaseTitles) continue
+            val candidateSeason = candidate.season ?: facts.season
+            if (!mediaTypeCompatible(request.mediaType, candidate.mediaType)) {
+                sawTypeMismatch = true
+                continue
+            }
+            if (!seasonCompatible(targetSeason, candidateSeason)) {
+                sawSeasonMismatch = true
+                continue
+            }
+            if (!episodeCompatible(request.episode, candidate.episode)) {
+                sawEpisodeMismatch = true
+                continue
+            }
+            if (candidate.year == null) {
+                sawYearMissing = true
+            } else if (!yearCompatible(request.year, request.seriesYear, targetSeason, candidate.year, candidateSeason)) {
+                sawYearMismatch = true
+            }
+        }
+        return when {
+            sawYearMissing -> "year_missing"
+            sawYearMismatch -> "year_mismatch"
+            sawSeasonMismatch -> "season_mismatch"
+            sawEpisodeMismatch -> "episode_mismatch"
+            sawTypeMismatch -> "type_mismatch"
+            else -> "title_mismatch"
+        }
+    }
+
     private fun <T> insufficientMetadata(): VodCrossSiteMatchResult<T> =
         VodCrossSiteMatchResult(status = VodMatchStatus.INSUFFICIENT_METADATA)
 
-    private fun <T> notFound(): VodCrossSiteMatchResult<T> =
-        VodCrossSiteMatchResult(status = VodMatchStatus.NOT_FOUND)
+    private fun <T> notFound(reason: String? = null): VodCrossSiteMatchResult<T> =
+        VodCrossSiteMatchResult(status = VodMatchStatus.NOT_FOUND, rejectReason = reason)
 
     private val TC_PATTERN = Regex("(?<![A-Za-z])TC(?![A-Za-z])", RegexOption.IGNORE_CASE)
     private val OVA_PATTERN = Regex("(?<![A-Za-z])OVA(?![A-Za-z])", RegexOption.IGNORE_CASE)

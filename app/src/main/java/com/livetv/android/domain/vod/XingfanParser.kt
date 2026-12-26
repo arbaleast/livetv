@@ -238,7 +238,10 @@ object XingfanParser {
             val paragraphs = SEARCH_P_RE.findAll(body).map { cleanInlineText(it.g(1)) }
                 .filter { it.isNotBlank() }.toList()
             val subtitle = paragraphs.getOrNull(1).orEmpty()
-            val year = Regex("(?:19|20)\\d{2}").find(subtitle)?.value?.toIntOrNull()
+            val yearRegex = Regex("(?<!\\d)(?:19|20)\\d{2}(?!\\d)")
+            val year = yearRegex.find(subtitle)?.value?.toIntOrNull()
+                ?: paragraphs.firstNotNullOfOrNull { yearRegex.find(it)?.value?.toIntOrNull() }
+                ?: yearRegex.find(badge)?.value?.toIntOrNull()
             works.putIfAbsent(
                 workId,
                 VodWorkSummary(

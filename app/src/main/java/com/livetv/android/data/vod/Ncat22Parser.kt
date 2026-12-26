@@ -476,9 +476,6 @@ object Ncat22Parser {
     ): Ncat22SearchParseResult {
         val root = HtmlDocumentParser.parse(html)
         val token = extractSearchToken(root, html)
-            ?: return Ncat22SearchParseResult.Failure(
-                VodSiteError.ContractMismatch(VodRequestStage.CATALOG, "t"),
-            )
         val works = ArrayList<VodWorkSummary>()
         val seen = HashSet<String>()
         val cards = root.flatten().filter {
@@ -488,14 +485,16 @@ object Ncat22Parser {
                     it.hasClass("search-result-item")
                 )
         }
+        val yearRegex = Regex("(?<!\\d)(?:19|20)\\d{2}(?!\\d)")
         for (card in cards) {
             val detailPath = Ncat22SiteProfile.parseDetailPath(card.attr("href")) ?: continue
             val workId = detailPath.removePrefix("/detail/").removeSuffix(".html")
             val title = cleanTitleWatermark(firstText(card, setOf("title", "video-title")))
             if (!Ncat22SiteProfile.isValidId(workId) || title.isEmpty() || !seen.add(workId)) continue
             val meta = firstText(card, setOf("tags")).split('/').map { it.trim() }.filter { it.isNotEmpty() }
-            val year = Regex("(?:19|20)\\d{2}").find(meta.firstOrNull().orEmpty())
-                ?.value?.toIntOrNull()
+            val year = yearRegex.find(meta.firstOrNull().orEmpty())?.value?.toIntOrNull()
+                ?: meta.drop(1).firstNotNullOfOrNull { yearRegex.find(it)?.value?.toIntOrNull() }
+                ?: yearRegex.find(card.text())?.value?.toIntOrNull()
             val area = meta.getOrNull(1)
             val genres = meta.getOrNull(2)
                 ?.split(',', '，')
@@ -526,8 +525,13 @@ object Ncat22Parser {
                 genres = genres,
             )
         }
+        if (works.isEmpty() && token.isNullOrBlank()) {
+            return Ncat22SearchParseResult.Failure(
+                VodSiteError.ContractMismatch(VodRequestStage.CATALOG, "t"),
+            )
+        }
         return Ncat22SearchParseResult.Success(
-            Ncat22SearchPage(token = token, works = works, hasMore = false),
+            Ncat22SearchPage(token = token.orEmpty(), works = works, hasMore = false),
         )
     }
 

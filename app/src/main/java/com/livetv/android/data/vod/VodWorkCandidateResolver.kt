@@ -142,6 +142,7 @@ class VodWorkCandidateResolver(
             val work: VodWorkSummary,
             override val searchResultCount: Int = 0,
             override val matchedCount: Int = 1,
+            val prefetchedDetail: com.livetv.android.domain.vod.VodWorkDetail? = null,
         ) : ExactWorkLookup
         data class NoMatch(
             val reason: String,
@@ -580,17 +581,21 @@ class VodWorkCandidateResolver(
                 matchedCount = lookup.matchedCount,
             )
             is ExactWorkLookup.Found -> {
-                val detailResult = runCatchingNonCancellation {
-                    loader.loadDetail(lookup.work.workId, lookup.work.detailPageUrl)
+                val detail = lookup.prefetchedDetail ?: run {
+                    val detailResult = runCatchingNonCancellation {
+                        loader.loadDetail(lookup.work.workId, lookup.work.detailPageUrl)
+                    }
+                    if (detailResult !is VodDetailResult.Success) {
+                        return SiteQueryResult(
+                            siteKey = siteKey,
+                            succeeded = false,
+                            droppedReason = "detail_failed",
+                            searchResultCount = lookup.searchResultCount,
+                            matchedCount = lookup.matchedCount,
+                        )
+                    }
+                    detailResult.detail
                 }
-                if (detailResult !is VodDetailResult.Success) {
-                    return SiteQueryResult(
-                        siteKey = siteKey,
-                        succeeded = false,
-                        droppedReason = "detail_failed",
-                    )
-                }
-                val detail = detailResult.detail
                 val groups = (detail.sourcesState as? VodAsyncSourcesState.Loaded)
                     ?.groups
                     ?.filter { it.availability != VodSourceAvailability.UNAVAILABLE }
@@ -697,6 +702,7 @@ class VodWorkCandidateResolver(
         var sawWorks = false
         var sawAmbiguous = false
         var totalWorks = 0
+        var lastRejectReason: String? = null
         val targetSeason = if (mediaType == VodCrossSiteMediaType.SERIES && seasonNumber > 0) {
             seasonNumber
         } else {
@@ -725,15 +731,16 @@ class VodWorkCandidateResolver(
                     payload = work,
                 )
             }
+            val matchRequest = VodCrossSiteRequest(
+                title = query,
+                year = year,
+                mediaType = mediaType,
+                season = targetSeason,
+                seriesYear = seriesYear,
+                verifiedAliases = verifiedAliases,
+            )
             val decision = VodCrossSiteMatcher.match(
-                request = VodCrossSiteRequest(
-                    title = query,
-                    year = year,
-                    mediaType = mediaType,
-                    season = targetSeason,
-                    seriesYear = seriesYear,
-                    verifiedAliases = verifiedAliases,
-                ),
+                request = matchRequest,
                 candidates = candidates,
             )
             if (decision.status == VodMatchStatus.EXACT_MATCH && decision.selected != null) {
@@ -747,12 +754,41 @@ class VodWorkCandidateResolver(
                 (decision.status == VodMatchStatus.EXACT_MATCH && decision.selected == null)
             ) {
                 sawAmbiguous = true
+                continue
+            }
+            lastRejectReason = decision.rejectReason ?: lastRejectReason
+            // 仅当存在“仅缺年份”且其余字段严格匹配的候选时，最多查前 2 条详情补全年份并重新复核
+            val missingYearCandidates = candidates
+                .filter { VodCrossSiteMatcher.isExactCandidateExceptMissingYear(matchRequest, it) }
+                .take(MAX_DETAIL_YEAR_HYDRATE_CANDIDATES)
+            for (missing in missingYearCandidates) {
+                val detailResult = runCatchingNonCancellation {
+                    loader.loadDetail(missing.payload.workId, missing.payload.detailPageUrl)
+                } as? VodDetailResult.Success ?: continue
+                val detail = detailResult.detail
+                val hydratedYear = detail.year ?: continue
+                val hydratedCandidate = missing.copy(
+                    year = hydratedYear,
+                    area = detail.area ?: missing.area,
+                    genres = detail.genres.ifEmpty { missing.genres },
+                    payload = missing.payload.copy(year = hydratedYear),
+                )
+                val recheck = VodCrossSiteMatcher.match(matchRequest, listOf(hydratedCandidate))
+                if (recheck.status == VodMatchStatus.EXACT_MATCH && recheck.selected != null) {
+                    return ExactWorkLookup.Found(
+                        work = recheck.selected.payload,
+                        searchResultCount = totalWorks,
+                        matchedCount = 1,
+                        prefetchedDetail = detail,
+                    )
+                }
+                lastRejectReason = recheck.rejectReason ?: lastRejectReason
             }
         }
         return when {
             anyFailed -> ExactWorkLookup.Failed("lookup_failed", searchResultCount = totalWorks)
             sawAmbiguous -> ExactWorkLookup.NoMatch("ambiguous_match", searchResultCount = totalWorks)
-            sawWorks -> ExactWorkLookup.NoMatch("title_year_mismatch", searchResultCount = totalWorks)
+            sawWorks -> ExactWorkLookup.NoMatch(lastRejectReason ?: "title_mismatch", searchResultCount = totalWorks)
             else -> ExactWorkLookup.NoMatch("no_results", searchResultCount = totalWorks)
         }
     }
@@ -1053,6 +1089,7 @@ class VodWorkCandidateResolver(
 
     companion object {
         private val THREAD_SEQ = AtomicInteger(0)
+        const val MAX_DETAIL_YEAR_HYDRATE_CANDIDATES: Int = 2
         val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", "xingfan")
         const val NO_PLAYABLE_SOURCE_REASON: String = "暂无可用播放源，请稍后重试"
         const val LOOKUP_FAILED_REASON: String = "播放源检索失败，请稍后重试"

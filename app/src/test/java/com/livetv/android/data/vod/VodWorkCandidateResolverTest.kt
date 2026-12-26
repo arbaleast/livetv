@@ -701,7 +701,7 @@ class VodWorkCandidateResolverTest {
 
         val events = com.livetv.android.domain.vod.VodTraceRecorder.snapshot().firstOrNull()?.events.orEmpty()
         assertTrue(
-            events.any { it.siteKey == "ncat22" && it.droppedReason == "title_year_mismatch_cache_hit" },
+            events.any { it.siteKey == "ncat22" && it.droppedReason == "title_mismatch_cache_hit" },
         )
         assertTrue(
             events.any { it.siteKey == "ikanbot" && it.droppedReason == "lookup_ok_cache_hit" },
