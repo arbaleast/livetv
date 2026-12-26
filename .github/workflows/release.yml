@@ -3,19 +3,19 @@ name: Release APK
 on:
   push:
     tags:
-      - 'v*'
+      - '20[0-9][0-9].[0-9][0-9].[0-9][0-9]'
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.0.0)'
-        required: false
-        default: ''
+        description: '已存在的日期 Tag（格式 YYYY.MM.DD，如 2026.12.26）；仅用于重跑该 Tag 的发布'
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-release-${{ github.ref }}
+  group: android-release-${{ github.event.inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -25,8 +25,80 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      - name: Resolve Release Identity
+        id: release
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_INPUT_TAG: ${{ github.event.inputs.tag }}
+          PUSH_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require("fs");
+          const eventName = process.env.EVENT_NAME || "";
+          if (eventName !== "push" && eventName !== "workflow_dispatch") {
+            console.error("::error::Unsupported release event: " + eventName);
+            process.exit(1);
+          }
+          const raw = eventName === "workflow_dispatch"
+            ? (process.env.WORKFLOW_INPUT_TAG || "")
+            : (process.env.PUSH_TAG || "");
+          const tag = raw.trim();
+          const match = /^(20\d{2})\.(\d{2})\.(\d{2})$/.exec(tag);
+          if (!match) {
+            console.error(
+              "::error::Invalid release tag " +
+                JSON.stringify(tag) +
+                ": expected YYYY.MM.DD with year 20xx"
+            );
+            process.exit(1);
+          }
+          const year = Number(match[1]);
+          const month = Number(match[2]);
+          const day = Number(match[3]);
+          const date = new Date(Date.UTC(year, month - 1, day));
+          if (
+            date.getUTCFullYear() !== year ||
+            date.getUTCMonth() !== month - 1 ||
+            date.getUTCDate() !== day
+          ) {
+            console.error(
+              "::error::Invalid release tag " +
+                JSON.stringify(tag) +
+                ": not a real calendar date"
+            );
+            process.exit(1);
+          }
+          if (!process.env.GITHUB_OUTPUT) {
+            console.error("::error::GITHUB_OUTPUT is not set");
+            process.exit(1);
+          }
+          const versionName = tag;
+          const versionCode = String(year * 10000 + month * 100 + day);
+          const lines = [
+            "tag=" + tag,
+            "git_ref=refs/tags/" + tag,
+            "versionName=" + versionName,
+            "versionCode=" + versionCode,
+          ];
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n", "utf8");
+          console.log(
+            "Resolved release identity: " +
+              JSON.stringify({
+                tag,
+                git_ref: "refs/tags/" + tag,
+                versionName,
+                versionCode,
+              })
+          );
+          NODE
+
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.git_ref }}
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -71,14 +143,88 @@ jobs:
 
       - name: Build Signed Release APK
         env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
           RELEASE_KEYSTORE_PATH: ${{ github.workspace }}/release.keystore
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --console=plain --no-daemon
+        run: ./gradlew assembleRelease -PreleaseTag="$RELEASE_TAG" --console=plain --no-daemon
+
+      - name: Verify Release Build Output
+        shell: bash
+        env:
+          EXPECTED_TAG: ${{ steps.release.outputs.tag }}
+          EXPECTED_VERSION_CODE: ${{ steps.release.outputs.versionCode }}
+          METADATA_FILE: app/build/outputs/apk/release/output-metadata.json
+          APK_DIR: app/build/outputs/apk/release
+        run: |
+          set -euo pipefail
+          if [ ! -f "$METADATA_FILE" ]; then
+            echo "::error::Missing AGP output metadata at $METADATA_FILE"
+            exit 1
+          fi
+          node <<'NODE'
+          const fs = require("fs");
+          const path = require("path");
+          const metadataFile = process.env.METADATA_FILE;
+          const apkDir = process.env.APK_DIR;
+          const expectedTag = process.env.EXPECTED_TAG;
+          const expectedVersionCode = process.env.EXPECTED_VERSION_CODE;
+          let meta;
+          try {
+            meta = JSON.parse(fs.readFileSync(metadataFile, "utf8"));
+          } catch (err) {
+            console.error("::error::Invalid output-metadata.json: " + err.message);
+            process.exit(1);
+          }
+          const element = Array.isArray(meta.elements) ? meta.elements[0] : undefined;
+          if (!element) {
+            console.error("::error::output-metadata.json has no elements[0]");
+            process.exit(1);
+          }
+          if (element.versionCode !== Number(expectedVersionCode)) {
+            console.error(
+              "::error::versionCode mismatch: output-metadata=" +
+                JSON.stringify(element.versionCode) +
+                " expected=" +
+                expectedVersionCode
+            );
+            process.exit(1);
+          }
+          if (element.versionName !== expectedTag) {
+            console.error(
+              "::error::versionName mismatch: output-metadata=" +
+                JSON.stringify(element.versionName) +
+                " expected=" +
+                expectedTag
+            );
+            process.exit(1);
+          }
+          if (typeof element.outputFile !== "string" || element.outputFile.length === 0) {
+            console.error("::error::elements[0].outputFile is missing");
+            process.exit(1);
+          }
+          const apkPath = path.resolve(apkDir, element.outputFile);
+          if (!fs.existsSync(apkPath) || !fs.statSync(apkPath).isFile()) {
+            console.error(
+              "::error::Release APK referenced by output-metadata.json not found: " + apkPath
+            );
+            process.exit(1);
+          }
+          console.log(
+            "Verified release output: versionName=" +
+              element.versionName +
+              " versionCode=" +
+              element.versionCode +
+              " apk=" +
+              apkPath
+          );
+          NODE
 
       - name: Verify APK Signature & Stage Asset
         shell: bash
+        env:
+          TAG_NAME: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
           # ABI 分包仅产出 arm64-v8a（见 app/build.gradle.kts splits.abi，isUniversalApk=false），
@@ -127,23 +273,15 @@ jobs:
             exit 1
           fi
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose "$APK_PATH"
-          TAG_NAME="${GITHUB_REF_NAME}"
-          if [ -n "${{ github.event.inputs.tag }}" ]; then
-            TAG_NAME="${{ github.event.inputs.tag }}"
-          fi
           mkdir -p release-assets
           cp "$APK_PATH" "release-assets/livetv-${TAG_NAME}-release.apk"
 
       - name: Generate update.json Manifest
         shell: bash
         env:
-          INPUT_TAG: ${{ github.event.inputs.tag }}
+          TAG_NAME: ${{ steps.release.outputs.tag }}
         run: |
           set -euo pipefail
-          TAG_NAME="${GITHUB_REF_NAME}"
-          if [ -n "${INPUT_TAG:-}" ]; then
-            TAG_NAME="$INPUT_TAG"
-          fi
 
           APK_DIR="app/build/outputs/apk/release"
           METADATA_FILE="$APK_DIR/output-metadata.json"
@@ -240,23 +378,39 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # 把已校验的清单写回仓库，由 Workers 静态资源部署发布到清单主源，
-          # 避免发版后主源仍停留在旧版本。tag push 与 main 上的 dispatch 都同步。
-          case "$GITHUB_REF" in
-            refs/tags/*|refs/heads/main) ;;
-            *) echo "::warning::Unexpected ref $GITHUB_REF; skip manifest sync."; exit 0 ;;
-          esac
-          if ! cmp -s release-assets/update.json config/update.json; then
-            cp release-assets/update.json config/update.json
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add config/update.json
-            git commit -m "chore(release): sync update.json manifest [skip ci]"
-            git push origin HEAD:main
-            echo "Synced config/update.json to main; Workers deploy will pick it up."
-          else
-            echo "config/update.json already matches generated manifest; nothing to sync."
-          fi
+          # actions/checkout 固定检出 Tag 提交（detached HEAD），不能在当前工作树直接提交并 push main。
+          # 在独立 worktree 中基于远端 main 写入清单，避免污染发布构建工作区和误提交 detached HEAD。
+          SYNC_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/livetv-manifest-sync.XXXXXX")"
+          rmdir "$SYNC_DIR"
+          cleanup() {
+            git worktree remove --force "$SYNC_DIR" >/dev/null 2>&1 || rm -rf "$SYNC_DIR"
+          }
+          trap cleanup EXIT
+          git fetch origin +refs/heads/main:refs/remotes/origin/main
+          git worktree add --detach "$SYNC_DIR" refs/remotes/origin/main
+          for attempt in 1 2 3; do
+            cp release-assets/update.json "$SYNC_DIR/config/update.json"
+            git -C "$SYNC_DIR" add config/update.json
+            if git -C "$SYNC_DIR" diff --cached --quiet -- config/update.json; then
+              echo "config/update.json on origin/main already matches generated manifest; nothing to sync."
+              exit 0
+            fi
+            git -C "$SYNC_DIR" \
+              -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "chore(release): sync update.json manifest [skip ci]"
+            if git -C "$SYNC_DIR" push origin HEAD:refs/heads/main; then
+              echo "Synced config/update.json to main; Workers deploy will pick it up."
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::Failed to push config/update.json to main after $attempt attempts"
+              exit 1
+            fi
+            echo "::warning::Push to main rejected (attempt $attempt/3); retrying on latest origin/main"
+            git fetch origin +refs/heads/main:refs/remotes/origin/main
+            git -C "$SYNC_DIR" checkout --detach refs/remotes/origin/main
+          done
 
       - name: Clean Up Keystore
         if: always()
@@ -265,8 +419,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: LiveTV ${{ github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: LiveTV ${{ steps.release.outputs.tag }}
           generate_release_notes: true
           files: |
             release-assets/*.apk

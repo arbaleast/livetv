@@ -1,8 +1,47 @@
+import java.time.DateTimeException
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+// 发布版本统一使用 8 位日期（YYYY.MM.DD）作为 Git Tag：
+// - Android versionName = YYYY.MM.DD
+// - Android versionCode = YYYYMMDD（保留未来向 9 位 YYYYMMDDN 演进的空间）
+// 未传 -PreleaseTag 时仅用于本地 Debug 构建：versionCode = 2，versionName = "dev"。
+val releaseTag: String? = providers.gradleProperty("releaseTag").orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+
+val releaseTagPattern = Regex("^20\\d{2}\\.\\d{2}\\.\\d{2}$")
+val releaseTagDateFormatter = DateTimeFormatter.ofPattern("uuuu.MM.dd")
+    .withResolverStyle(ResolverStyle.STRICT)
+
+val releaseDate: LocalDate? = releaseTag?.let { tag ->
+    if (!releaseTagPattern.matches(tag)) {
+        throw GradleException(
+            "Invalid -PreleaseTag \"$tag\": expected YYYY.MM.DD (year 20xx), " +
+                "for example -PreleaseTag=2026.12.26",
+        )
+    }
+    try {
+        LocalDate.parse(tag, releaseTagDateFormatter)
+    } catch (e: DateTimeException) {
+        throw GradleException(
+            "Invalid -PreleaseTag \"$tag\": not a real calendar date; " +
+                "expected YYYY.MM.DD, for example -PreleaseTag=2026.12.26",
+            e,
+        )
+    }
+}
+
+val releaseVersionCode: Int? = releaseDate?.let { date ->
+    date.year * 10000 + date.monthValue * 100 + date.dayOfMonth
 }
 
 val keystoreProperties = Properties().apply {
@@ -35,8 +74,8 @@ android {
         applicationId = "com.livetv.android"
         minSdk = 28
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.0.3"
+        versionCode = releaseVersionCode ?: 2
+        versionName = releaseTag ?: "dev"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -115,4 +154,24 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
+}
+
+// 发布打包任务的守卫：只挂到发布产物任务，不挂 preReleaseBuild / 顶层配置期，
+// 保证本地 assembleDebug、test、lint 与 IDE Sync 在不传 -PreleaseTag 时不受影响。
+val verifyReleaseTag = tasks.register("verifyReleaseTag") {
+    val tag = releaseTag
+    doLast {
+        if (tag == null) {
+            throw GradleException(
+                "Release builds require -PreleaseTag in YYYY.MM.DD format. " +
+                    "Example: ./gradlew -PreleaseTag=2026.12.26 assembleRelease",
+            )
+        }
+    }
+}
+
+tasks.matching {
+    it.name in setOf("assembleRelease", "bundleRelease", "packageRelease")
+}.configureEach {
+    dependsOn(verifyReleaseTag)
 }
