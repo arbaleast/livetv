@@ -108,8 +108,21 @@ class VodPlayerActivity : AppCompatActivity() {
         }
     }
 
+    private val sourceDrawerAdapter: VodDrawerSourceAdapter by lazy {
+        VodDrawerSourceAdapter { item ->
+            chrome.closeDrawer(restoreControls = false)
+            if (!item.isCurrent) {
+                coordinator.selectCandidate(item.candidateKey)
+            }
+        }
+    }
+
     private var currentIndex: Int = 0
     private var selectedSegmentIndex: Int = 0
+    private var activeDrawerTab: Int = TAB_EPISODES
+    private var selectedSourceGroupLabel: String? = null
+    private var latestSourceDrawerState: com.livetv.android.domain.vod.ui.VodSourceDrawerState =
+        com.livetv.android.domain.vod.ui.VodSourceDrawerState()
     private var sessionGeneration: Long = 0L
     private var lastFatalFailure: VodFatalFailure? = null
     private var state: VodPlaybackUiState = VodPlaybackUiReducer.initial(0L)
@@ -437,16 +450,47 @@ class VodPlayerActivity : AppCompatActivity() {
                 }
 
                 override fun onPrepareDrawer(requestedTabIndex: Int?) {
-                    renderEpisodeDrawer(resetToActiveChunk = true)
+                    val targetTab = when {
+                        ordered.size <= 1 -> TAB_LINES
+                        requestedTabIndex == TAB_LINES -> TAB_LINES
+                        else -> TAB_EPISODES
+                    }
+                    activeDrawerTab = targetTab
+                    if (targetTab == TAB_LINES) {
+                        latestSourceDrawerState = coordinator.sourceDrawerState()
+                        renderSourceDrawer(resetGroupFilter = true)
+                    } else {
+                        renderEpisodeDrawer(resetToActiveChunk = true)
+                    }
+                }
+
+                override fun onSelectDrawerPrimaryTab(tabIndex: Int) {
+                    if (tabIndex == TAB_EPISODES && ordered.size <= 1) return
+                    val normalized = if (tabIndex == TAB_LINES) TAB_LINES else TAB_EPISODES
+                    if (activeDrawerTab == normalized) return
+                    activeDrawerTab = normalized
+                    if (normalized == TAB_LINES) {
+                        latestSourceDrawerState = coordinator.sourceDrawerState()
+                        renderSourceDrawer(resetGroupFilter = true)
+                    } else {
+                        renderEpisodeDrawer(resetToActiveChunk = true)
+                    }
                 }
 
                 override fun onSelectEpisodeSegment(segmentIndex: Int) {
-                    selectedSegmentIndex = segmentIndex
-                    renderEpisodeDrawer(resetToActiveChunk = false)
+                    if (activeDrawerTab == TAB_LINES) {
+                        val labels = com.livetv.android.domain.vod.ui.VodSourceDrawerPolicy
+                            .filterSegmentLabels(latestSourceDrawerState.items)
+                        selectedSourceGroupLabel = labels.getOrNull(segmentIndex)
+                        renderSourceDrawer(resetGroupFilter = false)
+                    } else {
+                        selectedSegmentIndex = segmentIndex
+                        renderEpisodeDrawer(resetToActiveChunk = false)
+                    }
                 }
 
                 override fun onSkipCurrentLine() {
-                    coordinator.skipCurrentLine()
+                    chrome.openVodDrawerOnTab(TAB_LINES)
                 }
             },
         )
@@ -522,6 +566,17 @@ class VodPlayerActivity : AppCompatActivity() {
 
                 override fun onStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {
                     handleStartupEvent(event)
+                }
+
+                override fun onSourceCandidatesChanged(
+                    state: com.livetv.android.domain.vod.ui.VodSourceDrawerState,
+                ) {
+                    runOnUiThread {
+                        latestSourceDrawerState = state
+                        if (activeDrawerTab == TAB_LINES && ::chrome.isInitialized) {
+                            renderSourceDrawer(resetGroupFilter = false)
+                        }
+                    }
                 }
             },
             logSink = logSink,
@@ -1086,7 +1141,7 @@ class VodPlayerActivity : AppCompatActivity() {
         chrome.setVodNextEpisodeVisible(
             VodDrawerChunkPolicy.shouldShowNextEpisode(ordered.size, currentIndex),
         )
-        chrome.setVodModeLabel(VodMultiSiteUiPolicy.SKIP_CURRENT_LINE_LABEL)
+        chrome.setVodModeLabel(getString(R.string.player_vod_skip_line))
     }
 
     private fun applyPlaybackStatus(status: VodPlaybackStatus) {
@@ -1099,7 +1154,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 rawLineLabel = status.currentSourceDisplayName,
             )
             chrome.setSecondaryInfoLabel(readonlySummary)
-            chrome.setVodModeLabel(VodMultiSiteUiPolicy.SKIP_CURRENT_LINE_LABEL)
+            chrome.setVodModeLabel(getString(R.string.player_vod_skip_line))
             status.notice?.let {
                 chrome.showHudText(it)
                 binding.root.post { coordinator.clearNotice() }
@@ -1108,7 +1163,9 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun renderEpisodeDrawer(resetToActiveChunk: Boolean) {
+        chrome.setVodDrawerAdapter(drawerAdapter)
         chrome.setVodDrawerPrimaryTabs(showSwitcher = false, activeTabIndex = TAB_EPISODES)
+        chrome.setVodDrawerTitle(getString(R.string.vod_action_episodes))
         val selection = VodDrawerChunkPolicy.buildChunks(ordered.size, currentIndex)
         if (!selection.showSegmentBar) {
             chrome.setVodDrawerSegments(emptyList(), -1)
@@ -1145,6 +1202,50 @@ class VodPlayerActivity : AppCompatActivity() {
             0
         }
         chrome.scrollVodDrawerToPosition(scrollTarget)
+    }
+
+    private fun renderSourceDrawer(resetGroupFilter: Boolean) {
+        chrome.setVodDrawerAdapter(sourceDrawerAdapter)
+        chrome.setVodDrawerPrimaryTabs(showSwitcher = false, activeTabIndex = TAB_LINES)
+        chrome.setVodDrawerTitle(getString(R.string.player_vod_skip_line))
+        val drawerState = latestSourceDrawerState
+        val segmentLabels = com.livetv.android.domain.vod.ui.VodSourceDrawerPolicy.filterSegmentLabels(
+            drawerState.items,
+        )
+        val resolvedIndex = if (segmentLabels.isEmpty()) {
+            selectedSourceGroupLabel = null
+            chrome.setVodDrawerSegments(emptyList(), -1)
+            0
+        } else {
+            val targetIndex = if (resetGroupFilter) {
+                com.livetv.android.domain.vod.ui.VodSourceDrawerPolicy
+                    .defaultSelectedGroupIndex(drawerState.items)
+            } else {
+                val kept = selectedSourceGroupLabel?.let { segmentLabels.indexOf(it) } ?: -1
+                if (kept >= 0) {
+                    kept
+                } else {
+                    com.livetv.android.domain.vod.ui.VodSourceDrawerPolicy
+                        .defaultSelectedGroupIndex(drawerState.items)
+                }
+            }
+            selectedSourceGroupLabel = segmentLabels[targetIndex]
+            chrome.setVodDrawerSegments(segmentLabels, targetIndex)
+            targetIndex
+        }
+        val filtered = com.livetv.android.domain.vod.ui.VodSourceDrawerPolicy.filterItems(
+            items = drawerState.items,
+            selectedSegmentIndex = resolvedIndex,
+        )
+        sourceDrawerAdapter.submit(
+            items = filtered,
+            showingAllGroups = false,
+            isSearchingMore = drawerState.isSearchingMore,
+        )
+        val currentPos = filtered.indexOfFirst { it.isCurrent }
+        if (resetGroupFilter && currentPos >= 0) {
+            chrome.scrollVodDrawerToPosition(currentPos)
+        }
     }
 
     private fun moveToEpisode(index: Int) {
@@ -1614,6 +1715,7 @@ class VodPlayerActivity : AppCompatActivity() {
     companion object {
         private const val PROGRESS_TICK_MS = 250L
         private const val TAB_EPISODES = 0
+        private const val TAB_LINES = 1
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
 
         fun createIntent(context: Context, navToken: Long): Intent =

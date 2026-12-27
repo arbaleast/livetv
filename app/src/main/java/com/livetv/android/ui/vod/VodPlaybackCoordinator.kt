@@ -206,6 +206,7 @@ internal class VodPlaybackCoordinator(
         fun onEpisodeStarted(index: Int, episode: VodEpisode)
         fun onPlaybackSessionStarted(generation: Long)
         fun onStartupEvent(event: com.livetv.android.domain.vod.ui.VodStartupEvent) {}
+        fun onSourceCandidatesChanged(state: com.livetv.android.domain.vod.ui.VodSourceDrawerState) {}
     }
 
     private val localLibraryStore: VodLocalLibraryStore = VodHostWiring.localLibraryStore(context)
@@ -235,6 +236,7 @@ internal class VodPlaybackCoordinator(
 
     private var resolvedPlayableIndex: VodEpisodePlayableIndex? = playableIndex
     private var resolvedEpisodeCandidates: List<VodPlayCandidate> = emptyList()
+    private var isProgressiveSearching: Boolean = false
     private var activeEpisodeRef: VodEpisodeRef? = null
     private var entrySiteKey: String? = null
     private var pendingResolveFailureGeneration: Long = 0L
@@ -602,6 +604,8 @@ internal class VodPlaybackCoordinator(
         activeLookupToken?.cancel()
         val lookupToken = com.livetv.android.data.vod.VodPreparationToken()
         activeLookupToken = lookupToken
+        isProgressiveSearching = true
+        notifySourceCandidatesChanged()
         val lookupTrace = VodTraceContext(
             sessionId = traceSessionId,
             generation = session.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
@@ -675,6 +679,8 @@ internal class VodPlaybackCoordinator(
         candidate: VodPlayCandidate,
     ) {
         if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
+        isProgressiveSearching = false
+        notifySourceCandidatesChanged()
         val decision = sessionPlanner.onCandidateReady(session, candidate)
         when (decision) {
             is VodProgressiveDecision.StartPlayback -> {
@@ -696,6 +702,8 @@ internal class VodPlaybackCoordinator(
         summary: VodWorkLookupSummary,
     ) {
         if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
+        isProgressiveSearching = false
+        notifySourceCandidatesChanged()
         VodTraceRecorder.record(
             stage = VodTraceStage.A,
             sessionId = traceSessionId,
@@ -729,6 +737,7 @@ internal class VodPlaybackCoordinator(
         val key = candidateSessionKey(candidate)
         if (resolvedEpisodeCandidates.none { candidateSessionKey(it) == key }) {
             resolvedEpisodeCandidates = resolvedEpisodeCandidates + candidate
+            notifySourceCandidatesChanged()
         }
     }
 
@@ -739,6 +748,8 @@ internal class VodPlaybackCoordinator(
         session: Long,
     ) {
         if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
+        isProgressiveSearching = false
+        notifySourceCandidatesChanged()
         hasRenderedFirstFrame = false
         firstFrameLocked = false
         activeEpisodeRef = candidate.episodeRef
@@ -943,6 +954,90 @@ internal class VodPlaybackCoordinator(
         if (nextIndex !in ordered.indices) return false
         startEpisode(nextIndex, startPositionMs = 0L)
         return true
+    }
+
+    /** 当前集只读选源抽屉快照（不含裸 siteKey / URL / sid / nid / 技术线路后缀）。 */
+    fun sourceDrawerState(): com.livetv.android.domain.vod.ui.VodSourceDrawerState {
+        val failedKeys = sessionPlanner.failedCandidateKeys()
+        val currentRef = activeEpisodeRef
+        val groupCounters = LinkedHashMap<String, Int>()
+        val items = resolvedEpisodeCandidates.map { candidate ->
+            val key = candidateSessionKey(candidate)
+            val rawGroup = readableSourceDisplayName(candidate.siteKey)
+            val groupLabel = com.livetv.android.domain.vod.ui.VodSourceDrawerPolicy
+                .normalizeSourceGroupLabel(rawGroup)
+            val indexInGroup = (groupCounters[groupLabel] ?: 0) + 1
+            groupCounters[groupLabel] = indexInGroup
+            val cleanedDisplay = com.livetv.android.domain.vod.ui.VodSourceDrawerPolicy
+                .sanitizeLineDisplayName(
+                    raw = candidate.displayName,
+                    sourceGroupLabel = groupLabel,
+                    fallbackIndex = indexInGroup,
+                )
+            val isCurrent = currentRef != null &&
+                currentRef.siteKey == candidate.siteKey &&
+                currentRef.sourceId == candidate.sourceId &&
+                currentRef.episodeId == candidate.episodeRef.episodeId
+            com.livetv.android.domain.vod.ui.VodSourceDrawerItem(
+                candidateKey = key,
+                sourceGroupLabel = groupLabel,
+                displayName = cleanedDisplay,
+                isCurrent = isCurrent,
+                isFailed = key in failedKeys,
+            )
+        }
+        return com.livetv.android.domain.vod.ui.VodSourceDrawerState(
+            items = items,
+            isSearchingMore = isProgressiveSearching,
+        )
+    }
+
+    /** 手动指定候选线路切播：当前线路 no-op，备用/曾失败线路递增 attemptId 并继承当前进度续播。 */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun selectCandidate(candidateKey: String): Boolean {
+        val target = resolvedEpisodeCandidates.firstOrNull { candidateSessionKey(it) == candidateKey }
+            ?: return false
+        val currentRef = activeEpisodeRef
+        if (currentRef != null &&
+            currentRef.siteKey == target.siteKey &&
+            currentRef.sourceId == target.sourceId &&
+            currentRef.episodeId == target.episodeRef.episodeId
+        ) {
+            return false
+        }
+        nextEpisodePrefetcher.cancel()
+        pendingResolveFailureGeneration = 0L
+        entrySiteKey = null
+        flushPlayedDuration()
+        statsTracker.resetForNewPlayback(resetTotal = true)
+        startupAttemptId += 1
+        val session = sessionPlanner.currentSession()
+        val safeLabel = target.displayName.ifBlank { readableSourceDisplayName(target.siteKey) }
+        callbacks.onStartupEvent(
+            com.livetv.android.domain.vod.ui.VodStartupEvent.FailoverTriggered(
+                generation = session,
+                reasonCode = "USER_SWITCH",
+                nextSourceLabel = safeLabel,
+                attemptId = startupAttemptId,
+            ),
+        )
+        failoverController.clearCurrentLineNegativeCache()
+        activeEpisodeRef = target.episodeRef
+        val autoCandidates = resolvedEpisodeCandidates.map { toAutoCandidate(it) }
+        failoverController.beginPlayback(toAutoCandidate(target), autoCandidates, durationProvider())
+        notifySourceCandidatesChanged()
+        startVodPlayback(
+            ref = target.episodeRef,
+            resolver = VodHostWiring.resolverFor(target.siteKey),
+            startPositionMs = positionProvider(),
+            session = session,
+            sourceLabel = safeLabel,
+        )
+        return true
+    }
+
+    private fun notifySourceCandidatesChanged() {
+        callbacks.onSourceCandidatesChanged(sourceDrawerState())
     }
 
     /** 「换一条」：仅跳过当前会话候选，不写全局负缓存；耗尽时进入终态提示「暂无其他可用线路」。 */

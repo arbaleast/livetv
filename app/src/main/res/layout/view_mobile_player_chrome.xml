@@ -655,6 +655,23 @@
                 </LinearLayout>
             </FrameLayout>
 
+            <!-- VOD 抽屉单模式极简标题（选集 / 选源线路）：默认 gone，与直播分段条互斥 -->
+            <TextView
+                android:id="@+id/chrome_drawer_vod_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="16dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="6dp"
+                android:textColor="@color/stage_text_primary"
+                android:textSize="@dimen/stage_text_body"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
             <!-- VOD 20 集分段胶囊条：默认 gone，仅 ChromeMode.VOD 超过 20 集时显示 -->
             <HorizontalScrollView
                 android:id="@+id/chrome_drawer_vod_segments"

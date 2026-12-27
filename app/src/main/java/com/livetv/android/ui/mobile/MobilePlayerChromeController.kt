@@ -979,11 +979,11 @@ internal class MobilePlayerChromeController(
         }
     }
 
-    /** VOD 模式右侧抽屉顶部「选集 | 线路」主切换胶囊（单线或单集时隐藏切换条）。 */
+    /** VOD 模式右侧抽屉顶部：点播抽屉单模式分控，始终隐藏双 Tab 切换条。 */
     fun setVodDrawerPrimaryTabs(showSwitcher: Boolean, activeTabIndex: Int) {
         if (mode != ChromeMode.VOD) return
         binding.chromeDrawerSegmentContainer.visibility = View.GONE
-        binding.chromeDrawerVodTabsContainer.visibility = if (showSwitcher) View.VISIBLE else View.GONE
+        binding.chromeDrawerVodTabsContainer.visibility = View.GONE
         val episodesSelected = activeTabIndex == 0
         binding.chromeDrawerVodTabEpisodes.isSelected = episodesSelected
         binding.chromeDrawerVodTabEpisodesLabel.typeface =
@@ -992,6 +992,19 @@ internal class MobilePlayerChromeController(
         binding.chromeDrawerVodTabLines.isSelected = linesSelected
         binding.chromeDrawerVodTabLinesLabel.typeface =
             if (linesSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    }
+
+    /** VOD 模式右侧抽屉单模式极简标题（选集 / 选源线路）。 */
+    fun setVodDrawerTitle(title: String?) {
+        if (mode != ChromeMode.VOD) return
+        binding.chromeDrawerSegmentContainer.visibility = View.GONE
+        binding.chromeDrawerVodTabsContainer.visibility = View.GONE
+        if (title.isNullOrBlank()) {
+            binding.chromeDrawerVodTitle.visibility = View.GONE
+        } else {
+            binding.chromeDrawerVodTitle.text = title
+            binding.chromeDrawerVodTitle.visibility = View.VISIBLE
+        }
     }
 
     /** VOD 模式错误卡次按钮配置（多线时显示「切换线路」并直达线路 Tab）。 */

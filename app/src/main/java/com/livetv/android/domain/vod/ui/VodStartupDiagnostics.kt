@@ -152,7 +152,11 @@ object VodStartupDiagnosticFormatter {
         is VodStartupEvent.MediaPrepareStarted -> USER_PREPARE_TEXT
         is VodStartupEvent.FailoverTriggered -> {
             val safeNext = sanitizeUserSourceNameOrNull(event.nextSourceLabel, maxChars = 6)
-            if (safeNext != null) "线路波动，切换至 $safeNext…" else USER_FAILOVER_FALLBACK_TEXT
+            if (event.reasonCode == "USER_SWITCH") {
+                if (safeNext != null) "正在切换至 $safeNext…" else "正在切换播放线路…"
+            } else {
+                if (safeNext != null) "线路波动，切换至 $safeNext…" else USER_FAILOVER_FALLBACK_TEXT
+            }
         }
         is VodStartupEvent.RetryScheduled ->
             "连接波动，重试中 (第 ${event.attempt.coerceAtLeast(1)} 次)…"

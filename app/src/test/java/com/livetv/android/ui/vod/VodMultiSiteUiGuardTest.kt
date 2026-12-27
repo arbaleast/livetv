@@ -71,13 +71,21 @@ class VodMultiSiteUiGuardTest {
         val chrome = read("src/main/java/com/livetv/android/ui/mobile/MobilePlayerChromeController.kt")
         assertTrue(chrome.contains("fun onSkipCurrentLine()"))
         assertTrue(chrome.contains("binding.chromeVodMode"))
+        assertTrue(chrome.contains("fun setVodDrawerTitle("))
+        assertTrue(
+            "点播抽屉单模式分控，chromeDrawerVodTabsContainer 必须保持隐藏",
+            chrome.contains("binding.chromeDrawerVodTabsContainer.visibility = View.GONE"),
+        )
         assertFalse("Chrome 控制器不得依赖 domain/vod", chrome.contains("com.livetv.android.domain.vod"))
         assertFalse("Chrome 控制器不得保留旧 onVodModeClick", chrome.contains("onVodModeClick"))
 
         val player = read("src/main/java/com/livetv/android/ui/vod/VodPlayerActivity.kt")
         assertTrue("L3 必须委托 VodPlaybackCoordinator", player.contains("VodPlaybackCoordinator("))
-        assertTrue("L3 必须响应更多面板中的换一条", player.contains("override fun onSkipCurrentLine()"))
-        assertTrue(player.contains("coordinator.skipCurrentLine()"))
+        assertTrue("L3 必须响应更多面板中的选源线路", player.contains("override fun onSkipCurrentLine()"))
+        assertTrue(player.contains("chrome.openVodDrawerOnTab(TAB_LINES)"))
+        assertTrue(player.contains("coordinator.selectCandidate("))
+        assertTrue(player.contains("chrome.setVodDrawerTitle(getString(R.string.vod_action_episodes))"))
+        assertTrue(player.contains("chrome.setVodDrawerTitle(getString(R.string.player_vod_skip_line))"))
         assertFalse("L3 不得保留 VodDrawerTab.LINES", player.contains("VodDrawerTab.LINES"))
         assertFalse("L3 不得保留 sourceModeAuto", player.contains("sourceModeAuto"))
         assertFalse("L3 不得保留旧人工模式文案", player.contains("player_vod_mode_manual"))
@@ -90,7 +98,7 @@ class VodMultiSiteUiGuardTest {
         assertTrue(coordinator.contains("VodLocalLibraryStore"))
 
         val strings = read("src/main/res/values/strings.xml")
-        assertTrue(strings.contains("<string name=\"player_vod_skip_line\">换一条</string>"))
+        assertTrue(strings.contains("<string name=\"player_vod_skip_line\">选源线路</string>"))
         assertFalse(strings.contains("player_vod_mode_manual"))
     }
 
