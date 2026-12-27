@@ -43,7 +43,7 @@ LLMS 索引： [llms.txt](/livetv/llms.txt)
 
 ## 关联索引
 
-- [代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})
+- [架构图]({{< relref "/docs/develop/architecture" >}})
 - [央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}})
 - [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})
 - [测试体系与真机回归]({{< relref "/docs/develop/testing" >}})

@@ -10,7 +10,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## 数据全景与分层设计
 
-所有领域模型、纯 Kotlin 界面归约与处理策略集中在 `domain` 包（零 Android 依赖），`data` 包负责抓包、签名、DTO 映射与线程切换；点播子系统另由 `ui/vod/VodHostWiring` 装配站点注册表、缓存与存储，并直接消费 `data/vod/` 实现。完整包结构、单向依赖红线与两处装配边界见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。六类数据各走一条独立链路，互不写对方的存储。
+所有领域模型、纯 Kotlin 界面归约与处理策略集中在 `domain` 包（零 Android 依赖），`data` 包负责抓包、签名、DTO 映射与线程切换；点播子系统另由 `ui/vod/VodHostWiring` 装配站点注册表、缓存与存储，并直接消费 `data/vod/` 实现。完整包结构、单向依赖红线与两处装配边界见[架构图]({{< relref "/docs/develop/architecture" >}})。六类数据各走一条独立链路，互不写对方的存储。
 
 | 数据类别 | 领域模型（`domain`） | 来源与解析（`data`） | 处理协调 | 存储归属 |
 |---|---|---|---|---|
@@ -22,7 +22,7 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 | 点播内容 | `VodWork`、`VodExternalId`、`VodMetadata`、`VodSeason`、`VodEpisode`、`VodPlayCandidate` | TMDB / 豆瓣元数据接口 + 后台播放提供者按需反查 | `VodDiscoveryProvider`、`VodMetadataMerger`、`VodSessionController`、`VodCandidatePreparationCoordinator` | 元数据缓存、本地收藏与历史、会话缓存 |
 
 > [!IMPORTANT]
-> 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#1-源码包职责与依赖守卫" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
+> 新增一类数据时沿用[分层单向依赖红线]({{< relref "/docs/develop/architecture#51-依赖红线与守卫现状" >}})：把可测的判定逻辑留在 `domain`，把网络与框架的脏活挡在 `data`。
 
 ## 点播内容数据
 

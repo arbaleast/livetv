@@ -36,6 +36,6 @@ LiveTV 已交付双端直播、节目单与点播能力，当前阶段以打磨�
 - **原生优先**：优先使用原生播放器，手机端保留 WebView 故障兜底；代价是需要维护跨引擎切换。
 - **弹幕关联与缓存分离（规划中）**：弹幕绑定跟随作品与季集的稳定身份，跨播放线路复用；弹幕明文缓存只跟随弹弹play 的剧集身份，解除绑定不连带删除缓存。不引入数据库，沿用现有原子文件替换保存配置与历史；代价是匹配与可用性需要分层维护状态，缓存命中时仍需检查远端身份是否变化。
 
-具体结构与包边界见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})；已交付里程碑见[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})或[历史路线图与已完成里程碑]({{< relref "/docs/archive/roadmap-history" >}})。
+具体结构与包边界见[架构图]({{< relref "/docs/develop/architecture" >}})；已交付里程碑见[下载与版本说明]({{< relref "/docs/appendix/changelog" >}})或[历史路线图与已完成里程碑]({{< relref "/docs/archive/roadmap-history" >}})。
 
 已放弃方案见[已关闭方案]({{< relref "/docs/archive/roadmap-history#已关闭方案" >}})。

@@ -101,7 +101,7 @@ enc 通道不作为解密目标：它没有 type25 使能 NAL，只有携带 lic
 ### 4.5 分层边界
 
 - 改动集中在 native 解密器与 `data/cctv` 的解析标记，不动播放状态机，不新增重型依赖，不加频道或 URL 硬编码。
-- 单 `app` 模块与现有包结构保持不变，继续遵守[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})的单向依赖红线。
+- 单 `app` 模块与现有包结构保持不变，继续遵守[架构图]({{< relref "/docs/develop/architecture" >}})的单向依赖红线。
 
 ## 5. 测试与验证
 

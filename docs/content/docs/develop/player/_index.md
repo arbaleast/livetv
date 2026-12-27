@@ -5,7 +5,7 @@ description: Media3 通用原生播放内核、MGTV 播放接入与 CDN 回源�
 weight: 40
 ---
 
-本层讲**流地址到手之后怎么播出画面**：Media3 通用播放内核、各业务的接入与回源安全、端侧画面与音频增强，以及原生失效时的 WebView 兜底。四层只表阅读与职责分类，源码中的 `player/`、`media/` 与 `webplayer/` 各自承担不同定位，具体职责与全局禁区见[进阶篇总览]({{< relref "/docs/develop" >}})与[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+本层讲**流地址到手之后怎么播出画面**：Media3 通用播放内核、各业务的接入与回源安全、端侧画面与音频增强，以及原生失效时的 WebView 兜底。四层只表阅读与职责分类，源码中的 `player/`、`media/` 与 `webplayer/` 各自承担不同定位，具体职责与全局禁区见[进阶篇总览]({{< relref "/docs/develop" >}})与[架构图]({{< relref "/docs/develop/architecture" >}})。
 
 **职责**：`PlayerManager` 的 Media3 运行时桥接、单实例生命周期与重试执行、`media/` 共享媒体扩展、MGTV 逐跳清头与明文回源、直播载荷本地解密、`webplayer/` 的 WebView 宿主与跨引擎尾帧交接、Anime4K 实时超分、KWS 广告静音与性能观测。
 

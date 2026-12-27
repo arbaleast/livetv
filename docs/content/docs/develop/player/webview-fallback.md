@@ -57,7 +57,7 @@ CCTV 1–17 直播（`cctv:` 前缀）双端默认走原生 Media3 播放，由 
 
 `cctv4k` 是常驻本容器的点播轮播频道（VDN 鉴权与本地解密都不支持，见前文接管时机）。`Cctv4kVodPool` 从随包 `assets/cctv_4k_vod_pool.json` 读取官方超高清点播列表，解析时仅放行官方域名并按 URL 去重。选集用**洗牌袋（Shuffle Bag）**推进：一个周期内每个节目只出现一次，周期用尽才重填；跨轮边界随机换槽，避免上一期固定排在新轮第 2 位。
 
-状态由两个不可变值承载：`VodShuffleState(remainingUrls, lastUrl)` 保存当前周期尚未抽取的 URL 顺序与最近一次抽取的 URL；`Cctv4kVodPool.pickNextWithBag(items, state, avoidLast, random)` 接收旧快照、返回 `VodPickResult(item, state)`（选中条目 + 新快照），不修改入参。`Cctv4kVodPool.pickNext` 保留为无状态便捷入口。进程级持有者与并发约束见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+状态由两个不可变值承载：`VodShuffleState(remainingUrls, lastUrl)` 保存当前周期尚未抽取的 URL 顺序与最近一次抽取的 URL；`Cctv4kVodPool.pickNextWithBag(items, state, avoidLast, random)` 接收旧快照、返回 `VodPickResult(item, state)`（选中条目 + 新快照），不修改入参。`Cctv4kVodPool.pickNext` 保留为无状态便捷入口。进程级持有者与并发约束见[架构图]({{< relref "/docs/develop/architecture" >}})。
 
 一次抽取按下列顺序推进：
 

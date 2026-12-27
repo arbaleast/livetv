@@ -86,7 +86,7 @@ auth-key = hbss + "-" + rand + "-" + md5(channel + hbss + rand + FINGERPRINT_SAL
 
 - 鉴权与解析：本页负责 `cctv1–cctv17` 频道标识到 HLS master `ResolvedStream` 的转换；
 - 分片解密：见 [CCTV 直播流本地解密方案]({{< relref "/docs/develop/player/stream-decrypt" >}})；
-- 播放失败兜底与全局路由：分别见 [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}}) 与 [代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+- 播放失败兜底与全局路由：分别见 [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}}) 与 [架构图]({{< relref "/docs/develop/architecture" >}})。
 
 ## 5. 验证证据与风险限制
 

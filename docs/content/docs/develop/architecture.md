@@ -1,123 +1,193 @@
 ---
-title: 代码地图与分层架构
-linkTitle: 代码地图与架构
-description: LiveTV 单模块包结构、真实依赖边界守卫、LIVE 与 VOD 双主链路数据流及双端 UI 路由协作
+title: 架构图
+linkTitle: 架构图
+description: LiveTV 单模块分层依赖图、直播与点播核心业务链路、七个顶层包边界及双端承载矩阵
 weight: 20
 aliases: ["/docs/architecture", "/docs/dev/architecture"]
 params:
   doc_status: implemented
 ---
 
-LiveTV 采用**单 `app` 模块极简工程形态**：不引入 Hilt / Dagger / Room / Retrofit / OkHttp；对象装配分为根包 `LiveTvApplication`（直播目录、流解析、EPG、更新与跨层回调注入）与 `ui/vod/VodHostWiring`（VOD 站点插件装配、缓存与会话解析器包装）。并发模型分层清晰：UI 侧（如 `VodSearchActivity`、`VodDetailActivity`）使用 `lifecycleScope` 协程调度，底层解析与播放控制面采用 Java `ExecutorService` / `Handler` + `VodControlCancellation.Scope` 与世代号（`generation`）取消。
+LiveTV 采用单 `app` 模块工程形态，以包级边界替代多 Gradle 模块。业务层未直接引入 Hilt、Dagger、Room、Retrofit 或 OkHttp 作为依赖注入、持久化或网络框架；底层抓取与播控以 Java `ExecutorService`、`Handler` 与世代号（`generation`）取消模型为主，仅部分点播界面使用 `lifecycleScope` 协程调度，不以协程作为全仓主要异步模型。
 
-## 1. 源码包职责与依赖守卫
+对象装配分为根包 `LiveTvApplication`（直播目录、流解析、节目单、应用更新与跨层回调）与 `ui/vod/VodHostWiring`（点播站点插件、缓存与会话解析）。核心架构约束如下：
 
-| 源码包 | 核心职责 | 依赖特征与守卫 |
-|---|---|---|
-| `domain/` | 频道、流、VOD 领域模型、策略与纯 UI 归约（`domain/vod/ui/`） | **纯 Kotlin**，零 `android.*` / `androidx.*` 及上层依赖（`ArchitecturePackageBoundaryTest` + `PlayerLayerPurityTest` 守卫） |
-| `data/` | CCTV / MGTV / VOD 抓取解析、插件装配（`VodSitePluginAssembly`）、更新、设置备份与缓存协调 | 含部分 `SharedPreferences` / `Context` 存储实现；**严禁反向依赖 `ui/`** |
-| `player/` | `PlayerManager`（Media3 宿主桥接）与纯 Kotlin 重试/切台/广告静音状态机 | 除 `PlayerManager` 外零 Android 依赖；**严禁依赖 `data/` 与 `ui/`** |
-| `media/` | `ScopedHeaderDataSourceFactory`、CCTV wasm 解密、Anime4K 超分、sherpa-onnx 广告语音检测、VOD 媒体缓存与预取 | 多链路共享 Media3 扩展；**严禁依赖 `data/` 与 `ui/`** |
-| `webplayer/` | 手机端 CCTV 隔离 WebView 引擎、宿主与跨引擎切换 | 保留既有与 `ui/mobile/`、`ui/shared/`、`data/cctv/` 的耦合（后续独立收拢） |
-| `ui/` | 双端首页、原生播放宿主、`ui/vod/` 纵向切片与 `ui/shared/` | `ui/tv/` 与 `ui/mobile/` **严禁互相引用**（已纳入守卫单测） |
-| `util/` | 设备形态、按键映射、超分档位等无状态横切策略与轻量系统门面 | 按需复用，不构成独立业务层 |
+- 纯 Kotlin 领域层：`domain/` 零 Android 依赖，集中承载模型、规则与纯界面归约。
+- 直播与点播隔离：两条业务拥有独立的目录、解析、会话与播放入口，互不复用状态机。
+- 原生与 WebView 引擎隔离：`media/` 原生播放扩展与 `webplayer/` 隔离 WebView 引擎不共享底层生命周期。
+- 端侧交互隔离：`ui/tv/` 与 `ui/mobile/` 共享业务数据与播控能力，各自隔离遥控器焦点、触控手势与界面生命周期。
 
-## 2. 系统全景分层与真实依赖图
-
-> 已通过 `ArchitecturePackageBoundaryTest` 静态锁死 `data → ui`、`media → ui`、`player → data`、`media → data`、`ui/tv ↔ ui/mobile` 及 `domain → 任意上层/Android` 全部为 **0 违规**。
+## 1. 系统分层与包依赖
 
 ```mermaid
 flowchart TB
-    App["LiveTvApplication / MainActivity（根包装配与入口分流）"]
-    UI["ui/（ui/tv ⟂ ui/mobile · ui/player · ui/vod · ui/shared）"]
-    Web["webplayer/（手机端 CCTV 隔离 WebView）"]
-    Data["data/（cctv · mgtv · vod 插件装配 · cache · settings · update）"]
-    Player["player/（PlayerManager + 纯 Kotlin 状态机）"]
-    Media["media/（DataSource · 解密 · 超分 · 广告检测 · VodMediaCache）"]
+    App["LiveTvApplication / MainActivity（入口分流与装配）"]
+
+    subgraph UI["ui/（界面与交互层）"]
+        UiTv["ui/tv/（TV 遥控器端）"]
+        UiMob["ui/mobile/（手机 / 平板端）"]
+        UiVod["ui/vod/（点播页面切片）"]
+        UiPlayer["ui/player/（原生播放宿主基类）"]
+        UiShared["ui/shared/（双端共享组件与浮层）"]
+        UiTv --> UiShared
+        UiMob --> UiShared
+        UiTv --> UiPlayer
+        UiMob --> UiPlayer
+        UiVod --> UiShared
+        UiVod -.->|"现行复用触控 Chrome 与弹窗"| UiMob
+    end
+
+    Player["player/（PlayerManager + 纯 Kotlin 播控状态机）"]
+    Data["data/（抓取解析 · 插件装配 · 缓存 · 设置 · 更新）"]
+
+    subgraph Infra["并行播放基础设施（不共享底层生命周期）"]
+        Media["media/（Media3 原生扩展）"]
+        Web["webplayer/（手机端 CCTV 隔离 WebView）"]
+    end
+
     Domain["domain/（纯 Kotlin 领域模型 · 策略 · 纯 UI 归约）"]
-    Util["util/（横切策略与轻量门面）"]
 
     App --> UI
     App --> Data
     App --> Media
     App --> Domain
 
-    UI --> Data
     UI --> Player
+    UI --> Data
     UI --> Media
+    UI --> Web
     UI --> Domain
-    UI --> Util
-    UI -.-> Web
+
+    Player --> Media
+    Player --> Domain
+    Media --> Domain
 
     Data --> Domain
-    Data --> Util
-    Player --> Domain
-    Player --> Util
-    Media --> Domain
-    Media --> Util
-
-    Player -.-> Media
-    Media -.-> Player
-    Web -.-> UI
-    Web -.-> Data
-    Web -.-> Player
-    Web -.-> Domain
+    Web -.->|"既有跨层耦合"| Data
+    Web -.->|"既有跨层耦合"| Player
+    Web -.->|"既有跨层耦合"| UI
+    Web --> Domain
 ```
 
-## 3. LIVE 与 VOD 双主链路运行时数据流
+> [!NOTE] 通用工具层说明
+> `util/` 作为无业务归属的通用工具层供各层按需调用，不构成独立业务层级，故不在主依赖图中连线。
+
+## 2. 核心业务链路（直播与点播）
 
 ```mermaid
 flowchart LR
-    subgraph LIVE["LIVE 直播主链路"]
-        LiveHome["TV / 手机首页"] --> CompCat["CompositeCatalogCoordinator"]
-        CompCat --> CctvCat["CctvCatalogCoordinator（assets 静态名录）"]
-        CompCat --> MgtvCat["MgtvCatalogCoordinator（在线公开目录）"]
-        CctvCat --> Store["ChannelCatalogStore"]
-        MgtvCat --> Store
-        Store --> Route["RoutingStreamResolver"]
-        Route -->|"mgtv:"| MgtvRes["MgtvStreamResolver（签名选源）"]
-        Route -->|"cctv:"| CctvRes["CctvDnStreamResolver（本地鉴权 + wasm 解密）"]
-        MgtvRes --> LivePM["PlayerManager + AdAudioDetector（广告静音仅 LIVE 注入）"]
-        CctvRes --> LivePM
-        LivePM --> LiveM3["Media3 硬解 + ScopedHeaderDataSourceFactory"]
-        CctvRes -.->|"手机原生失效兜底 / cctv4k 轮播"| WebFB["CctvWebPlayerActivity（cctv4k 仅走 Mobile WebView）"]
+    Launch["MainActivity（设备形态分流）"]
+
+    subgraph Entry["端侧入口"]
+        TvHome["TV 端：MainBrowseFragment"]
+        MobHome["手机 / 平板端：MobileMainActivity"]
     end
 
-    subgraph VOD["VOD 点播主链路"]
-        VodSearch["VodSearchActivity（L1.5 仅调 TMDB 元数据）"] --> VodDetail["VodDetailActivity（TMDB 详情 + 后台整季可用性检查）"]
-        VodDetail --> VodCoord["VodPlaybackCoordinator（L3 渐进式起播与故障转移）"]
-        VodDetail --> WorkRes["VodWorkCandidateResolver"]
-        VodCoord --> WorkRes
-        WorkRes --> Assembly["VodSitePluginAssembly（单飞懒加载：ikanbot → ncat22 → xingfan；pomo 默认关闭）"]
-        VodCoord --> VodPM["PlayerManager.playVod + VodSessionController"]
-        VodPM --> Assembly
-        VodPM --> VodM3["Media3 + ScopedHeaderDataSourceFactory + VodMediaCache"]
+    subgraph LivePath["直播主链路"]
+        LiveCat["CompositeCatalogCoordinator（CCTV 静态名录 + MGTV 在线目录）"]
+        LiveRoute["RoutingStreamResolver（业务源路由）"]
+        MgtvRes["mgtv: MgtvStreamResolver（签名选源）"]
+        CctvRes["cctv: CctvDnStreamResolver（本地鉴权）"]
     end
+
+    subgraph VodPath["VOD 独立会话链路"]
+        VodUi["VodCatalogPaneController / VodSearchActivity / VodDetailActivity"]
+        VodCoord["VodPlaybackCoordinator（独立会话与故障转移）"]
+        VodPlugin["VodSitePluginAssembly（ikanbot → ncat22 → xingfan → xifang；pomo 关闭）"]
+    end
+
+    subgraph Engine["播放引擎层"]
+        NativeEngine["media/ 原生引擎（Media3 + ScopedHeader + 解密 + 超分 + 广告检测 / VodMediaCache）"]
+        WebEngine["webplayer/ 手机端兜底引擎（CctvWebPlayerActivity · 仅手机端）"]
+    end
+
+    Launch -->|"TV"| TvHome
+    Launch -->|"Mobile"| MobHome
+
+    TvHome --> LiveCat
+    MobHome --> LiveCat
+    LiveCat --> LiveRoute
+    LiveRoute -->|"mgtv:"| MgtvRes
+    LiveRoute -->|"cctv:"| CctvRes
+
+    MgtvRes --> NativeEngine
+    CctvRes --> NativeEngine
+    CctvRes -.->|"手机原生失效 / CCTV 4K 轮播"| WebEngine
+
+    MobHome --> VodUi
+    VodUi --> VodCoord
+    VodCoord --> VodPlugin
+    VodPlugin --> NativeEngine
 ```
 
-## 4. 双端 UI 路由与宿主协作图
+应用更新链路（`data/update/` 与 `ui/shared/` 更新弹窗）作为独立后台支线运行，不接入直播或点播主播放链路。
 
-```mermaid
-flowchart LR
-    Launch["MainActivity（DeviceUtils 判设备形态）"] -->|"TV / 遥控器"| TvHome["MainBrowseFragment（Leanback 首页）"]
-    Launch -->|"手机 / 平板"| MobHome["MobileMainActivity（ViewPager2 首页）"]
+## 3. 七个顶层包职责与准入边界
 
-    TvHome -->|"直播频道"| TvPlay["TvPlayerActivity（继承 NativePlayerHostActivity · TV 无 WebView 兜底）"]
-    MobHome -->|"直播频道"| MobPlay["MobilePlayerActivity（继承 NativePlayerHostActivity）"]
-    MobPlay -->|"CCTV 4K 或原生失效"| MobWeb["CctvWebPlayerActivity（仅手机端）"]
+| 顶层包 | 核心职责 | 准入边界 |
+|---|---|---|
+| `domain/` | 频道、流、节目单、点播领域模型、匹配与切台策略、纯界面状态归约 | 仅允许纯 Kotlin 代码；禁止任何 `android.*`、`androidx.*` 与上层包引用 |
+| `data/` | CCTV / MGTV / VOD 抓取解析、站点插件装配、节目单、缓存协调、设置备份与应用更新 | 允许网络、存储与系统 `Context`；严禁反向引用 `ui/` |
+| `player/` | `PlayerManager`（Media3 宿主桥接）与纯 Kotlin 重试、切台、自动静音状态机 | 除 `PlayerManager` 桥接外保持零 Android 依赖；严禁引用 `data/` 与 `ui/` |
+| `media/` | Media3 原生播放扩展，内部分为四类逻辑分组：`source`（自定义 `DataSource`、防盗链头隔离、HLS 广告切片过滤、点播媒体缓存与预取）、`transform`（CCTV 原生分片解密）、`video effect`（Anime4K 与 CAS 着色器超分）、`audio analysis`（广告音频采样与语音检测） | 仅放 Media3 管线扩展，不拆包、不新增模块；严禁引用 `data/` 与 `ui/` |
+| `webplayer/` | 手机端 CCTV 隔离 WebView 引擎、预热保活与跨引擎切换 | 仅承载手机端网页兜底闭环；不与 `media/` 共享底层生命周期 |
+| `ui/` | 双端入口首页（`ui/tv/`、`ui/mobile/`）、原生播放宿主基类（`ui/player/`）、点播页面切片（`ui/vod/`）与双端共享组件（`ui/shared/`） | `ui/tv/` 与 `ui/mobile/` 严禁互引；端侧交互与手势各自收口 |
+| `util/` | 仅保留纯通用、无业务语义的轻量工具与系统门面 | 收紧准入：领域规则归 `domain/`，播放策略归 `player/`，设备与媒体能力归对应基础设施 |
 
-    TvHome -->|"点播入口"| VodCat["VodCatalogActivity（双端共享）"]
-    MobHome -->|"点播入口"| VodCat
-    VodCat --> VodSearchPage["VodSearchActivity（双端共享）"]
-    VodCat --> VodDet["VodDetailActivity（双端共享）"]
-    VodSearchPage --> VodDet
-    VodDet -->|"VodNavigationHolder 内存令牌"| VodPlay["VodPlayerActivity（双端共享）"]
+## 4. TV 与 Mobile 端侧边界矩阵
+
+| 能力维度 | 共享范围（业务与状态协调） | TV 端现状（`ui/tv/`） | Mobile 端现状（`ui/mobile/` 与 `ui/vod/`） |
+|---|---|---|---|
+| 入口分流 | `MainActivity` 按设备形态路由 | `MainBrowseFragment`（Leanback 焦点首页） | `MobileMainActivity`（ViewPager2 首页 + 悬浮底栏） |
+| 直播播放 | `CompositeCatalogCoordinator`、`RoutingStreamResolver`、`PlayerManager`、`NativePlayerHostActivity` | `TvPlayerActivity`（遥控器按键与 D-Pad 焦点交互） | `MobilePlayerActivity`（触控手势与浮层控制条） |
+| CCTV 网页兜底与 4K 轮播 | 无跨端共享 | 暂不支持（TV 端无 WebView 兜底） | `CctvWebPlayerActivity`（仅手机端，承接原生失效兜底与 4K 轮播） |
+| VOD 点播 | `domain/vod/`、`data/vod/`、`VodPlaybackCoordinator`、`PlayerManager` 点播能力 | 暂未接入入口（`ui/tv/` 无点播页面跳转） | `VodCatalogPaneController`、`VodSearchActivity`、`VodDetailActivity`、`VodPlayerActivity`（现行复用 `MobilePlayerChromeController` 与 `MobileAppDialogs`） |
+| 画面增强与广告静音 | `media/` 与 `player/` 策略共享 | 支持超分与直播广告自动静音 | 支持超分与直播广告自动静音 |
+
+## 5. 依赖红线与存储原则
+
+### 5.1 依赖红线与守卫现状
+
+| 禁止依赖项 | 说明 | 当前守卫方式 |
+|---|---|---|
+| `domain/` → Android / 任意上层包 | 保证领域模型与状态机可纯 JVM 毫秒级单测 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
+| `data/` / `player/` / `media/` → `ui/` | 防止下层基础设施反向耦合界面层 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
+| `player/` / `media/` → `data/` | 播控内核与媒体扩展不直接依赖抓取与存储实现 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
+| `ui/tv/` ↔ `ui/mobile/` | 电视端与手机端界面代码与资源严格隔离 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`、`TvThemeGuardTest`） |
+| `player/` 混入 Android 业务实现 | 除 `PlayerManager` 桥接外保持纯 Kotlin | 自动化测试守卫（`PlayerLayerPurityTest`） |
+| `data/` → `media/`、`media/` → `player/` | 数据层不直连媒体扩展，媒体扩展通过 `domain/` 契约解耦播控层 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
+| `ui/shared/` → `ui/tv/` / `ui/mobile/` | 共享组件通过回调与状态契约通信，不直连端侧页面 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
+| VOD 复用直播切台序列 | 点播使用独立会话与故障转移，不介入直播切台状态机 | 当前靠代码审查，待补静态扫描 |
+
+### 5.2 生命周期与存储原则
+
+全仓状态按生命周期分为三类，互不越界写入：
+
+- **进程内存快照**：如目录快照、点播跨页导航令牌、运行期负缓存与轮播状态，随进程销毁自动释放。
+- **播放会话态**：以单次播放 `generation` 为边界，切台、换集或页面退出时立即取消在途任务并失效旧回调。
+- **本地持久化**：设置项、观看历史、收藏与媒体磁盘缓存按业务域隔离存储，敏感鉴权与临时直链不落盘。
+
+具体缓存落点、键名与重启保留策略以[数据架构：结构、处理与存储]({{< relref "/docs/develop/data#storage-boundary-table" >}})的「存储边界总表」为唯一权威；直播网页兜底与轮播状态见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，Media3 播控管线见[Media3 播控管线与容错]({{< relref "/docs/develop/player/media3-pipeline" >}})。
+
+## 6. 架构变更检查
+
+改动跨包依赖或顶层包结构后，执行架构守卫测试：
+
+```bash
+./gradlew testDebugUnitTest --tests "*ArchitecturePackageBoundaryTest" --tests "*PlayerLayerPurityTest" --console=plain --no-daemon
 ```
 
-## 5. 改动架构层时的必跑检查
+交付前执行全量验证并同步更新本文档与受影响专题页：
 
-- 改动任意跨包依赖或 `player/` / `domain/` / `data/` / `media/` / `ui/` 结构后，必跑：
-  `./gradlew testDebugUnitTest --tests "*ArchitecturePackageBoundaryTest" --tests "*PlayerLayerPurityTest" --console=plain --no-daemon`
-- 交付前运行全量门禁：`./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon`
+```bash
+./gradlew lintDebug testDebugUnitTest assembleDebug --console=plain --no-daemon
+node docs/scripts/check_docs.js --self-test && node docs/scripts/check_docs.js
+```
 
-理解全局骨架后，继续阅读数据入口：[数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}})。
+## 相关文档
+
+- [数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}})
+- [Media3 播控管线与容错]({{< relref "/docs/develop/player/media3-pipeline" >}})
+- [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})
+- [双端分流与交互输入]({{< relref "/docs/develop/ui/routing-and-input" >}})
+- [测试体系与真机回归]({{< relref "/docs/develop/testing" >}})

@@ -39,7 +39,7 @@ flowchart TD
 ```
 
 > [!IMPORTANT]+ CCTV 原生优先
-> 除 4K 点播轮播天生走 WebView 外，所有央视频道一律优先原生播放；只有原生解析或起播失败才降级兜底，且在兜底选台抽屉里再选 `cctv1`–`cctv17` 会回流原生，不会长期停留在 WebView。本页只保留入口级分流概览；WebView 的接管时机、预热保活与尾帧交接等引擎闭环见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，全局装配与单向依赖红线见[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})。
+> 除 4K 点播轮播天生走 WebView 外，所有央视频道一律优先原生播放；只有原生解析或起播失败才降级兜底，且在兜底选台抽屉里再选 `cctv1`–`cctv17` 会回流原生，不会长期停留在 WebView。本页只保留入口级分流概览；WebView 的接管时机、预热保活与尾帧交接等引擎闭环见[央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})，全局装配与单向依赖红线见[架构图]({{< relref "/docs/develop/architecture" >}})。
 
 点播入口是独立于直播切台序列的另一条路径：入口显隐由元数据服务配置与本地缓存状态决定；未配置时隐藏，已配置时优先展示 TMDB 驱动的发现目录与基础资料，豆瓣补充中文资料与评分，网络暂不可用且有缓存时优先读取缓存，无缓存且请求失败时展示错误与重试。进入后由 `ui/vod/` 的发现、详情、播放三级宿主承接；用户选择作品与剧集后直接起播，播放提供者在后台按目标集调度候选，播放页复用 `PlayerManager` 的点播会话入口而不走直播的选源与切台逻辑，返回逐级退出、不回落直播频道墙。三级界面的交互设计与双端验收条件见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})与[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 

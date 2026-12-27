@@ -110,4 +110,4 @@ adb shell am start -n com.livetv.android/.MainActivity
 | `INSTALL_FAILED_UPDATE_INCOMPATIBLE` | 设备上已装有官方 Release 签名的 LiveTV | 先执行 `adb uninstall com.livetv.android` 卸载旧包，再重新 `adb install` |
 | `INSTALL_FAILED_NO_MATCHING_ABIS` | 连接的是 32 位设备或 x86 模拟器 | 换用 64 位 ARM（`arm64-v8a`）真机或 `arm64-v8a` 系统镜像 |
 
-应用已经在设备上跑起来后，下一步推荐阅读[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})，花五分钟看清整个工程的骨架。
+应用已经在设备上跑起来后，下一步推荐阅读[架构图]({{< relref "/docs/develop/architecture" >}})，花五分钟看清整个工程的骨架。

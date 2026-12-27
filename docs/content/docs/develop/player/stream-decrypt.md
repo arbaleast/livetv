@@ -42,7 +42,7 @@ flowchart TD
     Back --> Play["Media3 硬解出画（沿用现行 PlayerManager，不变）"]
 ```
 
-关键取舍是**把解密挂在 DataSource 与 CDN 之间，而不是再起一个本地 HTTP 代理**：DataSource 本就是分片字节进入播放器的入口，在这里内联解密，天然复用播放器已有的切台、重试、缓存与生命周期管理；不额外占用回环端口，也没有代理线程的启停与端口冲突问题。这条链路落在[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})里 `media/` 层已有的 DataSource 扩展点（现行 `ScopedHeaderDataSourceFactory` 属于同类机制）。
+关键取舍是**把解密挂在 DataSource 与 CDN 之间，而不是再起一个本地 HTTP 代理**：DataSource 本就是分片字节进入播放器的入口，在这里内联解密，天然复用播放器已有的切台、重试、缓存与生命周期管理；不额外占用回环端口，也没有代理线程的启停与端口冲突问题。这条链路落在[架构图]({{< relref "/docs/develop/architecture" >}})里 `media/` 层已有的 DataSource 扩展点（现行 `ScopedHeaderDataSourceFactory` 属于同类机制）。
 
 ### 2.2 不采用本地 HTTP 代理的原因
 
@@ -63,7 +63,7 @@ flowchart TD
 | wasm 解密器（JNI + native） | 把官方 H5E wasm 转成 C（wasm2c），经 JNI 暴露“输入 TS、输出解密 TS”单一接口；维护会话状态 | 新增 |
 | 播放器（`player/PlayerManager.kt`） | 构建 DataSource 时为 CCTV 域名装配解密 DataSource；播放状态机不变 | 局部扩展 |
 
-分层边界继续遵守[代码地图与分层架构]({{< relref "/docs/develop/architecture" >}})：`data/` 只负责鉴权与地址，解密能力放在 `media/` 与 native 层，纯 Kotlin 的策略与播控规则不受污染。native 代码作为 CMake 外部构建目标接入，不改变单 `app` 模块的工程形态。
+分层边界继续遵守[架构图]({{< relref "/docs/develop/architecture" >}})：`data/` 只负责鉴权与地址，解密能力放在 `media/` 与 native 层，纯 Kotlin 的策略与播控规则不受污染。native 代码作为 CMake 外部构建目标接入，不改变单 `app` 模块的工程形态。
 
 ## 4. 解密器驱动要点
 
