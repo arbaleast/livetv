@@ -187,6 +187,7 @@ internal class VodPlaybackCoordinator(
     private val ordered: List<VodEpisode>,
     private val seasonNumber: Int,
     private val seasonAirYear: Int? = null,
+    private val seasonTitle: String? = null,
     private val verifiedAliases: List<String> = emptyList(),
     private val playableIndex: VodEpisodePlayableIndex?,
     private val playerManager: PlayerManager,
@@ -586,6 +587,7 @@ internal class VodPlaybackCoordinator(
             workId = work.workId,
             seriesYear = if (seasonNumber >= 2 && seasonAirYear != null) work.year else null,
             verifiedAliases = verifiedAliases,
+            seasonTitle = seasonTitle,
         )
         activeLookupToken?.cancel()
         val lookupToken = com.livetv.android.data.vod.VodPreparationToken()

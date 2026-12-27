@@ -25,6 +25,7 @@ sealed interface VodHistoryResumeOutcome {
         val selectedRef: VodEpisodeRef,
         val seasonNumber: Int,
         val seasonAirYear: Int?,
+        val seasonTitle: String? = null,
         val startPositionMs: Long,
         val switchedSource: Boolean,
         val verifiedAliases: List<String>,
@@ -181,6 +182,7 @@ class VodWatchHistoryTargetResolver(
             selectedRef = target.selectedRef,
             seasonNumber = target.seasonNumber,
             seasonAirYear = target.seasonAirYear,
+            seasonTitle = target.seasonTitle,
             startPositionMs = target.startPositionMs,
             switchedSource = switchedSource,
             verifiedAliases = detail.verifiedAliases,
@@ -205,6 +207,7 @@ class VodWatchHistoryTargetResolver(
             selectedRef = target.selectedRef,
             seasonNumber = target.seasonNumber,
             seasonAirYear = target.seasonAirYear,
+            seasonTitle = target.seasonTitle,
             startPositionMs = target.startPositionMs,
             switchedSource = false,
             verifiedAliases = entry.verifiedAliases,
@@ -306,6 +309,7 @@ class VodWatchHistoryTargetResolver(
         val selectedRef: VodEpisodeRef,
         val seasonNumber: Int,
         val seasonAirYear: Int?,
+        val seasonTitle: String?,
         val startPositionMs: Long,
     )
 
@@ -324,6 +328,7 @@ class VodWatchHistoryTargetResolver(
                 selectedRef = season.episodes[index].ref,
                 seasonNumber = season.seasonNumber,
                 seasonAirYear = season.airYear,
+                seasonTitle = season.title,
                 startPositionMs = decision.startPositionMs,
             )
         }
@@ -335,7 +340,7 @@ class VodWatchHistoryTargetResolver(
         if (decision.playNextEpisode) {
             if (currentIndex < ordered.lastIndex) {
                 val next = ordered[currentIndex + 1]
-                return SelectedEpisode(ordered, next.ref, currentSeason.seasonNumber, currentSeason.airYear, 0L)
+                return SelectedEpisode(ordered, next.ref, currentSeason.seasonNumber, currentSeason.airYear, currentSeason.title, 0L)
             }
             val nextSeason = seasons.firstOrNull { it.seasonNumber > currentSeason.seasonNumber && it.episodes.isNotEmpty() }
             if (nextSeason != null) {
@@ -344,6 +349,7 @@ class VodWatchHistoryTargetResolver(
                     selectedRef = nextSeason.episodes.first().ref,
                     seasonNumber = nextSeason.seasonNumber,
                     seasonAirYear = nextSeason.airYear,
+                    seasonTitle = nextSeason.title,
                     startPositionMs = 0L,
                 )
             }
@@ -352,6 +358,7 @@ class VodWatchHistoryTargetResolver(
                 selectedRef = ordered[currentIndex].ref,
                 seasonNumber = currentSeason.seasonNumber,
                 seasonAirYear = currentSeason.airYear,
+                seasonTitle = currentSeason.title,
                 startPositionMs = 0L,
             )
         }
@@ -360,6 +367,7 @@ class VodWatchHistoryTargetResolver(
             selectedRef = ordered[currentIndex].ref,
             seasonNumber = currentSeason.seasonNumber,
             seasonAirYear = currentSeason.airYear,
+            seasonTitle = currentSeason.title,
             startPositionMs = decision.startPositionMs,
         )
     }

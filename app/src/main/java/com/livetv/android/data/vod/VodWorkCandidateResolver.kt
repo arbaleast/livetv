@@ -43,6 +43,7 @@ data class VodWorkLookupRequest(
     val forceRefresh: Boolean = false,
     val seriesYear: Int? = null,
     val verifiedAliases: List<String> = emptyList(),
+    val seasonTitle: String? = null,
 )
 
 /** L2 后台按季播放源存在性检查请求（复用按作品反查，禁止逐集独立发网）。 */
@@ -59,6 +60,7 @@ data class VodSeasonAvailabilityRequest(
     val forceRefresh: Boolean = false,
     val seriesYear: Int? = null,
     val verifiedAliases: List<String> = emptyList(),
+    val seasonTitle: String? = null,
 )
 
 /** L3 后台反查三站结果：严格区分确认无匹配 [NotFound] 与站点失败/超时 [Failed]。 */
@@ -209,6 +211,27 @@ class VodWorkCandidateResolver(
         return if (orig == null) verifiedAliases else (verifiedAliases + orig).distinct()
     }
 
+    internal fun buildLookupQueries(
+        titleZh: String,
+        originalTitle: String?,
+        seasonTitle: String?,
+        verifiedAliases: List<String> = emptyList(),
+    ): List<String> {
+        val primary = titleZh.trim().takeIf { it.isNotEmpty() }
+        val orig = originalTitle?.trim()?.takeIf { it.isNotEmpty() }
+        val mainNormalized = buildSet {
+            primary?.let { add(VodCrossSiteMatcher.normalizeTitle(it)) }
+            orig?.let { add(VodCrossSiteMatcher.normalizeTitle(it)) }
+            verifiedAliases.forEach { alias ->
+                val norm = VodCrossSiteMatcher.normalizeTitle(alias)
+                if (norm.isNotEmpty()) add(norm)
+            }
+        }
+        val subtitle = VodCrossSiteMatcher.distinctSeasonSubtitle(mainNormalized, seasonTitle)
+            ?.takeIf { VodCrossSiteMatcher.normalizeTitle(it).length > 2 }
+        return listOfNotNull(subtitle, primary, orig).distinct()
+    }
+
     private fun effectiveWorkKey(workId: String, titleZh: String, year: Int?): String {
         val trimmed = workId.trim()
         if (trimmed.isNotEmpty()) return trimmed
@@ -342,10 +365,13 @@ class VodWorkCandidateResolver(
             }
         }
 
-        val queries = listOfNotNull(
-            request.titleZh.trim().takeIf { it.isNotEmpty() },
-            request.originalTitle?.trim()?.takeIf { it.isNotEmpty() },
-        ).distinct()
+        val effectiveAliases = buildEffectiveAliases(request.titleZh, request.originalTitle, request.verifiedAliases)
+        val queries = buildLookupQueries(
+            titleZh = request.titleZh,
+            originalTitle = request.originalTitle,
+            seasonTitle = request.seasonTitle,
+            verifiedAliases = effectiveAliases,
+        )
         if (queries.isEmpty() || expectedEps.isEmpty()) {
             val emptyResult = VodSeasonAvailabilityResult(
                 seasonNumber = seasonNum,
@@ -361,10 +387,12 @@ class VodWorkCandidateResolver(
         val mediaType = parseMediaType(request.mediaType)
         val inFlight = getOrStartSeasonQuery(
             cacheKey = cacheKey,
+            primaryTitle = request.titleZh.trim().ifEmpty { request.originalTitle?.trim().orEmpty() },
             queries = queries,
             year = request.year,
             seriesYear = request.seriesYear,
-            verifiedAliases = request.verifiedAliases,
+            verifiedAliases = effectiveAliases,
+            seasonTitle = request.seasonTitle,
             mediaType = mediaType,
             seasonNumber = seasonNum,
             expectedTitleByNumber = request.expectedTitleByNumber,
@@ -399,10 +427,12 @@ class VodWorkCandidateResolver(
 
     private fun getOrStartSeasonQuery(
         cacheKey: SeasonCacheKey,
+        primaryTitle: String,
         queries: List<String>,
         year: Int?,
         seriesYear: Int? = null,
         verifiedAliases: List<String> = emptyList(),
+        seasonTitle: String? = null,
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         expectedTitleByNumber: Map<Int, String>,
@@ -462,10 +492,12 @@ class VodWorkCandidateResolver(
                                 siteIdx = siteIdx,
                                 siteKey = siteKey,
                                 loader = loader,
+                                primaryTitle = primaryTitle,
                                 queries = queries,
                                 year = year,
                                 seriesYear = seriesYear,
                                 verifiedAliases = verifiedAliases,
+                                seasonTitle = seasonTitle,
                                 mediaType = mediaType,
                                 seasonNumber = seasonNumber,
                                 expectedTitleByNumber = expectedTitleByNumber,
@@ -567,15 +599,17 @@ class VodWorkCandidateResolver(
         siteIdx: Int,
         siteKey: String,
         loader: VodCatalogLoader,
+        primaryTitle: String,
         queries: List<String>,
         year: Int?,
         seriesYear: Int?,
         verifiedAliases: List<String>,
+        seasonTitle: String?,
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         expectedTitleByNumber: Map<Int, String>,
     ): SiteQueryResult {
-        return when (val lookup = findExactWorkDetailed(loader, queries, year, mediaType, seasonNumber, seriesYear, verifiedAliases)) {
+        return when (val lookup = findExactWorkDetailed(loader, primaryTitle, queries, year, mediaType, seasonNumber, seriesYear, verifiedAliases, seasonTitle)) {
             is ExactWorkLookup.Failed -> SiteQueryResult(
                 siteKey = siteKey,
                 succeeded = false,
@@ -645,9 +679,11 @@ class VodWorkCandidateResolver(
                 } else {
                     // 严禁跨季静默回退：请求 S2+ 时若来源仅有 S1 或未标明对应季号，直接拒绝映射
                     val matchedSeason = detail.seasons.firstOrNull { it.seasonNumber == seasonNumber }
+                    val flatSingleSeason = detail.seasons.singleOrNull()?.takeIf { it.seasonNumber == 1 }
                     val seasonEpisodes: List<VodEpisode> = when {
                         matchedSeason != null -> matchedSeason.episodes
                         seasonNumber == 1 -> detail.seasons.firstOrNull { it.seasonNumber <= 1 }?.episodes.orEmpty()
+                        !seasonTitle.isNullOrBlank() && flatSingleSeason != null -> flatSingleSeason.episodes
                         else -> emptyList()
                     }
                     val displayName = readableSourceDisplayName(siteKey, null)
@@ -702,12 +738,14 @@ class VodWorkCandidateResolver(
 
     private fun findExactWorkDetailed(
         loader: VodCatalogLoader,
+        primaryTitle: String,
         queries: List<String>,
         year: Int?,
         mediaType: VodCrossSiteMediaType,
         seasonNumber: Int,
         seriesYear: Int? = null,
         verifiedAliases: List<String> = emptyList(),
+        seasonTitle: String? = null,
     ): ExactWorkLookup {
         var anyFailed = false
         var sawWorks = false
@@ -743,12 +781,13 @@ class VodWorkCandidateResolver(
                 )
             }
             val matchRequest = VodCrossSiteRequest(
-                title = query,
+                title = primaryTitle.ifBlank { query },
                 year = year,
                 mediaType = mediaType,
                 season = targetSeason,
                 seriesYear = seriesYear,
                 verifiedAliases = verifiedAliases,
+                seasonTitle = seasonTitle,
             )
             val decision = VodCrossSiteMatcher.match(
                 request = matchRequest,
@@ -805,10 +844,13 @@ class VodWorkCandidateResolver(
     }
 
     fun resolve(request: VodWorkLookupRequest): VodWorkLookupResult {
-        val queries = listOfNotNull(
-            request.titleZh.trim().takeIf { it.isNotEmpty() },
-            request.originalTitle?.trim()?.takeIf { it.isNotEmpty() },
-        ).distinct()
+        val effectiveAliases = buildEffectiveAliases(request.titleZh, request.originalTitle, request.verifiedAliases)
+        val queries = buildLookupQueries(
+            titleZh = request.titleZh,
+            originalTitle = request.originalTitle,
+            seasonTitle = request.seasonTitle,
+            verifiedAliases = effectiveAliases,
+        )
         if (queries.isEmpty()) {
             return VodWorkLookupResult.NotFound(NO_PLAYABLE_SOURCE_REASON)
         }
@@ -825,14 +867,15 @@ class VodWorkCandidateResolver(
             seasonCache.remove(cacheKey)
         }
 
-        val effectiveAliases = buildEffectiveAliases(request.titleZh, request.originalTitle, request.verifiedAliases)
         val outcome = try {
             (if (request.forceRefresh) null else getCachedOutcome(cacheKey)) ?: getOrStartSeasonQuery(
                 cacheKey = cacheKey,
+                primaryTitle = request.titleZh.trim().ifEmpty { request.originalTitle?.trim().orEmpty() },
                 queries = queries,
                 year = request.year,
                 seriesYear = request.seriesYear,
                 verifiedAliases = effectiveAliases,
+                seasonTitle = request.seasonTitle,
                 mediaType = mediaType,
                 seasonNumber = seasonNum,
                 expectedTitleByNumber = emptyMap(),
@@ -879,10 +922,14 @@ class VodWorkCandidateResolver(
         trace: VodTraceContext? = null,
     ) {
         val lookupStartMs = clockMs()
-        val queries = listOfNotNull(
-            request.titleZh.trim().takeIf { it.isNotEmpty() },
-            request.originalTitle?.trim()?.takeIf { it.isNotEmpty() },
-        ).distinct()
+        val effectiveAliases = buildEffectiveAliases(request.titleZh, request.originalTitle, request.verifiedAliases)
+        val queries = buildLookupQueries(
+            titleZh = request.titleZh,
+            originalTitle = request.originalTitle,
+            seasonTitle = request.seasonTitle,
+            verifiedAliases = effectiveAliases,
+        )
+        val primaryTitle = request.titleZh.trim().ifEmpty { request.originalTitle?.trim().orEmpty() }
 
         val seasonNum = request.seasonNumber.coerceAtLeast(1)
         val mediaType = parseMediaType(request.mediaType)
@@ -1000,10 +1047,12 @@ class VodWorkCandidateResolver(
                     // 后台 SWR 刷新：不阻塞首个候选回调；复用共享在途查询并补充新候选。
                     val refreshQuery = getOrStartSeasonQuery(
                         cacheKey = cacheKey,
+                        primaryTitle = primaryTitle,
                         queries = queries,
                         year = request.year,
                         seriesYear = request.seriesYear,
-                        verifiedAliases = request.verifiedAliases,
+                        verifiedAliases = effectiveAliases,
+                        seasonTitle = request.seasonTitle,
                         mediaType = mediaType,
                         seasonNumber = seasonNum,
                         expectedTitleByNumber = emptyMap(),
@@ -1024,10 +1073,12 @@ class VodWorkCandidateResolver(
 
         val inFlight = getOrStartSeasonQuery(
             cacheKey = cacheKey,
+            primaryTitle = primaryTitle,
             queries = queries,
             year = request.year,
             seriesYear = request.seriesYear,
-            verifiedAliases = request.verifiedAliases,
+            verifiedAliases = effectiveAliases,
+            seasonTitle = request.seasonTitle,
             mediaType = mediaType,
             seasonNumber = seasonNum,
             expectedTitleByNumber = emptyMap(),

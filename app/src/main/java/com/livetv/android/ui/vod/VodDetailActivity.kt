@@ -556,7 +556,9 @@ class VodDetailActivity : AppCompatActivity() {
 
         val detail = state.detail
         val seriesYear = detail?.year ?: work.year
-        val seasonAirYear = detail?.seasons?.firstOrNull { it.seasonNumber == seasonNumber }?.airYear
+        val targetSeasonObj = detail?.seasons?.firstOrNull { it.seasonNumber == seasonNumber }
+        val seasonAirYear = targetSeasonObj?.airYear
+        val seasonTitle = targetSeasonObj?.title
         val effectiveYear = if (seasonNumber >= 2 && seasonAirYear != null) seasonAirYear else seriesYear
         val req = VodSeasonAvailabilityRequest(
             workId = work.workId,
@@ -569,6 +571,7 @@ class VodDetailActivity : AppCompatActivity() {
             forceRefresh = forceRefresh,
             seriesYear = if (seasonNumber >= 2 && seasonAirYear != null) seriesYear else null,
             verifiedAliases = detail?.verifiedAliases.orEmpty(),
+            seasonTitle = seasonTitle,
         )
         availabilityJob = lifecycleScope.launch {
             withContext(Dispatchers.IO) {
@@ -632,9 +635,9 @@ class VodDetailActivity : AppCompatActivity() {
             )
         } ?: work
         val activeSeason = state.activeSeasonNumber ?: 1
-        val activeSeasonAirYear = state.detail?.seasons
+        val activeSeasonObj = state.detail?.seasons
             ?.firstOrNull { it.seasonNumber == activeSeason }
-            ?.airYear
+        val activeSeasonAirYear = activeSeasonObj?.airYear
         val token = VodNavigationHolder.storePlayer(
             effectiveWork,
             ordered,
@@ -644,6 +647,7 @@ class VodDetailActivity : AppCompatActivity() {
             titleLogoUrl = state.detail?.titleLogoUrl,
             seasonAirYear = activeSeasonAirYear,
             verifiedAliases = state.detail?.verifiedAliases.orEmpty(),
+            seasonTitle = activeSeasonObj?.title,
         )
         startActivity(VodPlayerActivity.createIntent(this, token))
     }

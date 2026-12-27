@@ -201,6 +201,7 @@ class VodWatchHistoryActivity : AppCompatActivity() {
                             seasonAirYear = outcome.seasonAirYear,
                             verifiedAliases = outcome.verifiedAliases,
                             startPositionMs = outcome.startPositionMs,
+                            seasonTitle = outcome.seasonTitle,
                         )
                         startActivity(VodPlayerActivity.createIntent(this@VodWatchHistoryActivity, token))
                     }

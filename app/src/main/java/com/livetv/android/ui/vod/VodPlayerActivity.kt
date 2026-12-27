@@ -472,6 +472,7 @@ class VodPlayerActivity : AppCompatActivity() {
             ordered = ordered,
             seasonNumber = navContext.seasonNumber,
             seasonAirYear = navContext.seasonAirYear,
+            seasonTitle = navContext.seasonTitle,
             verifiedAliases = navContext.verifiedAliases,
             playableIndex = null,
             playerManager = playerManager,

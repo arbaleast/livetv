@@ -1516,6 +1516,7 @@ class VodCatalogPaneController(
                             seasonAirYear = outcome.seasonAirYear,
                             verifiedAliases = outcome.verifiedAliases,
                             startPositionMs = outcome.startPositionMs,
+                            seasonTitle = outcome.seasonTitle,
                         )
                         hostActivity.startActivity(VodPlayerActivity.createIntent(hostActivity, token))
                     }

@@ -27,6 +27,7 @@ data class VodCrossSiteRequest(
     val genres: List<String> = emptyList(),
     val seriesYear: Int? = null,
     val verifiedAliases: List<String> = emptyList(),
+    val seasonTitle: String? = null,
 )
 
 /**
@@ -101,15 +102,30 @@ object VodCrossSiteMatcher {
         }
 
         val targetSeason = request.season ?: targetFacts.season
+        val seasonSubtitle = if (targetSeason != null) {
+            distinctSeasonSubtitle(allowedBaseTitles, request.seasonTitle)
+        } else {
+            null
+        }
+        val allowedSubtitleTitles = if (seasonSubtitle != null) {
+            buildAllowedSubtitleTitles(allowedBaseTitles, seasonSubtitle)
+        } else {
+            emptySet()
+        }
         val evaluated = candidates.mapNotNull { candidate ->
             val facts = titleFacts(candidate.title, candidate.subtitle)
             val candidateSeason = candidate.season ?: facts.season
-            if (facts.baseTitle.isEmpty() ||
-                facts.baseTitle !in allowedBaseTitles ||
-                !yearCompatible(request.year, request.seriesYear, targetSeason, candidate.year, candidateSeason) ||
+            val matchedByBase = facts.baseTitle.isNotEmpty() &&
+                facts.baseTitle in allowedBaseTitles &&
+                yearCompatible(request.year, request.seriesYear, targetSeason, candidate.year, candidateSeason) &&
+                seasonCompatible(targetSeason, candidateSeason)
+            val matchedBySubtitle = allowedSubtitleTitles.isNotEmpty() &&
+                facts.baseTitle in allowedSubtitleTitles &&
+                candidate.year == request.year &&
+                (candidateSeason == null || candidateSeason == targetSeason)
+            if ((!matchedByBase && !matchedBySubtitle) ||
                 !mediaTypeCompatible(request.mediaType, candidate.mediaType) ||
                 !markersCompatible(targetFacts, facts) ||
-                !seasonCompatible(targetSeason, candidateSeason) ||
                 !episodeCompatible(request.episode, candidate.episode)
             ) {
                 null
@@ -128,6 +144,7 @@ object VodCrossSiteMatcher {
                     request = request,
                     targetFacts = targetFacts,
                     allowedBaseTitles = allowedBaseTitles,
+                    allowedSubtitleTitles = allowedSubtitleTitles,
                     targetSeason = targetSeason,
                     candidates = candidates,
                 ),
@@ -135,6 +152,10 @@ object VodCrossSiteMatcher {
         }
 
         var narrowed = evaluated
+        if (request.mediaType != VodCrossSiteMediaType.UNKNOWN) {
+            val exactMediaType = narrowed.filter { it.candidate.mediaType == request.mediaType }
+            if (exactMediaType.isNotEmpty()) narrowed = exactMediaType
+        }
         if (targetSeason == 1) {
             val explicitFirstSeason = narrowed.filter { (it.candidate.season ?: it.facts.season) == 1 }
             if (explicitFirstSeason.isNotEmpty()) narrowed = explicitFirstSeason
@@ -271,6 +292,8 @@ object VodCrossSiteMatcher {
             if ("抢先版" in normalized) add("PREVIEW")
             if (TC_PATTERN.containsMatchIn(normalized)) add("TC")
             if ("特别篇" in normalized) add("SPECIAL")
+            if ("总集篇" in normalized) add("RECAP")
+            if ("剧场版" in normalized) add("THEATRICAL")
             if (OVA_PATTERN.containsMatchIn(normalized)) add("OVA")
             if (SP_PATTERN.containsMatchIn(normalized)) add("SP")
         }
@@ -385,6 +408,40 @@ object VodCrossSiteMatcher {
     private fun lengthPrefix(value: String): String = "${value.length}:$value"
 
     /**
+     * 提取有效的非泛化季副标题（如“黄金之风”、“石之海”）。
+     *
+     * 剥离 `第N季`/`Season N`/`S\d+` 前缀后，若为空、与主剧名/别名相同、或含 `特别篇`/`SP`/`OVA`/`总集篇`/`剧场版` 标记，
+     * 一律返回 `null`，避免泛化季名放宽 `seasonCompatible` 边界。
+     */
+    fun distinctSeasonSubtitle(mainNormalizedTitles: Set<String>, rawSeasonTitle: String?): String? {
+        val raw = rawSeasonTitle?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (specialMarkers(raw).isNotEmpty()) return null
+        val stripped = GENERIC_SEASON_PREFIX_PATTERN.replace(
+            SEASON_PATTERN.replace(Normalizer.normalize(raw, Normalizer.Form.NFKC), " "),
+            " ",
+        ).trim().trim(':', '：', '-', '—', '·', ' ')
+        val normalized = normalizeTitle(stripped)
+        if (normalized.isEmpty() || normalized in mainNormalizedTitles) return null
+        return stripped
+    }
+
+    private fun buildAllowedSubtitleTitles(
+        allowedBaseTitles: Set<String>,
+        seasonSubtitle: String,
+    ): Set<String> {
+        val normalizedSub = normalizeTitle(seasonSubtitle)
+        if (normalizedSub.isEmpty()) return emptySet()
+        return buildSet {
+            for (base in allowedBaseTitles) {
+                add(normalizeTitle("$base $seasonSubtitle"))
+                if (normalizedSub.startsWith(base) && normalizedSub.length > base.length) {
+                    add(normalizedSub)
+                }
+            }
+        }
+    }
+
+    /**
      * 严格预筛：仅当候选 `year == null` 且片名/别名、媒体类型、版本标记、季数与集数
      * 全部满足与 `EXACT_MATCH` 同等严格要求时返回 true，供调用方决定是否查详情页补全年份。
      */
@@ -403,13 +460,27 @@ object VodCrossSiteMatcher {
             }
         }
         val targetSeason = request.season ?: targetFacts.season
+        val seasonSubtitle = if (targetSeason != null) {
+            distinctSeasonSubtitle(allowedBaseTitles, request.seasonTitle)
+        } else {
+            null
+        }
+        val allowedSubtitleTitles = if (seasonSubtitle != null) {
+            buildAllowedSubtitleTitles(allowedBaseTitles, seasonSubtitle)
+        } else {
+            emptySet()
+        }
         val facts = titleFacts(candidate.title, candidate.subtitle)
         val candidateSeason = candidate.season ?: facts.season
-        return facts.baseTitle.isNotEmpty() &&
+        val titleAndSeasonOk = (facts.baseTitle.isNotEmpty() &&
             facts.baseTitle in allowedBaseTitles &&
+            seasonCompatible(targetSeason, candidateSeason)) ||
+            (allowedSubtitleTitles.isNotEmpty() &&
+                facts.baseTitle in allowedSubtitleTitles &&
+                (candidateSeason == null || candidateSeason == targetSeason))
+        return titleAndSeasonOk &&
             mediaTypeCompatible(request.mediaType, candidate.mediaType) &&
             markersCompatible(targetFacts, facts) &&
-            seasonCompatible(targetSeason, candidateSeason) &&
             episodeCompatible(request.episode, candidate.episode)
     }
 
@@ -417,6 +488,7 @@ object VodCrossSiteMatcher {
         request: VodCrossSiteRequest,
         targetFacts: TitleFacts,
         allowedBaseTitles: Set<String>,
+        allowedSubtitleTitles: Set<String>,
         targetSeason: Int?,
         candidates: List<VodCrossSiteCandidate<T>>,
     ): String {
@@ -427,13 +499,20 @@ object VodCrossSiteMatcher {
         var sawTypeMismatch = false
         for (candidate in candidates) {
             val facts = titleFacts(candidate.title, candidate.subtitle)
-            if (facts.baseTitle.isEmpty() || facts.baseTitle !in allowedBaseTitles) continue
+            val isBaseMatch = facts.baseTitle.isNotEmpty() && facts.baseTitle in allowedBaseTitles
+            val isSubtitleMatch = allowedSubtitleTitles.isNotEmpty() && facts.baseTitle in allowedSubtitleTitles
+            if ((!isBaseMatch && !isSubtitleMatch) || !markersCompatible(targetFacts, facts)) continue
             val candidateSeason = candidate.season ?: facts.season
             if (!mediaTypeCompatible(request.mediaType, candidate.mediaType)) {
                 sawTypeMismatch = true
                 continue
             }
-            if (!seasonCompatible(targetSeason, candidateSeason)) {
+            val seasonOk = if (isSubtitleMatch) {
+                candidateSeason == null || candidateSeason == targetSeason
+            } else {
+                seasonCompatible(targetSeason, candidateSeason)
+            }
+            if (!seasonOk) {
                 sawSeasonMismatch = true
                 continue
             }
@@ -443,6 +522,8 @@ object VodCrossSiteMatcher {
             }
             if (candidate.year == null) {
                 sawYearMissing = true
+            } else if (isSubtitleMatch) {
+                if (candidate.year != request.year) sawYearMismatch = true
             } else if (!yearCompatible(request.year, request.seriesYear, targetSeason, candidate.year, candidateSeason)) {
                 sawYearMismatch = true
             }
@@ -470,6 +551,10 @@ object VodCrossSiteMatcher {
         "(?i)(?<![A-Za-z])S\\s*(\\d{1,2})(?!\\d)|第\\s*([0-9零一二两三四五六七八九十百]+)\\s*季|" +
             "(?<![A-Za-z])Season\\s*(\\d{1,2})(?!\\d)",
     )
+    private val GENERIC_SEASON_PREFIX_PATTERN = Regex(
+        "(?i)第\\s*[0-9零一二两三四五六七八九十百]+\\s*部|" +
+            "(?<![A-Za-z])(?:Part|Act)\\s*\\d{1,2}(?!\\d)",
+    )
     private val SPECIAL_MARKER_PATTERNS: List<Regex> = listOf(
         Regex("导演剪辑版"),
         Regex("加长版"),
@@ -477,6 +562,8 @@ object VodCrossSiteMatcher {
         Regex("抢先版"),
         TC_PATTERN,
         Regex("特别篇"),
+        Regex("总集篇"),
+        Regex("剧场版"),
         OVA_PATTERN,
         SP_PATTERN,
     )
