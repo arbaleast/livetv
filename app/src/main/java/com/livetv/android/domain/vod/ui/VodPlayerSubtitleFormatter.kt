@@ -17,6 +17,7 @@ object VodPlayerSubtitleFormatter {
         "优选线路 · ",
         "高速线路 · ",
         "星帆线路 · ",
+        "稀饭线路 · ",
         "自动线路 · ",
         "默认线路 · ",
     )
@@ -25,6 +26,7 @@ object VodPlayerSubtitleFormatter {
         "优选线路",
         "高速线路",
         "星帆线路",
+        "稀饭线路",
         "自动线路",
         "默认线路",
         "未知来源",
@@ -61,6 +63,7 @@ object VodPlayerSubtitleFormatter {
             raw.startsWith("优选线路") -> "ikanbot"
             raw.startsWith("高速线路") -> "ncat22"
             raw.startsWith("星帆线路") -> "星帆"
+            raw.startsWith("稀饭线路") -> "稀饭"
             else -> null
         }
     }

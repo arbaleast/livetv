@@ -3,6 +3,7 @@ package com.livetv.android.ui.vod
 import com.livetv.android.data.vod.IkanbotSiteProfile
 import com.livetv.android.data.vod.Ncat22SiteProfile
 import com.livetv.android.data.vod.PomoSiteProfile
+import com.livetv.android.data.vod.xifang.XifangSiteProfile
 import com.livetv.android.data.vod.XingfanSiteProfile
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.VodCatalogLoader
@@ -53,14 +54,17 @@ class B1HostWiringGateTest {
         assertNotNull(VodHostWiring.catalogLoader(Ncat22SiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(XingfanSiteProfile.SITE_KEY))
         assertNull("pomo 默认由门禁关闭，不得创建加载器", VodHostWiring.catalogLoader(PomoSiteProfile.SITE_KEY))
+        assertNull("xifang 尚未放行，不得创建加载器", VodHostWiring.catalogLoader(XifangSiteProfile.SITE_KEY))
         assertFalse(VodHostWiring.siteRegistry.isEnabled(PomoSiteProfile.SITE_KEY))
+        assertFalse(VodHostWiring.siteRegistry.isEnabled(XifangSiteProfile.SITE_KEY))
+        assertFalse(VodHostWiring.productionSiteGate.isEnabled(XifangSiteProfile.SITE_KEY))
         assertEquals(3, VodHostWiring.siteRegistry.enabledSites.size)
         assertTrue(VodHostWiring.hasValidatedProfile())
     }
 
     @Test
     fun `disabled site and default closed pomo refuse direct playback resolver and policy stamp`() {
-        listOf("disabled-site", PomoSiteProfile.SITE_KEY).forEach { blockedKey ->
+        listOf("disabled-site", PomoSiteProfile.SITE_KEY, XifangSiteProfile.SITE_KEY).forEach { blockedKey ->
             assertEquals("", VodHostWiring.policyStampFor(blockedKey))
             val ref = VodEpisodeRef(blockedKey, "1", "src", "1", "https://disabled.example.test/play/1")
             val result = VodHostWiring.resolverFor(blockedKey).resolve(ref, forceRefresh = false)
@@ -85,17 +89,19 @@ class B1HostWiringGateTest {
             IkanbotSiteProfile.SITE_KEY,
             Ncat22SiteProfile.SITE_KEY,
             PomoSiteProfile.SITE_KEY,
+            XifangSiteProfile.SITE_KEY,
         ).forEach { assertNull(wiring.catalogLoader(it)) }
     }
 
     @Test
-    fun `open gate dispatches all four registered sites and keeps immutable registry`() {
+    fun `open gate dispatches all five registered sites and keeps immutable registry`() {
         val wiring = buildVodSiteWiring(VodSiteGate { true }, loaderFactory = { FakeLoader() })
         assertEquals(
             setOf(
                 XingfanSiteProfile.SITE_KEY,
                 IkanbotSiteProfile.SITE_KEY,
                 Ncat22SiteProfile.SITE_KEY,
+                XifangSiteProfile.SITE_KEY,
                 PomoSiteProfile.SITE_KEY,
             ),
             wiring.enabledSiteKeys(),

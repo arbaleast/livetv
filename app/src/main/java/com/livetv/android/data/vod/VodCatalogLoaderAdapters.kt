@@ -6,6 +6,7 @@ import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.data.vod.xifang.XifangCatalogLoader
 
 /**
  * 把四个站点的加载器收敛到 [VodCatalogLoader] 接口，供 `VodHostWiring` 按 siteKey 分发。
@@ -15,6 +16,19 @@ import com.livetv.android.domain.vod.VodSiteError
  */
 class XingfanCatalogLoaderAdapter(
     private val delegate: XingfanCatalogLoader,
+) : VodCatalogLoader {
+    override fun loadPage(categoryId: String, page: Int): VodPageResult =
+        delegate.loadPage(categoryId, page)
+
+    override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+        delegate.loadDetail(workId, detailPageUrl)
+
+    override fun searchPage(query: String, page: Int): VodSearchPageResult =
+        delegate.searchPage(query, page)
+}
+
+class XifangCatalogLoaderAdapter(
+    private val delegate: XifangCatalogLoader,
 ) : VodCatalogLoader {
     override fun loadPage(categoryId: String, page: Int): VodPageResult =
         delegate.loadPage(categoryId, page)

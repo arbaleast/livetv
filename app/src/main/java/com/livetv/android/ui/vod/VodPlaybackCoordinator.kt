@@ -1326,6 +1326,7 @@ internal class VodPlaybackCoordinator(
         "ikanbot" -> "优选线路"
         "ncat22" -> "高速线路"
         "xingfan" -> "星帆线路"
+        "xifang" -> "稀饭线路"
         else -> "自动线路"
     }
 

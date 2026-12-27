@@ -4,13 +4,18 @@ import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.vod.VodSiteProfileValidator
 import com.livetv.android.domain.vod.VodSiteRegistration
+import com.livetv.android.data.vod.xifang.XifangCatalogLoader
+import com.livetv.android.data.vod.xifang.XifangPinnedHttpFetcher
+import com.livetv.android.data.vod.xifang.XifangSiteProfile
+import com.livetv.android.data.vod.xifang.XifangSourceAdapter
 
-/** 内置站点有序清单：列表顺序即默认优先级（ikanbot → ncat22 → xingfan → pomo）。 */
+/** 内置站点有序清单：列表顺序即默认优先级（ikanbot → ncat22 → xingfan → xifang → pomo）。 */
 object VodBuiltinSitePlugins {
     val all: List<VodSitePlugin> = listOf(
         IkanbotSitePlugin(),
         Ncat22SitePlugin(),
         XingfanSitePlugin(),
+        XifangSitePlugin(),
         PomoSitePlugin(),
     )
 }
@@ -65,6 +70,30 @@ class XingfanSitePlugin(
         val sourceAdapter = XingfanSourceAdapter(fetcher = fetcher, logSink = logSink)
         return VodSiteRuntime(
             catalogLoader = XingfanCatalogLoaderAdapter(catalogLoader),
+            sourceAdapter = sourceAdapter,
+        )
+    }
+}
+
+class XifangSitePlugin(
+    private val logSink: LogSink = NoOpLogSink,
+) : VodSitePlugin {
+    override val siteKey: String = XifangSiteProfile.SITE_KEY
+
+    override fun registration(): VodSiteRegistration = XifangSiteProfile.createRegistration()
+
+    override fun validatorRegistry(): VodSiteProfileValidator.Registry = XifangSiteProfile.registry()
+
+    override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
+        val fetcher = XifangPinnedHttpFetcher(client = deps.httpFetcher)
+        val catalogLoader = XifangCatalogLoader(fetcher = fetcher, logSink = logSink)
+        val sourceAdapter = XifangSourceAdapter(
+            fetcher = fetcher,
+            logSink = logSink,
+            clockMs = deps.clockMs,
+        )
+        return VodSiteRuntime(
+            catalogLoader = XifangCatalogLoaderAdapter(catalogLoader),
             sourceAdapter = sourceAdapter,
         )
     }
