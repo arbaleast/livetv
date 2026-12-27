@@ -353,11 +353,10 @@ class VodCatalogPaneController(
             updateTopScrimGeometry()
         }
         pageHolders.values.forEach { holder ->
-            holder.binding.vodWorkRecycler.setPadding(
-                holder.binding.vodWorkRecycler.paddingLeft,
-                recyclerTopPadding(holder.baseTopPx),
-                holder.binding.vodWorkRecycler.paddingRight,
-                holder.baseBottomPx + safeBottomPx,
+            applyRecyclerTopPadding(
+                holder = holder,
+                bottomPx = holder.baseBottomPx + safeBottomPx,
+                compensateScrollIfAtTop = true,
             )
             holder.adapter.posterTargetWidthPx =
                 resolvePosterTargetWidthPx(holder.spanCount, holder.binding.vodWorkRecycler)
@@ -474,14 +473,34 @@ class VodCatalogPaneController(
         }
     }
 
-    private fun updateRecyclerTopPaddings() {
+    private fun updateRecyclerTopPaddings(compensateScrollIfAtTop: Boolean = true) {
         pageHolders.values.forEach { holder ->
-            holder.binding.vodWorkRecycler.setPadding(
-                holder.binding.vodWorkRecycler.paddingLeft,
-                recyclerTopPadding(holder.baseTopPx),
-                holder.binding.vodWorkRecycler.paddingRight,
-                holder.binding.vodWorkRecycler.paddingBottom,
+            applyRecyclerTopPadding(
+                holder = holder,
+                compensateScrollIfAtTop = compensateScrollIfAtTop,
             )
+        }
+    }
+
+    private fun applyRecyclerTopPadding(
+        holder: CategoryPageHolder,
+        bottomPx: Int = holder.binding.vodWorkRecycler.paddingBottom,
+        compensateScrollIfAtTop: Boolean,
+    ) {
+        val recycler = holder.binding.vodWorkRecycler
+        val oldTop = recycler.paddingTop
+        val newTop = recyclerTopPadding(holder.baseTopPx)
+        val wasAtTop = !recycler.canScrollVertically(-1)
+        if (oldTop != newTop || recycler.paddingBottom != bottomPx) {
+            recycler.setPadding(
+                recycler.paddingLeft,
+                newTop,
+                recycler.paddingRight,
+                bottomPx,
+            )
+        }
+        if (compensateScrollIfAtTop && wasAtTop && newTop != oldTop) {
+            (recycler.layoutManager as? GridLayoutManager)?.scrollToPositionWithOffset(0, 0)
         }
     }
 
@@ -1429,7 +1448,7 @@ class VodCatalogPaneController(
                         val collapsedPx = (-verticalOffset).coerceAtLeast(0)
                         if (collapsedPx != appBarCollapsePx) {
                             appBarCollapsePx = collapsedPx
-                            updateRecyclerTopPaddings()
+                            updateRecyclerTopPaddings(compensateScrollIfAtTop = false)
                         }
                     }
                     val delta = verticalOffset - lastAppBarOffset
