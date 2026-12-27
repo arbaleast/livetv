@@ -1309,7 +1309,7 @@ class PlayerManager(
                 )
                 retryState = RetryPolicy.onChannelSwitched(1)
                 logSink.i(LogTag.PLAYER) {
-                    "VOD 线路就绪：url=${LogSanitizer.sanitizeUrl(url)} " +
+                    "VOD 线路就绪：url=${LogSanitizer.sanitizeMediaUrl(url)} " +
                         "loadGen=${decision.loadGeneration} ${LogSanitizer.sanitizeHeaders(candidate.headers)}"
                 }
                 perfRecorder.markStreamReady(perfTraceId, url, candidate.headers)
@@ -1513,7 +1513,7 @@ class PlayerManager(
             is SessionResolution.Ready -> {
                 resolution.session?.let { s ->
                     logSink.i(LogTag.PLAYER) {
-                        "会话就绪：channel=${channel.id} url=${LogSanitizer.sanitizeUrl(s.url)} " +
+                        "会话就绪：channel=${channel.id} url=${LogSanitizer.sanitizeMediaUrl(s.url)} " +
                             "mime=${s.mimeType} dynamic=${s.dynamic} ${LogSanitizer.sanitizeHeaders(s.headers)}"
                     }
                 }
@@ -1577,6 +1577,7 @@ class PlayerManager(
         StreamResolveError.NETWORK_ERROR -> PlaybackError.Network
         StreamResolveError.PARSE_ERROR -> PlaybackError.SourceParsing
         StreamResolveError.UNSUPPORTED_SOURCE -> PlaybackError.SourceParsing
+        StreamResolveError.NO_PLAYABLE_SOURCE -> PlaybackError.SourceParsing
         StreamResolveError.AUTH_UNAVAILABLE -> PlaybackError.Unknown(failure.message)
     }
 
@@ -1950,7 +1951,7 @@ class PlayerManager(
     private fun applyResolvedStream(stream: com.livetv.android.domain.stream.ResolvedStream) {
         val channel = currentChannel ?: return
         logSink.i(LogTag.PLAYER) {
-            "403 重解析就绪：channel=${channel.id} url=${LogSanitizer.sanitizeUrl(stream.url)}"
+            "403 重解析就绪：channel=${channel.id} url=${LogSanitizer.sanitizeMediaUrl(stream.url)}"
         }
         activeSession = PlaybackSession(
             url = stream.url,

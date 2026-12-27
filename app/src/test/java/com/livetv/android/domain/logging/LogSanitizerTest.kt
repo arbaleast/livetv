@@ -52,4 +52,27 @@ class LogSanitizerTest {
     fun `sanitizeHeaders handles empty map`() {
         assertEquals("headers(0): []", LogSanitizer.sanitizeHeaders(emptyMap()))
     }
+
+    @Test
+    fun `sanitizeMediaUrl redacts m3u8 path tokens and query params`() {
+        val raw = "https://cdn.example.com/20261227/secret_token_abc123/hls/index.m3u8?vhash=xyz&vendtime=1799999999#frag"
+        val sanitized = LogSanitizer.sanitizeMediaUrl(raw)
+        assertEquals("https://cdn.example.com/<redacted>", sanitized)
+        assertFalse(sanitized.contains(".m3u8"))
+        assertFalse(sanitized.contains("secret_token_abc123"))
+        assertFalse(sanitized.contains("vhash"))
+        assertFalse(sanitized.contains("vendtime"))
+    }
+
+    @Test
+    fun `sanitizeMediaUrl preserves port and handles root or invalid urls`() {
+        assertEquals(
+            "https://cdn.example.com:8443/<redacted>",
+            LogSanitizer.sanitizeMediaUrl("https://cdn.example.com:8443/live/token999/master.m3u8?sign=1"),
+        )
+        assertEquals("https://cdn.example.com", LogSanitizer.sanitizeMediaUrl("https://cdn.example.com/"))
+        assertEquals("<none>", LogSanitizer.sanitizeMediaUrl(null))
+        assertEquals("<empty>", LogSanitizer.sanitizeMediaUrl("  "))
+        assertEquals("<invalid-url>", LogSanitizer.sanitizeMediaUrl("not a url/secret.m3u8"))
+    }
 }

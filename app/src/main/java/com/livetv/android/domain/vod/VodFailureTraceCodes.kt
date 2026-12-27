@@ -13,6 +13,7 @@ fun VodResolveResult.Failure.traceErrorClass(): String =
 
 fun StreamResolveError.traceErrorClass(): String = when (this) {
     StreamResolveError.UNSUPPORTED_SOURCE -> "unsupported_source"
+    StreamResolveError.NO_PLAYABLE_SOURCE -> "no_playable_source"
     StreamResolveError.HTTP_FORBIDDEN -> "http_forbidden"
     StreamResolveError.HTTP_NOT_FOUND -> "http_not_found"
     StreamResolveError.HTTP_RATE_LIMITED -> "http_rate_limited"

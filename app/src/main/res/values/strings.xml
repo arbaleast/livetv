@@ -396,6 +396,7 @@
     <string name="vod_error_reason_parse">视频播放失败，请尝试其他线路</string>
     <string name="vod_error_reason_auth">播放鉴权不可用</string>
     <string name="vod_error_reason_unsupported">当前片源无法播放</string>
+    <string name="vod_error_reason_no_playable_source">本季/本集暂无可用片源</string>
     <string name="vod_error_no_alternative">暂无其他匹配线路可自动切换</string>
     <string name="vod_continue_title">继续观看</string>
     <string name="vod_continue_all">全部 ›</string>

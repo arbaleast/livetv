@@ -37,6 +37,30 @@ object LogSanitizer {
     }
 
     /**
+     * 脱敏播放器媒体 URL：在剥离 Query 与 Fragment 的基础上，进一步遮蔽路径段
+     * （防止 `.m3u8` / 媒体路径中内嵌的 token、hash 或会话签名泄露），
+     * 仅保留 `scheme://host[:port]/<redacted>`（无路径时为 `scheme://host[:port]`）。
+     */
+    fun sanitizeMediaUrl(url: String?): String {
+        if (url == null) return PLACEHOLDER_NONE
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return PLACEHOLDER_EMPTY
+
+        val withoutFragment = trimmed.substringBefore('#')
+        val withoutQuery = withoutFragment.substringBefore('?')
+        val uri = runCatching { URI(withoutQuery) }.getOrNull()
+            ?: return PLACEHOLDER_INVALID
+        val scheme = uri.scheme?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+            ?: return PLACEHOLDER_INVALID
+        val host = uri.host?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+            ?: return PLACEHOLDER_INVALID
+        val portPart = if (uri.port > 0) ":${uri.port}" else ""
+        val rawPath = uri.rawPath.orEmpty()
+        val pathPart = if (rawPath.isEmpty() || rawPath == "/") "" else "/<redacted>"
+        return "$scheme://$host$portPart$pathPart"
+    }
+
+    /**
      * 脱敏 HTTP 请求头：仅输出数量与排序后的键名列表，严禁输出任何值。
      */
     fun sanitizeHeaders(headers: Map<String, String>): String {

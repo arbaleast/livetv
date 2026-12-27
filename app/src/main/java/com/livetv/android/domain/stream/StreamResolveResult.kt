@@ -7,6 +7,9 @@ enum class StreamResolveError {
     /** 无符合白盒条件的源（例如仅剩 P2P、HDCP 受限、非 HTTPS 或非 M3U8 源）。 */
     UNSUPPORTED_SOURCE,
 
+    /** 全站正常完成解析，但当前季/集暂无可用片源。 */
+    NO_PLAYABLE_SOURCE,
+
     /** 服务端拒绝访问或签名失效（HTTP 403）。 */
     HTTP_FORBIDDEN,
 

@@ -706,15 +706,8 @@ internal class VodPlaybackCoordinator(
                 playProgressiveCandidate(decision.candidate, index, resumeMs, session)
             }
             is VodProgressiveDecision.NoPlayableSource -> {
-                val message = if (!summary.isComplete || summary.failedSites.isNotEmpty()) {
-                    com.livetv.android.data.vod.VodWorkCandidateResolver.LOOKUP_FAILED_REASON
-                } else {
-                    decision.reason
-                }
-                terminalCleanup(
-                    message,
-                    VodFatalFailure(message, StreamResolveError.NETWORK_ERROR, "metadata_failed", noAlternative = true),
-                )
+                val failure = classifyNoPlayableSourceFailure(summary, decision.reason)
+                terminalCleanup(failure.reason, failure)
             }
             else -> Unit
         }
@@ -1081,9 +1074,11 @@ internal class VodPlaybackCoordinator(
                     }
                     VodProgressiveDecision.AwaitMoreSources -> return true
                     is VodProgressiveDecision.NoPlayableSource -> {
+                        val mappedError = toStreamResolveError(error)
+                        val causeClass = if (error is PlaybackError.Timeout) "timeout" else "playback_exhausted"
                         terminalCleanup(
                             decision.reason,
-                            VodFatalFailure(decision.reason, StreamResolveError.NETWORK_ERROR, "metadata_empty", noAlternative = true),
+                            VodFatalFailure(decision.reason, mappedError, causeClass, noAlternative = true),
                         )
                         return true
                     }
@@ -1346,6 +1341,28 @@ internal class VodPlaybackCoordinator(
             failedSiteCount > 0 || !isComplete -> "metadata_failed"
             hasOtherEpisodes -> "episode_not_found"
             else -> "metadata_empty"
+        }
+
+        internal fun classifyNoPlayableSourceFailure(
+            summary: VodWorkLookupSummary,
+            fallbackReason: String,
+        ): VodFatalFailure {
+            val hasUpstreamFailure = !summary.isComplete || summary.failedSites.isNotEmpty()
+            return if (hasUpstreamFailure) {
+                VodFatalFailure(
+                    reason = com.livetv.android.data.vod.VodWorkCandidateResolver.LOOKUP_FAILED_REASON,
+                    error = StreamResolveError.NETWORK_ERROR,
+                    causeClass = "metadata_failed",
+                    noAlternative = true,
+                )
+            } else {
+                VodFatalFailure(
+                    reason = fallbackReason,
+                    error = StreamResolveError.NO_PLAYABLE_SOURCE,
+                    causeClass = "metadata_empty",
+                    noAlternative = true,
+                )
+            }
         }
     }
 }

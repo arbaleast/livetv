@@ -903,6 +903,7 @@ class VodPlaybackFailoverController(
         StreamResolveError.PARSE_ERROR -> "视频播放失败"
         StreamResolveError.AUTH_UNAVAILABLE -> "播放鉴权不可用"
         StreamResolveError.UNSUPPORTED_SOURCE -> "当前片源无法播放"
+        StreamResolveError.NO_PLAYABLE_SOURCE -> "本季/本集暂无可用片源"
     }
 
     private fun refreshStatusMetadata() {

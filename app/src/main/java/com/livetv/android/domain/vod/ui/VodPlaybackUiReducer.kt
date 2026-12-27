@@ -297,6 +297,7 @@ object VodRetryTextPolicy {
         StreamResolveError.HTTP_NOT_FOUND -> "片源已失效，可尝试切换线路"
         StreamResolveError.NETWORK_ERROR -> "网络连接异常，请检查网络后重试"
         StreamResolveError.UNSUPPORTED_SOURCE -> "暂无可用线路，可尝试切换"
+        StreamResolveError.NO_PLAYABLE_SOURCE -> "本季/本集暂无可用片源"
         StreamResolveError.PARSE_ERROR -> "片源解析失败，可尝试切换线路"
         StreamResolveError.AUTH_UNAVAILABLE -> "当前内容暂不可用"
         null -> "播放失败，请重试"

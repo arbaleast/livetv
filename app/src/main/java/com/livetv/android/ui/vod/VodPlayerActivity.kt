@@ -1057,6 +1057,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 StreamResolveError.PARSE_ERROR -> R.string.vod_error_reason_parse
                 StreamResolveError.AUTH_UNAVAILABLE -> R.string.vod_error_reason_auth
                 StreamResolveError.UNSUPPORTED_SOURCE -> R.string.vod_error_reason_unsupported
+                StreamResolveError.NO_PLAYABLE_SOURCE -> R.string.vod_error_reason_no_playable_source
                 StreamResolveError.NETWORK_ERROR, null -> R.string.vod_error_reason_network
             }
         }
