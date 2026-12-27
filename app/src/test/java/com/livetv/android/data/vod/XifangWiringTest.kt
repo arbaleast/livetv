@@ -95,19 +95,19 @@ class XifangWiringTest {
     }
 
     @Test
-    fun `production gate keeps xifang closed and existing priority order unchanged`() {
-        assertFalse(VodHostWiring.productionSiteGate.isEnabled("xifang"))
+    fun `production gate enables xifang after xingfan and keeps pomo closed`() {
+        assertTrue(VodHostWiring.productionSiteGate.isEnabled("xifang"))
         assertFalse(VodHostWiring.productionSiteGate.isEnabled("pomo"))
-        listOf("ikanbot", "ncat22", "xingfan").forEach {
+        listOf("ikanbot", "ncat22", "xingfan", "xifang").forEach {
             assertTrue(VodHostWiring.productionSiteGate.isEnabled(it))
         }
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang"),
             VodHostWiring.enabledSiteKeys().toList(),
         )
         assertEquals("xingfan", VodHostWiring.primaryCatalogSiteKey())
-        assertNull(VodHostWiring.catalogLoader("xifang"))
-        assertEquals("", VodHostWiring.policyStampFor("xifang"))
+        assertNotNull(VodHostWiring.catalogLoader("xifang"))
+        assertTrue(VodHostWiring.policyStampFor("xifang").isNotBlank())
     }
 
     @Test

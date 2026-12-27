@@ -32,6 +32,7 @@ import com.livetv.android.data.vod.VodWorkCandidateResolver
 import com.livetv.android.data.vod.VodWatchHistoryRepository
 import com.livetv.android.data.vod.XingfanCatalogLoader
 import com.livetv.android.data.vod.XingfanSiteProfile
+import com.livetv.android.data.vod.xifang.XifangSiteProfile
 import com.livetv.android.data.vod.XingfanSourceAdapter
 import com.livetv.android.domain.vod.VodSourceAdapter
 import com.livetv.android.domain.vod.httpCodeOrNull
@@ -413,7 +414,7 @@ object VodHostWiring {
     }
 
     /**
-     * 生产门禁集中白名单：默认放行可用优先三源（ikanbot、ncat22、xingfan），pomo 默认关闭（观察源）。
+     * 生产门禁集中白名单：默认放行可用优先四源（ikanbot、ncat22、xingfan、xifang），pomo 默认关闭（观察源）。
      * 门禁保留为工程启用 / 紧急停用开关（Kill Switch）；测试可调用 [buildVodSiteWiring] 注入自定义门禁。
      */
     val productionSiteGate: VodSiteGate = VodSiteGate { siteKey ->
@@ -421,6 +422,7 @@ object VodHostWiring {
             IkanbotSiteProfile.SITE_KEY,
             Ncat22SiteProfile.SITE_KEY,
             XingfanSiteProfile.SITE_KEY,
+            XifangSiteProfile.SITE_KEY,
         )
     }
 
