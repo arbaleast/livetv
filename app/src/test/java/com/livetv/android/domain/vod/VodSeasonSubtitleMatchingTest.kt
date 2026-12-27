@@ -245,5 +245,9 @@ class VodSeasonSubtitleMatchingTest {
         assertEquals(listOf("某剧"), resolver.buildLookupQueries("某剧", null, "Act 3"))
         assertEquals(listOf("某剧"), resolver.buildLookupQueries("某剧", null, "终章"))
         assertEquals(listOf("黄金之风", "JOJO的奇妙冒险"), resolver.buildLookupQueries("JOJO的奇妙冒险", null, "黄金之风"))
+        assertEquals(
+            listOf("海军罪案调查处: 洛杉矶", "海军罪案调查处：洛杉矶"),
+            resolver.buildLookupQueries("海军罪案调查处: 洛杉矶", null, "第 4 季"),
+        )
     }
 }

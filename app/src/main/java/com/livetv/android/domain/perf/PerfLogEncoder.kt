@@ -41,7 +41,7 @@ object PerfLogEncoder {
         if (snapshot.status != SessionStatus.ACTIVE) {
             parts += "status=${snapshot.status.name.lowercase()}"
         }
-        parts += "url=${LogSanitizer.sanitizeUrl(url)}"
+        parts += "url=${LogSanitizer.sanitizeMediaUrl(url)}"
         parts += LogSanitizer.sanitizeHeaders(headers)
         return parts.joinToString(" ")
     }

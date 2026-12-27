@@ -229,7 +229,11 @@ class VodWorkCandidateResolver(
         }
         val subtitle = VodCrossSiteMatcher.distinctSeasonSubtitle(mainNormalized, seasonTitle)
             ?.takeIf { VodCrossSiteMatcher.normalizeTitle(it).length > 2 }
-        return listOfNotNull(subtitle, primary, orig).distinct()
+        val primaryFullWidthColon = primary
+            ?.takeIf { it.contains(':') || it.contains('：') }
+            ?.let { COLON_WITH_SPACES_REGEX.replace(it, "：") }
+            ?.takeIf { it != primary }
+        return listOfNotNull(subtitle, primary, primaryFullWidthColon, orig).distinct()
     }
 
     private fun effectiveWorkKey(workId: String, titleZh: String, year: Int?): String {
@@ -1152,6 +1156,7 @@ class VodWorkCandidateResolver(
 
     companion object {
         private val THREAD_SEQ = AtomicInteger(0)
+        private val COLON_WITH_SPACES_REGEX = Regex("\\s*[:：]\\s*")
         const val MAX_DETAIL_YEAR_HYDRATE_CANDIDATES: Int = 2
         val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", "xingfan")
         const val NO_PLAYABLE_SOURCE_REASON: String = "暂无可用播放源，请稍后重试"

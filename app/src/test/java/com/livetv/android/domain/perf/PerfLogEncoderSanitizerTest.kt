@@ -51,7 +51,8 @@ class PerfLogEncoderSanitizerTest {
         assertFalse(line.contains("Bearer"))
         assertFalse(line.contains("bad=char"))
 
-        assertTrue(line.contains("url=https://cdn.example.com/live/stream.m3u8 "))
+        assertFalse(line.contains(".m3u8"))
+        assertTrue(line.contains("url=https://cdn.example.com/<redacted> "))
         assertTrue(line.contains("headers(2): [Authorization, Cookie]"))
         assertTrue(line.contains("channel=mgtv:822501_bad_char"))
         assertTrue(line.contains("self_heal_events=adMute:1,http403:2"))
