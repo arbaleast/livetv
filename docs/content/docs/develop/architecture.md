@@ -21,14 +21,14 @@ LiveTV 采用单 `app` 模块工程形态，以包级边界替代多 Gradle 模�
 
 ```mermaid
 flowchart TB
-    App["LiveTvApplication / MainActivity（入口分流与装配）"]
+    App["LiveTvApplication / MainActivity<br/>入口分流与装配"]
 
     subgraph UI["ui/（界面与交互层）"]
-        UiTv["ui/tv/（TV 遥控器端）"]
-        UiMob["ui/mobile/（手机 / 平板端）"]
-        UiVod["ui/vod/（点播页面切片）"]
-        UiPlayer["ui/player/（原生播放宿主基类）"]
-        UiShared["ui/shared/（双端共享组件与浮层）"]
+        UiTv["ui/tv/<br/>TV 遥控器端"]
+        UiMob["ui/mobile/<br/>手机 / 平板端"]
+        UiVod["ui/vod/<br/>点播页面切片"]
+        UiPlayer["ui/player/<br/>原生播放宿主基类"]
+        UiShared["ui/shared/<br/>双端共享组件与浮层"]
         UiTv --> UiShared
         UiMob --> UiShared
         UiTv --> UiPlayer
@@ -37,15 +37,15 @@ flowchart TB
         UiVod -.->|"现行复用触控 Chrome 与弹窗"| UiMob
     end
 
-    Player["player/（PlayerManager + 纯 Kotlin 播控状态机）"]
-    Data["data/（抓取解析 · 插件装配 · 缓存 · 设置 · 更新）"]
+    Player["player/<br/>PlayerManager + 纯 Kotlin 播控状态机"]
+    Data["data/<br/>抓取解析 · 插件装配 · 缓存 · 设置 · 更新"]
 
     subgraph Infra["并行播放基础设施（不共享底层生命周期）"]
-        Media["media/（Media3 原生扩展）"]
-        Web["webplayer/（手机端 CCTV 隔离 WebView）"]
+        Media["media/<br/>Media3 原生扩展"]
+        Web["webplayer/<br/>手机端 CCTV 隔离 WebView"]
     end
 
-    Domain["domain/（纯 Kotlin 领域模型 · 策略 · 纯 UI 归约）"]
+    Domain["domain/<br/>纯 Kotlin 领域模型 · 策略 · 纯 UI 归约"]
 
     App --> UI
     App --> Data
@@ -76,29 +76,29 @@ flowchart TB
 
 ```mermaid
 flowchart LR
-    Launch["MainActivity（设备形态分流）"]
+    Launch["MainActivity<br/>设备形态分流"]
 
     subgraph Entry["端侧入口"]
-        TvHome["TV 端：MainBrowseFragment"]
-        MobHome["手机 / 平板端：MobileMainActivity"]
+        TvHome["TV 端<br/>MainBrowseFragment"]
+        MobHome["手机 / 平板端<br/>MobileMainActivity"]
     end
 
     subgraph LivePath["直播主链路"]
-        LiveCat["CompositeCatalogCoordinator（CCTV 静态名录 + MGTV 在线目录）"]
-        LiveRoute["RoutingStreamResolver（业务源路由）"]
-        MgtvRes["mgtv: MgtvStreamResolver（签名选源）"]
-        CctvRes["cctv: CctvDnStreamResolver（本地鉴权）"]
+        LiveCat["CompositeCatalogCoordinator<br/>CCTV 静态名录 + MGTV 在线目录"]
+        LiveRoute["RoutingStreamResolver<br/>业务源路由"]
+        MgtvRes["mgtv: MgtvStreamResolver<br/>签名选源"]
+        CctvRes["cctv: CctvDnStreamResolver<br/>本地鉴权"]
     end
 
     subgraph VodPath["VOD 独立会话链路"]
-        VodUi["VodCatalogPaneController / VodSearchActivity / VodDetailActivity"]
-        VodCoord["VodPlaybackCoordinator（独立会话与故障转移）"]
-        VodPlugin["VodSitePluginAssembly（ikanbot → ncat22 → xingfan → xifang；pomo 关闭）"]
+        VodUi["VodCatalogPaneController<br/>VodSearchActivity / VodDetailActivity"]
+        VodCoord["VodPlaybackCoordinator<br/>独立会话与故障转移"]
+        VodPlugin["VodSitePluginAssembly<br/>ikanbot → ncat22 → xingfan → xifang"]
     end
 
     subgraph Engine["播放引擎层"]
-        NativeEngine["media/ 原生引擎（Media3 + ScopedHeader + 解密 + 超分 + 广告检测 / VodMediaCache）"]
-        WebEngine["webplayer/ 手机端兜底引擎（CctvWebPlayerActivity · 仅手机端）"]
+        NativeEngine["media/ 原生引擎<br/>Media3 · 解密 · 超分 · 广告检测 · 缓存"]
+        WebEngine["webplayer/ 手机端兜底引擎<br/>CctvWebPlayerActivity（仅手机端）"]
     end
 
     Launch -->|"TV"| TvHome

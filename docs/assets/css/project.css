@@ -1,0 +1,58 @@
+/* LiveTV 文档站 Mermaid 全局排版与深色炭灰单色卡片样式（OINK v1.9.1） */
+
+/* 通用层：浅色与深色共用，仅作用于正文内嵌与放大预览弹窗中的 Mermaid SVG */
+:is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .node rect,
+:is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .cluster rect {
+  rx: 8px;
+  ry: 8px;
+}
+
+:is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .nodeLabel {
+  line-height: 1.45;
+}
+
+:is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .edgePath .path,
+:is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .flowchart-link {
+  stroke-width: 1.4px;
+}
+
+/* 深色模式覆写层：低饱和深炭灰/蓝灰单色体系，柔化原生 dark 主题硬边 */
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .node rect,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .node polygon,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .node circle,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .node ellipse {
+  fill: #1b2230;
+  stroke: #3f4b61;
+  stroke-width: 1.2px;
+}
+
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .cluster rect {
+  fill: #121722;
+  stroke: #2d3748;
+  stroke-width: 1.2px;
+}
+
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .edgePath .path,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .flowchart-link {
+  stroke: #7c8aa5;
+}
+
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .arrowheadPath,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] marker path {
+  fill: #7c8aa5;
+  stroke: #7c8aa5;
+}
+
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .nodeLabel,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .cluster-label,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .edgeLabel,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] text {
+  color: #e2e8f0;
+  fill: #e2e8f0;
+}
+
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .edgeLabel rect,
+[data-bs-theme="dark"] :is(.td-diagram--mermaid, .td-diagram-zoom) svg[id^="td-mermaid-"] .labelBkg {
+  fill: #121722;
+  background-color: #121722;
+}

@@ -45,6 +45,15 @@ params:
     dark_mode: true
     sidebar_menu_foldable: true
     section_index: cards
+  mermaid:
+    theme: neutral
+    flowchart:
+      curve: linear
+      nodespacing: 40
+      rankspacing: 52
+      padding: 14
+      diagrampadding: 8
+      wrappingwidth: 280
 
 outputs:
   home: [HTML, markdown, LLMS]
