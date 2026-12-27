@@ -254,6 +254,7 @@ class TvThemeGuardTest {
             "${mediaRoot}VodCacheKeyFactory.kt",
             "${mediaRoot}VodCacheStreamClassifier.kt",
             "${mediaRoot}VodHlsDataSourceFactory.kt",
+            "${mediaRoot}VodAdStrippingHlsPlaylistParserFactory.kt",
             "${mediaRoot}VodMediaCache.kt",
             "${mediaRoot}VodCachedRangeProjector.kt",
             "${mediaRoot}VodNextEpisodePrefetcher.kt",

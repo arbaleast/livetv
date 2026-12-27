@@ -1844,6 +1844,7 @@ class PlayerManager(
                         urlSafetyCheck = urlSafetyCheck,
                     )
                     return HlsMediaSource.Factory(hlsFactory)
+                        .setPlaylistParserFactory(createVodAdStrippingPlaylistParserFactory())
                         .setLoadErrorHandlingPolicy(loadErrorPolicy)
                         .createMediaSource(mediaItem)
                 }
@@ -1857,9 +1858,26 @@ class PlayerManager(
                     .createMediaSource(mediaItem)
             }
         }
-        // 直播、CCTV 4K（channel != null）、降级后或流类型未知：完全保持纯在线链路。
+        // 点播降级纯在线 HLS 路径（channel == null && isVod）：同样挂接切片级插播广告过滤器，不触碰共享 DefaultMediaSourceFactory。
+        if (channel == null && isVod && streamKind == VodCacheStreamClassifier.KIND_HLS) {
+            return HlsMediaSource.Factory(dataSourceFactory)
+                .setPlaylistParserFactory(createVodAdStrippingPlaylistParserFactory())
+                .setLoadErrorHandlingPolicy(NoRetryOnClientErrorPolicy(fastFailStatuses = fastFailStatuses))
+                .createMediaSource(mediaItem)
+        }
+        // 直播、CCTV 4K（channel != null）、降级后非 HLS 或流类型未知：完全保持纯在线链路。
         return ProgressiveMediaSourceFactoryHolder.create(dataSourceFactory, mediaItem, fastFailStatuses)
     }
+
+    private fun createVodAdStrippingPlaylistParserFactory():
+        com.livetv.android.media.VodAdStrippingHlsPlaylistParserFactory =
+        com.livetv.android.media.VodAdStrippingHlsPlaylistParserFactory(
+            onSanitized = { result ->
+                val summary = com.livetv.android.domain.vod.VodHlsPlaylistSanitizer
+                    .formatSanitizedLogSummary(result)
+                logSink.i(LogTag.PLAYER) { summary }
+            },
+        )
 
     private fun cacheManager(): VodMediaCache = vodMediaCache ?: VodMediaCache.getInstance(appContext)
 
