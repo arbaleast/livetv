@@ -219,11 +219,21 @@ class PlayerManager(
     @Volatile
     private var vodStartupGeneration: Long = 0L
     @Volatile
+    private var vodStartupAttemptId: Int = 0
+    @Volatile
     private var vodFirstMediaDataEmitted: Boolean = false
+    private val vodSpeedMeter = com.livetv.android.domain.vod.ui.VodTransferSpeedMeter()
 
-    fun setVodStartupGeneration(generation: Long) {
+    fun currentVodSpeedBytesPerSec(): Long = vodSpeedMeter.bytesPerSecond()
+
+    fun setVodStartupGeneration(generation: Long, attemptId: Int = 0) {
         vodStartupGeneration = generation
+        vodStartupAttemptId = attemptId
         vodFirstMediaDataEmitted = false
+    }
+
+    fun setVodStartupAttemptId(attemptId: Int) {
+        vodStartupAttemptId = attemptId
     }
 
     /**
@@ -268,7 +278,10 @@ class PlayerManager(
                 val gen = vodStartupGeneration
                 postPlaybackTask {
                     onVodStartupEvent?.invoke(
-                        com.livetv.android.domain.vod.ui.VodStartupEvent.FirstFrameRendered(gen),
+                        com.livetv.android.domain.vod.ui.VodStartupEvent.FirstFrameRendered(
+                            generation = gen,
+                            attemptId = vodStartupAttemptId,
+                        ),
                     )
                 }
             }
@@ -288,6 +301,7 @@ class PlayerManager(
                             com.livetv.android.domain.vod.ui.VodStartupEvent.HlsManifestLoaded(
                                 generation = gen,
                                 loadDurationMs = loadEventInfo.loadDurationMs.coerceAtLeast(0L),
+                                attemptId = vodStartupAttemptId,
                             ),
                         )
                     }
@@ -307,6 +321,7 @@ class PlayerManager(
                                     trackKind = trackKind,
                                     bytesLoaded = loadEventInfo.bytesLoaded.coerceAtLeast(0L),
                                     loadDurationMs = loadEventInfo.loadDurationMs.coerceAtLeast(0L),
+                                    attemptId = vodStartupAttemptId,
                                 ),
                             )
                         }
@@ -368,6 +383,7 @@ class PlayerManager(
                             generation = gen,
                             decoderName = decoderName,
                             initializationDurationMs = initializationDurationMs.coerceAtLeast(0L),
+                            attemptId = vodStartupAttemptId,
                         ),
                     )
                 }
@@ -1224,6 +1240,7 @@ class PlayerManager(
                                     generation = startupGen,
                                     elapsedMs = resolveElapsedMs,
                                     sessionCacheHit = sessionCacheHit,
+                                    attemptId = vodStartupAttemptId,
                                 ),
                             )
                         }
@@ -1379,6 +1396,8 @@ class PlayerManager(
      */
     private fun prepareVod(url: String, startPositionMs: Long?, isRetry: Boolean = false) {
         val exoPlayer = player ?: return
+        exoPlayer.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
+        vodSpeedMeter.reset()
         resyncAdMuteState()
         // 每次准备新线路都会重新进入连接阶段，先清掉上一条线路的 READY 标记，
         // 避免连接期失败时用旧标记采样出 0 覆盖续播点。
@@ -1397,6 +1416,12 @@ class PlayerManager(
         exoPlayer.playWhenReady = true
         if (vodStartupGeneration > 0L) {
             onVodPrepareStarted?.invoke(vodStartupGeneration)
+            onVodStartupEvent?.invoke(
+                com.livetv.android.domain.vod.ui.VodStartupEvent.MediaPrepareStarted(
+                    generation = vodStartupGeneration,
+                    attemptId = vodStartupAttemptId,
+                ),
+            )
         }
         exoPlayer.prepare()
         // 首次起播不误发 Retry：切集已经发过 SwitchChannel，重复 Retry 会污染事件序列。
@@ -1608,6 +1633,7 @@ class PlayerManager(
         event: PlaybackEvent = PlaybackEvent.Prepare,
     ) {
         val exoPlayer = player ?: return
+        exoPlayer.setSeekParameters(androidx.media3.exoplayer.SeekParameters.DEFAULT)
         resyncAdMuteState()
         currentInputIsHdr = false
         currentInputWidth = 0
@@ -1736,7 +1762,7 @@ class PlayerManager(
                 if (traceSid != null && traceGen != null) {
                     com.livetv.android.domain.vod.VodTraceRecorder.registerCacheMetricsGeneration(traceSid, traceGen)
                 }
-                val meteredUpstreamFactory = if (traceSid != null && traceGen != null) {
+                val meteredUpstreamFactory = run {
                     val networkTransferListener = object : androidx.media3.datasource.TransferListener {
                         override fun onTransferInitializing(
                             source: androidx.media3.datasource.DataSource,
@@ -1757,11 +1783,14 @@ class PlayerManager(
                             bytesTransferred: Int,
                         ) {
                             if (isNetwork && bytesTransferred > 0) {
-                                com.livetv.android.domain.vod.VodTraceRecorder.recordCacheBytes(
-                                    sessionId = traceSid,
-                                    generation = traceGen,
-                                    networkMediaBytesDelta = bytesTransferred.toLong(),
-                                )
+                                vodSpeedMeter.onBytesTransferred(bytesTransferred)
+                                if (traceSid != null && traceGen != null) {
+                                    com.livetv.android.domain.vod.VodTraceRecorder.recordCacheBytes(
+                                        sessionId = traceSid,
+                                        generation = traceGen,
+                                        networkMediaBytesDelta = bytesTransferred.toLong(),
+                                    )
+                                }
                             }
                         }
 
@@ -1776,8 +1805,6 @@ class PlayerManager(
                             addTransferListener(networkTransferListener)
                         }
                     }
-                } else {
-                    dataSourceFactory
                 }
                 val cachedFactory = CacheDataSource.Factory()
                     .setCache(cache)

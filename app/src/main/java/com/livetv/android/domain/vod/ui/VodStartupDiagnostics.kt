@@ -15,6 +15,10 @@ enum class VodMediaTrackKind {
 sealed interface VodStartupEvent {
     val generation: Long
 
+    /** 同一播放会话内的线路尝试序号（换线/重试递增，用于隔离旧线路迟到事件）。 */
+    val attemptId: Int
+        get() = 0
+
     /** 是否开启一次新的起播尝试（保留历史行，仅解除首帧锁定与单次尝试去重）。 */
     val beginsNewAttempt: Boolean
         get() = false
@@ -43,6 +47,7 @@ sealed interface VodStartupEvent {
         override val generation: Long,
         val reasonCode: String,
         val nextSourceLabel: String?,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent {
         override val beginsNewAttempt: Boolean
             get() = true
@@ -56,12 +61,14 @@ sealed interface VodStartupEvent {
     data class LineConnecting(
         override val generation: Long,
         val lineLabel: String,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent
 
     data class RetryScheduled(
         override val generation: Long,
         val delayMs: Long,
         val attempt: Int,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent {
         override val beginsNewAttempt: Boolean
             get() = true
@@ -71,11 +78,18 @@ sealed interface VodStartupEvent {
         override val generation: Long,
         val elapsedMs: Long,
         val sessionCacheHit: Boolean,
+        override val attemptId: Int = 0,
+    ) : VodStartupEvent
+
+    data class MediaPrepareStarted(
+        override val generation: Long,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent
 
     data class HlsManifestLoaded(
         override val generation: Long,
         val loadDurationMs: Long,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent
 
     data class MediaDataLoaded(
@@ -83,21 +97,103 @@ sealed interface VodStartupEvent {
         val trackKind: VodMediaTrackKind,
         val bytesLoaded: Long,
         val loadDurationMs: Long,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent
 
     data class DecoderInitialized(
         override val generation: Long,
         val decoderName: String,
         val initializationDurationMs: Long,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent
 
     data class FirstFrameRendered(
         override val generation: Long,
+        override val attemptId: Int = 0,
     ) : VodStartupEvent
 }
 
 /** 起播诊断文案格式化器（纵深脱敏：拒绝任何 URL/Token 形态进入 UI）。 */
 object VodStartupDiagnosticFormatter {
+
+    const val USER_PREPARE_TEXT: String = "正在加载视频画面…"
+    const val USER_FAILOVER_FALLBACK_TEXT: String = "线路波动，切换备用线路…"
+    const val USER_SEEK_BUFFERING_TEXT: String = "正在定位播放位置…"
+    const val USER_BUFFERING_TEXT: String = "正在缓冲视频数据…"
+    const val USER_SLOW_STARTUP_TEXT: String = "网络较慢，正在努力加载…"
+    const val USER_SLOW_BUFFER_TEXT: String = "网络较慢，正在努力缓冲…"
+    const val USER_BUFFER_ERROR_TEXT: String = "连接波动，正在重试缓冲…"
+
+    private val INTERNAL_TOKEN_REGEX = Regex(
+        "(?i)\\b(?:ikanbot|ncat22|xingfan|xifang|pomo|tmdb|sid-\\d+|nid-\\d+)\\b",
+    )
+    private val DOMAIN_LIKE_REGEX = Regex(
+        "(?i)(?:https?://\\S+|\\b[a-z0-9-]+\\.(?:com|net|org|tv|cc|cn|in|io|xyz|top|me|m3u8)\\S*)",
+    )
+
+    /**
+     * 面向用户的极简点播过程文案（每条 <= 15 个中文字符，适配 220dp 不折行）：
+     * - 屏蔽 HLS 清单、分片字节数、解码器型号与首帧文本（返回 `null`）；
+     * - 严禁透出内部 `siteKey` / `sid-` / `nid-` / URL / 域名。
+     */
+    fun formatUserStatus(event: VodStartupEvent): String? = when (event) {
+        is VodStartupEvent.LookupStarted ->
+            "正在检索 ${event.sites.size.coerceAtLeast(1)} 个片源…"
+        is VodStartupEvent.CandidateFound -> {
+            val safe = sanitizeUserSourceName(event.sourceLabel, maxChars = 7, fallback = "播放源")
+            if (event.candidateCacheHit) "已命中缓存：$safe" else "已命中：$safe"
+        }
+        is VodStartupEvent.DirectParseStarted ->
+            "正在解析第 ${event.episodeNumber.coerceAtLeast(1)} 集…"
+        is VodStartupEvent.LineConnecting -> {
+            val safe = sanitizeUserSourceName(event.lineLabel, maxChars = 7, fallback = "主线路")
+            "正在连接：$safe…"
+        }
+        is VodStartupEvent.MediaPrepareStarted -> USER_PREPARE_TEXT
+        is VodStartupEvent.FailoverTriggered -> {
+            val safeNext = sanitizeUserSourceNameOrNull(event.nextSourceLabel, maxChars = 6)
+            if (safeNext != null) "线路波动，切换至 $safeNext…" else USER_FAILOVER_FALLBACK_TEXT
+        }
+        is VodStartupEvent.RetryScheduled ->
+            "连接波动，重试中 (第 ${event.attempt.coerceAtLeast(1)} 次)…"
+        is VodStartupEvent.MediaResolveCompleted,
+        is VodStartupEvent.SiteLookupCompleted,
+        is VodStartupEvent.HlsManifestLoaded,
+        is VodStartupEvent.MediaDataLoaded,
+        is VodStartupEvent.DecoderInitialized,
+        is VodStartupEvent.FirstFrameRendered,
+        -> null
+    }
+
+    /** 同轮内将 CandidateFound 与 LineConnecting 原地合并为单行复合连接文案（严格 <= 15 字）。 */
+    fun formatMergedConnecting(sourceLabel: String?, lineLabel: String?): String {
+        val safeSource = sanitizeUserSourceNameOrNull(sourceLabel, maxChars = 5)
+        val safeLine = sanitizeUserSourceNameOrNull(lineLabel, maxChars = 5)
+        val body = when {
+            safeSource != null && safeLine != null && safeSource != safeLine -> "$safeSource · $safeLine"
+            safeLine != null -> safeLine
+            safeSource != null -> safeSource
+            else -> "主线路"
+        }
+        val clipped = if (body.length <= 9) body else body.take(9).trimEnd()
+        return "正在连接：$clipped…"
+    }
+
+    internal fun sanitizeUserSourceName(raw: String?, maxChars: Int, fallback: String): String =
+        sanitizeUserSourceNameOrNull(raw, maxChars) ?: fallback
+
+    internal fun sanitizeUserSourceNameOrNull(raw: String?, maxChars: Int): String? {
+        val nonNull = raw ?: return null
+        val safe = sanitizeLabel(nonNull, fallback = "")
+            .takeIf { it.isNotEmpty() }
+            ?: return null
+        val withoutDomains = DOMAIN_LIKE_REGEX.replace(safe, "")
+        val cleaned = INTERNAL_TOKEN_REGEX.replace(withoutDomains, "")
+            .replace(Regex("[·•|\\-/\\s]+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return null
+        return if (cleaned.length <= maxChars) cleaned else cleaned.take(maxChars).trimEnd()
+    }
 
     fun format(event: VodStartupEvent): String = when (event) {
         is VodStartupEvent.LookupStarted ->
@@ -138,6 +234,8 @@ object VodStartupDiagnosticFormatter {
             val suffix = if (event.sessionCacheHit) " · 解析缓存命中" else ""
             "媒体地址解析成功 (${event.elapsedMs.coerceAtLeast(0L)}ms)$suffix"
         }
+
+        is VodStartupEvent.MediaPrepareStarted -> USER_PREPARE_TEXT
 
         is VodStartupEvent.HlsManifestLoaded ->
             "HLS 清单响应完成 (${event.loadDurationMs.coerceAtLeast(0L)}ms)"
@@ -260,14 +358,19 @@ class VodStartupDiagnosticBuffer(
     var activeGeneration: Long = 0L
         private set
 
+    var activeAttemptId: Int = 0
+        private set
+
     var firstFrameLocked: Boolean = false
         private set
 
     private var manifestRecorded: Boolean = false
     private var mediaResolveRecordedForAttempt: Boolean = false
+    private var mediaPrepareRecordedForAttempt: Boolean = false
 
     fun startSession(newGeneration: Long) {
         activeGeneration = newGeneration
+        activeAttemptId = 0
         firstFrameLocked = false
         resetAttemptDedupe()
         buffer.clear()
@@ -281,16 +384,28 @@ class VodStartupDiagnosticBuffer(
 
     fun append(event: VodStartupEvent): Boolean {
         if (event.generation != activeGeneration || firstFrameLocked) return false
-        if (event.beginsNewAttempt) resetAttemptDedupe()
+        if (event.attemptId < activeAttemptId) return false
+        if (event.beginsNewAttempt) {
+            if (event.attemptId > activeAttemptId) activeAttemptId = event.attemptId
+            resetAttemptDedupe()
+        } else if (event.attemptId > activeAttemptId) {
+            activeAttemptId = event.attemptId
+            resetAttemptDedupe()
+        }
         if (event is VodStartupEvent.MediaResolveCompleted) {
             if (mediaResolveRecordedForAttempt) return false
             mediaResolveRecordedForAttempt = true
+        }
+        if (event is VodStartupEvent.MediaPrepareStarted) {
+            if (mediaPrepareRecordedForAttempt) return false
+            mediaPrepareRecordedForAttempt = true
         }
         if (event is VodStartupEvent.HlsManifestLoaded) {
             if (manifestRecorded) return false
             manifestRecorded = true
         }
         val line = VodStartupDiagnosticFormatter.format(event)
+        if (buffer.lastOrNull() == line) return false
         if (buffer.size >= maxLines.coerceAtLeast(1)) {
             buffer.removeFirst()
         }
@@ -304,6 +419,7 @@ class VodStartupDiagnosticBuffer(
     private fun resetAttemptDedupe() {
         manifestRecorded = false
         mediaResolveRecordedForAttempt = false
+        mediaPrepareRecordedForAttempt = false
     }
 
     fun lines(): List<String> = buffer.toList()

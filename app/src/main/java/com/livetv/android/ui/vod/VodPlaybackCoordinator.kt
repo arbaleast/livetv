@@ -250,6 +250,7 @@ internal class VodPlaybackCoordinator(
     private var siteSwitchCount: Int = 0
     private var watchdogFired: Boolean = false
     private var refetchGeneration: Long = 0L
+    private var startupAttemptId: Int = 0
     private var playStartedAtMs: Long = 0L
     private var firstFrameWatchdog: Runnable? = null
     private val firstFrameWatchdogState = VodFirstFrameWatchdog(
@@ -290,11 +291,13 @@ internal class VodPlaybackCoordinator(
             val ref = activeEpisodeRef ?: currentEpisode()?.ref ?: return -1L
             flushPlayedDuration()
             statsTracker.resetForNewPlayback(resetTotal = false)
+            startupAttemptId += 1
             callbacks.onStartupEvent(
                 com.livetv.android.domain.vod.ui.VodStartupEvent.FailoverTriggered(
                     generation = sessionPlanner.currentSession(),
                     reasonCode = "REFETCH",
                     nextSourceLabel = null,
+                    attemptId = startupAttemptId,
                 ),
             )
             val resolver = object : VodSourceResolver {
@@ -320,11 +323,13 @@ internal class VodPlaybackCoordinator(
             entrySiteKey = null
             flushPlayedDuration()
             statsTracker.resetForNewPlayback(resetTotal = true)
+            startupAttemptId += 1
             callbacks.onStartupEvent(
                 com.livetv.android.domain.vod.ui.VodStartupEvent.FailoverTriggered(
                     generation = sessionPlanner.currentSession(),
                     reasonCode = "SWITCH_SOURCE",
                     nextSourceLabel = target.displayName,
+                    attemptId = startupAttemptId,
                 ),
             )
             val matchedPlayCandidate = resolvedEpisodeCandidates.firstOrNull {
@@ -356,8 +361,10 @@ internal class VodPlaybackCoordinator(
                         lineLabel = target.displayName.ifBlank {
                             readableSourceDisplayName(target.siteKey)
                         },
+                        attemptId = startupAttemptId,
                     ),
                 )
+                playerManager.setVodStartupGeneration(sessionPlanner.currentSession(), startupAttemptId)
                 playerManager.switchVodLine(lineCandidates[index].url)
             } else {
                 val ref = activeEpisodeRef ?: currentEpisode()?.ref ?: return
@@ -376,11 +383,13 @@ internal class VodPlaybackCoordinator(
         }
 
         override fun onRetryScheduled(delayMs: Long, attempt: Int) {
+            startupAttemptId += 1
             callbacks.onStartupEvent(
                 com.livetv.android.domain.vod.ui.VodStartupEvent.RetryScheduled(
                     generation = sessionPlanner.currentSession(),
                     delayMs = delayMs,
                     attempt = attempt,
+                    attemptId = startupAttemptId,
                 ),
             )
         }
@@ -474,6 +483,7 @@ internal class VodPlaybackCoordinator(
         val session = sessionPlanner.beginSession(VodEpisodeKey(seasonNumber, episodeNumber))
         activeSession = session
         playerManager.setVodStartupGeneration(session)
+        playerManager.setVodStartupAttemptId(startupAttemptId)
         callbacks.onPlaybackSessionStarted(session)
         callbacks.onEpisodeStarted(index, episode)
         traceSessionId = VodTraceRecorder.beginSession(

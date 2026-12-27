@@ -385,6 +385,8 @@ class VodPlayerActivity : AppCompatActivity() {
         diagnosticLogs = PlayerDiagnosticLogController(
             target = binding.universalLoadingOverlay,
             startupBuffer = VodStartupDiagnosticBuffer(),
+            scheduler = com.livetv.android.ui.shared.playerloading.AndroidPlayerLoadingScheduler(),
+            speedBytesPerSecProvider = { playerManager.currentVodSpeedBytesPerSec() },
         )
         fullscreen = savedInstanceState == null ||
             resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -488,6 +490,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 override fun onStatusChanged(status: VodPlaybackStatus) = applyPlaybackStatus(status)
                 override fun onFatalError(reason: String, failure: VodFatalFailure) {
                     runOnUiThread {
+                        diagnosticLogs.onPlaybackFailed()
                         lastFatalFailure = failure
                         dispatch(
                             VodPlaybackEvent.Fatal(
@@ -875,7 +878,7 @@ class VodPlayerActivity : AppCompatActivity() {
                     val clamped = VodPlaybackUiReducer.clampSeek(targetPositionMs, durationMs())
                     chrome.finishGestureSeek(clamped)
                     if (clamped != null) {
-                        diagnosticLogs.onSeekCommitted()
+                        diagnosticLogs.onSeekStarted(clamped)
                         coordinator.onSeekStarted()
                         (binding.vodPlayerView.player as? ExoPlayer)?.seekTo(clamped)
                     }
