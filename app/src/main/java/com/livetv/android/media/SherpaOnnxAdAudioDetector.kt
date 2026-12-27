@@ -10,8 +10,8 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
-import com.livetv.android.player.AdAudioDetector
-import com.livetv.android.player.AdAudioSignal
+import com.livetv.android.domain.model.AdAudioDetector
+import com.livetv.android.domain.model.AdAudioSignal
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**

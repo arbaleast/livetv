@@ -33,10 +33,11 @@ class ArchitecturePackageBoundaryTest {
             ),
         ),
         BoundaryRule(
-            name = "data/** 禁止反向依赖 ui/**",
+            name = "data/** 禁止反向依赖 ui/** 与 media/**",
             sourceDirPrefix = "data/",
             forbiddenPrefixes = listOf(
                 "com.livetv.android.ui.",
+                "com.livetv.android.media.",
             ),
         ),
         BoundaryRule(
@@ -48,11 +49,20 @@ class ArchitecturePackageBoundaryTest {
             ),
         ),
         BoundaryRule(
-            name = "media/** 禁止依赖 data/** 与 ui/**",
+            name = "media/** 禁止依赖 data/**、ui/** 与 player/**",
             sourceDirPrefix = "media/",
             forbiddenPrefixes = listOf(
                 "com.livetv.android.data.",
                 "com.livetv.android.ui.",
+                "com.livetv.android.player.",
+            ),
+        ),
+        BoundaryRule(
+            name = "ui/shared/** 禁止反向依赖 ui/tv/** 与 ui/mobile/**",
+            sourceDirPrefix = "ui/shared/",
+            forbiddenPrefixes = listOf(
+                "com.livetv.android.ui.tv.",
+                "com.livetv.android.ui.mobile.",
             ),
         ),
         BoundaryRule(

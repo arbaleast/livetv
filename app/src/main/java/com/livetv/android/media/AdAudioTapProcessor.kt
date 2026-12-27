@@ -4,8 +4,8 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
-import com.livetv.android.player.AdAudioDetector
-import com.livetv.android.player.AdAudioSignal
+import com.livetv.android.domain.model.AdAudioDetector
+import com.livetv.android.domain.model.AdAudioSignal
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger

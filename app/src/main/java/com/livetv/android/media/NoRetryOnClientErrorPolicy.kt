@@ -6,7 +6,6 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
-import com.livetv.android.player.RetryPolicy
 
 /**
  * 让 Media3 **底层** 不再对 401 / 403 / 429 重试。
@@ -27,7 +26,8 @@ class NoRetryOnClientErrorPolicy(
      * 命中最快失败的 HTTP 状态码集合。默认沿用直播的 `401 / 403 / 429`，零回归；
      * VOD 会话注入含 `410` 的集合，让过期地址在 Media3 底层也立即放弃重试。
      */
-    private val fastFailStatuses: Set<Int> = RetryPolicy.FAST_FAIL_HTTP_STATUSES,
+    private val fastFailStatuses: Set<Int> =
+        com.livetv.android.domain.stream.StreamHttpStatusPolicy.FAST_FAIL_HTTP_STATUSES,
 ) : LoadErrorHandlingPolicy {
 
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {

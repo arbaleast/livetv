@@ -1,13 +1,25 @@
 package com.livetv.android.data.cache
 
 import android.content.Context
-import androidx.annotation.OptIn
-import androidx.media3.common.util.UnstableApi
 import com.livetv.android.data.vod.VodMetadataDiskCache
-import com.livetv.android.media.VodCacheClearResult
-import com.livetv.android.media.VodMediaCache
 import com.livetv.android.util.HeroFrameCachePolicy
 import java.io.File
+
+/** 点播媒体缓存统计摘要（供 data 层与 media 层解耦）。 */
+data class VodMediaCacheBreakdown(
+    val totalBytes: Long,
+    val activeBytes: Long,
+    val reclaimableBytes: Long,
+)
+
+/** 点播媒体缓存清理结果摘要（供 data 层与 media 层解耦）。 */
+data class VodMediaCacheClearSummary(
+    val bytesBefore: Long,
+    val bytesAfter: Long,
+    val skippedActiveKeys: Int,
+) {
+    val clearedBytes: Long get() = (bytesBefore - bytesAfter).coerceAtLeast(0L)
+}
 
 /** 缓存管理一级总览分类（严格 3 类真实自有目录，不含虚构「其他缓存」）。 */
 enum class AppCacheCategory {
@@ -46,18 +58,17 @@ data class AppCacheOverviewSnapshot(
  * 严禁统计或清理：`cacheDir/updates/`、`filesDir/loading_copy_cache.json`、
  * `filesDir/vod_source_quality_v1.txt`、`filesDir/perf_session_log.txt`、`shared_prefs`、`app_webview/`。
  */
-@OptIn(UnstableApi::class)
 class AppCacheManager internal constructor(
     private val cacheDir: File,
     private val filesDir: File,
-    private val vodMediaCacheProvider: () -> VodMediaCache?,
+    private val vodMediaCacheProvider: () -> VodMediaCacheDelegate?,
     private val onClearPosterMemory: () -> Unit = {},
     private val onClearHeroMemory: () -> Unit = {},
 ) {
     constructor(context: Context) : this(
         cacheDir = context.applicationContext.cacheDir,
         filesDir = context.applicationContext.filesDir,
-        vodMediaCacheProvider = { kotlin.runCatching { VodMediaCache.getInstance(context.applicationContext) }.getOrNull() },
+        vodMediaCacheProvider = { vodMediaCacheDelegate },
         onClearPosterMemory = { kotlin.runCatching { memoryClearDelegate?.clearPosterMemory(context.applicationContext) } },
         onClearHeroMemory = { kotlin.runCatching { memoryClearDelegate?.clearHeroMemory(context.applicationContext) } },
     )
@@ -68,7 +79,7 @@ class AppCacheManager internal constructor(
     private val metadataDir: File get() = File(filesDir, VodMetadataDiskCache.CACHE_DIR_NAME)
 
     fun queryOverviewSnapshot(): AppCacheOverviewSnapshot {
-        val vodBreakdown = runCatching { vodMediaCacheProvider()?.queryBreakdownSnapshot() }.getOrNull()
+        val vodBreakdown = runCatching { vodMediaCacheProvider()?.queryBreakdown() }.getOrNull()
         val vodTotal = vodBreakdown?.totalBytes ?: 0L
         val vodActive = vodBreakdown?.activeBytes ?: 0L
         val vodReclaimable = vodBreakdown?.reclaimableBytes ?: 0L
@@ -94,9 +105,9 @@ class AppCacheManager internal constructor(
         )
     }
 
-    fun clearVodMediaUnused(): VodCacheClearResult =
-        runCatching { vodMediaCacheProvider()?.clearUnusedResources() }.getOrNull()
-            ?: VodCacheClearResult(0L, 0L, 0)
+    fun clearVodMediaUnused(): VodMediaCacheClearSummary =
+        runCatching { vodMediaCacheProvider()?.clearUnused() }.getOrNull()
+            ?: VodMediaCacheClearSummary(0L, 0L, 0)
 
     fun clearPosterAndHero(): Long {
         val before = directoryBytesExcludingTmp(posterDir) + directoryBytesExcludingTmp(heroDir)
@@ -123,6 +134,12 @@ class AppCacheManager internal constructor(
         return vodCleared + posterHeroCleared + catalogMetaCleared
     }
 
+    /** 供应用宿主注入 media 层点播媒体缓存委托，避免 data 层依赖 media 包。 */
+    interface VodMediaCacheDelegate {
+        fun queryBreakdown(): VodMediaCacheBreakdown?
+        fun clearUnused(): VodMediaCacheClearSummary?
+    }
+
     /** 供应用宿主注入 UI 层内存缓存清理委托，避免 data 层反向依赖 ui 包。 */
     interface MemoryCacheClearDelegate {
         fun clearPosterMemory(context: Context)
@@ -135,7 +152,14 @@ class AppCacheManager internal constructor(
         const val DEFAULT_MIN_VISIBLE_FRACTION: Float = 0.04f
 
         @Volatile
+        private var vodMediaCacheDelegate: VodMediaCacheDelegate? = null
+
+        @Volatile
         private var memoryClearDelegate: MemoryCacheClearDelegate? = null
+
+        fun configureVodMediaCacheDelegate(delegate: VodMediaCacheDelegate) {
+            vodMediaCacheDelegate = delegate
+        }
 
         fun configureMemoryClearDelegate(delegate: MemoryCacheClearDelegate) {
             memoryClearDelegate = delegate

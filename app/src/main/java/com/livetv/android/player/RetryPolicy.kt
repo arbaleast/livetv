@@ -37,7 +37,8 @@ object RetryPolicy {
      *
      * 命中时不再消耗 1500ms / 3000ms 的退避重试，直接切备用源或进入 `Fatal`。
      */
-    val FAST_FAIL_HTTP_STATUSES = setOf(401, 403, 429)
+    val FAST_FAIL_HTTP_STATUSES: Set<Int> =
+        com.livetv.android.domain.stream.StreamHttpStatusPolicy.FAST_FAIL_HTTP_STATUSES
 
     /** 该 HTTP 状态码是否属于"不可重试、需立即失败"的一类。 */
     fun isFastFailHttpStatus(code: Int): Boolean = code in FAST_FAIL_HTTP_STATUSES

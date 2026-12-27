@@ -59,6 +59,31 @@ class LiveTvApplication : Application() {
         com.livetv.android.media.VodMediaCache.configureMobileMaxBytesProvider { ctx ->
             PlayerUiPreferences.getVodMediaCacheMaxBytes(ctx)
         }
+        com.livetv.android.data.cache.AppCacheManager.configureVodMediaCacheDelegate(
+            object : com.livetv.android.data.cache.AppCacheManager.VodMediaCacheDelegate {
+                override fun queryBreakdown(): com.livetv.android.data.cache.VodMediaCacheBreakdown? {
+                    val snap = kotlin.runCatching {
+                        com.livetv.android.media.VodMediaCache.getInstance(applicationContext).queryBreakdownSnapshot()
+                    }.getOrNull() ?: return null
+                    return com.livetv.android.data.cache.VodMediaCacheBreakdown(
+                        totalBytes = snap.totalBytes,
+                        activeBytes = snap.activeBytes,
+                        reclaimableBytes = snap.reclaimableBytes,
+                    )
+                }
+
+                override fun clearUnused(): com.livetv.android.data.cache.VodMediaCacheClearSummary? {
+                    val res = kotlin.runCatching {
+                        com.livetv.android.media.VodMediaCache.getInstance(applicationContext).clearUnusedResources()
+                    }.getOrNull() ?: return null
+                    return com.livetv.android.data.cache.VodMediaCacheClearSummary(
+                        bytesBefore = res.bytesBefore,
+                        bytesAfter = res.bytesAfter,
+                        skippedActiveKeys = res.skippedActiveKeys,
+                    )
+                }
+            },
+        )
         com.livetv.android.data.cache.AppCacheManager.configureMemoryClearDelegate(
             object : com.livetv.android.data.cache.AppCacheManager.MemoryCacheClearDelegate {
                 override fun clearPosterMemory(context: android.content.Context) {
