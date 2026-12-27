@@ -93,7 +93,7 @@
     <dimen name="vod_seek_thumb_width_active">3dp</dimen>
     <dimen name="vod_seek_thumb_height_active">18dp</dimen>
     <dimen name="vod_seek_thumb_focus_stroke">1.5dp</dimen>
-    <dimen name="vod_seek_touch_height">44dp</dimen>
+    <dimen name="vod_seek_touch_height">34dp</dimen>
     <dimen name="vod_seek_origin_tick_width">2dp</dimen>
     <dimen name="vod_seek_origin_tick_height">8dp</dimen>
     <dimen name="vod_seek_snap_radius">10dp</dimen>

@@ -51,15 +51,26 @@ object VodDrawerChunkPolicy {
     )
 
     /**
-     * 右上角选集胶囊文案：仅多集作品显示当前集标题（或「选集」），单集返回 `null`（隐藏胶囊）。
+     * 选集胶囊文案：仅多集作品显示简明集号（如「第 4 集」或「第02集」），避免展示长副标题被截断成省略号；
+     * 无法取到有效集号时回退为「选集」，单集返回 `null`（隐藏胶囊）。
      */
     fun formatTopCapsuleLabel(
         episodeTitle: String?,
         episodeCount: Int,
+        episodeNumber: Int? = null,
     ): String? {
         if (episodeCount <= 1) return null
-        return episodeTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "选集"
+        val trimmed = episodeTitle?.trim().orEmpty()
+        if (trimmed.isNotEmpty() && COMPACT_EPISODE_LABEL_REGEX.matches(trimmed)) {
+            return trimmed
+        }
+        if (episodeNumber != null && episodeNumber > 0) {
+            return "第 $episodeNumber 集"
+        }
+        return "选集"
     }
+
+    private val COMPACT_EPISODE_LABEL_REGEX = Regex("^(?:第\\s*\\d+\\s*[集话期回]|(?:EP?|P)\\s*\\d+|\\d+)$", RegexOption.IGNORE_CASE)
 
     /**
      * L3 只读来源与实际轨道画质展示文案（严禁包含裸 siteKey / providerId / sourceId / URL / Token）。

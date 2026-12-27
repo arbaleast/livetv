@@ -92,6 +92,22 @@ class VodDrawerChunkPolicyTest {
             "第02集",
             VodDrawerChunkPolicy.formatTopCapsuleLabel(episodeTitle = "第02集", episodeCount = 25),
         )
+        assertEquals(
+            "第 4 集",
+            VodDrawerChunkPolicy.formatTopCapsuleLabel(
+                episodeTitle = "主母有手段仇人有报应",
+                episodeCount = 25,
+                episodeNumber = 4,
+            ),
+        )
+        assertEquals(
+            "选集",
+            VodDrawerChunkPolicy.formatTopCapsuleLabel(
+                episodeTitle = "主母有手段仇人有报应",
+                episodeCount = 25,
+                episodeNumber = null,
+            ),
+        )
         assertNull(
             VodDrawerChunkPolicy.formatTopCapsuleLabel(episodeTitle = "正片", episodeCount = 1),
         )

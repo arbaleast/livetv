@@ -875,30 +875,33 @@ internal class MobilePlayerChromeController(
             ?: res.displayMetrics.widthPixels
         if (viewportWidthPx <= 0) return
         val gapPx = (MORE_PANEL_GAP_DP * density).roundToInt()
-        val topAnchorBottomPx = binding.chromeTopBar.bottom.takeIf {
-            binding.chromeTopBar.visibility == View.VISIBLE && it > 0
-        } ?: (safeTopPx + (BOTTOM_BAR_FALLBACK_DP * density).roundToInt())
+        val buttonRect = Rect(0, 0, binding.chromeMoreBtn.width, binding.chromeMoreBtn.height)
+        val hasMeasuredButton = binding.chromeMoreBtn.width > 0 && binding.chromeMoreBtn.height > 0
+        if (hasMeasuredButton) {
+            binding.chromeRoot.offsetDescendantRectToMyCoords(binding.chromeMoreBtn, buttonRect)
+        }
+        val topAnchorBottomPx = buttonRect.bottom.takeIf { hasMeasuredButton && it > 0 }
+            ?: binding.chromeTopBar.bottom.takeIf {
+                binding.chromeTopBar.visibility == View.VISIBLE && it > 0
+            }
+            ?: (safeTopPx + (BOTTOM_BAR_FALLBACK_DP * density).roundToInt())
         val topMarginPx = (topAnchorBottomPx + gapPx).coerceAtMost(
             (viewportHeightPx - safeBottomPx - (BOTTOM_BAR_FALLBACK_DP * density).roundToInt()).coerceAtLeast(safeTopPx),
         )
 
         val panelPaddingH = binding.chromeMorePanel.paddingLeft + binding.chromeMorePanel.paddingRight
         val panelPaddingV = binding.chromeMorePanel.paddingTop + binding.chromeMorePanel.paddingBottom
+        val cellMarginPx = (3f * density).roundToInt()
         val baseCellWidthPx = res.getDimensionPixelSize(R.dimen.cb_more_panel_cell_width)
         val baseCellHeightPx = res.getDimensionPixelSize(R.dimen.cb_more_panel_cell_height)
-        val availableWidthPx = (viewportWidthPx - safeLeftPx - safeRightPx - panelPaddingH)
+        val availableWidthPx = (viewportWidthPx - safeLeftPx - safeRightPx - panelPaddingH - cellMarginPx * 4)
             .coerceAtLeast(1)
         val cellWidthPx = minOf(baseCellWidthPx, (availableWidthPx / 2).coerceAtLeast(1))
-        val availableHeightPx = (viewportHeightPx - topMarginPx - safeBottomPx - panelPaddingV)
+        val availableHeightPx = (viewportHeightPx - topMarginPx - safeBottomPx - panelPaddingV - cellMarginPx * 4)
             .coerceAtLeast(1)
         val cellHeightPx = minOf(baseCellHeightPx, (availableHeightPx / 2).coerceAtLeast(1))
-        val panelWidthPx = cellWidthPx * 2 + panelPaddingH
+        val panelWidthPx = cellWidthPx * 2 + panelPaddingH + cellMarginPx * 4
 
-        val buttonRect = Rect()
-        val hasMeasuredButton = binding.chromeMoreBtn.width > 0 && binding.chromeMoreBtn.height > 0
-        if (hasMeasuredButton) {
-            binding.chromeRoot.offsetDescendantRectToMyCoords(binding.chromeMoreBtn, buttonRect)
-        }
         val horizontalMarginPx = res.getDimensionPixelSize(R.dimen.cb_hud_horizontal_margin)
         val fallbackRightX = viewportWidthPx - safeRightPx - horizontalMarginPx
         val anchorRightX = if (hasMeasuredButton) buttonRect.right else fallbackRightX

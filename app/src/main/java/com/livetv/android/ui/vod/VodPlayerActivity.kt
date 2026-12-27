@@ -724,7 +724,7 @@ class VodPlayerActivity : AppCompatActivity() {
             )
             val density = resources.displayMetrics.density
             val compactHorizontal = (16f * density).toInt()
-            val compactBottomBarTopMargin = (-6f * density).toInt()
+            val compactBottomBarTopMargin = (-10f * density).toInt()
             binding.universalLoadingOverlay.setSafeAreaInsets(
                 safe.left,
                 safe.bottom,
@@ -1070,6 +1070,7 @@ class VodPlayerActivity : AppCompatActivity() {
         val capsuleLabel = VodDrawerChunkPolicy.formatTopCapsuleLabel(
             episodeTitle = episodeTitle,
             episodeCount = ordered.size,
+            episodeNumber = (currentIndex + 1).takeIf { currentIndex >= 0 },
         )
         chrome.setVodDrawerEntry(capsuleLabel != null, capsuleLabel.orEmpty())
 
