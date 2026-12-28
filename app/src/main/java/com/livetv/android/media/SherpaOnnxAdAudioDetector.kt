@@ -111,6 +111,20 @@ class SherpaOnnxAdAudioDetector(
                     degradeSilently()
                     return
                 }
+                val tokensTxt = readAssetText(TOKENS_FILE)
+                val keywordsTxt = readAssetText(KEYWORDS_FILE)
+                when (val validation = AdKwsKeywordsValidator.validate(tokensTxt, keywordsTxt)) {
+                    AdKwsKeywordsValidator.Result.Accepted -> Unit
+                    is AdKwsKeywordsValidator.Result.Rejected -> {
+                        logSink.e(LogTag.AD_KWS) {
+                            "ad_kws keywords validation failed line=${validation.lineNumber} " +
+                                "token=${validation.token ?: "<blank>"} reason=${validation.reason}, " +
+                                "degrading silently to disabled"
+                        }
+                        degradeSilently()
+                        return
+                    }
+                }
                 val config = KeywordSpotterConfig(
                     featConfig = FeatureConfig(sampleRate = SAMPLE_RATE_16K, featureDim = 80),
                     modelConfig = OnlineModelConfig(
@@ -138,6 +152,11 @@ class SherpaOnnxAdAudioDetector(
             }
         }
     }
+
+    private fun readAssetText(fileName: String): String =
+        appContext.assets.open("$ASSET_DIR/$fileName")
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
 
     private fun degradeSilently() {
         synchronized(nativeLock) {

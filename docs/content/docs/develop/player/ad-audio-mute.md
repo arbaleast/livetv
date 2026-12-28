@@ -30,6 +30,8 @@ params:
 
 检测器采用延迟初始化，仅在首次有 PCM 输入时创建 `sherpa-onnx` 关键词唤醒实例，读取 `assets/ad_kws/` 下 5 个必需文件：`encoder.onnx`、`decoder.onnx`、`joiner.onnx`、`tokens.txt`、`keywords.txt`。模型配置为 `FeatureConfig(sampleRate = 16_000, featureDim = 80)`、`numThreads = 2`、`keywordsScore = 1.5f`、`keywordsThreshold = 0.25f`。
 
+初始化原生实例前，检测器会读取 `tokens.txt` 与 `keywords.txt`，并用纯 Kotlin 校验器按原生解析语义逐行校验。`keywords.txt` 禁止空行与 `#` 注释行；任一 token 非法或某行缺少命中 `tokens.txt` 的音素时，检测器记录错误并直接降级为关闭，不进入 `KeywordSpotter` 构造流程。
+
 任一声库加载失败、模型文件缺失或推理抛异常时，检测器置 `degraded` 并释放 stream / spotter，静默降级为关闭（fail-closed），不崩溃也不阻塞播放。命中词来自 A 级强词集合（如“立即下单”“拨打热线”“限时秒杀”）时打 `STRONG_SCORE = 0.90f`，其余弱词打 `WEAK_SCORE = 0.60f`；单次推理耗时超过 `SLOW_INFERENCE_MS = 30 ms` 时只记录慢推理告警，不改变静音裁决。
 
 ## 3. 静音状态机与音量执行

@@ -246,6 +246,7 @@ class TvThemeGuardTest {
             "${mediaRoot}Anime4kTargetKey.kt",
             "${mediaRoot}CasGlEffect.kt",
             "${mediaRoot}AdAudioTapProcessor.kt",
+            "${mediaRoot}AdKwsKeywordsValidator.kt",
             "${mediaRoot}SherpaOnnxAdAudioDetector.kt",
             // Step 3a VodMediaCache 基础设施
             "${mediaRoot}MetadataSanitizingCache.kt",
