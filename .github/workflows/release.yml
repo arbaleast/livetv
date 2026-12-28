@@ -287,6 +287,7 @@ jobs:
           METADATA_FILE="$APK_DIR/output-metadata.json"
           RELEASE_APK="release-assets/livetv-${TAG_NAME}-release.apk"
           MANIFEST_FILE="release-assets/update.json"
+          RELEASE_NOTES_UPDATE="release-notes/${TAG_NAME}.update.txt"
 
           if [ ! -f "$RELEASE_APK" ]; then
             echo "::error::Staged release APK not found at $RELEASE_APK"
@@ -337,13 +338,48 @@ jobs:
             "https://ghfast.top/" + apkUrl,
             "https://ghproxy.net/" + apkUrl,
           ];
+          const updateNotesFile = process.argv[7];
+          const changelog = [];
+          if (fs.existsSync(updateNotesFile)) {
+            const raw = fs.readFileSync(updateNotesFile, "utf8").replace(/^\uFEFF/, "");
+            const lines = raw.split(/\r?\n/);
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i].trim();
+              if (!line) continue;
+              const markdownPatterns = [
+                /^#{1,6}\s/,
+                /^(?:[-*+]|\d+\.)\s/,
+                /^```/,
+                /^>\s?/,
+                /!?\[[^\]]*\]\([^)]*\)/,
+                /https?:\/\//i,
+              ];
+              if (markdownPatterns.some((re) => re.test(line))) {
+                console.error(
+                  "::error::Invalid changelog line " + (i + 1) +
+                    " in " + updateNotesFile +
+                    ": Markdown heading, list, link, URL, blockquote, or code fence is not allowed: " +
+                    JSON.stringify(line)
+                );
+                process.exit(1);
+              }
+              changelog.push(line);
+            }
+            if (changelog.length === 0) {
+              console.error("::error::Release notes update file exists but has no non-empty lines: " + updateNotesFile);
+              process.exit(1);
+            }
+            console.log("Release notes update file loaded: " + updateNotesFile + " " + JSON.stringify({ items: changelog.length }));
+          } else {
+            console.log("Release notes update file not found; using empty changelog: " + updateNotesFile);
+          }
           const manifest = {
             schemaVersion: 1,
             versionCode: versionCode,
             versionName: versionName,
             minSdk: Number(process.argv[3]),
             forceUpdate: false,
-            changelog: [],
+            changelog: changelog,
             apkUrl: apkUrl,
             mirrors: mirrors,
             sizeBytes: Number(process.argv[4]),
@@ -366,13 +402,18 @@ jobs:
           if (!Number.isInteger(parsed.sizeBytes) || parsed.sizeBytes <= 0) throw new Error("bad sizeBytes");
           if (!/^[0-9a-f]{64}$/.test(parsed.sha256)) throw new Error("bad sha256");
           if (!Array.isArray(parsed.mirrors) || parsed.mirrors.length !== 3) throw new Error("bad mirrors");
+          if (!Array.isArray(parsed.changelog)) throw new Error("bad changelog");
+          for (const line of parsed.changelog) {
+            if (typeof line !== "string" || line.length === 0) throw new Error("bad changelog line");
+          }
           console.log("Generated " + out + " " + JSON.stringify({
             versionCode: parsed.versionCode,
             versionName: parsed.versionName,
             minSdk: parsed.minSdk,
             sizeBytes: parsed.sizeBytes,
+            changelogItems: parsed.changelog.length,
           }));
-          ' "$METADATA_FILE" "$TAG_NAME" "$MIN_SDK" "$SIZE_BYTES" "$SHA256" "$MANIFEST_FILE"
+          ' "$METADATA_FILE" "$TAG_NAME" "$MIN_SDK" "$SIZE_BYTES" "$SHA256" "$MANIFEST_FILE" "$RELEASE_NOTES_UPDATE"
 
       - name: Sync Manifest to config/update.json
         shell: bash
@@ -416,7 +457,42 @@ jobs:
         if: always()
         run: rm -f "$GITHUB_WORKSPACE/release.keystore"
 
-      - name: Publish GitHub Release
+      - name: Resolve Release Notes
+        id: release_notes
+        shell: bash
+        env:
+          TAG_NAME: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="release-notes/${TAG_NAME}.md"
+          if [ -f "$NOTES_FILE" ] && [ -n "$(tr -d '[:space:]' < "$NOTES_FILE")" ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+            echo "body_path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+            echo "Using custom Release notes from $NOTES_FILE"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+            if [ -f "$NOTES_FILE" ]; then
+              echo "::warning::Release notes file is empty; falling back to generated release notes: $NOTES_FILE"
+            else
+              echo "Release notes file not found; using generated release notes: $NOTES_FILE"
+            fi
+          fi
+
+      - name: Publish GitHub Release with Custom Notes
+        if: steps.release_notes.outputs.has_notes == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          name: LiveTV ${{ steps.release.outputs.tag }}
+          body_path: ${{ steps.release_notes.outputs.body_path }}
+          generate_release_notes: false
+          files: |
+            release-assets/*.apk
+            release-assets/update.json
+            app/build/outputs/apk/release/output-metadata.json
+
+      - name: Publish GitHub Release with Generated Notes
+        if: steps.release_notes.outputs.has_notes != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
