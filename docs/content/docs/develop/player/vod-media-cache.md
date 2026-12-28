@@ -270,6 +270,7 @@ Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，
 ### 11.3 Key 对齐、选轨边界与预取预算
 
 - **7 元组 `VodCacheIdentity` 对齐**：`VodNextEpisodePrefetchPolicy.isSameOriginForPrefetch()` 仅针对同 `siteKey` 与 `providerId` 的下一集构造完整 7 元组 `VodCacheIdentity`（与真正切到下一集播放时 `PlayerManager` 使用的身份完全一致），确保预取写入的缓存 Key 与实播 100% 命中对齐。
+- **重定向后的清单基地址**：预取 HLS 清单时以 `DataSource.getUri()` 返回的最终 URI 作为解析基地址，主清单与后续媒体清单均按各自重定向后的最终 URI 解析相对 variant 与分片地址，不能沿用重定向前的请求地址。
 - **HLS 预取范围**：面对单一 `HlsMediaPlaylist` 或单 variant 主清单时，按顺序预取初始化分片 `initializationSegment`（`EXT-X-MAP`，若存在）及前 `3` 个媒体 `Segment`；面对多码率主清单（`HlsMultivariantPlaylist` 且 `variants.size != 1`）时保守跳过，避免与实播 ABR 选轨不一致造成浪费。
 - **Progressive 预取范围**：MP4 / MKV 等渐进式流仅预取开头 `5 MiB` 媒体字节（含头部元数据与起播片段），不拉取整集。
 

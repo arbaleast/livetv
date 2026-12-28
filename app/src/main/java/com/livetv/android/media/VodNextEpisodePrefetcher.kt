@@ -13,6 +13,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylist
 import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
 import com.livetv.android.domain.vod.VodPreparationToken
 import com.livetv.android.domain.vod.VodControlCancellation
@@ -22,6 +23,7 @@ import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 
@@ -84,6 +86,8 @@ object VodNextEpisodePrefetchPolicy {
 class VodNextEpisodePrefetcher(
     private val hlsSegmentsToPrefetch: Int = VodNextEpisodePrefetchPolicy.DEFAULT_HLS_SEGMENTS_TO_PREFETCH,
     private val progressivePrefetchBytes: Long = VodNextEpisodePrefetchPolicy.DEFAULT_PROGRESSIVE_PREFETCH_BYTES,
+    private val parsePlaylist: (HlsPlaylistParser, Uri, InputStream) -> HlsPlaylist? =
+        { parser, uri, input -> parser.parse(uri, input) },
 ) {
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { runnable ->
@@ -248,14 +252,14 @@ class VodNextEpisodePrefetcher(
     ): Int {
         if (!isUrlSafe(playlistUrl, requireHttps, urlSafetyCheck)) return 0
         val parser = HlsPlaylistParser()
-        val parsed = fetchAndParsePlaylist(token, playlistUrl, upstreamFactory, parser) ?: return 0
+        val parsed = fetchAndParsePlaylist(token, Uri.parse(playlistUrl), upstreamFactory, parser) ?: return 0
         val mediaPlaylist: HlsMediaPlaylist = when (parsed) {
             is HlsMediaPlaylist -> parsed
             is HlsMultivariantPlaylist -> {
                 // 多码率主清单无法保证与实播 ABR 选轨一致，保守跳过；仅单 variant 主清单继续预取。
                 if (parsed.variants.size != 1) return 0
-                val variantUri = parsed.variants[0].url.toString()
-                if (!isUrlSafe(variantUri, requireHttps, urlSafetyCheck)) return 0
+                val variantUri = parsed.variants[0].url
+                if (!isUrlSafe(variantUri.toString(), requireHttps, urlSafetyCheck)) return 0
                 fetchAndParsePlaylist(token, variantUri, upstreamFactory, parser) as? HlsMediaPlaylist ?: return 0
             }
             else -> return 0
@@ -345,18 +349,18 @@ class VodNextEpisodePrefetcher(
         return builder.build()
     }
 
-    private fun fetchAndParsePlaylist(
+    internal fun fetchAndParsePlaylist(
         token: VodPreparationToken,
-        url: String,
+        requestedUri: Uri,
         upstreamFactory: DataSource.Factory,
         parser: HlsPlaylistParser,
-    ): Any? {
+    ): HlsPlaylist? {
         if (token.isCancelled) return null
         val ds = upstreamFactory.createDataSource()
-        val uri = Uri.parse(url)
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8 * 1024)
-        ds.open(DataSpec.Builder().setUri(uri).build())
+        ds.open(DataSpec.Builder().setUri(requestedUri).build())
+        val finalUri = runCatching { ds.uri }.getOrNull() ?: requestedUri
         try {
             while (!token.isCancelled) {
                 val read = ds.read(buf, 0, buf.size)
@@ -367,6 +371,6 @@ class VodNextEpisodePrefetcher(
             runCatching { ds.close() }
         }
         if (token.isCancelled) return null
-        return parser.parse(uri, ByteArrayInputStream(out.toByteArray()))
+        return parsePlaylist(parser, finalUri, ByteArrayInputStream(out.toByteArray()))
     }
 }

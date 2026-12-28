@@ -1,9 +1,19 @@
 package com.livetv.android.media
 
+import android.net.TestUri
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import androidx.media3.exoplayer.hls.playlist.HlsMultivariantPlaylist
+import androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser
+import com.livetv.android.domain.vod.VodPreparationToken
 import com.livetv.android.domain.vod.VodTraceRecorder
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -118,5 +128,65 @@ class VodNextEpisodePrefetcherTest {
         assertEquals(0, VodTraceRecorder.snapshot().single().events.size)
         // 仅验证当前会话在预取未接入 trace 时保持 0 事件污染
         assertEquals(sid, VodTraceRecorder.activeSessionId())
+    }
+
+    @Test
+    fun `playlist parse uses data source uri after redirect as base for master and media playlists`() {
+        val cases = listOf(
+            "https://origin.example.test/start/master.m3u8" to
+                "https://cdn.example.test/redirected/master.m3u8",
+            "https://origin.example.test/start/media.m3u8" to
+                "https://cdn2.example.test/redirected/media.m3u8",
+        )
+        val parsedUris = mutableListOf<String?>()
+        val prefetcher = VodNextEpisodePrefetcher(
+            parsePlaylist = { _, uri, input ->
+                parsedUris.add(uri.toString())
+                input.close()
+                HlsMultivariantPlaylist.EMPTY
+            },
+        )
+
+        cases.forEach { (requestedUrl, finalUrl) ->
+            val requested = TestUri(requestedUrl)
+            val finalUri = TestUri(finalUrl)
+            val result = prefetcher.fetchAndParsePlaylist(
+                token = VodPreparationToken(),
+                requestedUri = requested,
+                upstreamFactory = object : DataSource.Factory {
+                    override fun createDataSource(): DataSource = object : DataSource {
+                        private var opened = false
+                        private var position = 0
+                        private val body = "#EXTM3U\n".toByteArray()
+
+                        override fun addTransferListener(transferListener: TransferListener) = Unit
+
+                        override fun open(dataSpec: DataSpec): Long {
+                            opened = true
+                            position = 0
+                            return body.size.toLong()
+                        }
+
+                        override fun getUri(): Uri? = if (opened) finalUri else null
+
+                        override fun close() {
+                            opened = false
+                        }
+
+                        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                            if (position >= body.size) return C.RESULT_END_OF_INPUT
+                            val count = minOf(length, body.size - position)
+                            System.arraycopy(body, position, buffer, offset, count)
+                            position += count
+                            return count
+                        }
+                    }
+                },
+                parser = HlsPlaylistParser(),
+            )
+
+            assertSame(HlsMultivariantPlaylist.EMPTY, result)
+        }
+        assertEquals(cases.map { it.second }, parsedUris)
     }
 }
