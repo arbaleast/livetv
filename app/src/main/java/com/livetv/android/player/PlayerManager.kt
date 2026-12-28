@@ -1675,8 +1675,9 @@ class PlayerManager(
      *
      * - 显式 MIME：来自会话解析结果（`application/x-mpegURL`），
      *   保证**无 `.m3u8` 后缀且服务端 Content-Type 不规范**的 HLS 也能进入 HLS 解析器；
-     * - Host 白名单：动态会话的专用请求头只允许出现在白名单域名上，
-     *   并阻断跨协议跳转；静态频道保持原有"工厂默认属性"行为，零回归。
+     * - Host 白名单：动态会话的专用请求头按目标 URL 逐跳重新过滤，仅白名单域名保留；
+     *   直播侧 `requireHttps = false` 允许 `*.qing.mgtv.com` 等跨协议明文回源，
+     *   仅在 VOD 等需要严格 HTTPS 的路径阻断协议降级；静态频道保持默认工厂行为，零回归。
      */
     private fun buildMediaSource(url: String, channel: Channel?): MediaSource {
         val session = activeSession

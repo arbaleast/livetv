@@ -18,13 +18,13 @@ flowchart TD
     Manager --> Header["首跳按 Host 白名单过滤请求头"]
     Header --> Hls["ExoPlayer 请求 HLS 清单与分片"]
     Hls -->|"301 / 302 重定向"| Clear["清空旧 DataSpec 全部请求头"]
-    Clear --> Guard["VodRedirectGuard 解析 Location 并复核白名单"]
+    Clear --> Guard["VodRedirectGuard 解析 Location<br/>白名单保留专用头，非白名单剥离专用头后放行"]
     Guard -->|"跳数未达上限"| Header
     Guard -->|"超 5 跳或越界"| Fail["上抛错误，交 RetryPolicy 归一"]
     Hls --> Render["解码出画"]
 ```
 
-`ScopedHeaderDataSourceFactory` 在 MGTV 场景包裹 `DefaultHttpDataSource.Factory` 并禁止跨协议自动跳转；`301` / `302` 由工厂逐跳接管，普通静态 IPTV 源仍沿用允许跨协议跳转的默认工厂。
+`ScopedHeaderDataSourceFactory` 在 MGTV 场景包裹禁止自动跟随的 `HttpDataSource` 工厂并逐跳接管重定向；`301` / `302` 均由外层循环按跳处理，普通静态 IPTV 源仍沿用允许跨协议跳转的默认工厂。
 
 ## 2. 逐跳清头与白名单边界
 
@@ -32,11 +32,11 @@ flowchart TD
 
 `HeaderHostPolicy` 是纯策略类，供所有需要源站专用请求头的播放场景复用，**不是 MGTV 独占**：直播与 MGTV、VOD 都会按各自的允许域名后缀调用它。白名单为空时不限制；白名单非空时按精确域名或子域名后缀匹配（防 `evilmgtv.com` 这类后缀伪造），拦截带 `userinfo` 的 URL，并在 `requireHttps = true` 时只放行 HTTPS。
 
-`ScopedHeaderDataSourceFactory` 最多跟随 `MAX_REDIRECTS = 5` 跳。每一跳先清空旧 `DataSpec` 上的全部请求头，再用 `HeaderHostPolicy.filterHeadersForUrl` 按新目标域名重算：命中白名单才重新附上 `Referer` 等专用请求头，未命中则不带任何旧请求头，避免跨域跳转时泄漏给第三方节点。VOD 分支在跳转前额外执行 HTTPS 与 `VodUrlSafetyPolicy` 校验，由 `VodRedirectGuard.resolve` 统一裁决目标协议与主机。
+`ScopedHeaderDataSourceFactory` 最多跟随 `MAX_REDIRECTS = 5` 跳。每一跳先清空旧 `DataSpec` 上的全部请求头，再用 `HeaderHostPolicy.filterHeadersForUrl` 按新目标域名重算：命中白名单才重新附上 `Referer` 等专用请求头，未命中则剥离全部旧请求头后继续请求，避免跨域跳转时泄漏给第三方节点。VOD 分支在跳转前额外执行 HTTPS 与 `VodUrlSafetyPolicy` 校验，由 `VodRedirectGuard.resolve` 统一裁决目标协议与主机；直播 / MGTV 分支（`requireHttps = false`）不因目标不在 Host 白名单而拒绝跳转：白名单目标保留专用头，非白名单目标剥离专用头后放行。
 
 ### 2.2 明文回源例外
 
-[302 明文回源]({{< relref "/docs/appendix/glossary#term-cleartext-origin" >}})指 `*.qing.mgtv.com`：芒果 CDN 边缘节点把 `https://` 的 `.m3u8` 请求 `302` 到明文 `http://hlsal-*.qing.mgtv.com/...`，强改为 `https://` 会直接返回 `403`。因此 `ScopedHeaderDataSourceFactory` 原样跟随该白名单内的明文跳转目标，并在 `res/xml/network_security_config.xml` 中**仅对 `*.qing.mgtv.com` 放行明文 HTTP**（Debug 构建额外放行本地回环）；其余域名维持全局禁止明文流量。该例外由[Host 白名单与逐跳清头]({{< relref "/docs/appendix/glossary#term-host-allowlist" >}})机制约束，不扩大到其他 CDN 域名。
+[302 明文回源]({{< relref "/docs/appendix/glossary#term-cleartext-origin" >}})指 `*.qing.mgtv.com`：芒果 CDN 边缘节点把 `https://` 的 `.m3u8` 请求 `302` 到明文 `http://hlsal-*.qing.mgtv.com/...`，强改为 `https://` 会直接返回 `403`。直播侧 `requireHttps = false`，重定向策略不因目标为明文或不在 Host 白名单而拒绝跳转；实际明文连接在 `res/xml/network_security_config.xml` 中**仅对 `*.qing.mgtv.com` 放行**（Debug 构建额外放行本地回环），其余域名维持全局禁止明文流量。该例外不改动[Host 白名单与逐跳清头]({{< relref "/docs/appendix/glossary#term-host-allowlist" >}})的专用头过滤规则，也不扩大到其他 CDN 域名。
 
 ## 3. 归口后的测试与真机验证
 

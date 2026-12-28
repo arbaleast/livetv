@@ -34,10 +34,13 @@ aliases: ["/docs/develop/parameters"]
 | 参数 / 规则 | 当前设定值 | 归属类 / 配置文件 | 作用说明 |
 |---|---|---|---|
 | **单源退避重试延迟** | `1500 ms` → `3000 ms`（最多 2 次） | `player/RetryPolicy` | 常规网络波动或 `500/503` 时退避重连，耗尽后切备用源 |
-| **客户端错误快速失败** | `401` / `403` / `429` 跳过退避 | `player/RetryPolicy` + `StreamRefreshCoordinator` | `403` 触发单次重解析续期，第二次 `403` 或首次 `429` 立即快速失败 |
+| **客户端错误快速失败** | `401` / `403` / `429` 跳过退避 | `player/RetryPolicy` + `StreamRefreshCoordinator` | `403` 触发单次重解析续期，第二次 `403` 或首次 `429` 立即快速失败；进入 `Player.STATE_READY` 实际开播后经 `markPlaying()` → `onPlaybackRecovered()` 复位预算 |
 | **VOD 客户端错误快速失败集合** | 派生自 `RetryPolicy.FAST_FAIL_HTTP_STATUSES` 并额外加入 `404` 与 `410` | `player/PlayerManager` 的 `VOD_FAST_FAIL_HTTP_STATUSES` | 仅注入 VOD 会话的 `media/NoRetryOnClientErrorPolicy`，不改写直播默认集合；`404` 与 `410` 不在 Media3 底层退避，首次命中即上抛，交由 `domain/vod/VodSessionController` 记入失败线路后触发单次 `forceRefresh` 重解析或切到下一条线路；直播分支的 `404` 仍走 Media3 退避重试，保持不变 |
 | **VOD 单集会话重解析预算** | `DEFAULT_RESOLVE_BUDGET = 1`（次） | `domain/vod/VodSessionController` | 与直播动态会话的 `403` 单次刷新语义一致：单集会话内 `401` / `403` / `410` 各触发一次重解析，起播恢复后复位预算 |
-| **流地址临期主动刷新窗口** | `< 60 秒` | `domain/stream/StreamRefreshCoordinator` | 距过期不足 60 秒时起播前主动重拿签名流地址 |
+| **流地址临期主动刷新窗口** | `< 60 秒` | `domain/stream/StreamRefreshCoordinator` | 距过期不足 60 秒时在播放准备阶段由 `prepareForPlayback()` 主动重拿签名流地址，无后台轮询 |
+| **MGTV 动态地址 TTL 兜底与上限** | 缺失或 `<= 0` 时 `60 秒`；上限 `7 天` | `data/mgtv/MgtvStreamResolver` | `urlExpireDuration` 换算 `expiresAtMs` 时的兜底与封顶 |
+| **MGTV 播放源接口超时与响应上限** | 连接 `5 秒`、读取 `8 秒`；响应体 `2 MB` | `data/mgtv/MgtvHttpClient` | 单次播放源接口请求的快速失败边界 |
+| **MGTV 403 换节点请求上限** | 单次 `resolve` 至多 `2` 次 HTTP 请求 | `data/mgtv/MgtvStreamResolver` | 首次带回上次 `npuk`；命中同一失败 Host 且新 `npuk` 变化时再追跳 1 次 |
 | **HTTP 跳转最大跳数** | `MAX_REDIRECTS = 5` | `media/ScopedHeaderDataSourceFactory` | 每一跳清空旧请求头并按 `HeaderHostPolicy` 白名单重算 |
 | **明文 HTTP 放行白名单** | 仅 `*.qing.mgtv.com` | `res/xml/network_security_config.xml` | 兼容芒果 CDN 边缘 `302` 明文回源；Debug 构建额外放行本地回环 |
 | **广告静音自动恢复静默时长** | `8000 ms`（8 秒） | `player/AdMuteStateMachine` | 自动静音后连续 8 秒未再检出广告词即恢复原音量 |

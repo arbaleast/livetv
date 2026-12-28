@@ -42,7 +42,7 @@ fun interface MgtvSourceFetcher {
  *
  * 职责：
  * - 通过注入的 [MgtvSourceFetcher] 获取 `/v1/live/source` 响应；
- * - 调用 [MgtvJsonParser] 与 [MgtvSourceSelector] 执行白盒筛选（仅放行 HTTPS `.m3u8` + `isp2p=0` + `hdcp=0`）；
+ * - 调用 [MgtvJsonParser] 与 [MgtvSourceSelector] 执行白盒筛选（放行非 DRM、`.m3u8`、`effectiveHdcp == 0` 且合法 HTTPS 源，不过滤 `isp2p`）；
  * - 使用可注入 [Clock] 计算动态地址过期时间戳 `expiresAtMs`；
  * - 输出带 Host 白名单隔离（`mgtv.com`）的通用 [ResolvedStream]，与 `PlayerManager` 完全解耦。
  */
@@ -162,7 +162,7 @@ class MgtvStreamResolver(
         val selected = MgtvSourceSelector.selectBestSource(parsed, preferredDefinition)
             ?: return StreamResolveResult.Failure(
                 error = StreamResolveError.UNSUPPORTED_SOURCE,
-                message = "no eligible non-P2P/non-HDCP HTTPS .m3u8 source available",
+                message = "no eligible non-DRM/non-HDCP HTTPS .m3u8 source available",
             )
         val selectedIndex = parsed.sources.indexOfFirst { it === selected }
         logSink.d(LogTag.MGTV) {

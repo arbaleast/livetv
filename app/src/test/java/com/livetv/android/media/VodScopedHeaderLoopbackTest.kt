@@ -107,6 +107,7 @@ class VodScopedHeaderLoopbackTest {
         allowedHostSuffixes: Set<String>,
         requireHttps: Boolean,
         safetyCheck: ((String) -> Boolean)? = null,
+        headers: Map<String, String> = scopedHeaders,
     ): Int {
         var currentUrl = startUrl
         var hops = 0
@@ -119,7 +120,7 @@ class VodScopedHeaderLoopbackTest {
             }
             val scoped = ScopedHeaderRedirectPolicy.requestHeadersForHop(
                 url = currentUrl,
-                headers = scopedHeaders,
+                headers = headers,
                 allowedHostSuffixes = allowedHostSuffixes,
                 requireHttps = requireHttps,
             )
@@ -248,6 +249,87 @@ class VodScopedHeaderLoopbackTest {
 
         assertTrue("loop must fail with too many redirects", threw)
         assertEquals(MAX_REDIRECTS + 1, requestCount.get())
+    }
+
+    @Test
+    fun `mgtv live allows whitelisted cleartext redirect and carries scoped headers`() {
+        val mgtvHeaders = mapOf(
+            "Origin" to "https://www.mgtv.com",
+            "Referer" to "https://www.mgtv.com/",
+        )
+        val cleartextTarget = ScopedHeaderRedirectPolicy.nextRedirectUrl(
+            baseUrl = "https://padal.qing.mgtv.com/live.m3u8",
+            location = "http://hlsal-1.qing.mgtv.com/live.m3u8",
+            responseCode = 302,
+            requireHttps = false,
+            urlSafetyCheck = null,
+            allowedHostSuffixes = setOf("mgtv.com"),
+        )
+        assertEquals("http://hlsal-1.qing.mgtv.com/live.m3u8", cleartextTarget)
+        val target = cleartextTarget ?: throw AssertionError("cleartext redirect must be allowed")
+
+        assertEquals(
+            mgtvHeaders,
+            ScopedHeaderRedirectPolicy.requestHeadersForHop(
+                url = target,
+                headers = mgtvHeaders,
+                allowedHostSuffixes = setOf("mgtv.com"),
+                requireHttps = false,
+            ),
+        )
+
+        // 回环模拟明文回源：白名单内的 HTTP 目标保留专用请求头。
+        val status = fetch(
+            startUrl = "http://127.0.0.1:$port/http-start",
+            allowedHostSuffixes = setOf("127.0.0.1"),
+            requireHttps = false,
+            headers = mgtvHeaders,
+        )
+        assertEquals(200, status)
+        val secondHop = receivedHeaders.getValue("/http-hop")
+        assertEquals("https://www.mgtv.com/", secondHop["referer"])
+    }
+
+    @Test
+    fun `mgtv live allows non whitelist redirect and strips scoped headers`() {
+        val mgtvHeaders = mapOf(
+            "Origin" to "https://www.mgtv.com",
+            "Referer" to "https://www.mgtv.com/",
+        )
+        val nonWhitelistTarget = ScopedHeaderRedirectPolicy.nextRedirectUrl(
+            baseUrl = "https://padal.qing.mgtv.com/live.m3u8",
+            location = "https://cdn.thirdparty.invalid/live.m3u8",
+            responseCode = 302,
+            requireHttps = false,
+            urlSafetyCheck = null,
+            allowedHostSuffixes = setOf("mgtv.com"),
+        )
+        assertEquals("https://cdn.thirdparty.invalid/live.m3u8", nonWhitelistTarget)
+        val target = nonWhitelistTarget ?: throw AssertionError("live redirect must be allowed")
+        assertTrue(
+            ScopedHeaderRedirectPolicy.requestHeadersForHop(
+                url = target,
+                headers = mgtvHeaders,
+                allowedHostSuffixes = setOf("mgtv.com"),
+                requireHttps = false,
+            ).isEmpty(),
+        )
+
+        val status = fetch(
+            startUrl = "http://127.0.0.1:$port/non-whitelist-start",
+            allowedHostSuffixes = setOf("127.0.0.1"),
+            requireHttps = false,
+            headers = mgtvHeaders,
+        )
+        assertEquals(200, status)
+        assertEquals(
+            "https://www.mgtv.com/",
+            receivedHeaders.getValue("/non-whitelist-start")["referer"],
+        )
+        val secondHop = receivedHeaders.getValue("/non-whitelist-hop")
+        assertNull(secondHop["referer"])
+        assertNull(secondHop["origin"])
+        assertNull(secondHop["x-scoped-token"])
     }
 
     private companion object {

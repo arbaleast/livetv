@@ -23,8 +23,8 @@ data class MgtvCategory(
 /**
  * MGTV 播放源候选条目（对应 `/v1/live/source` 响应的 `data.sources[]`）。
  *
- * `isP2p` 与 `hdcp` 预留了未来 P2P / DRM 扩展边界，但第一阶段白盒筛选严格仅放行
- * `format == ".m3u8"`、`isP2p == 0`、`hdcp == 0` 且合法 `https://` 的标准 HLS 源。
+ * 白盒筛选由 `MgtvSourceSelector` 执行：放行非 DRM、`.m3u8`、`effectiveHdcp == 0`
+ * 且合法 `https://` 的标准 HLS 源；`isP2p` 仅作字段保留，不作为过滤条件。
  */
 data class MgtvSourceItem(
     val url: String,

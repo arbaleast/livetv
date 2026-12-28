@@ -6,9 +6,9 @@ import java.net.URLEncoder
  * MGTV 公开接口端点与查询参数构造（纯 Kotlin，**不含任何凭据**）。
  *
  * 参数分两类：
- * - **公开静态参数**：来自网页端公开配置，可直接使用（频道目录接口全量公开）；
- * - **动态授权参数**：`sign` / `did` / `deviceId` 等由官方客户端私钥签发，
- *   只能由外部合规授权方注入，**本项目绝不计算、猜测或伪造**。
+ * - **公开静态参数**：来自网页端公开配置（频道目录接口全量公开）；
+ * - **动态请求参数**：由本地 [MgtvSigner] 计算公开 MD5 参数校验串 `sign`，
+ *   并由 [SharedPrefsMgtvDeviceId] 生成匿名设备标识 `did` / `deviceId`，不携带任何用户凭据或 Cookie。
  */
 object MgtvEndpoints {
 
