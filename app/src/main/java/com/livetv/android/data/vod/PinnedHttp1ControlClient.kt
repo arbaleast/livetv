@@ -365,7 +365,6 @@ class PinnedHttp1ControlClient(
         host.contains("ikanbot") -> "ikanbot"
         host.contains("ncat22") -> "ncat22"
         host.contains("xingfan") -> "xingfan"
-        host.contains("pomo") -> "pomo"
         host.contains("themoviedb") -> "tmdb_api"
         host.contains("tmdb") -> "tmdb_proxy"
         host.isBlank() -> "unknown"

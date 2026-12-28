@@ -86,18 +86,17 @@ class JisuzhuijuWiringTest {
     }
 
     @Test
-    fun `builtin registration keeps jisuzhuiju after xifang before pomo`() {
-        val expected = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "pomo")
+    fun `builtin registration keeps jisuzhuiju after xifang`() {
+        val expected = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju")
         assertEquals(expected, VodBuiltinSitePlugins.all.map { it.siteKey })
         assertEquals(expected, vodSiteRegistrations().map { it.profile.siteKey })
         assertTrue(vodPolicyRegistry().parserVersions.contains(JisuzhuijuSiteProfile.PARSER_VERSION))
     }
 
     @Test
-    fun `production gate enables jisuzhuiju with five priority sites and keeps pomo closed`() {
+    fun `production gate enables jisuzhuiju with five priority sites`() {
         assertTrue(VodHostWiring.productionSiteGate.isEnabled("jisuzhuiju"))
         assertTrue(VodHostWiring.productionSiteGate.isEnabled("xifang"))
-        assertFalse(VodHostWiring.productionSiteGate.isEnabled("pomo"))
         assertEquals(
             listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
             VodHostWiring.enabledSiteKeys().toList(),

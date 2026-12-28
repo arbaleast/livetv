@@ -14,7 +14,7 @@ class VodOneShotManifestHandoffTest {
         generation: Long = 1L,
         sessionKey: String = "session-a",
         manifest: String = "#EXTM3U\n#EXT-X-VERSION:6\n",
-        finalUrl: String = "https://cdn.pomo-fixture.example/final/list.m3u8",
+        finalUrl: String = "https://cdn.vod-fixture.example/final/list.m3u8",
         expiresAtMs: Long = 1_000L,
     ): VodOneShotManifestEntry = VodOneShotManifestEntry(
         siteKey = siteKey,
@@ -29,12 +29,12 @@ class VodOneShotManifestHandoffTest {
     fun `take consumes once and preserves the final redirected playlist url`() {
         var now = 0L
         val handoff = VodOneShotManifestHandoff(clockMs = { now })
-        assertTrue(handoff.put(entry(finalUrl = "https://cdn.pomo-fixture.example/final/list.m3u8?token=one-shot")))
+        assertTrue(handoff.put(entry(finalUrl = "https://cdn.vod-fixture.example/final/list.m3u8?token=one-shot")))
         assertEquals(1, handoff.size())
 
         val first = handoff.take(1L, "session-a", nowMs = 100L)
         assertNotNull(first)
-        assertEquals("https://cdn.pomo-fixture.example/final/list.m3u8?token=one-shot", first?.finalPlaylistUrl)
+        assertEquals("https://cdn.vod-fixture.example/final/list.m3u8?token=one-shot", first?.finalPlaylistUrl)
         assertEquals("#EXTM3U\n#EXT-X-VERSION:6\n", first?.manifestText)
         assertNull(handoff.take(1L, "session-a", nowMs = 100L))
         assertEquals(0, handoff.size())
@@ -62,7 +62,7 @@ class VodOneShotManifestHandoffTest {
     fun `unsafe final playlist url is rejected before storage`() {
         val handoff = VodOneShotManifestHandoff(clockMs = { 0L })
 
-        assertFalse(handoff.put(entry(finalUrl = "http://cdn.pomo-fixture.example/final/list.m3u8")))
+        assertFalse(handoff.put(entry(finalUrl = "http://cdn.vod-fixture.example/final/list.m3u8")))
         assertFalse(handoff.put(entry(finalUrl = "https://127.0.0.1/final/list.m3u8")))
         assertEquals(0, handoff.size())
     }

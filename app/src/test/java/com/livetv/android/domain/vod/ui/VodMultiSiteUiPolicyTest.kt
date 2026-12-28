@@ -2,7 +2,7 @@ package com.livetv.android.domain.vod.ui
 
 import com.livetv.android.data.vod.IkanbotSiteProfile
 import com.livetv.android.data.vod.Ncat22SiteProfile
-import com.livetv.android.data.vod.PomoSiteProfile
+import com.livetv.android.data.vod.xifang.XifangSiteProfile
 import com.livetv.android.data.vod.XingfanSiteProfile
 import com.livetv.android.domain.vod.VodAsyncSourcesState
 import com.livetv.android.domain.vod.VodEpisode
@@ -32,7 +32,7 @@ class VodMultiSiteUiPolicyTest {
             "xingfan" -> XingfanSiteProfile.profile()
             "ikanbot" -> IkanbotSiteProfile.profile()
             "ncat22" -> Ncat22SiteProfile.profile()
-            "pomo" -> PomoSiteProfile.profile()
+            "xifang" -> XifangSiteProfile.profile()
             else -> error("unexpected test site: $siteKey")
         },
         endpoint = VodSiteEndpointConfig(baseUrl = "https://fixture.invalid"),
@@ -66,18 +66,18 @@ class VodMultiSiteUiPolicyTest {
     @Test
     fun `primary catalog prefers xingfan and only capable sites enter search`() {
         val enabled = listOf(
-            registration("pomo", VodSiteCapabilities(categories = true, search = true, paging = false)),
+            registration("xifang", VodSiteCapabilities(categories = true, search = true, paging = false)),
             registration("xingfan", VodSiteCapabilities(categories = true, paging = true)),
             registration("ikanbot", VodSiteCapabilities(search = true)),
             registration("ncat22", VodSiteCapabilities(categories = true, search = true)),
         )
         assertEquals("xingfan", VodMultiSiteUiPolicy.primaryCatalogSite(enabled)?.siteKey)
         assertEquals(
-            listOf("pomo", "ikanbot", "ncat22"),
+            listOf("xifang", "ikanbot", "ncat22"),
             VodMultiSiteUiPolicy.searchSiteKeys(enabled),
         )
         assertTrue(VodMultiSiteUiPolicy.pagingEnabled(enabled, "xingfan"))
-        assertFalse(VodMultiSiteUiPolicy.pagingEnabled(enabled, "pomo"))
+        assertFalse(VodMultiSiteUiPolicy.pagingEnabled(enabled, "xifang"))
     }
 
     @Test
@@ -86,9 +86,9 @@ class VodMultiSiteUiPolicyTest {
             work("xingfan", "a", "同一部作品", 2024),
             work("ncat22", "b", "同一部作品", 2024),
             work("ikanbot", "c", "另一部作品", 2023),
-            work("pomo", "d", "另一部作品", 2023),
+            work("xifang", "d", "另一部作品", 2023),
         )
-        val merged = VodMultiSiteUiPolicy.mergeSearchWorks(works, listOf("xingfan", "ncat22", "ikanbot", "pomo"))
+        val merged = VodMultiSiteUiPolicy.mergeSearchWorks(works, listOf("xingfan", "ncat22", "ikanbot", "xifang"))
         val exact = merged.works.single { it.workId == "a" }
         assertEquals("多站可播", exact.badgeText)
         assertEquals(2, merged.works.size)

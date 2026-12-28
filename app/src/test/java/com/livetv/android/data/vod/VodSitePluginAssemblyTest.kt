@@ -171,31 +171,32 @@ class VodSitePluginAssemblyTest {
     }
 
     @Test
-    fun `3 disabled pomo never triggers createRuntime and returns controlled unsupported result`() {
-        val pomoSpy = FakeSitePlugin(PomoSiteProfile.SITE_KEY)
+    fun `3 disabled site never triggers createRuntime and returns controlled unsupported result`() {
+        val disabledKey = "disabled-site"
+        val disabledSpy = FakeSitePlugin(disabledKey)
         val ikanbotSpy = FakeSitePlugin(IkanbotSiteProfile.SITE_KEY)
         val assembly = VodSitePluginAssembly.build(
-            plugins = listOf(ikanbotSpy, pomoSpy),
+            plugins = listOf(ikanbotSpy, disabledSpy),
             gate = VodSiteGate { it == IkanbotSiteProfile.SITE_KEY },
             deps = VodSitePluginDependencies(httpFetcher = FakeControlFetcher()),
         )
 
-        assertFalse(assembly.siteRegistry.isEnabled(PomoSiteProfile.SITE_KEY))
-        assertNull(assembly.catalogLoaderFor(PomoSiteProfile.SITE_KEY))
-        assertNull(assembly.sourceAdapterFor(PomoSiteProfile.SITE_KEY))
-        assertEquals(0, pomoSpy.createCount.get())
+        assertFalse(assembly.siteRegistry.isEnabled(disabledKey))
+        assertNull(assembly.catalogLoaderFor(disabledKey))
+        assertNull(assembly.sourceAdapterFor(disabledKey))
+        assertEquals(0, disabledSpy.createCount.get())
 
         // 生产宿主 VodHostWiring 验证
-        assertFalse(VodHostWiring.siteRegistry.isEnabled(PomoSiteProfile.SITE_KEY))
-        assertNull(VodHostWiring.catalogLoader(PomoSiteProfile.SITE_KEY))
-        val pomoRef = VodEpisodeRef(
-            siteKey = PomoSiteProfile.SITE_KEY,
+        assertFalse(VodHostWiring.siteRegistry.isEnabled(disabledKey))
+        assertNull(VodHostWiring.catalogLoader(disabledKey))
+        val disabledRef = VodEpisodeRef(
+            siteKey = disabledKey,
             workId = "1",
             sourceId = "s1",
             episodeId = "1",
             playPageUrl = null,
         )
-        val result = VodHostWiring.resolverFor(PomoSiteProfile.SITE_KEY).resolve(pomoRef)
+        val result = VodHostWiring.resolverFor(disabledKey).resolve(disabledRef)
         assertTrue(result is VodResolveResult.Failure)
         assertEquals(StreamResolveError.UNSUPPORTED_SOURCE, (result as VodResolveResult.Failure).error)
     }

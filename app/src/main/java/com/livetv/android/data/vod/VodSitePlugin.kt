@@ -9,7 +9,7 @@ import com.livetv.android.domain.vod.VodSourceAdapter
  * 站点插件构建期注入的纯 JVM 依赖。
  *
  * 严禁暴露具体客户端类（如 `PinnedHttp1ControlClient`）、Android `Context` 或站点专属类型；
- * 站点专属测试接缝（如 `PomoSecondaryScheduler`）保留在对应 `*SitePlugin` 构造默认参数上。
+ * 站点专属测试接缝保留在对应 `*SitePlugin` 构造默认参数上。
  */
 data class VodSitePluginDependencies(
     val httpFetcher: VodControlHttpFetcher = PinnedHttp1ControlClient(),
@@ -21,8 +21,8 @@ data class VodSitePluginDependencies(
  *
  * 契约要求：
  * 1. **线程安全与并发重入**：内部实现必须支持多线程并发访问（允许锁保护的 `MutableMap`、
- *    `ConcurrentHashMap`、原子引用或不可变快照，保留 Pomo 既有同步模型）。
- * 2. **有界内存**：内部缓存与内存索引（如 ikanbot 解析缓存、pomo `fengbao` 内存索引）
+ *    `ConcurrentHashMap`、原子引用或不可变快照）。
+ * 2. **有界内存**：内部缓存与内存索引（如 ikanbot 解析缓存、站点内存索引）
  *    必须有明确的容量上限或 TTL 上限，避免进程长驻无限增长。
  * 3. **轻量纯内存构造**：`VodSitePlugin.createRuntime()` 严禁执行任何网络/磁盘 IO，
  *    也严禁递归回调 [VodSitePluginAssembly]。

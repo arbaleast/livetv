@@ -245,14 +245,14 @@ class VodCrossSiteMatcherTest {
 
     @Test
     fun `cache key length prefix avoids delimiter collisions and includes policy stamp`() {
-        val base = VodCrossSiteMatcher.cacheKey("pomo", "work-1", "v1")
-        assertEquals(base, VodCrossSiteMatcher.cacheKey("pomo", "work-1", "v1"))
-        assertNotEquals(base, VodCrossSiteMatcher.cacheKey("pomo", "work-1", "v2"))
-        assertNotEquals(base, VodCrossSiteMatcher.cacheKey("pomo", "work-2", "v1"))
+        val base = VodCrossSiteMatcher.cacheKey("source-a", "work-1", "v1")
+        assertEquals(base, VodCrossSiteMatcher.cacheKey("source-a", "work-1", "v1"))
+        assertNotEquals(base, VodCrossSiteMatcher.cacheKey("source-a", "work-1", "v2"))
+        assertNotEquals(base, VodCrossSiteMatcher.cacheKey("source-a", "work-2", "v1"))
         assertNotEquals(base, VodCrossSiteMatcher.cacheKey("other", "work-1", "v1"))
         assertNotEquals(
-            VodCrossSiteMatcher.cacheKey("pomo", "a|b", "c"),
-            VodCrossSiteMatcher.cacheKey("pomo", "a", "b|c"),
+            VodCrossSiteMatcher.cacheKey("source-a", "a|b", "c"),
+            VodCrossSiteMatcher.cacheKey("source-a", "a", "b|c"),
         )
     }
 

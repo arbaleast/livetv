@@ -16,16 +16,14 @@ class A0D2bRegistryTest {
         XingfanSiteProfile.createRegistration(),
         IkanbotSiteProfile.createRegistration(),
         Ncat22SiteProfile.createRegistration(),
-        PomoSiteProfile.createRegistration(),
     )
 
     private val validatorRegistry = XingfanSiteProfile.registry()
         .merge(IkanbotSiteProfile.registry())
         .merge(Ncat22SiteProfile.registry())
-        .merge(PomoSiteProfile.registry())
 
     @Test
-    fun `all four site registrations pass the combined validator`() {
+    fun `all three site registrations pass the combined validator`() {
         registry.forEach { registration ->
             assertEquals(
                 VodSiteProfileValidator.Result.Accepted,
@@ -43,17 +41,16 @@ class A0D2bRegistryTest {
     }
 
     @Test
-    fun `production closed gate enables no new site but test gate enables all four`() {
+    fun `production closed gate enables no new site but test gate enables all three`() {
         val closed = VodSiteRegistry.build(registrations, validatorRegistry, VodSiteGate.Closed)
         assertTrue(closed.enabledSites.isEmpty())
-        assertFalse(closed.isEnabled("pomo"))
+        assertFalse(closed.isEnabled("xingfan"))
 
         val enabled = VodSiteRegistry.build(registrations, validatorRegistry, VodSiteGate { true })
-        assertEquals(4, enabled.enabledSites.size)
+        assertEquals(3, enabled.enabledSites.size)
         assertTrue(enabled.isEnabled("xingfan"))
         assertTrue(enabled.isEnabled("ikanbot"))
         assertTrue(enabled.isEnabled("ncat22"))
-        assertTrue(enabled.isEnabled("pomo"))
     }
 
     private val registry: List<VodSiteProfile>

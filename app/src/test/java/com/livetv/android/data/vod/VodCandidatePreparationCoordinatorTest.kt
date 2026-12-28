@@ -88,12 +88,12 @@ class VodCandidatePreparationCoordinatorTest {
     }
 
     private val ref = VodEpisodeRef(
-        siteKey = "pomo",
+        siteKey = "site-a",
         workId = "1001",
         sourceId = "source-1",
         episodeId = "episode-1",
         playPageUrl = null,
-        providerId = "fengbao",
+        providerId = "provider-a",
     )
 
     private fun session(
@@ -103,7 +103,7 @@ class VodCandidatePreparationCoordinatorTest {
         episodeRef = ref,
         candidates = listOf(
             VodLineCandidate(
-                url = "https://media.pomo-fixture.example/$providerId/stream.m3u8",
+                url = "https://media.vod-fixture.example/$providerId/stream.m3u8",
                 priority = 0,
                 headers = emptyMap(),
                 allowedHeaderHosts = emptySet(),
@@ -119,11 +119,11 @@ class VodCandidatePreparationCoordinatorTest {
         providerId: String,
         matchStatus: VodMatchStatus = VodMatchStatus.EXACT_MATCH,
         availability: VodSourceAvailability = VodSourceAvailability.AVAILABLE,
-        mediaUrl: String = "https://media.pomo-fixture.example/$providerId/stream.m3u8",
+        mediaUrl: String = "https://media.vod-fixture.example/$providerId/stream.m3u8",
         circuitOpen: Boolean = false,
         error: VodSiteError? = null,
     ): VodAutoSourceCandidate = VodAutoSourceCandidate(
-        siteKey = "pomo",
+        siteKey = "site-a",
         providerId = providerId,
         sourceId = providerId,
         mediaUrl = mediaUrl,
@@ -140,7 +140,7 @@ class VodCandidatePreparationCoordinatorTest {
         height: Int = 1080,
         successes: Int = 3,
     ) {
-        val key = VodQualityKey("pomo", providerId)
+        val key = VodQualityKey("site-a", providerId)
         repeat(successes) {
             store.record(
                 VodQualityObservation(
@@ -252,7 +252,7 @@ class VodCandidatePreparationCoordinatorTest {
         preparer.results["p1"] = VodPreparationResult(
             session = session("p1"),
             manifestText = "#EXTM3U\n#EXTINF:4,\nseg.ts\n",
-            finalPlaylistUrl = "https://cdn.pomo-fixture.example/final/list.m3u8",
+            finalPlaylistUrl = "https://cdn.vod-fixture.example/final/list.m3u8",
         )
         val scheduler = ManualScheduler()
         val store = InMemoryVodSourceQualityStore(clockMs = { now })
@@ -279,7 +279,7 @@ class VodCandidatePreparationCoordinatorTest {
         val sessionKey = com.livetv.android.domain.vod.VodKeys.sessionKey(ref, "p1", "policy-1")
         val first = handoff.take(0L, sessionKey, nowMs = 10L)
         assertNotNull(first)
-        assertEquals("https://cdn.pomo-fixture.example/final/list.m3u8", first?.finalPlaylistUrl)
+        assertEquals("https://cdn.vod-fixture.example/final/list.m3u8", first?.finalPlaylistUrl)
         assertNull(handoff.take(0L, sessionKey, nowMs = 10L))
     }
 
@@ -406,7 +406,7 @@ class VodCandidatePreparationCoordinatorTest {
         preparer.results["p1"] = VodPreparationResult(
             session = session("p1"),
             manifestText = "#EXTM3U\n",
-            finalPlaylistUrl = "https://cdn.pomo-fixture.example/final/list.m3u8",
+            finalPlaylistUrl = "https://cdn.vod-fixture.example/final/list.m3u8",
             resolveLatencyMs = 120L,
             playlistLatencyMs = 40L,
         )
@@ -416,7 +416,7 @@ class VodCandidatePreparationCoordinatorTest {
         coordinator.start(ref, listOf(candidate("p1")), "policy-1") { }
         scheduler.runExecution(0)
 
-        val stats = requireNotNull(store.get(VodQualityKey("pomo", "p1")))
+        val stats = requireNotNull(store.get(VodQualityKey("site-a", "p1")))
         assertEquals(120L, stats.resolveLatencyMs)
         assertEquals(40L, stats.playlistLatencyMs)
         assertNull(stats.ttffMs)
@@ -446,16 +446,16 @@ class VodCandidatePreparationCoordinatorTest {
         )
         val outcomes = mutableListOf<VodPreparationOutcome>()
         coordinator.start(ref, listOf(candidate("p1")), "policy-1") { outcomes += it }
-        tracker.invalidateSite("pomo")
+        tracker.invalidateSite("site-a")
         val newSessionKey = com.livetv.android.domain.vod.VodKeys.sessionKey(ref, "new", "policy-2")
         assertTrue(
             handoff.put(
                 VodOneShotManifestEntry(
-                    siteKey = "pomo",
+                    siteKey = "site-a",
                     generation = 1L,
                     sessionKey = newSessionKey,
                     manifestText = "#EXTM3U\n",
-                    finalPlaylistUrl = "https://cdn.pomo-fixture.example/final/new.m3u8",
+                    finalPlaylistUrl = "https://cdn.vod-fixture.example/final/new.m3u8",
                     expiresAtMs = 10_000L,
                 ),
             ),
@@ -502,15 +502,15 @@ class VodCandidatePreparationCoordinatorTest {
         )
         val outcomes = mutableListOf<VodPreparationOutcome>()
         val handle = coordinator.start(ref, listOf(candidate("p1")), "policy-1") { outcomes += it }
-        tracker.invalidateSite("pomo")
+        tracker.invalidateSite("site-a")
         val newSessionKey = com.livetv.android.domain.vod.VodKeys.sessionKey(ref, "new", "policy-2")
         handoff.put(
             VodOneShotManifestEntry(
-                siteKey = "pomo",
+                siteKey = "site-a",
                 generation = 1L,
                 sessionKey = newSessionKey,
                 manifestText = "#EXTM3U\n",
-                finalPlaylistUrl = "https://cdn.pomo-fixture.example/final/new.m3u8",
+                finalPlaylistUrl = "https://cdn.vod-fixture.example/final/new.m3u8",
                 expiresAtMs = 10_000L,
             ),
         )

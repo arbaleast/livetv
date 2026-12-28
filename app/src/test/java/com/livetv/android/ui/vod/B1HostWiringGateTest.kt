@@ -3,7 +3,6 @@ package com.livetv.android.ui.vod
 import com.livetv.android.data.vod.IkanbotSiteProfile
 import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuSiteProfile
 import com.livetv.android.data.vod.Ncat22SiteProfile
-import com.livetv.android.data.vod.PomoSiteProfile
 import com.livetv.android.data.vod.xifang.XifangSiteProfile
 import com.livetv.android.data.vod.XingfanSiteProfile
 import com.livetv.android.domain.stream.StreamResolveError
@@ -41,7 +40,7 @@ class B1HostWiringGateTest {
     }
 
     @Test
-    fun `production gate exposes five priority sites and keeps pomo closed by default`() {
+    fun `production gate exposes five priority sites`() {
         val expectedOrder = listOf(
             IkanbotSiteProfile.SITE_KEY,
             Ncat22SiteProfile.SITE_KEY,
@@ -58,8 +57,6 @@ class B1HostWiringGateTest {
         assertNotNull(VodHostWiring.catalogLoader(XingfanSiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(XifangSiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(JisuzhuijuSiteProfile.SITE_KEY))
-        assertNull("pomo 默认由门禁关闭，不得创建加载器", VodHostWiring.catalogLoader(PomoSiteProfile.SITE_KEY))
-        assertFalse(VodHostWiring.siteRegistry.isEnabled(PomoSiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.siteRegistry.isEnabled(XifangSiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.siteRegistry.isEnabled(JisuzhuijuSiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.productionSiteGate.isEnabled(XifangSiteProfile.SITE_KEY))
@@ -69,8 +66,8 @@ class B1HostWiringGateTest {
     }
 
     @Test
-    fun `disabled site and default closed pomo refuse direct playback resolver and policy stamp`() {
-        listOf("disabled-site", PomoSiteProfile.SITE_KEY).forEach { blockedKey ->
+    fun `disabled site refuses direct playback resolver and policy stamp`() {
+        listOf("disabled-site").forEach { blockedKey ->
             assertEquals("", VodHostWiring.policyStampFor(blockedKey))
             val ref = VodEpisodeRef(blockedKey, "1", "src", "1", "https://disabled.example.test/play/1")
             val result = VodHostWiring.resolverFor(blockedKey).resolve(ref, forceRefresh = false)
@@ -96,14 +93,13 @@ class B1HostWiringGateTest {
             XingfanSiteProfile.SITE_KEY,
             IkanbotSiteProfile.SITE_KEY,
             Ncat22SiteProfile.SITE_KEY,
-            PomoSiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
             JisuzhuijuSiteProfile.SITE_KEY,
         ).forEach { assertNull(wiring.catalogLoader(it)) }
     }
 
     @Test
-    fun `open gate dispatches all six registered sites and keeps immutable registry`() {
+    fun `open gate dispatches all five registered sites and keeps immutable registry`() {
         val wiring = buildVodSiteWiring(VodSiteGate { true }, loaderFactory = { FakeLoader() })
         assertEquals(
             setOf(
@@ -112,7 +108,6 @@ class B1HostWiringGateTest {
                 Ncat22SiteProfile.SITE_KEY,
                 XifangSiteProfile.SITE_KEY,
                 JisuzhuijuSiteProfile.SITE_KEY,
-                PomoSiteProfile.SITE_KEY,
             ),
             wiring.enabledSiteKeys(),
         )

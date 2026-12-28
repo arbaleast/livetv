@@ -129,7 +129,7 @@ URI 规范化规则：
 
 - Xingfan 两轮采样中 Master 与 Media 清单及分片 URI 完全一致，签名来自解析 JSON 的 `signed` 字段，未发现稳定 URL 查询签名参数名。
 - Ikanbot 采样确认清单含 `#EXT-X-KEY:METHOD=AES-128` 与 `#EXT-X-MAP`，分片位于独立域 `p.jisuts.com:999` 且带 `token` 查询参数；`token` 属黑名单剥离对象，端口与路径保留。
-- Ncat22 与 Pomo 采样受阻，采用保守黑名单加 SHA-256 摘要兜底；`token`、`expires`、`t` 与 `plugin`、`gid` 按各自解析器与夹具口径处理，未实测的签名参数名不写入键明文。
+- Ncat22 采样受阻，采用保守黑名单加 SHA-256 摘要兜底；已确认参数名按解析器与夹具口径处理，未实测的签名参数名不写入键明文。
 
 ## 6. 异常降级与前置依赖
 
@@ -226,7 +226,7 @@ Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，
 
 - 来源聚合按缓存键第 4 段 `sanitizedSiteKey` 分组；非 `vod:v1:` 前缀的历史或异常 key 兜底归入 `unknown`，界面展示「其他来源」。
 - 状态切分按 `activeKeys` 互斥划分 `activeBytes` 与 `reclaimableBytes`，严格保证 `totalBytes == activeBytes + reclaimableBytes`；各来源字节按同一口径互斥累加，来源之和与总量一致。
-- 展示名复用现有可读线路展示名映射（`xingfan`、`ikanbot`、`ncat22`、`pomo` 等），未映射的站点键以 `unknown` /「其他来源」兜底，不向界面透出原始站点标识或 URL。
+- 展示名复用现有可读线路展示名映射（`xingfan`、`ikanbot`、`ncat22` 等），未映射的站点键以 `unknown` /「其他来源」兜底，不向界面透出原始站点标识或 URL。
 - 单来源清理通过 `VodMediaCache.clearUnusedResourcesBySource(siteKey)` 只对该来源下非活跃 key 逐 key `removeResource(key)`，跳过 `activeKeys`，严禁目录递归删除；统计读取复用第 8.3 节的 `cache.keys` 单锁预筛与可见性门控，避免与播放线程争用锁。
 
 ## 10. 命中率观测与后台预热契约 {#vod-cache-hit-rate-warmup}

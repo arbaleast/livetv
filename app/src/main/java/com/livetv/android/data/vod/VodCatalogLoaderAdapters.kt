@@ -101,20 +101,3 @@ class Ncat22CatalogLoaderAdapter(
         else -> VodLoadError.UPSTREAM
     }
 }
-
-class PomoCatalogLoaderAdapter(
-    private val delegate: PomoCatalogLoader,
-) : VodCatalogLoader {
-    // Pomo 以 pageCursor:String? 翻页，没有按 Int 页码取页的能力；page>1 直接返回错误，
-    // 不发网络请求，也不把页码误当游标传给上游。
-    override fun loadPage(categoryId: String, page: Int): VodPageResult =
-        if (page == 1) delegate.loadPage(categoryId)
-        else VodPageResult.PageError(page, VodLoadError.PARSE)
-
-    override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
-        delegate.loadDetail(workId, detailPageUrl)
-
-    override fun searchPage(query: String, page: Int): VodSearchPageResult =
-        if (page == 1) delegate.searchPage(query)
-        else VodSearchPageResult.PageError(page, VodLoadError.PARSE)
-}

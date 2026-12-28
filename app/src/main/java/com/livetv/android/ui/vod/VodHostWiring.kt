@@ -415,8 +415,7 @@ object VodHostWiring {
     }
 
     /**
-     * 生产门禁集中白名单：默认放行五个生产源（ikanbot、ncat22、xingfan、xifang、jisuzhuiju），
-     * pomo 默认关闭（观察源）。
+     * 生产门禁集中白名单：默认放行五个生产源（ikanbot、ncat22、xingfan、xifang、jisuzhuiju）。
      * 门禁保留为工程启用 / 紧急停用开关（Kill Switch）；测试可调用 [buildVodSiteWiring] 注入自定义门禁。
      */
     val productionSiteGate: VodSiteGate = VodSiteGate { siteKey ->
@@ -749,7 +748,7 @@ class VodSiteWiring(
             ?: siteRegistry.enabledSites.firstOrNull { it.capabilities.categories }?.siteKey
 }
 
-/** 内置站点配置的构建期注册顺序（列表顺序即默认优先级：ikanbot → ncat22 → xingfan → xifang → jisuzhuiju → pomo）。 */
+/** 内置站点配置的构建期注册顺序（列表顺序即默认优先级：ikanbot → ncat22 → xingfan → xifang → jisuzhuiju）。 */
 fun vodSiteRegistrations(): List<VodSiteRegistration> =
     VodBuiltinSitePlugins.all.map { it.registration() }
 

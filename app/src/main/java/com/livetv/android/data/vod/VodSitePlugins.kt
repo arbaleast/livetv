@@ -13,7 +13,7 @@ import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuPinnedHttpFetcher
 import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuSiteProfile
 import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuSourceAdapter
 
-/** 内置站点有序清单：列表顺序即默认优先级（ikanbot → ncat22 → xingfan → xifang → jisuzhuiju → pomo）。 */
+/** 内置站点有序清单：列表顺序即默认优先级（ikanbot → ncat22 → xingfan → xifang → jisuzhuiju）。 */
 object VodBuiltinSitePlugins {
     val all: List<VodSitePlugin> = listOf(
         IkanbotSitePlugin(),
@@ -21,7 +21,6 @@ object VodBuiltinSitePlugins {
         XingfanSitePlugin(),
         XifangSitePlugin(),
         JisuzhuijuSitePlugin(),
-        PomoSitePlugin(),
     )
 }
 
@@ -124,28 +123,6 @@ class JisuzhuijuSitePlugin(
         return VodSiteRuntime(
             catalogLoader = JisuzhuijuCatalogLoaderAdapter(catalogLoader),
             sourceAdapter = sourceAdapter,
-        )
-    }
-}
-
-class PomoSitePlugin(
-    private val secondaryScheduler: PomoSecondaryScheduler? = null,
-) : VodSitePlugin {
-    override val siteKey: String = PomoSiteProfile.SITE_KEY
-
-    override fun registration(): VodSiteRegistration = PomoSiteProfile.createRegistration()
-
-    override fun validatorRegistry(): VodSiteProfileValidator.Registry = PomoSiteProfile.registry()
-
-    override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
-        val sharedLoader = PomoCatalogLoader(
-            client = deps.httpFetcher,
-            clockMs = deps.clockMs,
-            scheduler = secondaryScheduler,
-        )
-        return VodSiteRuntime(
-            catalogLoader = PomoCatalogLoaderAdapter(sharedLoader),
-            sourceAdapter = PomoSourceAdapter(loader = sharedLoader, clockMs = deps.clockMs),
         )
     }
 }

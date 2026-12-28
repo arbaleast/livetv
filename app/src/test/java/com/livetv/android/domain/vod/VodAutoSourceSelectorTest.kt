@@ -62,7 +62,7 @@ class VodAutoSourceSelectorTest {
         availability: VodSourceAvailability = VodSourceAvailability.AVAILABLE,
         error: VodSiteError? = null,
         circuitOpen: Boolean = false,
-        mediaUrl: String = "https://media.pomo-fixture.example/$providerId/stream.m3u8",
+        mediaUrl: String = "https://media.vod-fixture.example/$providerId/stream.m3u8",
         webLabels: Set<String> = emptySet(),
         discontinuityCount: Int = 0,
     ): VodAutoSourceCandidate = VodAutoSourceCandidate(

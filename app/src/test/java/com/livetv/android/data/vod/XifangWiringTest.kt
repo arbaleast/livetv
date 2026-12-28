@@ -70,13 +70,13 @@ class XifangWiringTest {
     }
 
     @Test
-    fun `builtin registration order inserts xifang after xingfan before pomo`() {
+    fun `builtin registration order inserts xifang after xingfan`() {
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "pomo"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
             VodBuiltinSitePlugins.all.map { it.siteKey },
         )
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "pomo"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
             vodSiteRegistrations().map { it.profile.siteKey },
         )
         val registry = VodBuiltinSitePlugins.all.map { it.validatorRegistry() }
@@ -95,10 +95,9 @@ class XifangWiringTest {
     }
 
     @Test
-    fun `production gate enables xifang and jisuzhuiju while keeping pomo closed`() {
+    fun `production gate enables xifang and jisuzhuiju`() {
         assertTrue(VodHostWiring.productionSiteGate.isEnabled("xifang"))
         assertTrue(VodHostWiring.productionSiteGate.isEnabled("jisuzhuiju"))
-        assertFalse(VodHostWiring.productionSiteGate.isEnabled("pomo"))
         listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju").forEach {
             assertTrue(VodHostWiring.productionSiteGate.isEnabled(it))
         }
