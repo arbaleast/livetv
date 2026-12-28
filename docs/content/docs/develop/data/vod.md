@@ -3,16 +3,15 @@ title: 点播数据架构
 linkTitle: 点播数据架构
 description: 点播作品元数据、统一剧集、后台播放候选、归并、安全与缓存边界
 weight: 30
-aliases:
+aliases: ["/docs/develop/data/vod-architecture-and-cache"]
 params:
   doc_status: implemented
 ---
-  - "/docs/develop/data/vod-architecture-and-cache"
 
 本页界定点播数据与领域层的稳定契约：作品身份、元数据归并、统一剧集、按集播放候选、后台提供者调度与缓存边界。播放开始后的会话、故障转移与换一条归[点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})，各提供者的解析规则见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})，界面交互见[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})，验收口径见[点播多源测试与验收]({{< relref "/docs/develop/testing/vod" >}})。
 
 > [!IMPORTANT] 工程边界
-> 前台发现、分类、搜索与详情由 TMDB、豆瓣等元数据组织。`ikanbot`、`ncat22`、`xingfan` 在后台承担播放候选发现与解析，`pomo` 作为观察期提供者默认关闭。元数据与播放候选都不对界面暴露站点或提供者标识；界面只看到作品、剧集与当前播放来源的可读信息。
+> 前台发现、分类、搜索与详情由 TMDB、豆瓣等元数据组织。`ikanbot`、`ncat22`、`xingfan`、`xifang` 在后台承担播放候选发现与解析；`pomo` 作为观察期提供者默认关闭；`jisuzhuiju` 的代码与离线合成测试已完成，生产门禁保持关闭，待真实上游响应对照与真机验收通过后放行并并入第 1、3、4 节。元数据不暴露提供者标识，界面只看到作品、剧集与当前播放来源的可读信息；来源字段的内部落盘与诊断展示边界见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})。
 
 ## 1. 数据模型
 
@@ -36,7 +35,7 @@ flowchart TD
 | `VodSeason` | 季级身份与剧集排序 | 持有 `seasonNumber`、季标题、季海报、Specials 标识与季内剧集排序规则，支撑收藏、选集与续播；季身份通过作品与季对象关联，不用 `seasonNumber` 字符串拼接。正片按集号排序，特别篇按 Specials 标识独立分组，不混入正片；缺失集不补造。 |
 | `VodMetadata` | 元数据字段 | 承载标题、原始标题、简介、海报、背景图、年份、地区、类型、演职员与评分等归并字段，同时记录字段来源与更新时间；TMDB 与豆瓣评分分别保存，不混算；元数据请求失败时保留已有字段并可重试。 |
 | `VodEpisode` | 统一剧集 | 由作品、季对象与集号确定逻辑身份，并维护该集的可播候选映射；只展示元数据返回的真实剧集，缺集不补造。 |
-| `VodPlayCandidate` | 按集播放候选 | 承载后台为某一集解析出的线路、清晰度、可读展示名、优先级、健康状态与内部提供者/站点/来源引用；作为后台调度对象，不向界面暴露为来源选择器。内部标识只在数据与播放层流转，不进入界面文本、日志或持久化记录。 |
+| `VodPlayCandidate` | 按集播放候选 | 承载后台为某一集解析出的线路、清晰度、可读展示名、优先级、健康状态与内部提供者/站点/来源引用；作为后台调度对象，不向界面暴露为来源选择器。内部标识不作为用户可见的来源列表展示；`siteKey`、`providerId` 和线路身份在观看历史、快照、质量统计与脱敏诊断中的实际落盘边界见[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})。 |
 
 `workId` 是元数据作品的身份键，不等于任一提供者的页面 ID。作品标题只用于展示；归并与候选匹配依赖 `VodExternalId` 中经过验证的外部 ID、媒体类型与季集身份，不能仅凭标题建立关系。`VodSeason` 是收藏、选集与续播的季级引用对象；`VodEpisode` 的季与集身份来自元数据，播放候选只挂到对应剧集，不为缺失集创建占位对象。
 
@@ -55,12 +54,12 @@ flowchart TD
 
 ## 3. 后台播放提供者与调度
 
-- **提供者清单**：`ikanbot`、`ncat22`、`xingfan` 为生产启用的后台播放提供者；`pomo` 处于观察期，默认关闭。提供者不在前台生成目录，也不显示为可切换的来源列表。
-- **调度顺序**：第一优先组按 `ikanbot → ncat22` 顺序，兜底为 `xingfan`；选择候选前先通过 `EXACT_MATCH` 与可用性门禁。任何调度都不得仅凭片名把孤儿作品换到另一个同名提供者。
+- **提供者清单**：`ikanbot`、`ncat22`、`xingfan`、`xifang` 为生产启用的后台播放提供者；`pomo` 处于观察期，默认关闭；`jisuzhuiju` 的代码与离线合成测试已完成，生产门禁保持关闭，待真实上游响应对照与真机验收通过后放行并并入第 1、3、4 节。提供者不在前台生成目录，也不显示为可切换的来源列表。
+- **调度顺序**：后台反查把 `sitePriority` 中的可用站点并发提交，并按优先级整理候选；播放层故障转移另用默认优先级 `ikanbot → ncat22 → xingfan`，最终兜底 `xingfan`，`xifang` 可由候选排名进入跨站阶段。选择候选前先通过 `EXACT_MATCH` 与可用性门禁。任何调度都不得仅凭片名把孤儿作品换到另一个同名提供者。
 - **反查门禁**：后台提供者从 `VodWork` 的规范化中文名、原名或别名、年份、`mediaType` 与 `seasonNumber` 反查候选，并用稳定外部 ID 校验作品与季集身份；缺少稳定身份、返回多个同等候选或季集冲突时拒绝自动匹配，保留待确认或失败状态。搜索页与目录页只作为后台反查入口，不构成前台作品来源。
 - **按集调度**：一集可能没有候选，也可能只有部分提供者命中；映射只覆盖实际命中的集，失败影响该集或该候选，不整站删除其他集的候选。
 - **整季并行检查与 L2 / L3 共享在途查询**：`VodWorkCandidateResolver` 对所有适用源并行执行按季反查并统一复用 `VodEpisodeNumberMatcher` 规范化集号对齐（严禁按数组下标归位），每完成一个源即渐进更新状态；L2 与 L3 共享按 `(workId, seasonNumber, siteGateVersion)` 的在途查询（Single-Flight）与有限 TTL 内存缓存（仅完整覆盖且无网络失败时缓存，严禁将失败或超时产生的 `UNKNOWN` 缓存为 `NO_MATCH`），点击进入 L3 时直接复用在途或缓存结果而不重复发网。最终播放解析、首帧验证与故障转移仍由 L3 执行；Non-Goal：客户端不做后台定时轮询巡检，L1 列表项不触发后台播放提供者探测。
-- **统一控制面与 xingfan 收编**：后台提供者的目录、搜索、详情、解析与播放页请求统一经 `PinnedHttp1ControlClient` 与 `DnsPinnedSocketConnector`，每跳重新解析并只按已校验地址建连；`xingfan` 的 `XingfanCatalogLoader` 与 `XingfanSourceAdapter` 默认取数实现使用同一控制面，测试仍通过 `XingfanHttpFetcher` 注入合成响应。重定向只在 `VodRequestPolicy.allowedRedirectHosts` 声明的 HTTPS 主机内跟随，xingfan 只允许 `www.xingfan.cc`、`xingfan.cc` 与 `new.playerla.com`，拒绝 `back.playerla.com` 挑战主机、跨域目标与协议降级；站点请求头仍只发送到 `VodSiteEndpointConfig.exactSiteHeaderHosts` 声明的精确主机。
+- **统一控制面与 xingfan 收编**：后台提供者的目录、搜索、详情、解析与播放页请求统一经 `PinnedHttp1ControlClient` 与 `DnsPinnedSocketConnector`，每跳重新解析并只按已校验地址建连；`xingfan` 的 `XingfanCatalogLoader` 与 `XingfanSourceAdapter` 默认取数实现使用同一控制面，测试仍通过 `XingfanHttpFetcher` 注入合成响应。重定向按 `followRedirects` 与 `allowedRedirectHosts` 的组合执行：`ikanbot` 不跟随；`xingfan` 只允许 `www.xingfan.cc`、`xingfan.cc` 与 `new.playerla.com` 的 HTTPS 主机，拒绝 `back.playerla.com` 挑战主机、跨域目标与协议降级；`xifang` 只允许 `www.xifanys.com`；`ncat22` 与 `pomo` 的名单为空，仍受 HTTPS、地址安全与最大跳数校验约束。站点请求头仍只发送到 `VodSiteEndpointConfig.exactSiteHeaderHosts` 声明的精确主机。
 - **控制面响应与重试语义**：控制面客户端按响应 `Content-Type` 的 `charset` 解码正文（UTF-8、GBK、GB2312、GB18030、ISO-8859-1，缺失或未知时按 UTF-8），在响应体上限内解压 `gzip` 或 `deflate`，不支持或叠加未知编码时 fail-closed。瞬态 `GET` 只允许一次受总超时预算约束的重试；`4xx`、重定向拒绝、安全拦截与解码/契约错误不重试。控制面每次尝试以 `LTV.NetDiag` 输出同源脱敏字段，`xingfan` 站点与解析端点统一归入 `hostClass=xingfan`。
 
 ## 4. 按集可播候选
@@ -69,7 +68,7 @@ flowchart TD
 - **候选顺序**：候选按提供者优先级、已记录质量与当前可用性排序；确定性失效的候选由负缓存跳过，网络瞬断不进入永久失败。排序只决定一次播放的尝试顺序，不向界面暴露列表。
 - **界面结果**：L2 仅对用户展示已确认的 `有源` 与 `暂无源` 提示（检查中、失败与映射不确定均隐藏状态），全部剧集随时可点击直接进入 L3；L3 复用在途或缓存索引后展示实际播放结果，全部候选不可用或无匹配源时显示明确错误与重试。界面不显示 `siteKey`、`providerId`、`sourceId`、`UNVERIFIED` 等内部状态，也不提供按提供者筛选。
 - **精准失败**：单集无候选时只影响该集；同一作品的其他集仍可播放。析构或过期候选按会话重新解析，不覆盖其他剧集的映射。
-- **负缓存键**：短期负缓存使用 `siteKey + providerId + sourceId + episodeId + normalizedRouteKey` 作为逻辑键，存短 TTL 的失效事实，不缓存签名 URL。限流错误进入冷却，明确无权限或地区限制进入提供者级停止，网络瞬断与用户取消不写入；单集失效不推导为整站不可用。
+- **负缓存键**：短期负缓存使用 `VodLineNegativeKey(siteKey, lineId)`；`lineId` 默认由 `providerId`、`sourceId`、`episodeId` 拼接，`normalizedRouteKey` 是可选段，当前播放故障转移未传入该段。缓存只在确定性失效时写入，不缓存签名 URL；403 / 404 / 410、契约不符、地区或角色限制、TLS 或安全拒绝与空可播来源写入，网络瞬断、401、签名过期重取、匹配歧义与用户取消不写入。限流错误进入提供者冷却，明确无权限或地区限制立即终止当前会话，不存在提供者级停止状态；单集失效不推导为整站不可用。
 
 ## 5. 请求与安全
 

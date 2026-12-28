@@ -19,7 +19,7 @@ aliases: ["/docs/develop/parameters"]
 | **Android SDK（compile / target / min）** | `34` / `34` / `28` | 最低支持 Android 9，目标 API Android 14 |
 | **Android NDK（原生 so 重编）** | `r27c` | 仅在重编 `libcctvdecrypt.so` 满足 16 KB 页对齐时需要，常规 Gradle 构建不依赖本机 NDK；用法见脚本 `scripts/rebuild-cctvdecrypt-16k.sh` |
 | **打包 ABI 分包** | `arm64-v8a` | `isUniversalApk = false`，仅输出 64 位 ARM 安装包 |
-| **AndroidX Media3** | `1.4.1` | `exoplayer` / `ui` / `exoplayer-hls` / `effect`（OpenGL 超分帧处理） |
+| **AndroidX Media3** | `1.4.1` | `exoplayer` / `database` / `datasource` / `ui` / `exoplayer-hls` / `effect`（`database` / `datasource` 供 VOD 磁盘缓存使用，`effect` 提供 OpenGL 超分帧处理） |
 | **AndroidX Leanback** | `1.0.0` | Android TV 遥控器横向浏览组件库 |
 | **sherpa-onnx（本地 AAR）** | `2.0.3` | `app/libs/sherpa-onnx-2.0.3.aar`，端侧离线中文关键词唤醒推理 |
 | **JUnit / org.json（仅测试期）** | `4.13.2` / `20231013` | `testImplementation`，仅供本地纯 JVM 单测执行，不打入 APK |
@@ -137,8 +137,8 @@ aliases: ["/docs/develop/parameters"]
 | `LoadingVisualTier` 尺寸判定 | 高度 `< 180 dp` 为 `PIP`；`tv` 变体且高度 `≥ 180 dp` 为 `TV`；手机高度 `≥ 420 dp` 或高度 `≥ 300 dp` 且宽高比 `≥ 1.7` 为 `FULL`；其余为 `COMPACT` | `ui/shared/playerloading/PlayerLoadingState` | 按 `loadingVariant` 与容器实际宽高分 `PIP` / `COMPACT` / `FULL` / `TV` 四档 |
 | `LoadingVisualTier` 动图尺寸 / 圆角 | `PIP` 隐藏动图；`76 dp` / `16 dp`；`110 dp` / `20 dp`；`144 dp` / `24 dp` | `ui/shared/playerloading/WhaleLoadingView` | `centerCrop` 裁切 + 纯透明圆角轮廓裁切，无描边、无阴影、无深色衬底 |
 | 加载动图列与日志锚点 | 底边均距容器底部 `92 dp + bottomSafeInset`，日志左边距 `16 dp + leftSafeInset`，日志插槽最多 `6` 行，起播诊断最多 `4` 行且首帧后淡出 `300 ms`，缓冲诊断最多 `3` 行 | `ui/shared/playerloading/UniversalPlayerLoadingOverlay`、`PlayerDiagnosticLogController` | 动图列锚点与日志高度解耦；日志宽度按容器宽度、安全区、`12 dp` 间隔与动图档位计算，最大 `220 dp` 并允许随窄屏收缩，避免与动图列重叠 |
-| 通用加载分层骨架资源（女仆款） | 11 张透明 WebP：`512 × 512` 底图；4 张 `168 × 123` 表情；`102 × 121` 手臂、`40 × 19` 米饭、`155 × 141` 尾巴、`82 × 59` 呆毛、`78 × 76` 左耳、`80 × 80` 右耳；单循环 `2400 ms` | `ui/shared/playerloading/WhaleMaidRigSpec`、`WhaleMaidRigPoseEvaluator`、`WhaleRigView` | `LoadingCharacterStyle.MAID`；在 `512 × 512` 逻辑舞台按锚点与枢轴分层绘制，后台异步解码为 `ARGB_8888` 位图，低内存或解码失败降级为简约转圈 |
-| 通用加载分层骨架资源（卫衣款） | 9 张透明 WebP：`512 × 512` 底图；4 张 `168 × 127` 表情；`126 × 83` 手臂、`42 × 20` 米饭、`152 × 103` 尾巴、`52 × 58` 呆毛；单循环 `2400 ms` | `ui/shared/playerloading/WhaleRigSpec`、`WhaleRigPoseEvaluator`、`WhaleRigView` | `LoadingCharacterStyle.HOODIE`；在 `512 × 512` 逻辑舞台按锚点与枢轴分层绘制，后台异步解码为 `ARGB_8888` 位图，低内存或解码失败降级为简约转圈 |
+| 通用加载分层骨架资源（女仆款） | 13 张透明 WebP：`512 × 512` 底图；4 张 `168 × 123` 表情；3 张 `174 × 162` 共画布手臂槽位（REST / DIP / EAT）、`40 × 19` 米饭、`155 × 141` 尾巴、`82 × 59` 呆毛、`78 × 76` 左耳、`80 × 80` 右耳；单循环 `2400 ms`；REST→DIP 在进度 `0.08` 硬切、DIP→EAT 在 `0.22` 硬切、EAT→REST 在 `0.50` 硬切，米饭在 `0.14` 至 `0.38` 显示 | `ui/shared/playerloading/WhaleMaidRigSpec`、`WhaleMaidRigPoseEvaluator`、`WhaleRigView` | `LoadingCharacterStyle.MAID`；三个手臂槽位共用 `174 × 162` 画布，在 `512 × 512` 逻辑舞台按锚点与枢轴分层绘制，后台异步解码为 `ARGB_8888` 位图，低内存或解码失败降级为简约转圈 |
+| 通用加载分层骨架资源（卫衣款） | 11 张透明 WebP：`512 × 512` 底图；4 张 `168 × 127` 表情；3 张 `131 × 144` 共画布手臂槽位（REST / DIP / EAT）、`48 × 41` 米饭、`152 × 103` 尾巴、`52 × 58` 呆毛；单循环 `2400 ms`；REST→DIP 在进度 `0.14` 硬切、DIP→EAT 在 `0.34` 硬切、EAT→REST 在 `0.52` 硬切，米饭在 `0.34` 至 `0.40` 显示 | `ui/shared/playerloading/WhaleRigSpec`、`WhaleRigPoseEvaluator`、`WhaleRigView` | `LoadingCharacterStyle.HOODIE`；三个手臂槽位共用 `131 × 144` 画布，在 `512 × 512` 逻辑舞台按锚点与枢轴分层绘制，后台异步解码为 `ARGB_8888` 位图，低内存或解码失败降级为简约转圈 |
 | 加载动图样式偏好 | `loading_character_style`：`maid`（默认）/ `hoodie` | `ui/shared/PlayerUiPreferences`、`ui/mobile/MobileSettingsActivity`、`ui/vod/VodMetadataSettingsDialog` | 持久化于 `livetv_mobile_ui`；手机全屏设置页「外观与交互」与双端设置弹窗点击即写入并即时生效 |
 | 手机全屏设置页 | `mobile_settings_max_width` 600 dp；`mobile_settings_bottom_padding` 24 dp；`mobile_home_grid_content_edge` 16 dp；`mobile_home_top_header_breathing` 8 dp | `res/values/dimens.xml`、`ui/mobile/MobileSettingsActivity` | 内容列宽上限、底部留白；系统栏、挖孔与 IME 变化时重算内边距 |
 | 手机设置卡片与行 | 卡片圆角 `18 dp`、描边 `1 dp`；行最小高度 `72 dp`；图标徽章 `36 dp`；标题 `15 sp` / 副标题 `12 sp` | `res/drawable/bg_settings_card.xml`、`res/layout/item_settings_value_row.xml` | 分组卡片与通用设置行，`clipToOutline` 只在卡片根启用 |
@@ -228,12 +228,51 @@ aliases: ["/docs/develop/parameters"]
 | **应用级缓存管理边界** | 3 类 5 自有目录；总览占比条最小可见段宽 `4%`（`0.04f`） | `data/AppCacheManager`、`ui/mobile/CacheUsageBarView` | 仅统计与清理点播媒体缓存、海报与首帧、目录与元数据；严格排除 `cacheDir/updates/`、偏好设置、持久化配置/日志与 `app_webview/` |
 | **设置配置导入导出基线** | `SCHEMA_VERSION = 1`；导入体积上限 `256 KiB`（`262,144` 字节） | `data/settings/SettingsBackupCodec`、`ui/mobile/MobileSettingsBackupController` | 纯 `org.json` 编解码与 SAF 读写，白名单覆盖 11 项纯设置（8 项 `playerUi` + 3 项 `vodMetadata`），超限即中止防 OOM |
 | **分片淘汰粒度** | `5 MiB`（`5242880` 字节） | `CacheDataSink.DEFAULT_FRAGMENT_SIZE` | `CacheSpan` 最小淘汰粒度；用户清理采用逐 key `removeResource(key)` 并跳过活跃播放 key |
-| **Media3 缓存依赖** | `media3-database:1.4.1`、`media3-datasource:1.4.1` | `app/build.gradle.kts` | 使用 `StandaloneDatabaseProvider` 持久化 `CachedContentIndex` 索引，支持跨进程重启复用 |
+| **Media3 缓存依赖** | `media3-database` / `media3-datasource`（版本同上表 **AndroidX Media3**） | `app/build.gradle.kts` | 使用 `StandaloneDatabaseProvider` 持久化 `CachedContentIndex` 索引，支持跨进程重启复用 |
 | **缓存区间投影节流** | `2000 ms`（可见性门控，PKG110 645 分片热刷中位数 `0 ms` / P95 `1 ms`） | `ui/vod/VodPlayerActivity`、`media/VodCachedRangeProjector` | 仅在完整控制栏或极简底轨可见时后台投影，隐藏即停；Manifest 引用复用零重复 SHA-256 |
 | **进度条轨道与游标尺寸** | 轨道 `3 dp`（空闲）/ `5.5 dp`（拖拽）/ `6 dp`（TV 聚焦）；游标 `2.5×14 dp` → `3×18 dp`；热区 `44 dp` | `ui/shared/VodCachedSeekBar`、`res/values/dimens.xml` | 手机、平板与 TV 共用四层平直圆角缓存进度条，TV 聚焦态附加 `1.5 dp` 描边 |
 | **进度条手势与触感阈值** | 原点磁吸 `±10 dp`、上拉取消 `80 dp`、极简底轨收起 `400 ms`、进缓存段触感冷却 `300 ms` | `ui/shared/VodSeekTouchPolicy`、`ui/mobile/MobilePlayerChromeController` | 底缘防误触、原点回吸与上拉取消、三级节流触感防连震 |
 | **TV 端 VOD 方向键步进** | 短按 `±10 s`；长按 `0–1.2 s`（`10 s`）/ `1.2–2.5 s`（`30 s`）/ `>= 2.5 s`（`60 s`） | `ui/shared/VodDpadSeekPolicy` | Preview-then-Commit 阶梯加速，松键单次提交，预览态按返回取消回原点 |
 {#vod-media-cache-param-table .wide}
+
+### VOD HLS 插播广告过滤
+
+> 本表参数来自[VOD HLS 插播广告过滤]({{< relref "/docs/develop/player/vod-hls-ad-filter" >}})的编码落地，归属 `domain/vod/VodHlsPlaylistSanitizer` 与 `media/VodAdStrippingHlsPlaylistParserFactory`。机制与守卫见该文档，本表是该组阈值的唯一权威。
+
+| 参数常量 / 规则 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| `MAX_PLAYLIST_BYTES` | `2 MiB`（`2,097,152` 字节） | `VodHlsPlaylistSanitizer`、`VodAdStrippingHlsPlaylistParserFactory` | 读取超过上限或清洗异常时直接回退原始字节，交给默认 `HlsPlaylistParser` |
+| 可处理最少切片块数 | `2` 块 | `VodHlsPlaylistSanitizer` | 分块结果少于该值时整份清单原样透传 |
+| `STANDARD_FRAME_GRIDS` | `24`、`25`、`30`、`24000/1001`、`30000/1001` fps | `VodHlsPlaylistSanitizer` | 固定 5 组标准帧网格 |
+| `isHashStream` 判定 | 全片占时长最大的切片签名占比 `< 50%`（代码内联 `0.50`） | `VodHlsPlaylistSanitizer` | 高频 `#EXT-X-DISCONTINUITY` 哈希切片流判定，无独立常量 |
+| `STRATEGY_A_MAX_DURATION_SEC` | `60 s` | `VodHlsPlaylistSanitizer` | 显式 `#ppvod-ad-injected` 标记块的时长上限 |
+| `STRATEGY_B_MAX_DURATION_SEC` | `45 s` | `VodHlsPlaylistSanitizer` | 纯结构孤岛时长上限 |
+| `STRATEGY_B_MAX_RATIO` | `0.10`（全片 `10%`，严格 `<`） | `VodHlsPlaylistSanitizer` | 纯结构孤岛占全片时长上限 |
+| `STRATEGY_C_MAX_DURATION_SEC` | `30 s` | `VodHlsPlaylistSanitizer` | 策略 C1 与 C2 单块/合并岛/尾部候选的时长上限 |
+| `STRATEGY_C_MAX_RATIO` | `0.05`（全片 `5%`，严格 `<`） | `VodHlsPlaylistSanitizer` | C1/C2 单块或合并岛占全片时长上限；片尾例外以“已剥离中插 + 片尾”累计值严格 `<` 该比例 |
+| `STRATEGY_C_MAIN_BLOCK_MIN_SEC` | `120 s` | `VodHlsPlaylistSanitizer` | 非回退路径中长块主段的绝对时长下限 |
+| `STRATEGY_C_MAIN_BLOCK_MIN_RATIO` | `0.10`（全片 `10%`） | `VodHlsPlaylistSanitizer` | 非回退路径中长块主段占全片时长下限 |
+| `STRATEGY_C_MAIN_MIN_SEGMENTS` | `20` 片 | `VodHlsPlaylistSanitizer` | 回退网格候选的命中片数下限，以及 `hashMainSegments` 启用策略 C 的最低片数 |
+| `GRID_ALIGN_TOLERANCE_SEC` | `0.002 s`（`2 ms`） | `VodHlsPlaylistSanitizer` | 帧网格对齐容差及 C1/C2 软偏离判定下限 |
+| `GRID_DEVIATE_THRESHOLD_SEC` | `0.004 s`（`4 ms`） | `VodHlsPlaylistSanitizer` | 主块与偏离片硬阈值 |
+| `STRATEGY_C_FALLBACK_MAIN_GRID_MIN_ALIGN_RATIO` | `0.95`（`95%`） | `VodHlsPlaylistSanitizer` | 回退网格要求的全片对齐率，以及普通路径锁定网格对齐率 |
+| `STRATEGY_C_MERGE_MAX_SUBBLOCKS` | `3` 块 | `VodHlsPlaylistSanitizer` | C2 连续非主块合并上限；超限整段 fail-closed 跳过 |
+| `STRATEGY_C_STRONG_ALT_MIN_SEGMENTS` | `3` 片 | `VodHlsPlaylistSanitizer` | 强异网格锁定路径的候选岛最少切片数 |
+| `STRATEGY_C_STRONG_ALT_MIN_DEVIATED_SEGMENTS` | `2` 片 | `VodHlsPlaylistSanitizer` | 强异网格路径相对主网格软偏离（`> GRID_ALIGN_TOLERANCE_SEC`）的最少片数 |
+| `STRATEGY_C_STRONG_ALT_MIN_DEVIATED_RATIO` | `0.50`（`50%`） | `VodHlsPlaylistSanitizer` | 强异网格路径软偏离占比下限 |
+| `STRATEGY_C_STRONG_ALT_MIN_HARD_DEVIATED_SEGMENTS` | `1` 片 | `VodHlsPlaylistSanitizer` | 强异网格路径相对主网格硬偏离（`> GRID_DEVIATE_THRESHOLD_SEC`）的最少片数 |
+| `STRATEGY_C_STRONG_ALT_MAIN_MAX_ALIGN_RATIO` | `0.20`（`20%`） | `VodHlsPlaylistSanitizer` | 候选岛对齐另一网格时，主内容对该网格的对齐率上限 |
+| 重复指纹门槛（策略 B / C1） | `>= 2` 次 | `VodHlsPlaylistSanitizer` | 策略 B 的 URI 指纹重复次数下限；策略 C1 的时长指纹重复次数下限 |
+| 最小合并切片数（C1 / C2） | `2` 片 | `VodHlsPlaylistSanitizer` | C1 与 C2 候选岛的最低切片数，含合并后的 C2 岛 |
+| C2 强异网格另一网格对齐 | `1.0`（`100%`） | `VodHlsPlaylistSanitizer` | 非尾部强异网格路径对另一标准网格的完整对齐要求（代码内联阈值） |
+| C2 常规强偏离路径 | 候选岛硬偏离 `>= 2` 片且占比 `>= 0.40`；候选岛对另一标准网格对齐率 `>= 0.80`；主内容对该网格对齐率 `< 0.70`（代码内联阈值） | `VodHlsPlaylistSanitizer` | 不含独立常量的普通 C2 路径数值，统一在本表登记 |
+| C1 重复时长指纹 | 毫秒量化；同指纹在非主短块出现 `>= 2` 次；指纹至少含 2 个不同值或至少 1 个非整秒值（代码内联） | `VodHlsPlaylistSanitizer` | 非回退路径下的策略 C1 判定 |
+| `MAX_TAIL_AD_DURATION_SEC` | `25 s` | `VodHlsPlaylistSanitizer` | 片尾例外单块时长上限 |
+| `TAIL_C2_MIN_SEGMENTS` | `3` 片 | `VodHlsPlaylistSanitizer` | 片尾例外最少切片数 |
+| `TAIL_C2_MIN_HARD_DEVIATED_SEGMENTS` | `2` 片 | `VodHlsPlaylistSanitizer` | 片尾例外相对锁定主网格的硬偏离片数下限 |
+| `TAIL_C2_REQUIRED_ALT_ALIGN_RATIO` | `1.0`（`100%`） | `VodHlsPlaylistSanitizer` | 片尾候选对另一标准网格的完整对齐要求 |
+| 删减主块兜底 | 清理后至少保留 `1` 个主块，否则整份清单不修改 | `VodHlsPlaylistSanitizer` | 全片删除保护；尾部例外的累计删减另受 `STRATEGY_C_MAX_RATIO` 约束 |
+{#vod-hls-param-table .wide}
 
 ### 点播播放诊断内存采集
 
