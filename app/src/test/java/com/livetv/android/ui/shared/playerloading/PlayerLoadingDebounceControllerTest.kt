@@ -232,17 +232,45 @@ class PlayerLoadingDebounceControllerTest {
     }
 
     @Test
-    fun animatedFactoryDecodesAlphaSequenceOnBackgroundThread() {
+    fun animatedFactoryDecodesBothCharacterRigsOnBackgroundThread() {
         val factory = File("src/main/java/com/livetv/android/ui/shared/playerloading/AnimatedLoadingDrawableFactory.kt")
             .readText(Charsets.UTF_8)
-        assertTrue(factory.contains("WHALE_DRAWABLE_RES_ID = R.drawable.loading_whale_frames"))
-        assertTrue(factory.contains("HOODIE_DRAWABLE_RES_ID = R.drawable.loading_hoodie_frames"))
-        assertTrue(factory.contains("fun resIdFor(characterStyle: LoadingCharacterStyle): Int"))
-        assertTrue(factory.contains("ContextCompat.getDrawable(appContext, resId) as? AnimationDrawable"))
-        assertTrue(factory.contains("it.numberOfFrames > 0"))
+        assertTrue(factory.contains("HOODIE_RIG_DRAWABLE_RES_IDS: IntArray = intArrayOf("))
+        assertTrue(factory.contains("MAID_RIG_DRAWABLE_RES_IDS: IntArray = intArrayOf("))
+        assertTrue(factory.contains("fun rigResIdsFor(characterStyle: LoadingCharacterStyle): IntArray"))
+        assertTrue(factory.contains("LoadingCharacterStyle.MAID -> MAID_RIG_DRAWABLE_RES_IDS"))
+        assertTrue(factory.contains("LoadingCharacterStyle.HOODIE -> HOODIE_RIG_DRAWABLE_RES_IDS"))
+        assertFalse(factory.contains("AnimationDrawable"))
+        assertFalse(factory.contains("ContextCompat"))
+        assertFalse(factory.contains("fun decodeAsync("))
+        assertFalse(factory.contains("loading_hoodie"))
+        assertFalse(factory.contains("loading_whale_frames"))
+        assertTrue(factory.contains("R.drawable.whale_rig_base"))
+        assertTrue(factory.contains("R.drawable.whale_rig_expr_happy"))
+        assertTrue(factory.contains("R.drawable.whale_rig_expr_eat"))
+        assertTrue(factory.contains("R.drawable.whale_rig_expr_chew"))
+        assertTrue(factory.contains("R.drawable.whale_rig_expr_blink"))
+        assertTrue(factory.contains("R.drawable.whale_rig_arm"))
+        assertTrue(factory.contains("R.drawable.whale_rig_rice"))
+        assertTrue(factory.contains("R.drawable.whale_rig_tail"))
+        assertTrue(factory.contains("R.drawable.whale_rig_ahoge"))
+        assertTrue(factory.contains("R.drawable.whale_maid_base"))
+        assertTrue(factory.contains("R.drawable.whale_maid_expr_happy"))
+        assertTrue(factory.contains("R.drawable.whale_maid_expr_eat"))
+        assertTrue(factory.contains("R.drawable.whale_maid_expr_chew"))
+        assertTrue(factory.contains("R.drawable.whale_maid_expr_blink"))
+        assertTrue(factory.contains("R.drawable.whale_maid_arm"))
+        assertTrue(factory.contains("R.drawable.whale_maid_rice"))
+        assertTrue(factory.contains("R.drawable.whale_maid_tail"))
+        assertTrue(factory.contains("R.drawable.whale_maid_ahoge"))
+        assertTrue(factory.contains("R.drawable.whale_maid_ear_left"))
+        assertTrue(factory.contains("R.drawable.whale_maid_ear_right"))
+        assertTrue(factory.contains("BitmapFactory.decodeResource(context.resources, resId, options)"))
+        assertTrue(factory.contains("inScaled = false"))
+        assertTrue(factory.contains("fun decodeRigAsync(\n        context: Context,\n        characterStyle: LoadingCharacterStyle,"))
+        assertTrue(factory.contains("mainHandler.post { onDecoded(bitmaps) }"))
         assertTrue(factory.contains("HandlerThread(\"whale-loading-decode\""))
-        assertFalse("透明 PNG 序列帧不再走 GIF 调色板", factory.contains("ImageDecoder"))
-        assertTrue(factory.contains("mainHandler.post { onDecoded(drawable) }"))
+        assertFalse("透明 WebP 分层不走 GIF 调色板", factory.contains("ImageDecoder"))
         assertFalse(factory.contains("translationY"))
     }
 
@@ -261,26 +289,27 @@ class PlayerLoadingDebounceControllerTest {
     }
 
     @Test
-    fun captionOnlySubmitNeverResetsRunningDrawableAndStartIsMainThread() {
+    fun captionOnlySubmitNeverResetsRunningRigAndCallbackIsMainThread() {
         val view = File("src/main/java/com/livetv/android/ui/shared/playerloading/WhaleLoadingView.kt")
             .readText(Charsets.UTF_8)
         val fastPath = view
-            .substringAfter("if (activeKey == key &&")
+            .substringAfter("if (activeKey == key) {")
             .substringBefore("        stopAnimation()")
-        assertFalse("高频 submit 不得重新绑定或重置动图", fastPath.contains("setImageDrawable"))
+        assertFalse("高频 submit 不得重新解码或重置骨架", fastPath.contains("decodeRigAsync"))
+        assertFalse("高频 submit 不得重启动画器", fastPath.contains("ValueAnimator"))
         assertFalse("高频 submit 不得截断解码序号", fastPath.contains("decodeGeneration"))
-        assertFalse("不得为动图附加额外位移动画", view.contains("translationY"))
-        assertFalse("不得为动图附加 ValueAnimator / ObjectAnimator", view.contains("ObjectAnimator"))
+        assertTrue("高频 submit 复用已解码骨架素材", fastPath.contains("rigView.hasAssets()"))
+        assertTrue("高频 submit 校验角色风格一致", fastPath.contains("rigView.characterStyle() == characterStyle"))
+        assertTrue("高频 submit 只恢复骨架播放", fastPath.contains("rigView.play()"))
+        assertFalse("不得为加载骨架附加额外位移动画", view.contains("translationY"))
+        assertFalse("不得为加载骨架附加 ObjectAnimator", view.contains("ObjectAnimator"))
+        assertFalse("旧女仆逐帧 ImageView 已移除", view.contains("whaleView"))
+        assertFalse("旧 AnimationDrawable 路径已移除", view.contains("Animatable"))
 
-        val decodeFailure = view.substringAfter("if (drawable == null) {").substringBefore("return@decodeAsync")
+        val decodeFailure = view.substringAfter("if (bitmaps == null) {").substringBefore("return@decodeRigAsync")
         assertTrue("解码失败清空 activeKey，允许后续 submit 重新解码", decodeFailure.contains("activeKey = null"))
-
-        val bind = view.substringAfter("private fun bindAndStartDrawable(").substringBefore("    /** 停止帧播放")
-        val setDrawable = bind.indexOf("whaleView.setImageDrawable(drawable)")
-        val visible = bind.indexOf("whaleView.visibility = View.VISIBLE")
-        val start = bind.indexOf("(drawable as? Animatable)?.start()")
-        assertTrue("先 setImageDrawable 绑定 Callback，再VISIBLE，最后 start", setDrawable in 0 until visible && visible in (setDrawable + 1) until start)
-        assertFalse("序列帧由 animation-list 驱动无限循环", bind.contains("AnimatedImageDrawable"))
+        assertTrue("解码失败释放旧骨架素材", decodeFailure.contains("releaseRigAssets()"))
+        assertTrue("解码回调切回主线程绑定位图", view.contains("private fun bindAndPlayRig("))
         assertTrue(view.contains("Looper.myLooper() == Looper.getMainLooper()"))
     }
 
@@ -308,71 +337,6 @@ class PlayerLoadingDebounceControllerTest {
         assertTrue(whale.contains("fun setContentAnchor(bottomMarginPx: Int?)"))
         assertTrue("居中且贴底锚定", whale.contains("Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL"))
         assertFalse("动图列不得左对齐", whale.contains("Gravity.BOTTOM or Gravity.START"))
-    }
-
-    @Test
-    fun bothLoadingPngSequencesHaveTrueAlphaAndNoBakedInBlackHalo() {
-        listOf("loading_whale" to 324, "loading_hoodie" to 332).forEach { (prefix, expectedSize) ->
-            verifyAlphaSequence(prefix, expectedSize)
-        }
-    }
-
-    private fun verifyAlphaSequence(prefix: String, expectedSize: Int) {
-        val anim = File("src/main/res/drawable/$prefix" + "_frames.xml").readText(Charsets.UTF_8)
-        assertEquals(8, anim.split("<item ").size - 1)
-        assertTrue(anim.contains("android:oneshot=\"false\""))
-        assertTrue(anim.contains("android:duration=\"300\""))
-        assertTrue(anim.contains("@drawable/${prefix}_frame_00"))
-        assertTrue(anim.contains("@drawable/${prefix}_frame_07"))
-        assertFalse("已移除遗留黑底 GIF", File("src/main/res/drawable-nodpi/loading_whale.gif").exists())
-        assertFalse("真 Alpha 序列帧无需亮画面衬底", File("src/main/res/drawable/bg_player_loading_medallion_fallback.xml").exists())
-
-        var maxOpaqueNearBlack = 0
-        var minTransparent = Int.MAX_VALUE
-        var featherPixels = 0
-        for (i in 0 until 8) {
-            val name = "${prefix}_frame_${i.toString().padStart(2, '0')}.png"
-            val png = File("src/main/res/drawable-nodpi/$name").readBytes()
-            assertEquals("PNG 签名", "89504E470D0A1A0A", png.copyOfRange(0, 8).joinToString("") { "%02X".format(it) })
-            assertEquals("真 Alpha RGBA 色型", 6, png[25].toInt())
-            val w = ((png[16].toInt() and 0xFF) shl 24) or ((png[17].toInt() and 0xFF) shl 16) or
-                ((png[18].toInt() and 0xFF) shl 8) or (png[19].toInt() and 0xFF)
-            val h = ((png[20].toInt() and 0xFF) shl 24) or ((png[21].toInt() and 0xFF) shl 16) or
-                ((png[22].toInt() and 0xFF) shl 8) or (png[23].toInt() and 0xFF)
-            assertEquals("方形画布避免 centerCrop 裁掉呆毛或脚部", expectedSize, w)
-            assertEquals(expectedSize, h)
-            var p = 8
-            val idat = mutableListOf<ByteArray>()
-            while (p < png.size) {
-                val len = ((png[p].toInt() and 0xFF) shl 24) or ((png[p + 1].toInt() and 0xFF) shl 16) or
-                    ((png[p + 2].toInt() and 0xFF) shl 8) or (png[p + 3].toInt() and 0xFF)
-                if (png.copyOfRange(p + 4, p + 8).toString(Charsets.US_ASCII) == "IDAT") {
-                    idat += png.copyOfRange(p + 8, p + 8 + len)
-                }
-                p += 12 + len
-            }
-            val raw = java.util.zip.InflaterInputStream(idat.fold(ByteArray(0)) { acc, part -> acc + part }.inputStream()).readBytes()
-            var dark = 0
-            var transparent = 0
-            var feather = 0
-            for (y in 0 until h) {
-                val rowStart = y * (1 + w * 4) + 1
-                assertEquals("PNG 行过滤类型 0", 0, raw[rowStart - 1].toInt())
-                for (x in 0 until w) {
-                    val o = rowStart + x * 4
-                    val a = raw[o + 3].toInt() and 0xFF
-                    if (a == 0) transparent++
-                    else if (a < 255) feather++
-                    if (a == 255 && maxOf(raw[o].toInt() and 0xFF, raw[o + 1].toInt() and 0xFF, raw[o + 2].toInt() and 0xFF) <= 20) dark++
-                }
-            }
-            maxOpaqueNearBlack = maxOf(maxOpaqueNearBlack, dark)
-            minTransparent = minOf(minTransparent, transparent)
-            featherPixels += feather
-        }
-        assertTrue("角色内部深色描边保留，但不应残留成片黑底", maxOpaqueNearBlack <= 200)
-        assertTrue("每帧大面积背景真正透明", minTransparent > 20000)
-        assertTrue("边缘自带平滑 Alpha 羽化而非二值黑阈值", featherPixels > 10000)
     }
 
     @Test

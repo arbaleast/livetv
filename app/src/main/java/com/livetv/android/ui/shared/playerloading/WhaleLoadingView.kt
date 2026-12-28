@@ -4,8 +4,6 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Outline
-import android.graphics.drawable.Animatable
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.AttributeSet
@@ -18,7 +16,6 @@ import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -41,7 +38,7 @@ class WhaleLoadingView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private val contentColumn: LinearLayout
     private val medallion: FrameLayout
-    private val whaleView: ImageView
+    private val rigView: WhaleRigView
     private val spinner: ProgressBar
     private val captionView: TextView
     private val scheduler = AndroidPlayerLoadingScheduler()
@@ -78,12 +75,8 @@ class WhaleLoadingView @JvmOverloads constructor(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         visibility = View.GONE
 
-        whaleView = ImageView(context).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            isClickable = false
-            isFocusable = false
-            isFocusableInTouchMode = false
+        rigView = WhaleRigView(context).apply {
+            visibility = View.GONE
         }
         medallion = FrameLayout(context).apply {
             clipToOutline = true
@@ -107,7 +100,7 @@ class WhaleLoadingView @JvmOverloads constructor(
             isFocusable = false
             isFocusableInTouchMode = false
             addView(
-                whaleView,
+                rigView,
                 ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -213,6 +206,7 @@ class WhaleLoadingView @JvmOverloads constructor(
     fun cancelNow() {
         debounce.cancel()
         stopAnimation()
+        releaseRigAssets()
     }
 
     /** 指定设备档位；`AUTO` 按系统界面模式推导 TV 与手机。 */
@@ -292,6 +286,7 @@ class WhaleLoadingView @JvmOverloads constructor(
 
         if (appliedTier == LoadingVisualTier.PIP) {
             stopAnimation()
+            releaseRigAssets()
             medallion.visibility = View.GONE
             captionView.visibility = View.VISIBLE
             return
@@ -302,72 +297,97 @@ class WhaleLoadingView @JvmOverloads constructor(
         val style = styleOverride ?: request.style
         val characterStyle = characterStyleOverride ?: PlayerUiPreferences.getLoadingCharacterStyle(context)
         appliedCharacterStyle = characterStyle
-        val resId = AnimatedLoadingDrawableFactory.resIdFor(characterStyle)
-        val key = "${style.name}|${characterStyle.name}|${currentTier.name}|$backgroundLit|$resId"
-        // 高频 submit（网速、切台文案）只刷新文案；档位与样式未变时绝不重新解码或 setImageDrawable，
-        // 否则 AnimatedImageDrawable 会被重置回第 1 帧。
-        if (activeKey == key && (whaleView.drawable != null || spinner.visibility == View.VISIBLE)) {
-            (whaleView.drawable as? Animatable)?.takeIf { !it.isRunning }?.start()
-            return
+        val spinnerFallback = style == LoadingStyle.MINIMAL_SPINNER ||
+            AnimatedLoadingDrawableFactory.isLowRamDevice(context)
+        val key = "${style.name}|${characterStyle.name}|${currentTier.name}|$backgroundLit"
+        // 高频 submit（网速、切台文案）只刷新文案；档位与角色风格未变时不重新解码或重置姿态。
+        if (activeKey == key) {
+            if (spinnerFallback) return
+            if (rigView.hasAssets() && rigView.characterStyle() == characterStyle) {
+                showRig()
+                rigView.play()
+                return
+            }
+            if (spinner.visibility == View.VISIBLE) return
         }
         stopAnimation()
         activeKey = key
-        if (style == LoadingStyle.MINIMAL_SPINNER || AnimatedLoadingDrawableFactory.isLowRamDevice(context)) {
+        if (spinnerFallback) {
+            releaseRigAssets()
             showSpinner()
+            return
+        }
+        if (rigView.hasAssets() && rigView.characterStyle() == characterStyle) {
+            showRig()
+            rigView.play()
             return
         }
         val generation = ++decodeGeneration
         showSpinner()
-        AnimatedLoadingDrawableFactory.decodeAsync(
-            context = context,
-            style = style,
-            resId = resId,
-        ) { drawable ->
+        AnimatedLoadingDrawableFactory.decodeRigAsync(context, characterStyle) { bitmaps ->
             if (released || generation != decodeGeneration || activeKey != key || visibility != View.VISIBLE) {
-                (drawable as? Animatable)?.stop()
-                drawable?.callback = null
-                return@decodeAsync
+                bitmaps?.recycle()
+                return@decodeRigAsync
             }
-            if (drawable == null) {
+            if (bitmaps == null) {
                 activeKey = null
+                releaseRigAssets()
                 showSpinner()
-                return@decodeAsync
+                return@decodeRigAsync
             }
             if (Looper.myLooper() == Looper.getMainLooper()) {
-                bindAndStartDrawable(drawable)
+                bindAndPlayRig(bitmaps, key, generation)
             } else {
-                post { bindAndStartDrawable(drawable) }
+                post { bindAndPlayRig(bitmaps, key, generation) }
             }
         }
     }
 
-    /** 主线程先绑定 Callback 并让 View 可见，再启动逐帧播放。 */
-    private fun bindAndStartDrawable(drawable: Drawable) {
-        if (released || visibility != View.VISIBLE || whaleView.drawable === drawable) return
-        whaleView.setImageDrawable(drawable)
-        whaleView.visibility = View.VISIBLE
-        spinner.visibility = View.GONE
-        (drawable as? Animatable)?.start()
+    private fun bindAndPlayRig(bitmaps: WhaleRigBitmaps, key: String, generation: Int) {
+        if (released || generation != decodeGeneration || activeKey != key || visibility != View.VISIBLE) {
+            bitmaps.recycle()
+            return
+        }
+        rigView.setAssets(bitmaps)
+        showRig()
+        rigView.play()
     }
 
-    /** 停止帧播放并释放动图 Drawable 与动画回调，避免后台常驻帧调度。 */
+    /** 停止骨架播放并递增解码代次，避免后台常驻帧调度与过期回调落地。 */
     fun stopAnimation() {
         decodeGeneration++
         activeKey = null
-        whaleView.drawable?.let { existing ->
-            (existing as? Animatable)?.stop()
-            existing.callback = null
-        }
-        whaleView.setImageDrawable(null)
-        whaleView.visibility = View.GONE
+        rigView.stop()
+        rigView.visibility = View.GONE
         spinner.isIndeterminate = false
         spinner.visibility = View.GONE
     }
 
+    private fun releaseRigAssets() {
+        rigView.stop()
+        rigView.setAssets(null)
+        rigView.visibility = View.GONE
+    }
+
     private fun showSpinner() {
-        whaleView.visibility = View.GONE
+        rigView.visibility = View.GONE
         spinner.isIndeterminate = true
         spinner.visibility = View.VISIBLE
+    }
+
+    private fun showRig() {
+        spinner.isIndeterminate = false
+        spinner.visibility = View.GONE
+        rigView.visibility = View.VISIBLE
+    }
+
+    private fun pauseActiveVisual() {
+        rigView.pause()
+    }
+
+    private fun resumeActiveVisualIfVisible() {
+        if (released || visibility != View.VISIBLE || !isShown) return
+        if (rigView.visibility == View.VISIBLE && rigView.hasAssets()) rigView.play()
     }
 
     private fun recomputeTier() {
@@ -439,16 +459,33 @@ class WhaleLoadingView @JvmOverloads constructor(
         ) {
             apply(request)
         }
+        resumeActiveVisualIfVisible()
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
-        if (changedView === this && visibility != View.VISIBLE) stopAnimation()
+        if (changedView === this) {
+            if (visibility != View.VISIBLE) {
+                pauseActiveVisual()
+            } else {
+                resumeActiveVisualIfVisible()
+            }
+            return
+        }
+        if (visibility == View.VISIBLE) {
+            resumeActiveVisualIfVisible()
+        } else {
+            pauseActiveVisual()
+        }
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility != View.VISIBLE) stopAnimation()
+        if (visibility == View.VISIBLE) {
+            resumeActiveVisualIfVisible()
+        } else {
+            pauseActiveVisual()
+        }
     }
 
     override fun onDetachedFromWindow() {
