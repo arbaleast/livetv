@@ -160,44 +160,92 @@ class ReleaseMirrorPolicyTest {
         val apkUrl = "https://github.com/arbaleast/livetv/releases/download/$tag/livetv-$tag-release.apk"
         val mirrors = ReleaseMirrorPolicy.DEFAULT_PUBLIC_MIRROR_PREFIXES.map { it + apkUrl }
         val sha256 = "a".repeat(64)
-        val rawJson = """
-            {
-              "schemaVersion": 1,
-              "versionCode": 12,
-              "versionName": "1.2.3",
-              "minSdk": $minSdk,
-              "forceUpdate": false,
-              "changelog": [],
-              "apkUrl": "$apkUrl",
-              "mirrors": [
-                "${mirrors[0]}",
-                "${mirrors[1]}",
-                "${mirrors[2]}"
-              ],
-              "sizeBytes": 12345678,
-              "sha256": "$sha256"
+        val manifestTemplate = Regex("""const\s+manifest\s*=\s*\{([\s\S]*?)\r?\n\s*\};""")
+            .find(workflowText)
+            ?.groupValues
+            ?.get(1)
+            ?: throw AssertionError("release.yml 缺少 manifest 模板")
+        val templateFields = manifestTemplate.lineSequence()
+            .map { it.trim().removeSuffix(",") }
+            .filter { it.isNotEmpty() }
+            .associate { line ->
+                val separator = line.indexOf(':')
+                assertTrue("manifest 模板字段格式错误: $line", separator > 0)
+                line.substring(0, separator).trim() to line.substring(separator + 1).trim()
             }
-        """.trimIndent()
+        assertEquals(
+            "release.yml manifest 模板字段与客户端契约不一致",
+            mapOf(
+                "schemaVersion" to "1",
+                "versionCode" to "versionCode",
+                "versionName" to "versionName",
+                "minSdk" to "Number(process.argv[3])",
+                "forceUpdate" to "false",
+                "changelog" to "changelog",
+                "apkUrl" to "apkUrl",
+                "mirrors" to "mirrors",
+                "sizeBytes" to "Number(process.argv[4])",
+                "sha256" to "process.argv[5].toLowerCase()",
+            ),
+            templateFields,
+        )
+        assertTrue(
+            "release.yml 缺少 changelog 空数组初始化",
+            Regex("""const\s+changelog\s*=\s*\[\s*\]\s*;""").containsMatchIn(workflowText),
+        )
+        assertTrue(
+            "release.yml 缺少 changelog 逐行注入",
+            workflowText.contains("changelog.push(line)") &&
+                workflowText.contains("changelog: changelog"),
+        )
+
+        val manifestValues = mapOf(
+            "schemaVersion" to "1",
+            "versionCode" to "12",
+            "versionName" to "\"1.2.3\"",
+            "minSdk" to minSdk.toString(),
+            "forceUpdate" to "false",
+            "apkUrl" to "\"$apkUrl\"",
+            "mirrors" to mirrors.joinToString(prefix = "[", postfix = "]") { "\"$it\"" },
+            "sizeBytes" to "12345678",
+            "sha256" to "\"$sha256\"",
+        )
+        fun renderJson(changelogJson: String): String {
+            val values = manifestValues + ("changelog" to changelogJson)
+            return templateFields.keys.joinToString(prefix = "{", postfix = "}") { key ->
+                val value = values[key] ?: throw AssertionError("manifest 模板出现未映射字段: $key")
+                "\"$key\": $value"
+            }
+        }
 
         assertTrue("release.yml 缺少 schemaVersion 模板", workflowText.contains("schemaVersion: 1"))
-        assertTrue("release.yml 缺少 changelog 模板", workflowText.contains("changelog: []"))
         assertTrue("release.yml 缺少 sizeBytes 模板", workflowText.contains("sizeBytes: Number(process.argv[4])"))
         assertTrue("release.yml 缺少 sha256 模板", workflowText.contains("sha256: process.argv[5].toLowerCase()"))
         assertTrue("release.yml 缺少 apkUrl 模板", workflowText.contains("releases/download/"))
         assertTrue("release.yml 缺少三个公共镜像前缀", mirrors.all { workflowText.contains(it.substringBefore(apkUrl)) })
 
-        val manifest = AppUpdateManifestParser.parse(rawJson)
-        assertTrue("release 清单模板必须能被客户端解析", manifest != null)
-        assertEquals(1, manifest!!.schemaVersion)
-        assertEquals(12, manifest.versionCode)
-        assertEquals("1.2.3", manifest.versionName)
-        assertEquals(minSdk, manifest.minSdk)
-        assertFalse(manifest.forceUpdate)
-        assertEquals("", manifest.changelog)
-        assertEquals(apkUrl, manifest.apkUrl)
-        assertEquals(mirrors, manifest.mirrors)
-        assertEquals(12345678L, manifest.sizeBytes)
-        assertEquals(sha256, manifest.sha256)
-        assertEquals(listOf(apkUrl) + mirrors, manifest.candidateUrls)
+        fun assertManifestContract(manifest: AppUpdateManifest?, expectedChangelog: String) {
+            assertTrue("release 清单模板必须能被客户端解析", manifest != null)
+            assertEquals(1, manifest!!.schemaVersion)
+            assertEquals(12, manifest.versionCode)
+            assertEquals("1.2.3", manifest.versionName)
+            assertEquals(minSdk, manifest.minSdk)
+            assertFalse(manifest.forceUpdate)
+            assertEquals(expectedChangelog, manifest.changelog)
+            assertEquals(apkUrl, manifest.apkUrl)
+            assertEquals(mirrors, manifest.mirrors)
+            assertEquals(12345678L, manifest.sizeBytes)
+            assertEquals(sha256, manifest.sha256)
+            assertEquals(listOf(apkUrl) + mirrors, manifest.candidateUrls)
+        }
+
+        assertManifestContract(AppUpdateManifestParser.parse(renderJson("[]")), "")
+
+        val notes = listOf("修复播放稳定性问题", "优化启动速度")
+        val notesJson = notes.joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
+        assertManifestContract(
+            AppUpdateManifestParser.parse(renderJson(notesJson)),
+            notes.joinToString("\n"),
+        )
     }
 }
