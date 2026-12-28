@@ -578,7 +578,7 @@ internal class VodPlaybackCoordinator(
     }
 
     /**
-     * 后台 IO 线程按作品元数据三源并发渐进式反查（ikanbot / ncat22 / xingfan 并发上限 3）。
+     * 后台 IO 线程按作品元数据多站并发渐进式反查（并发上限 3）。
      *
      * 首个有效候选到达即起播，慢源后续返回仅增量补充备用池；所有回调均校验当前会话世代。
      */

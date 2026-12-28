@@ -542,6 +542,39 @@ class B1FailoverControllerTest {
     }
 
     @Test
+    fun `next episode candidates keep preferred site first then default five site priority`() {
+        val (controller, _, _) = fixture()
+        val sites = listOf("jisuzhuiju", "xifang", "xingfan", "ncat22", "ikanbot")
+        val entries = sites.map { site ->
+            VodEpisodeKey(1, 2) to VodPlayCandidate(
+                siteKey = site,
+                providerId = "$site-provider",
+                sourceId = "$site-source",
+                episodeRef = VodEpisodeRef(site, "w1", "$site-source", "ep-2", null, "$site-provider"),
+                displayName = "线路",
+                priority = 10,
+            )
+        }
+        val playableIndex = VodEpisodePlayableIndex.build(
+            entries = entries,
+            sitePriority = VodPlaybackFailoverController.DEFAULT_SITE_PRIORITY,
+        )
+
+        val resolution = controller.selectNextEpisodeCandidates(
+            currentEpisode = VodEpisodeKey(1, 1),
+            playableIndex = playableIndex,
+            preferredSiteKey = "jisuzhuiju",
+        )
+
+        assertEquals(
+            listOf("jisuzhuiju", "ikanbot", "ncat22", "xingfan", "xifang"),
+            resolution.orderedCandidates.map { it.siteKey },
+        )
+        assertEquals("jisuzhuiju", resolution.selected?.siteKey)
+        assertFalse(resolution.switchedProvider)
+    }
+
+    @Test
     fun `signed 410 refetches same source once then records negative cache and switches`() {
         var nowMs = 1_000L
         val store = InMemoryVodSourceQualityStore(clockMs = { nowMs })
@@ -583,7 +616,7 @@ class B1FailoverControllerTest {
     }
 
     @Test
-    fun `three tier fallback runs same source line then cross source priority then xingfan`() {
+    fun `five site priority runs same source line then xingfan xifang jisuzhuiju`() {
         var nowMs = 5_000L
         val store = InMemoryVodSourceQualityStore(clockMs = { nowMs })
         val surface = FakeSurface()
@@ -599,7 +632,9 @@ class B1FailoverControllerTest {
         val ikanbot2 = candidate("ikanbot", "ik-2")
         val ncat1 = candidate("ncat22", "nc-1")
         val xingfan1 = candidate("xingfan", "xf-1")
-        val pool = listOf(xingfan1, ncat1, ikanbot2, ikanbot1)
+        val xifang1 = candidate("xifang", "xi-1")
+        val jisuzhuiju1 = candidate("jisuzhuiju", "js-1")
+        val pool = listOf(jisuzhuiju1, xifang1, xingfan1, ncat1, ikanbot2, ikanbot1)
         controller.beginPlayback(ikanbot1, pool, activeDurationMs = 120_000L)
 
         // 1. 同源换线：ikanbot/ik-1 -> ikanbot/ik-2
@@ -614,20 +649,35 @@ class B1FailoverControllerTest {
         assertEquals("ncat22", (step2 as VodFailoverDecision.Switched).targetSiteKey)
         assertEquals("nc-1", step2.targetProviderId)
 
-        // 3. 回退 xingfan：ncat22 耗尽 -> xingfan/xf-1
+        // 3. 按默认优先级回退 xingfan：ncat22 耗尽 -> xingfan/xf-1
         val step3 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
         assertTrue(step3 is VodFailoverDecision.Switched)
         assertEquals("xingfan", (step3 as VodFailoverDecision.Switched).targetSiteKey)
         assertEquals("xf-1", step3.targetProviderId)
 
-        // 4. 全部耗尽 -> 终态等待人工确认
+        // 4. xingfan 耗尽 -> xifang
         val step4 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
-        assertTrue(step4 is VodFailoverDecision.AwaitingUserConfirm)
+        assertTrue(step4 is VodFailoverDecision.Switched)
+        assertEquals("xifang", (step4 as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("xi-1", step4.targetProviderId)
+
+        // 5. xifang 耗尽 -> jisuzhuiju
+        val step5 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        assertTrue(step5 is VodFailoverDecision.Switched)
+        assertEquals("jisuzhuiju", (step5 as VodFailoverDecision.Switched).targetSiteKey)
+        assertEquals("js-1", step5.targetProviderId)
+
+        // 6. 全部耗尽 -> 终态等待人工确认
+        val step6 = controller.reportCurrent(error(VodSiteError.HttpStatus(404, VodRequestStage.MEDIA)))
+        assertTrue(step6 is VodFailoverDecision.AwaitingUserConfirm)
 
         // 确认前三条均以稳定逻辑键记入短期负缓存
         assertTrue(negativeCache.isNegative(stableKey(ikanbot1)))
         assertTrue(negativeCache.isNegative(stableKey(ikanbot2)))
         assertTrue(negativeCache.isNegative(stableKey(ncat1)))
+        assertTrue(negativeCache.isNegative(stableKey(xingfan1)))
+        assertTrue(negativeCache.isNegative(stableKey(xifang1)))
+        assertTrue(negativeCache.isNegative(stableKey(jisuzhuiju1)))
     }
 
     @Test

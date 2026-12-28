@@ -30,7 +30,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicInteger
 
-/** L3 后台按需反查三站的输入请求（纯逻辑元数据，不含流地址或凭据）。 */
+/** L3 后台按需反查站点的输入请求（纯逻辑元数据，不含流地址或凭据）。 */
 data class VodWorkLookupRequest(
     val titleZh: String,
     val originalTitle: String? = null,
@@ -63,7 +63,7 @@ data class VodSeasonAvailabilityRequest(
     val seasonTitle: String? = null,
 )
 
-/** L3 后台反查三站结果：严格区分确认无匹配 [NotFound] 与站点失败/超时 [Failed]。 */
+/** L3 后台反查已启用站点结果：严格区分确认无匹配 [NotFound] 与站点失败/超时 [Failed]。 */
 sealed interface VodWorkLookupResult {
     data class Success(
         val playableIndex: VodEpisodePlayableIndex,
@@ -79,10 +79,10 @@ sealed interface VodWorkLookupResult {
 }
 
 /**
- * L3 后台按需三站反查桥接（`data/vod/`）。
+ * L3 后台按需站点反查桥接（`data/vod/`）。
  *
  * 当 L3 起播请求来自元数据发现（`siteKey == "tmdb"`）时，按优先级顺序
- * （`ikanbot → ncat22 → xingfan`）向已启用站点执行按需搜索与 `EXACT_MATCH` 门禁匹配，
+ * （默认 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju`）向已启用站点执行按需搜索与 `EXACT_MATCH` 门禁匹配，
  * 将真实播放源组装为 [VodEpisodePlayableIndex] 与 [VodPlayCandidate] 列表，
  * 且向 UI 仅透出脱敏可读来源展示名（严禁暴露 `"tmdb"` 或裸 siteKey/providerId/sourceId）。
  */
@@ -907,7 +907,7 @@ class VodWorkCandidateResolver(
     }
 
     /**
-     * 三源并发流式入口（并发上限 3，首个有效候选立即回调，不等待慢源/超时源）。
+     * 多站并发流式入口（并发上限 3，首个有效候选立即回调，不等待慢源/超时源）。
      *
      * - [onCandidateReady]：任意站点产出目标集有效候选即按优先级回调，[isFirst] 仅全局首个候选为 true；
      * - [onFirstCandidateMeta]：全局首个候选回调前触发，携带来源候选与是否缓存命中；
@@ -1158,7 +1158,8 @@ class VodWorkCandidateResolver(
         private val THREAD_SEQ = AtomicInteger(0)
         private val COLON_WITH_SPACES_REGEX = Regex("\\s*[:：]\\s*")
         const val MAX_DETAIL_YEAR_HYDRATE_CANDIDATES: Int = 2
-        val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", "xingfan")
+        val DEFAULT_SITE_PRIORITY: List<String> =
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju")
         const val NO_PLAYABLE_SOURCE_REASON: String = "暂无可用播放源，请稍后重试"
         const val LOOKUP_FAILED_REASON: String = "播放源检索失败，请稍后重试"
         const val LOOKUP_TIMEOUT_REASON: String = "播放源检索超时，请稍后重试"

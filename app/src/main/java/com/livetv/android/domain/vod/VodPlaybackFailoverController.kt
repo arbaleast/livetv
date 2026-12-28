@@ -129,8 +129,8 @@ sealed interface VodFailoverDecision {
  * 2. 签名源 401/403/410 先在 `reResolveBudget=1` 内同源重取一次，耗尽后写入短期负缓存再切换；
  * 3. 429 记录提供者级冷却（不写永久负缓存），顺延尝试其他独立提供者，全部冷却时进入终态；
  * 4. 5xx 服务端错误执行有限退避后触发跨源切换；
- * 5. 运行期故障（首帧失败 / 持续缓冲 / 播中失效）统一走三级回退链：
- *    同源换线 → 跨源换命中（第一优先组 `ikanbot → ncat22` 结合历史质量）→ 兜底 `xingfan`；
+ * 5. 运行期故障（首帧失败 / 持续缓冲 / 播中失效）统一走两级回退链：
+ *    同源换线 → 跨源换命中（按 `sitePriority` 顺序并结合历史质量）；
  * 6. `skipCurrentCandidate()`（「换一条」）仅记入当前会话临时跳过集，绝不写入全局负缓存。
  */
 class VodPlaybackFailoverController(
@@ -140,7 +140,6 @@ class VodPlaybackFailoverController(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val negativeCache: VodLineNegativeCache = VodLineNegativeCache(clockMs = clockMs),
     private val sitePriority: List<String> = DEFAULT_SITE_PRIORITY,
-    private val fallbackSiteKey: String = FALLBACK_SITE_KEY,
     private val rateLimitCooldownMs: Long = DEFAULT_RATE_LIMIT_COOLDOWN_MS,
     private val maxServerErrorRetries: Int = DEFAULT_SERVER_ERROR_RETRIES,
     private val serverErrorBackoffMs: Long = DEFAULT_SERVER_ERROR_BACKOFF_MS,
@@ -208,7 +207,7 @@ class VodPlaybackFailoverController(
      * 后台增量追加备用候选：按线路稳定标识去重合并进候选池。
      *
      * 绝不推进世代、不覆盖当前活跃候选、不重置 `attemptedKeys` / `sessionSkippedKeys` /
-     * 负缓存等已失败源记录，也不触发任何状态回调；供三源并发首候选即播后的慢源补充使用。
+     * 负缓存等已失败源记录，也不触发任何状态回调；供多站并发首候选即播后的慢源补充使用。
      */
     @Synchronized
     fun appendCandidates(candidates: List<VodAutoSourceCandidate>): List<VodAutoSourceCandidate> {
@@ -226,7 +225,7 @@ class VodPlaybackFailoverController(
     /**
      * 用户主动触发「换一条」：
      * - 将当前候选记入当前会话临时跳过集（[sessionSkippedKeys]），**严禁**写入全局负缓存；
-     * - 按第一优先组 `ikanbot → ncat22`（结合历史质量）→ 兜底 `xingfan` 顺延切换；
+     * - 按 `sitePriority`（默认 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju`）顺延切换；
      * - 全部候选用尽时返回 [VodFailoverDecision.Failed]（`暂无其他可用线路`）。
      */
     @Synchronized
@@ -440,7 +439,7 @@ class VodPlaybackFailoverController(
         val cached = negativeCache.recordFailure(currentKey, classified, userCancelled = context.userCancelled)
         recordStageE(current, cached, context.userCancelled, classified)
 
-        // 6. 三级回退链：同源换线 → 跨源换命中（ikanbot → ncat22）→ 兜底回退 xingfan。
+        // 6. 两级回退链：同源换线 → 跨源换命中（按 sitePriority 顺序）。
         val target = nextExactMatchCandidate(current, nowMs)
             ?: return blocked(cause.reason, cause.copy(noAlternative = true))
 
@@ -492,7 +491,6 @@ class VodPlaybackFailoverController(
             compareBy<VodPlayCandidate> {
                 if (normalizedPreferred.isNotEmpty() && it.siteKey == normalizedPreferred) 0 else 1
             }
-                .thenBy { if (it.siteKey == fallbackSiteKey) 1 else 0 }
                 .thenBy { priorityIndex[it.siteKey] ?: Int.MAX_VALUE }
                 .thenByDescending { it.priority },
         )
@@ -784,10 +782,9 @@ class VodPlaybackFailoverController(
     }
 
     /**
-     * 三级候选选择：
+     * 两级候选选择：
      * 1. 同源换线（与当前同 `siteKey` 的其他未失效、未跳过线路）；
-     * 2. 跨源换命中（非当前站、非兜底站，按 [sitePriority] 顺序结合历史质量择优）；
-     * 3. 兜底回退 [fallbackSiteKey]（默认 `xingfan`）。
+     * 2. 跨源换命中（按 [sitePriority] 顺序结合历史质量择优）。
      */
     private fun nextExactMatchCandidate(
         current: VodAutoSourceCandidate,
@@ -807,10 +804,10 @@ class VodPlaybackFailoverController(
         // 阶段 1：同源备用线
         ranked.firstOrNull { it.siteKey == current.siteKey }?.let { return it }
 
-        // 阶段 2：跨源换命中（优先非兜底站，按 sitePriority 顺序）
+        // 阶段 2：跨源换命中（按 sitePriority 顺序）
         val priorityIndex = sitePriority.withIndex().associate { it.value to it.index }
         val crossSource = ranked.filter {
-            it.siteKey != current.siteKey && it.siteKey != fallbackSiteKey
+            it.siteKey != current.siteKey
         }
         if (crossSource.isNotEmpty()) {
             return crossSource.minWith(
@@ -819,8 +816,7 @@ class VodPlaybackFailoverController(
             )
         }
 
-        // 阶段 3：最终回退 xingfan 兜底
-        return ranked.firstOrNull { it.siteKey == fallbackSiteKey }
+        return null
     }
 
     private fun VodAutoSourceCandidate.negativeKey(): VodLineNegativeKey =
@@ -957,10 +953,9 @@ class VodPlaybackFailoverController(
         const val DEFAULT_RATE_LIMIT_COOLDOWN_MS: Long = 60_000L
         const val DEFAULT_EPISODE_ID: String = "ep"
         const val QUALITY_LABEL_AUTO: String = "自动"
-        const val FALLBACK_SITE_KEY: String = "xingfan"
         const val NO_OTHER_AVAILABLE_LINE_REASON: String = "暂无其他可用线路"
         const val GEO_OR_PERMISSION_BLOCKED_REASON: String = "当前来源受地区或权限限制，已停止播放"
         const val ALL_PROVIDERS_RATE_LIMITED_REASON: String = "当前所有来源均处于限流冷却期，请稍后重试"
-        val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", FALLBACK_SITE_KEY)
+        val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju")
     }
 }

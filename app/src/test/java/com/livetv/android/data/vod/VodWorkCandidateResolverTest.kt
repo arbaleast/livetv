@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-/** L2 按季拉集缓存与 L3 后台三站反查桥接纯 JVM 单测（零网络、零个人域名）。 */
+/** L2 按季拉集缓存与 L3 后台站点反查桥接纯 JVM 单测（零网络、零个人域名）。 */
 class VodWorkCandidateResolverTest {
 
     @Test
@@ -184,7 +184,7 @@ class VodWorkCandidateResolverTest {
     }
 
     @Test
-    fun `resolver queries ikanbot ncat22 xingfan in priority order with exact match and sanitized display names`() {
+    fun `resolver queries enabled sites in five site priority order with exact match and sanitized display names`() {
         val ikLoader = FakeCatalogLoader(
             searchResults = listOf(work("ikanbot", "ik-1", "测试剧集", 2024)),
             detailByWorkId = mapOf("ik-1" to detailWithGroup("ikanbot", "ik-1", "s1", "高速云", 12)),
@@ -197,7 +197,21 @@ class VodWorkCandidateResolverTest {
             searchResults = listOf(work("xingfan", "xf-1", "测试剧集", 2024)),
             detailByWorkId = mapOf("xf-1" to detailWithGroup("xingfan", "xf-1", "s3", "云播", 12)),
         )
-        val loaders = mapOf("ikanbot" to ikLoader, "ncat22" to ncLoader, "xingfan" to xfLoader)
+        val xifangLoader = FakeCatalogLoader(
+            searchResults = listOf(work("xifang", "xi-1", "测试剧集", 2024)),
+            detailByWorkId = mapOf("xi-1" to detailWithGroup("xifang", "xi-1", "s4", "线路一", 12)),
+        )
+        val jisuzhuijuLoader = FakeCatalogLoader(
+            searchResults = listOf(work("jisuzhuiju", "js-1", "测试剧集", 2024)),
+            detailByWorkId = mapOf("js-1" to detailWithGroup("jisuzhuiju", "js-1", "s5", "线路甲", 12)),
+        )
+        val loaders = mapOf(
+            "ikanbot" to ikLoader,
+            "ncat22" to ncLoader,
+            "xingfan" to xfLoader,
+            "xifang" to xifangLoader,
+            "jisuzhuiju" to jisuzhuijuLoader,
+        )
         val resolver = VodWorkCandidateResolver(catalogLoaderProvider = { loaders[it] })
 
         val result = resolver.resolve(
@@ -211,7 +225,10 @@ class VodWorkCandidateResolverTest {
         )
         assertTrue(result is VodWorkLookupResult.Success)
         val success = result as VodWorkLookupResult.Success
-        assertEquals(listOf("ikanbot", "ncat22", "xingfan"), success.candidates.map { it.siteKey })
+        assertEquals(
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
+            success.candidates.map { it.siteKey },
+        )
         assertEquals("ep-3", success.candidates.first().episodeRef.episodeId)
         // 所有展示名均不得透出 tmdb 或裸 siteKey
         success.candidates.forEach { candidate ->

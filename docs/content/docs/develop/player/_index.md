@@ -19,7 +19,7 @@ weight: 40
 4. [央视网页兜底与跨引擎切换]({{< relref "/docs/develop/player/webview-fallback" >}})：隔离 WebView 容器的接管时机与秒切闭环。
 5. [4K 点播迁原生 Media3]({{< relref "/docs/develop/player/cctv4k-native-media3" >}})：点播洗牌袋、纯 HTTP 解析与原生状态机；当前 `cctv4k` 因 wasm 解密 trap 临时回退 WebView。
 6. [4K 点播流本地解密]({{< relref "/docs/develop/player/cctv4k-vod-decrypt" >}})：VOD 导出族分派与会话驱动，当前仅保留设计与离线验证依据。
-7. [点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})：`PlayerManager` VOD 独立入口、Media3 快失败策略、会话状态所有权、one-shot 交接、TTFF 观测与三级故障转移。
+7. [点播播放会话与故障转移]({{< relref "/docs/develop/player/vod-playback" >}})：`PlayerManager` VOD 独立入口、Media3 快失败策略、会话状态所有权、one-shot 交接、TTFF 观测与按站点优先级的故障转移。
 8. [VOD HLS 插播广告过滤]({{< relref "/docs/develop/player/vod-hls-ad-filter" >}})：点播 HLS Media Playlist 的切片级广告识别、岛合并、删减边界与 fail-closed 约束。
 9. [移动端 VOD 观看历史与续播]({{< relref "/docs/develop/player/vod-resume-history" >}})：观看历史聚合、短播与完播策略、跨源续播解析、手机继续观看条与历史二级页。
 10. [Anime4K 实时超分]({{< relref "/docs/develop/player/video-enhancement" >}})：Anime4K v4 CNN 多 Pass、档位与尺寸策略、OFF 直出、护栏与运行态回退。
