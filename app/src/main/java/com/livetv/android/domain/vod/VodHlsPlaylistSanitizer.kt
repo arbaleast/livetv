@@ -29,6 +29,10 @@ object VodHlsPlaylistSanitizer {
     private const val STRATEGY_C_STRONG_ALT_MIN_DEVIATED_RATIO: Double = 0.50
     private const val STRATEGY_C_STRONG_ALT_MIN_HARD_DEVIATED_SEGMENTS: Int = 1
     private const val STRATEGY_C_STRONG_ALT_MAIN_MAX_ALIGN_RATIO: Double = 0.20
+    private const val MAX_TAIL_AD_DURATION_SEC: Double = 25.0
+    private const val TAIL_C2_MIN_SEGMENTS: Int = 3
+    private const val TAIL_C2_MIN_HARD_DEVIATED_SEGMENTS: Int = 2
+    private const val TAIL_C2_REQUIRED_ALT_ALIGN_RATIO: Double = 1.0
     private val STANDARD_FRAME_GRIDS: List<Double> = listOf(
         1.0 / 24.0,
         1.0 / 25.0,
@@ -460,6 +464,34 @@ object VodHlsPlaylistSanitizer {
             i++
         }
 
+        // 高置信片尾贴片 C2：仅在中插联动锁命中后，对清单最后一个未处理单块执行更严格的
+        // 异网格双验证；片尾块自身必须有前置 DISCONTINUITY，且左侧紧邻未剥离的主块。
+        val tailIndex = blocks.lastIndex
+        if (tailIndex > 0 &&
+            tailIndex !in strippedIndices &&
+            blocks[tailIndex].segments.isNotEmpty() &&
+            !isMainBlock(blocks[tailIndex]) &&
+            (tailIndex - 1) !in strippedIndices &&
+            isMainBlock(blocks[tailIndex - 1]) &&
+            hasStrippedMidRollIsland(blocks, strippedIndices) { isMainBlock(it) }
+        ) {
+            val alreadyStrippedDurationSec = blocks.indices
+                .filter { it in strippedIndices }
+                .sumOf { blocks[it].totalDurationSec }
+            if (canStripHighConfidenceTailC2(
+                    block = blocks[tailIndex],
+                    leftMainBlock = blocks[tailIndex - 1],
+                    totalPlaylistDuration = totalPlaylistDuration,
+                    alreadyStrippedDurationSec = alreadyStrippedDurationSec,
+                    hashMainSegments = hashMainSegments,
+                    lockedMainGrids = lockedMainGrids,
+                )
+            ) {
+                strippedIndices.add(tailIndex)
+                strippedIslandCount++
+            }
+        }
+
         if (strippedIndices.isEmpty()) {
             return SanitizeResult(rawPlaylist, modified = false)
         }
@@ -576,6 +608,76 @@ object VodHlsPlaylistSanitizer {
             if (!everySubBlockDeviates) continue
             if (matchesFrameRateGridMutation(mergedSegments, hashMainSegments, listOf(mainGrid))) {
                 return true
+            }
+        }
+        return false
+    }
+
+    private fun hasStrippedMidRollIsland(
+        blocks: List<DiscontinuityBlock>,
+        strippedIndices: Set<Int>,
+        isMain: (DiscontinuityBlock) -> Boolean,
+    ): Boolean {
+        var index = 0
+        while (index < blocks.size) {
+            if (index !in strippedIndices) {
+                index++
+                continue
+            }
+            var end = index
+            while (end + 1 < blocks.size && (end + 1) in strippedIndices) {
+                end++
+            }
+            if (index > 0 &&
+                end < blocks.lastIndex &&
+                isMain(blocks[index - 1]) &&
+                isMain(blocks[end + 1])
+            ) {
+                return true
+            }
+            index = end + 1
+        }
+        return false
+    }
+
+    private fun canStripHighConfidenceTailC2(
+        block: DiscontinuityBlock,
+        leftMainBlock: DiscontinuityBlock,
+        totalPlaylistDuration: Double,
+        alreadyStrippedDurationSec: Double,
+        hashMainSegments: List<SegmentInfo>,
+        lockedMainGrids: List<Double>,
+    ): Boolean {
+        if (lockedMainGrids.isEmpty()) return false
+        if (block.segments.size < TAIL_C2_MIN_SEGMENTS) return false
+
+        val tailDurationSec = block.totalDurationSec
+        if (tailDurationSec <= 0.0 || tailDurationSec > MAX_TAIL_AD_DURATION_SEC) return false
+        val maxCumulativeStripDurationSec =
+            totalPlaylistDuration * STRATEGY_C_MAX_RATIO
+        if (alreadyStrippedDurationSec + tailDurationSec >= maxCumulativeStripDurationSec) {
+            return false
+        }
+
+        if (!block.precededByDiscontinuity || block.followedByDiscontinuity) return false
+        if (block.hasKey || block.hasMap || block.hasByteRange) return false
+        val boundaryKeyState = leftMainBlock.exitKeyState
+        if (block.entryKeyState != boundaryKeyState || block.exitKeyState != boundaryKeyState) {
+            return false
+        }
+
+        for (mainGrid in lockedMainGrids) {
+            val hardDeviatedCount = block.segments.count {
+                gridResidual(it.durationSec, mainGrid) > GRID_DEVIATE_THRESHOLD_SEC
+            }
+            if (hardDeviatedCount < TAIL_C2_MIN_HARD_DEVIATED_SEGMENTS) continue
+            for (altGrid in STANDARD_FRAME_GRIDS) {
+                if (altGrid == mainGrid) continue
+                if (alignmentRatio(block.segments, altGrid) >= TAIL_C2_REQUIRED_ALT_ALIGN_RATIO &&
+                    alignmentRatio(hashMainSegments, altGrid) <= STRATEGY_C_STRONG_ALT_MAIN_MAX_ALIGN_RATIO
+                ) {
+                    return true
+                }
             }
         }
         return false

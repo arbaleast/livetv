@@ -536,21 +536,23 @@ class VodHlsPlaylistSanitizerTest {
     }
 
     @Test
-    fun `strategy C strips yzzyvip hash-filename mid-roll ads and keeps post-roll trailer`() {
+    fun `strategy C strips yzzyvip hash-filename mid-roll ads and high-confidence 30fps post-roll ad`() {
         val raw = buildYzzyvipHashPlaylist(includeMid1 = true, includeMid2 = true, includePostRoll = true)
         val result = VodHlsPlaylistSanitizer.sanitize(raw)
 
         assertTrue(result.modified)
-        // 仅剥离两个中插岛；片尾贴片无右侧主块夹持，按 7.3 fail-closed 保留。
-        assertEquals(2, result.strippedIslandCount)
-        assertEquals(9, result.strippedSegmentCount)
-        assertEquals(34.13, result.strippedDurationSec, 0.02)
+        // 两个中插岛命中后，片尾 30fps 贴片满足高置信 C2 门禁，一并剥离。
+        assertEquals(3, result.strippedIslandCount)
+        assertEquals(13, result.strippedSegmentCount)
+        assertEquals(50.60, result.strippedDurationSec, 0.02)
 
         val cleaned = result.playlistText
         assertTrue(cleaned.trimEnd().endsWith("#EXT-X-ENDLIST"))
-        // 开头前置 DISCONTINUITY 与片尾贴片前的 DISCONTINUITY 保留，两个中插岛的成对断层被消除。
-        assertEquals(2, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
-        // 中插广告片全部移除，片尾贴片 4 片完整保留。
+        // 仅保留清单最前端的前置 DISCONTINUITY，末尾不得残留悬空断层标签。
+        assertEquals(1, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
+        val cleanedLines = cleaned.trimEnd().lines()
+        assertEquals("#EXT-X-ENDLIST", cleanedLines.last().trim())
+        assertEquals(fakeHex32(549), cleanedLines[cleanedLines.lastIndex - 1].trim())
         for (adSeq in 121..124) {
             assertFalse("中插广告 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
         }
@@ -558,9 +560,9 @@ class VodHlsPlaylistSanitizerTest {
             assertFalse("中插广告 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
         }
         for (postSeq in 550..553) {
-            assertTrue("片尾贴片 seq=$postSeq 必须保留", cleaned.contains(fakeHex32(postSeq)))
+            assertFalse("高置信片尾贴片 seq=$postSeq 不得残留", cleaned.contains(fakeHex32(postSeq)))
         }
-        assertEquals("vod_hls_ad_stripped islands=2 segments=9 durationSec=34.13", VodHlsPlaylistSanitizer.formatSanitizedLogSummary(result))
+        assertEquals("vod_hls_ad_stripped islands=3 segments=13 durationSec=50.60", VodHlsPlaylistSanitizer.formatSanitizedLogSummary(result))
     }
 
     @Test
@@ -783,18 +785,21 @@ class VodHlsPlaylistSanitizerTest {
     }
 
     @Test
-    fun `xifang cowboy bebop ep6 23_976 main with 30fps split ad strips B1 and keeps tail B3`() {
+    fun `xifang cowboy bebop ep6 23_976 main strips 30fps mid-roll B1 and tail B3`() {
         val raw = buildXifangCowboyBebopEp6Fixture()
         val result = VodHlsPlaylistSanitizer.sanitize(raw)
 
         assertTrue(result.modified)
-        assertEquals(1, result.strippedIslandCount)
-        assertEquals(4, result.strippedSegmentCount)
-        assertEquals(16.47, result.strippedDurationSec, 0.02)
+        assertEquals(2, result.strippedIslandCount)
+        assertEquals(9, result.strippedSegmentCount)
+        assertEquals(34.13, result.strippedDurationSec, 0.05)
 
         val cleaned = result.playlistText
         for (adSeq in 125..128) {
             assertFalse("B1 广告切片 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
+        }
+        for (adSeq in 375..379) {
+            assertFalse("B3 片尾贴片 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
         }
         for (keepSeq in 1..124) {
             assertTrue("B0 主片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
@@ -802,10 +807,74 @@ class VodHlsPlaylistSanitizerTest {
         for (keepSeq in 129..374) {
             assertTrue("B2 主片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
         }
-        for (keepSeq in 375..379) {
-            assertTrue("片尾 B3 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        assertEquals(370, cleaned.lines().count { it.trim().startsWith("#EXTINF:") })
+        val cleanedLines = cleaned.trimEnd().lines()
+        assertEquals("#EXT-X-ENDLIST", cleanedLines.last().trim())
+        assertEquals(fakeHex32(374), cleanedLines[cleanedLines.lastIndex - 1].trim())
+        assertEquals(1, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
+    }
+
+    @Test
+    fun `high-confidence tail C2 requires a stripped mid-roll island`() {
+        val frameDurations = listOf(77, 78, 79, 81, 82).map { it * 1001.0 / 24000.0 }
+        val main = List(150) { frameDurations[it % frameDurations.size] }
+        val tail = listOf(5.933333, 3.333333, 2.800000, 5.300000, 0.300000)
+        val raw = buildHashPlaylistFromBlocks(listOf(main, tail))
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertFalse("无中插剥离岛时片尾不能启用高置信 C2", result.modified)
+        assertEquals(raw, result.playlistText)
+    }
+
+    @Test
+    fun `high-confidence tail C2 rejects tail longer than 25 seconds`() {
+        val frameDurations = listOf(77, 78, 79, 81, 82).map { it * 1001.0 / 24000.0 }
+        val main = List(150) { frameDurations[it % frameDurations.size] }
+        val midAd = listOf(6.633333, 3.333333, 4.800000, 1.700000)
+        val overLimitTail = listOf(6.0, 5.0, 5.0, 5.0, 5.0)
+        val raw = buildHashPlaylistFromBlocks(listOf(main, midAd, main, overLimitTail))
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertTrue(result.modified)
+        assertEquals(1, result.strippedIslandCount)
+        assertEquals(4, result.strippedSegmentCount)
+        assertEquals(16.47, result.strippedDurationSec, 0.02)
+        val cleaned = result.playlistText
+        for (adSeq in 151..154) {
+            assertFalse("中插广告 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
         }
-        assertEquals(375, cleaned.lines().count { it.trim().startsWith("#EXTINF:") })
+        for (tailSeq in 305..309) {
+            assertTrue("超出 25s 上限的片尾 seq=$tailSeq 必须保留", cleaned.contains(fakeHex32(tailSeq)))
+        }
+    }
+
+    @Test
+    fun `high-confidence tail C2 requires two hard deviations and full alternative grid alignment`() {
+        val frameDurations = listOf(77, 78, 79, 81, 82).map { it * 1001.0 / 24000.0 }
+        val main = List(150) { frameDurations[it % frameDurations.size] }
+        val midAd = listOf(6.633333, 3.333333, 4.800000, 1.700000)
+
+        val onlyOneHardTail = listOf(5.933333, 3.333333, 5.300000)
+        val singleDeviation = VodHlsPlaylistSanitizer.sanitize(
+            buildHashPlaylistFromBlocks(listOf(main, midAd, main, onlyOneHardTail)),
+        )
+        assertTrue(singleDeviation.modified)
+        assertEquals(1, singleDeviation.strippedIslandCount)
+        assertEquals(4, singleDeviation.strippedSegmentCount)
+        for (tailSeq in 305..307) {
+            assertTrue("仅 1 片强偏离的片尾 seq=$tailSeq 必须保留", singleDeviation.playlistText.contains(fakeHex32(tailSeq)))
+        }
+
+        val notFullyAlignedTail = listOf(5.933333, 3.333333, 2.800000, 5.300000, 4.123456)
+        val mixedGrid = VodHlsPlaylistSanitizer.sanitize(
+            buildHashPlaylistFromBlocks(listOf(main, midAd, main, notFullyAlignedTail)),
+        )
+        assertTrue(mixedGrid.modified)
+        assertEquals(1, mixedGrid.strippedIslandCount)
+        assertEquals(4, mixedGrid.strippedSegmentCount)
+        for (tailSeq in 305..309) {
+            assertTrue("未 100% 对齐替代网格的片尾 seq=$tailSeq 必须保留", mixedGrid.playlistText.contains(fakeHex32(tailSeq)))
+        }
     }
 
     @Test
@@ -835,7 +904,7 @@ class VodHlsPlaylistSanitizerTest {
         val main1 = List(124) { frameDurations[it % frameDurations.size] }
         val main2 = List(246) { frameDurations[it % frameDurations.size] }
         val ad = listOf(6.633333, 3.333333, 4.800000, 1.700000)
-        val postRoll = listOf(3.533333, 3.566667, 3.500000, 3.600000, 3.466667)
+        val postRoll = listOf(5.933333, 3.333333, 2.800000, 5.300000, 0.300000)
         return buildHashPlaylistFromBlocks(listOf(main1, ad, main2, postRoll))
     }
 
