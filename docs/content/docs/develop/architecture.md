@@ -26,7 +26,7 @@ flowchart TB
     subgraph UI["ui/（界面与交互层）"]
         UiTv["ui/tv/<br/>TV 遥控器端"]
         UiMob["ui/mobile/<br/>手机 / 平板端"]
-        UiVod["ui/vod/<br/>点播页面切片"]
+        UiVod["ui/vod/<br/>点播界面与会话协调"]
         UiPlayer["ui/player/<br/>原生播放宿主基类"]
         UiShared["ui/shared/<br/>双端共享组件与浮层"]
         UiTv --> UiShared
@@ -123,7 +123,7 @@ flowchart LR
 
 | 顶层包 | 核心职责 | 准入边界 |
 |---|---|---|
-| `domain/` | 频道、流、节目单、点播领域模型、匹配与切台策略、纯界面状态归约 | 仅允许纯 Kotlin 代码；禁止任何 `android.*`、`androidx.*` 与上层包引用 |
+| `domain/` | 频道、流、节目单、点播领域模型、匹配与切台策略；其中 `domain/vod/ui/` 承接零 Android 依赖的纯 Kotlin 界面状态归约与展示规约（如 `VodPlaybackUiReducer`） | 仅允许纯 Kotlin 代码；禁止任何 `android.*`、`androidx.*` 与上层包引用 |
 | `data/` | 数据访问与外部站点 / 服务适配（CCTV / MGTV / VOD 单站解析、HTTP 控制、榜单与目录加载、站点插件装配、节目单、缓存协调、设置备份与应用更新） | 允许网络、存储与系统 `Context`；严禁反向引用 `ui/` 与 `media/` |
 | `player/` | `PlayerManager`（Media3 宿主桥接）与纯 Kotlin 重试、切台、自动静音状态机 | 除 `PlayerManager` 桥接外保持零 Android 依赖；严禁引用 `data/` 与 `ui/` |
 | `media/` | Media3 原生播放扩展，内部分为四类逻辑分组：`source`（自定义 `DataSource`、防盗链头隔离、HLS 广告切片过滤、点播媒体缓存与预取）、`transform`（CCTV 原生分片解密）、`video effect`（Anime4K 与 CAS 着色器超分）、`audio analysis`（广告音频采样与语音检测） | 仅放 Media3 管线扩展，不拆包、不新增模块；严禁引用 `data/`、`ui/` 与 `player/` |
@@ -155,6 +155,9 @@ flowchart LR
 | `data/` → `media/`、`media/` → `player/` | 数据层不直连媒体扩展，媒体扩展通过 `domain/` 契约解耦播控层 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
 | `ui/shared/` → `ui/tv/` / `ui/mobile/` | 共享组件通过回调与状态契约通信，不直连端侧页面 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
 | VOD 复用直播切台序列 | 点播使用独立会话与故障转移，不介入直播切台状态机 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
+
+> [!NOTE] 受控存量跨层耦合
+> 图 1 中 `webplayer/` 引向 `data/`、`player/`、`ui/` 以及 `ui/vod/` 引向 `ui/mobile/` 属于**受控存量跨层耦合（非推荐依赖方向）**：`webplayer/` 当前仅服务手机端垂直兜底（复用手机壳层与台表、回切 `MobileNativePlayerActivity`），`ui/vod/` 复用手机端触控 Chrome 与弹窗。在未向 TV 端开放网页兜底或点播前维持现状，不在无跨端需求时提前抽象多余中间层。
 
 ### 5.2 生命周期与存储原则
 
