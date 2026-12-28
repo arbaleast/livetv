@@ -48,9 +48,6 @@ flowchart TB
     Domain["domain/<br/>纯 Kotlin 领域模型 · 策略 · 纯 UI 归约"]
 
     App --> UI
-    App --> Data
-    App --> Media
-    App --> Domain
 
     UI --> Player
     UI --> Data
@@ -69,8 +66,8 @@ flowchart TB
     Web --> Domain
 ```
 
-> [!NOTE] 通用工具层说明
-> `util/` 作为无业务归属的通用工具层供各层按需调用，不构成独立业务层级，故不在主依赖图中连线。
+> [!NOTE] 装配与通用工具层说明
+> `LiveTvApplication.onCreate` 负责装配 `data/`、`media/`、`domain/` 等基础组件与跨层委托，图 1 仅保留 `App --> UI` 主入口连线以避免中心放射网；`util/` 作为无业务归属的通用工具层供各层按需调用，不构成独立业务层级，故不在主依赖图中连线。
 
 ## 2. 核心业务链路（直播与点播）
 
@@ -127,11 +124,11 @@ flowchart LR
 | 顶层包 | 核心职责 | 准入边界 |
 |---|---|---|
 | `domain/` | 频道、流、节目单、点播领域模型、匹配与切台策略、纯界面状态归约 | 仅允许纯 Kotlin 代码；禁止任何 `android.*`、`androidx.*` 与上层包引用 |
-| `data/` | CCTV / MGTV / VOD 抓取解析、站点插件装配、节目单、缓存协调、设置备份与应用更新 | 允许网络、存储与系统 `Context`；严禁反向引用 `ui/` |
+| `data/` | 数据访问与外部站点 / 服务适配（CCTV / MGTV / VOD 单站解析、HTTP 控制、榜单与目录加载、站点插件装配、节目单、缓存协调、设置备份与应用更新） | 允许网络、存储与系统 `Context`；严禁反向引用 `ui/` 与 `media/` |
 | `player/` | `PlayerManager`（Media3 宿主桥接）与纯 Kotlin 重试、切台、自动静音状态机 | 除 `PlayerManager` 桥接外保持零 Android 依赖；严禁引用 `data/` 与 `ui/` |
-| `media/` | Media3 原生播放扩展，内部分为四类逻辑分组：`source`（自定义 `DataSource`、防盗链头隔离、HLS 广告切片过滤、点播媒体缓存与预取）、`transform`（CCTV 原生分片解密）、`video effect`（Anime4K 与 CAS 着色器超分）、`audio analysis`（广告音频采样与语音检测） | 仅放 Media3 管线扩展，不拆包、不新增模块；严禁引用 `data/` 与 `ui/` |
+| `media/` | Media3 原生播放扩展，内部分为四类逻辑分组：`source`（自定义 `DataSource`、防盗链头隔离、HLS 广告切片过滤、点播媒体缓存与预取）、`transform`（CCTV 原生分片解密）、`video effect`（Anime4K 与 CAS 着色器超分）、`audio analysis`（广告音频采样与语音检测） | 仅放 Media3 管线扩展，不拆包、不新增模块；严禁引用 `data/`、`ui/` 与 `player/` |
 | `webplayer/` | 手机端 CCTV 隔离 WebView 引擎、预热保活与跨引擎切换 | 仅承载手机端网页兜底闭环；不与 `media/` 共享底层生命周期 |
-| `ui/` | 双端入口首页（`ui/tv/`、`ui/mobile/`）、原生播放宿主基类（`ui/player/`）、点播页面切片（`ui/vod/`）与双端共享组件（`ui/shared/`） | `ui/tv/` 与 `ui/mobile/` 严禁互引；端侧交互与手势各自收口 |
+| `ui/` | 承接页面宿主（Activity）、UI 控制器与局部会话协调（如 `ui/vod/` 中的 `VodPlaybackCoordinator`）三类角色，涵盖双端入口首页（`ui/tv/`、`ui/mobile/`）、原生播放宿主基类（`ui/player/`）、点播页面切片（`ui/vod/`）与双端共享组件（`ui/shared/`） | `ui/tv/` 与 `ui/mobile/` 严禁互引；端侧交互与手势各自收口 |
 | `util/` | 仅保留纯通用、无业务语义的轻量工具与系统门面 | 收紧准入：领域规则归 `domain/`，播放策略归 `player/`，设备与媒体能力归对应基础设施 |
 
 ## 4. TV 与 Mobile 端侧边界矩阵
@@ -157,7 +154,7 @@ flowchart LR
 | `player/` 混入 Android 业务实现 | 除 `PlayerManager` 桥接外保持纯 Kotlin | 自动化测试守卫（`PlayerLayerPurityTest`） |
 | `data/` → `media/`、`media/` → `player/` | 数据层不直连媒体扩展，媒体扩展通过 `domain/` 契约解耦播控层 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
 | `ui/shared/` → `ui/tv/` / `ui/mobile/` | 共享组件通过回调与状态契约通信，不直连端侧页面 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
-| VOD 复用直播切台序列 | 点播使用独立会话与故障转移，不介入直播切台状态机 | 当前靠代码审查，待补静态扫描 |
+| VOD 复用直播切台序列 | 点播使用独立会话与故障转移，不介入直播切台状态机 | 自动化测试守卫（`ArchitecturePackageBoundaryTest`） |
 
 ### 5.2 生命周期与存储原则
 

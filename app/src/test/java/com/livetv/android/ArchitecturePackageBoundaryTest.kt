@@ -113,6 +113,43 @@ class ArchitecturePackageBoundaryTest {
         }
     }
 
+    @Test
+    fun `vod packages must not reference live channel switch sequence`() {
+        val rootDir = File("src/main/java/com/livetv/android")
+        require(rootDir.isDirectory) { "Missing source root: ${rootDir.absolutePath}" }
+
+        val vodPrefixes = listOf("ui/vod/", "domain/vod/", "data/vod/")
+        val forbiddenSymbols = listOf(
+            "ChannelNavigator",
+            "PlaybackReducer",
+            "CctvWebSwitchGeneration",
+        )
+        val symbolRegexes = forbiddenSymbols.associateWith { Regex("\\b$it\\b") }
+
+        val violations = ArrayList<String>()
+        rootDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .sortedBy { it.path }
+            .forEach { file ->
+                val relPath = file.relativeTo(rootDir).path.replace(File.separatorChar, '/')
+                if (vodPrefixes.none { relPath.startsWith(it) }) return@forEach
+
+                val strippedLines = stripCommentsAndStrings(file.readText(Charsets.UTF_8)).lines()
+                strippedLines.forEachIndexed { index, line ->
+                    val lineNo = index + 1
+                    for ((symbol, regex) in symbolRegexes) {
+                        if (regex.containsMatchIn(line)) {
+                            violations += "[VOD 禁止复用直播切台序列] $relPath:$lineNo 命中禁止符号 `$symbol` -> ${line.trim()}"
+                        }
+                    }
+                }
+            }
+
+        if (violations.isNotEmpty()) {
+            fail("检测到 ${violations.size} 处 VOD 复用直播切台序列违规：\n" + violations.joinToString("\n"))
+        }
+    }
+
     private fun containsPackageReference(line: String, prefix: String): Boolean {
         var idx = line.indexOf(prefix)
         while (idx >= 0) {
