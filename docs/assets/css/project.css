@@ -56,3 +56,49 @@
   fill: #121722;
   background-color: #121722;
 }
+
+/* 文档正文 Markdown 表格：列宽保底、超长行内代码折行与窄屏横向滚动（仅屏幕端，打印交由 OINK 原生规则） */
+@media screen {
+  .td-content .td-table-scroll {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .td-content .td-table-scroll > table {
+    width: 100%;
+    min-width: 100%;
+    max-width: none;
+    table-layout: auto;
+  }
+
+  .td-content .td-table-scroll th {
+    padding-top: 0.625rem;
+    padding-bottom: 0.625rem;
+    vertical-align: top;
+    white-space: nowrap;
+    word-break: keep-all;
+  }
+
+  .td-content .td-table-scroll th:first-child,
+  .td-content .td-table-scroll td:first-child {
+    min-width: 8.5rem;
+  }
+
+  .td-content .td-table-scroll td {
+    min-width: 8rem;
+    vertical-align: top;
+    line-height: 1.6;
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+
+  .td-content .td-table-scroll td code {
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
+}
