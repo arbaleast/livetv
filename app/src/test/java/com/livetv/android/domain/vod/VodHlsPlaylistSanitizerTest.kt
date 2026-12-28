@@ -216,6 +216,272 @@ class VodHlsPlaylistSanitizerTest {
     private fun fakeHex32(seed: Int): String =
         "%08x%08x%08x%08x.ts".format(seed * 2654435761L.toInt(), seed * 1013904223, seed xor 0x5a5a5a5a, seed + 17)
 
+    // ncat22 实测片源（23.976fps 主内容 + 25fps 中插）的 57 个 DISCONTINUITY 块 / 339 片真实时长序列（已脱敏，仅时长）。
+    private val ncat22RealBlockDurations: List<List<Double>> = listOf(
+        listOf(4.338, 4.171, 4.171, 4.171, 4.171), // block 0
+        listOf(5.339, 4.171, 4.171, 2.503, 4.171), // block 1
+        listOf(5.255, 4.171, 3.003, 4.171, 4.171), // block 2
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171), // block 3
+        listOf(1.001, 7.174, 4.171, 4.171, 4.171), // block 4
+        listOf(1.752, 4.171, 4.171, 4.171, 4.171), // block 5
+        listOf(4.171, 2.878, 4.171, 3.086, 4.796), // block 6
+        listOf(4.922, 3.253, 4.129, 3.253, 4.171), // block 7
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171), // block 8
+        listOf(4.171, 4.171, 2.336, 4.171, 3.962), // block 9
+        listOf(4.171, 4.171, 4.171, 4.171, 2.753), // block 10
+        listOf(6.131, 3.629, 3.128, 4.171, 4.171), // block 11
+        listOf(3.587, 4.171, 4.171, 2.878, 4.046), // block 12
+        listOf(4.171, 6.673, 4.171, 4.171, 4.171), // block 13
+        listOf(4.171, 3.420, 4.171, 4.171, 4.171, 4.171, 4.171, 4.087, 2.586, 4.171), // block 14
+        listOf(4.171, 4.171, 4.171, 2.336, 4.171), // block 15
+        listOf(2.794, 4.171, 3.837, 4.171, 5.380, 1.919, 4.338, 4.171, 3.962, 6.298, 4.171, 4.171, 3.795, 1.084, 4.421, 6.089, 3.045, 6.465, 4.171, 0.626), // block 16
+        listOf(4.296, 4.171, 4.713, 2.628, 4.171), // block 17
+        listOf(4.755, 3.337, 4.171, 4.171, 4.171), // block 18
+        listOf(2.544, 4.171, 5.380, 4.171, 4.171, 5.839, 4.171, 4.171, 4.171, 3.003), // block 19
+        listOf(4.171, 0.751, 4.463, 4.171, 4.046), // block 20
+        listOf(3.337, 4.171, 4.171, 5.964, 2.211), // block 21
+        listOf(3.545, 4.671, 3.754, 7.257, 4.171), // block 22
+        listOf(4.171, 1.502, 4.213, 2.169, 4.755), // block 23
+        listOf(3.837, 3.795, 4.004, 5.047), // block 24
+        listOf(6.880, 3.440), // block 25（中插前 2 片，1 片显著偏离主网格）
+        listOf(2.760, 5.760, 0.920), // block 26（中插后 3 片，2 片显著偏离主网格）
+        listOf(3.670, 4.755, 2.753, 3.837, 3.754), // block 27
+        listOf(4.171, 4.171, 4.171, 4.588, 4.171), // block 28
+        listOf(4.171, 4.171, 4.171, 2.753, 5.505), // block 29
+        listOf(4.171, 4.171, 4.171, 4.004, 4.171, 4.171, 4.171, 2.794, 2.711, 4.171), // block 30
+        listOf(4.171, 6.840, 4.171, 0.792, 3.212), // block 31
+        listOf(5.631, 4.171, 4.254, 4.171, 4.171), // block 32
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171), // block 33
+        listOf(1.126, 4.087, 5.172, 4.171, 2.586), // block 34
+        listOf(4.171, 4.129, 4.171, 4.171, 4.171), // block 35
+        listOf(4.171, 4.171, 4.171, 4.171, 4.546), // block 36
+        listOf(1.752, 7.299, 2.920, 4.171, 4.171), // block 37
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171), // block 38
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171, 1.460, 4.171, 2.294, 4.171, 5.839, 3.795, 3.003, 4.713, 4.171, 3.462), // block 39
+        listOf(3.128, 6.381, 2.711, 4.171, 2.336), // block 40
+        listOf(4.171, 4.171, 4.171, 3.712, 7.257), // block 41
+        listOf(4.171, 4.171, 1.919, 5.714, 4.171), // block 42
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171), // block 43
+        listOf(3.795, 4.171, 4.004, 4.171, 4.171), // block 44
+        listOf(2.294, 4.171, 1.919, 4.171, 4.713), // block 45
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171), // block 46
+        listOf(3.212, 4.171, 2.419, 3.462, 4.171), // block 47
+        listOf(4.171, 4.171, 4.171, 4.588, 3.420), // block 48
+        listOf(3.295, 3.712, 3.921, 4.171, 5.214), // block 49
+        listOf(2.377, 4.254, 4.004, 4.922, 4.213, 4.296, 5.172, 2.377, 4.171, 4.171), // block 50
+        listOf(4.171, 3.587, 4.171, 4.171, 2.836), // block 51
+        listOf(6.215, 3.295, 2.419, 7.132, 4.171, 4.171, 1.835, 2.169, 6.089, 3.837), // block 52
+        listOf(4.171, 3.212, 3.253, 4.171, 3.545), // block 53
+        listOf(4.171, 7.508, 4.171, 4.171, 4.171, 4.171, 4.171, 4.171, 1.627, 2.002, 4.922, 2.878, 3.837, 3.837, 4.796), // block 54
+        listOf(3.837, 3.670, 6.006, 4.171, 2.044), // block 55
+        listOf(5.631, 2.419, 6.340, 1.668, 6.006), // block 56
+    )
+
+    // ncat22 实测 S1 片源（23.976fps 主内容 + 25fps 3+2 拆块中插）的 64 个 DISCONTINUITY 块 / 344 片真实时长序列（已脱敏，仅时长）。
+    private val s1Ep10RealBlockDurations: List<List<Double>> = listOf(
+        listOf(4.755, 4.171, 4.171, 4.171, 5.214), // block 0
+        listOf(1.543, 4.171, 4.087, 7.841, 4.171), // block 1
+        listOf(4.171, 3.629, 3.587, 4.004, 2.461), // block 2
+        listOf(4.171, 2.211, 6.215, 4.171, 4.171), // block 3
+        listOf(4.171, 1.835, 3.003, 4.504, 5.339), // block 4
+        listOf(2.628, 4.171, 5.672, 4.796, 4.171), // block 5
+        listOf(4.171, 3.795, 4.171, 4.588, 4.171), // block 6
+        listOf(4.171, 4.171, 2.586, 4.171, 1.251), // block 7
+        listOf(4.713, 4.171, 6.173, 4.171, 4.171), // block 8
+        listOf(1.627, 3.086, 4.046, 4.171, 6.506), // block 9
+        listOf(0.709, 7.466, 3.378, 3.045, 4.171), // block 10
+        listOf(1.96, 6.715, 3.378, 4.171, 1.793), // block 11
+        listOf(4.755, 3.128, 4.171, 4.63, 4.171), // block 12
+        listOf(4.171, 3.837, 6.423, 1.793, 4.171), // block 13
+        listOf(2.544, 4.171, 4.087, 4.379, 4.171), // block 14
+        listOf(6.673, 4.171, 4.171, 4.171, 4.171), // block 15
+        listOf(3.587, 3.17, 4.171, 4.922, 2.002), // block 16
+        listOf(4.171, 2.336, 4.838, 4.838, 4.171, 4.171, 1.71, 4.171, 4.171, 4.171), // block 17
+        listOf(3.962, 4.171, 4.129, 4.171, 6.798), // block 18
+        listOf(1.168, 3.17, 7.257, 2.92, 3.337), // block 19
+        listOf(4.171, 4.171, 3.837, 4.171, 4.171), // block 20
+        listOf(4.171, 2.169, 4.171, 4.171, 4.171), // block 21
+        listOf(3.378, 7.341, 0.626, 4.171, 4.379), // block 22
+        listOf(6.798, 4.171, 0.584, 5.589, 2.628), // block 23
+        listOf(4.171, 4.796, 6.048, 4.171, 4.171), // block 24
+        listOf(4.171, 4.171, 2.586, 4.171, 2.002), // block 25
+        listOf(5.756, 4.171, 4.171, 3.587, 4.171), // block 26
+        listOf(0.876, 6.215, 2.961, 3.503, 4.88), // block 27
+        listOf(4.004, 4.171, 4.171, 3.921), // block 28
+        listOf(6.88, 3.44, 2.76), // block 29
+        listOf(5.76, 0.92), // block 30
+        listOf(4.171, 3.253, 4.171, 3.212, 3.754), // block 31
+        listOf(6.59, 1.46, 5.547, 2.92, 5.047), // block 32
+        listOf(2.961, 5.881, 4.171, 2.961, 4.004), // block 33
+        listOf(3.962, 4.171, 3.545, 4.671, 4.171), // block 34
+        listOf(4.171, 3.462, 4.171, 3.754, 4.171), // block 35
+        listOf(4.171, 1.627, 4.171, 4.171, 6.548), // block 36
+        listOf(4.171, 4.171, 4.171, 4.171, 1.71, 4.171, 2.669, 6.965, 2.002, 4.171), // block 37
+        listOf(4.171, 4.171, 3.921, 4.171, 5.589), // block 38
+        listOf(1.835, 4.171, 4.171, 4.171, 4.171), // block 39
+        listOf(4.171, 2.252, 4.171, 4.171, 4.171), // block 40
+        listOf(3.42, 6.423, 4.171, 4.171, 4.171), // block 41
+        listOf(4.171, 0.834, 3.962, 5.339, 2.878), // block 42
+        listOf(4.171, 3.879, 6.548, 3.67, 3.253), // block 43
+        listOf(2.878, 4.796, 2.753, 4.046, 3.754), // block 44
+        listOf(5.297, 3.462, 4.171, 3.587, 7.257), // block 45
+        listOf(1.668, 4.171, 3.42, 4.171, 6.173), // block 46
+        listOf(1.126, 4.171, 4.171, 4.171, 3.212), // block 47
+        listOf(4.171, 4.171, 4.713, 6.673, 2.711), // block 48
+        listOf(2.252, 4.171, 4.171, 4.171, 5.255, 4.087, 2.336, 4.171, 3.337, 4.171), // block 49
+        listOf(4.171, 3.253, 4.963, 4.171, 3.045), // block 50
+        listOf(4.171, 5.214, 4.171, 4.171, 4.171), // block 51
+        listOf(5.631, 3.837, 3.337, 4.171, 1.293), // block 52
+        listOf(4.171, 4.171, 4.171, 4.171, 4.171), // block 53
+        listOf(4.171, 3.545, 6.173, 2.127, 4.171, 2.586, 7.841, 0.667, 5.756, 2.711), // block 54
+        listOf(3.921, 3.503, 3.42, 4.129, 6.84), // block 55
+        listOf(3.337, 3.337, 3.212, 4.171, 4.171), // block 56
+        listOf(3.378, 4.171, 4.171, 4.171, 6.632, 4.171, 4.171, 4.171, 4.171, 4.171), // block 57
+        listOf(3.962, 2.419, 4.171, 2.794, 4.171), // block 58
+        listOf(4.171, 4.671, 4.171, 4.171, 3.17), // block 59
+        listOf(1.71, 4.171, 6.548, 4.755, 4.171), // block 60
+        listOf(2.336, 1.793, 5.172, 3.587, 4.588), // block 61
+        listOf(2.794, 4.671, 3.712, 3.67, 7.424), // block 62
+        listOf(4.171, 4.171, 1.168, 4.129, 3.378, 3.712, 5.005, 2.794, 4.922, 4.505) // block 63
+    )
+
+    private fun buildNcat22HashPlaylist(withKeySwitches: Boolean = false): String {
+        val sb = StringBuilder()
+        fun line(s: String) {
+            sb.append(s).append('\n')
+        }
+        var seq = 1
+        fun emitSeg(dur: Double) {
+            line("#EXTINF:%.3f,".format(java.util.Locale.US, dur))
+            line(fakeHex32(seq++))
+        }
+        line("#EXTM3U")
+        line("#EXT-X-VERSION:3")
+        line("#EXT-X-PLAYLIST-TYPE:VOD")
+        line("#EXT-X-MEDIA-SEQUENCE:0")
+        line("#EXT-X-TARGETDURATION:8")
+        for ((blockIndex, durations) in ncat22RealBlockDurations.withIndex()) {
+            line("#EXT-X-DISCONTINUITY")
+            if (withKeySwitches && blockIndex == 25) {
+                line("#EXT-X-KEY:METHOD=AES-128,URI=\"ad-key-1.key\"")
+            }
+            if (withKeySwitches && blockIndex == 26) {
+                line("#EXT-X-KEY:METHOD=AES-128,URI=\"ad-key-2.key\"")
+            }
+            if (withKeySwitches && blockIndex == 27) {
+                line("#EXT-X-KEY:METHOD=NONE")
+            }
+            for (d in durations) emitSeg(d)
+        }
+        line("#EXT-X-ENDLIST")
+        return sb.toString()
+    }
+
+    private fun buildHashPlaylistFromBlocks(blockDurations: List<List<Double>>): String {
+        val sb = StringBuilder()
+        fun line(s: String) {
+            sb.append(s).append('\n')
+        }
+        var seq = 1
+        fun emitSeg(dur: Double) {
+            line("#EXTINF:%.3f,".format(java.util.Locale.US, dur))
+            line(fakeHex32(seq++))
+        }
+        line("#EXTM3U")
+        line("#EXT-X-VERSION:3")
+        line("#EXT-X-PLAYLIST-TYPE:VOD")
+        line("#EXT-X-MEDIA-SEQUENCE:0")
+        line("#EXT-X-TARGETDURATION:8")
+        for (durations in blockDurations) {
+            line("#EXT-X-DISCONTINUITY")
+            for (d in durations) emitSeg(d)
+        }
+        line("#EXT-X-ENDLIST")
+        return sb.toString()
+    }
+
+    private fun buildHighFrequency23Point976MainPlaylist(withSingleDeviatingSegment: Boolean): String {
+        // 77/78/79/81/82 帧的 23.976fps 切片严格只对齐 23.976 网格（非 4 的倍数，避免与 29.97 网格重叠）。
+        val frameDurations = listOf(77, 78, 79, 81, 82).map { it * 1001.0 / 24000.0 }
+        val blocks = ArrayList<List<Double>>()
+        for (block in 0 until 30) {
+            blocks.add(
+                frameDurations.mapIndexed { seg, dur ->
+                    if (withSingleDeviatingSegment && block == 14 && seg == 4) 4.020 else dur
+                },
+            )
+        }
+        return buildHashPlaylistFromBlocks(blocks)
+    }
+
+    private fun build29Point97HashSplitAdPlaylist(): String {
+        val mainDurations = listOf(118, 121, 119, 117, 122).map { it * 1001.0 / 30000.0 }
+        val blocks = ArrayList<List<Double>>()
+        for (i in 0 until 30) blocks.add(mainDurations)
+        blocks.add(15, listOf(3.16, 3.28))
+        blocks.add(16, listOf(3.20, 3.24, 3.16))
+        return buildHashPlaylistFromBlocks(blocks)
+    }
+
+    private fun buildSameFps25HashPlaylist(): String {
+        val mainCycle = listOf(4.0, 3.72, 4.56, 3.84, 4.08, 3.48, 6.24, 2.56)
+        val main1 = List(120) { mainCycle[it % mainCycle.size] }
+        val main2 = List(240) { mainCycle[it % mainCycle.size] }
+        val main3 = List(180) { mainCycle[it % mainCycle.size] }
+        val sameFpsAd = listOf(4.0, 4.0, 4.0, 4.0, 4.0)
+        return buildHashPlaylistFromBlocks(
+            listOf(main1, sameFpsAd, main2, sameFpsAd, main3),
+        )
+    }
+
+    private fun buildAes128MethodNoneAdsPlaylist(): String {
+        val sb = StringBuilder()
+        fun line(s: String) {
+            sb.append(s).append('\n')
+        }
+        var seq = 1
+        fun emitSeg(dur: Double) {
+            line("#EXTINF:%.3f,".format(java.util.Locale.US, dur))
+            line(fakeHex32(seq++))
+        }
+        line("#EXTM3U")
+        line("#EXT-X-VERSION:3")
+        line("#EXT-X-PLAYLIST-TYPE:VOD")
+        line("#EXT-X-MEDIA-SEQUENCE:0")
+        line("#EXT-X-TARGETDURATION:8")
+        line("#EXT-X-KEY:METHOD=AES-128,URI=\"main.key\"")
+        line("#EXT-X-DISCONTINUITY")
+        repeat(120) { emitSeg(4.0) }
+        line("#EXT-X-DISCONTINUITY")
+        line("#EXT-X-KEY:METHOD=NONE")
+        repeat(4) { emitSeg(4.171) }
+        line("#EXT-X-DISCONTINUITY")
+        line("#EXT-X-KEY:METHOD=AES-128,URI=\"main.key\"")
+        repeat(120) { emitSeg(4.0) }
+        line("#EXT-X-DISCONTINUITY")
+        line("#EXT-X-KEY:METHOD=NONE")
+        repeat(4) { emitSeg(4.171) }
+        line("#EXT-X-ENDLIST")
+        return sb.toString()
+    }
+
+    private fun buildFourBlockNonMainRunPlaylist(): String {
+        val mainDurations = listOf(77, 78, 79, 81, 82).map { it * 1001.0 / 24000.0 }
+        val blocks = ArrayList<List<Double>>()
+        for (i in 0 until 30) blocks.add(mainDurations)
+        blocks.add(listOf(3.16, 3.28))
+        blocks.add(listOf(3.16, 3.20))
+        blocks.add(listOf(3.28, 3.24))
+        blocks.add(listOf(3.20, 3.16))
+        for (i in 0 until 30) blocks.add(mainDurations)
+        return buildHashPlaylistFromBlocks(blocks)
+    }
+
+    private fun buildIntegerSecondHashPlaylist(): String {
+        val blocks = List(30) { List(5) { 4.0 } }
+        return buildHashPlaylistFromBlocks(blocks)
+    }
+
     private fun buildYzzyvipHashPlaylist(
         includeMid1: Boolean = true,
         includeMid2: Boolean = true,
@@ -270,20 +536,31 @@ class VodHlsPlaylistSanitizerTest {
     }
 
     @Test
-    fun `strategy C strips yzzyvip hash-filename mid-roll and post-roll ads accurately`() {
+    fun `strategy C strips yzzyvip hash-filename mid-roll ads and keeps post-roll trailer`() {
         val raw = buildYzzyvipHashPlaylist(includeMid1 = true, includeMid2 = true, includePostRoll = true)
         val result = VodHlsPlaylistSanitizer.sanitize(raw)
 
         assertTrue(result.modified)
-        assertEquals(3, result.strippedIslandCount)
-        assertEquals(13, result.strippedSegmentCount)
-        assertEquals(50.60, result.strippedDurationSec, 0.02)
+        // 仅剥离两个中插岛；片尾贴片无右侧主块夹持，按 7.3 fail-closed 保留。
+        assertEquals(2, result.strippedIslandCount)
+        assertEquals(9, result.strippedSegmentCount)
+        assertEquals(34.13, result.strippedDurationSec, 0.02)
 
         val cleaned = result.playlistText
         assertTrue(cleaned.trimEnd().endsWith("#EXT-X-ENDLIST"))
-        // 仅保留最开头那 1 个前置 DISCONTINUITY，中插与片尾的 5 个 DISCONTINUITY 全部清理干净
-        assertEquals(1, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
-        assertEquals("vod_hls_ad_stripped islands=3 segments=13 durationSec=50.60", VodHlsPlaylistSanitizer.formatSanitizedLogSummary(result))
+        // 开头前置 DISCONTINUITY 与片尾贴片前的 DISCONTINUITY 保留，两个中插岛的成对断层被消除。
+        assertEquals(2, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
+        // 中插广告片全部移除，片尾贴片 4 片完整保留。
+        for (adSeq in 121..124) {
+            assertFalse("中插广告 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
+        }
+        for (adSeq in 365..369) {
+            assertFalse("中插广告 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
+        }
+        for (postSeq in 550..553) {
+            assertTrue("片尾贴片 seq=$postSeq 必须保留", cleaned.contains(fakeHex32(postSeq)))
+        }
+        assertEquals("vod_hls_ad_stripped islands=2 segments=9 durationSec=34.13", VodHlsPlaylistSanitizer.formatSanitizedLogSummary(result))
     }
 
     @Test
@@ -344,5 +621,231 @@ class VodHlsPlaylistSanitizerTest {
             "共享 DefaultMediaSourceFactory 不得挂接点播广告过滤器（确保直播零介入）",
             sharedFactorySection.contains("VodAdStrippingHlsPlaylistParserFactory"),
         )
+    }
+
+    @Test
+    fun `ncat22 full fixture locks 23_976 grid and strips merged ad island without touching B24 or B27`() {
+        val raw = buildNcat22HashPlaylist()
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertEquals(57, ncat22RealBlockDurations.size)
+        assertEquals(339, ncat22RealBlockDurations.sumOf { it.size })
+        assertTrue(result.modified)
+        assertEquals(1, result.strippedIslandCount)
+        assertEquals(5, result.strippedSegmentCount)
+        assertEquals(19.76, result.strippedDurationSec, 0.01)
+
+        val cleaned = result.playlistText
+        // 广告岛 149..153 共 5 片：块 25 的前 2 片与块 26 的 3 片必须全部移除，不得残留前 2 片。
+        for (adSeq in 150..154) {
+            assertFalse("广告切片 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
+        }
+        // B24（4 片全对齐正片块）与 B27（后续主块）必须完整保留。
+        for (keepSeq in 146..149) {
+            assertTrue("B24 正片切片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        for (keepSeq in 155..159) {
+            assertTrue("B27 正片切片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        // 仅去掉 2 个广告块及其成对断层：57 个原 DISCONTINUITY 中应剩 54 个。
+        assertEquals(54, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
+        assertEquals(334, cleaned.lines().count { it.trim().startsWith("#EXTINF:") })
+        assertEquals("#EXT-X-MEDIA-SEQUENCE:0", cleaned.lines().first { it.trim().startsWith("#EXT-X-MEDIA-SEQUENCE:") }.trim())
+        assertEquals("vod_hls_ad_stripped islands=1 segments=5 durationSec=19.76", VodHlsPlaylistSanitizer.formatSanitizedLogSummary(result))
+    }
+
+    @Test
+    fun `ncat22 cleaned playlist keeps syntax valid and has no consecutive discontinuities`() {
+        val raw = buildNcat22HashPlaylist()
+        val cleansed = VodHlsPlaylistSanitizer.sanitize(raw).playlistText
+
+        assertTrue(cleansed.trimEnd().endsWith("#EXT-X-ENDLIST"))
+        val bodyLines = cleansed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        assertTrue(bodyLines.first() == "#EXTM3U")
+        for (i in 0 until bodyLines.size - 1) {
+            assertFalse(
+                "删除合并岛后不得出现连续 #EXT-X-DISCONTINUITY",
+                bodyLines[i] == "#EXT-X-DISCONTINUITY" && bodyLines[i + 1] == "#EXT-X-DISCONTINUITY",
+            )
+            if (bodyLines[i].startsWith("#EXTINF:")) {
+                assertFalse("每个 #EXTINF 后必须紧跟切片 URI", bodyLines[i + 1].startsWith("#"))
+            }
+        }
+        assertTrue(bodyLines.none { it.contains("ad-key") })
+        val durRegex = Regex("^#EXTINF:([0-9.]+)")
+        val retainedDuration = bodyLines.mapNotNull { durRegex.find(it)?.groupValues?.get(1)?.toDoubleOrNull() }.sum()
+        assertEquals(1358.504 - 19.76, retainedDuration, 0.02)
+    }
+
+    @Test
+    fun `high-frequency 23_976 main grid with occasional deviation and key switches fails closed`() {
+        val cleanMain = buildHighFrequency23Point976MainPlaylist(withSingleDeviatingSegment = false)
+        val cleanResult = VodHlsPlaylistSanitizer.sanitize(cleanMain)
+        assertFalse("23.976fps 高频 DISCONTINUITY 纯正片不得被误删", cleanResult.modified)
+        assertEquals(cleanMain, cleanResult.playlistText)
+
+        val deviatingMain = buildHighFrequency23Point976MainPlaylist(withSingleDeviatingSegment = true)
+        val deviatingResult = VodHlsPlaylistSanitizer.sanitize(deviatingMain)
+        assertFalse("单块仅 1 片轻微偏离且无广告岛证据时不得误删", deviatingResult.modified)
+        assertEquals(deviatingMain, deviatingResult.playlistText)
+
+        val keySwitch = buildNcat22HashPlaylist(withKeySwitches = true)
+        val keyResult = VodHlsPlaylistSanitizer.sanitize(keySwitch)
+        assertFalse("广告岛内发生 KEY 切换时必须 fail-closed 原样放行", keyResult.modified)
+        assertEquals(keySwitch, keyResult.playlistText)
+    }
+
+    @Test
+    fun `ncat22 S1 three plus two split ad island strips all five segments without tail residue`() {
+        val raw = buildHashPlaylistFromBlocks(s1Ep10RealBlockDurations)
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertEquals(64, s1Ep10RealBlockDurations.size)
+        assertEquals(344, s1Ep10RealBlockDurations.sumOf { it.size })
+        assertTrue(result.modified)
+        assertEquals(1, result.strippedIslandCount)
+        assertEquals(5, result.strippedSegmentCount)
+        assertEquals(19.76, result.strippedDurationSec, 0.02)
+
+        val cleaned = result.playlistText
+        for (adSeq in 150..154) {
+            assertFalse("S1 广告切片 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
+        }
+        for (keepSeq in 146..149) {
+            assertTrue("S1 block28 正片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        for (keepSeq in 155..159) {
+            assertTrue("S1 block31 正片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        assertEquals(61, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
+        assertEquals(339, cleaned.lines().count { it.trim().startsWith("#EXTINF:") })
+    }
+
+    @Test
+    fun `same fps 25 hash ads pass through untouched`() {
+        val raw = buildSameFps25HashPlaylist()
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertFalse("25fps 正片内同帧率哈希广告无网格偏离，C2 无法识别，必须原样放行", result.modified)
+        assertEquals(raw, result.playlistText)
+    }
+
+    @Test
+    fun `AES128 main with METHOD NONE mid-roll and tail ads fails closed`() {
+        val raw = buildAes128MethodNoneAdsPlaylist()
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertFalse("跨 EXT-X-KEY 状态切换与片尾无右侧主块的广告必须 fail-closed 放行", result.modified)
+        assertEquals(raw, result.playlistText)
+    }
+
+    @Test
+    fun `high-frequency 29_97 hash stream with split 25fps mid-roll strips merged island accurately`() {
+        val raw = build29Point97HashSplitAdPlaylist()
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertTrue(result.modified)
+        assertEquals(1, result.strippedIslandCount)
+        assertEquals(5, result.strippedSegmentCount)
+        assertEquals(16.04, result.strippedDurationSec, 0.02)
+
+        val cleaned = result.playlistText
+        // 广告块插在主块 14 与 15 之间，seq=76..80（block 0..14 各 5 片 = 75 片）。
+        for (adSeq in 76..80) {
+            assertFalse("29.97 广告 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
+        }
+        for (keepSeq in 71..75) {
+            assertTrue("29.97 左侧主片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        for (keepSeq in 81..85) {
+            assertTrue("29.97 右侧主片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        assertEquals(29, cleaned.lines().count { it.trim() == "#EXT-X-DISCONTINUITY" })
+        assertEquals(150, cleaned.lines().count { it.trim().startsWith("#EXTINF:") })
+    }
+
+    @Test
+    fun `non-unique fallback grids fail closed and never strip integer second hash playlists`() {
+        val raw = buildIntegerSecondHashPlaylist()
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertFalse("24/25/30 多网格同时满足回退锁定门槛时必须放弃锁定并原样放行", result.modified)
+        assertEquals(raw, result.playlistText)
+    }
+
+    @Test
+    fun `more than three consecutive non-main abnormal blocks fail closed without partial truncation`() {
+        val raw = buildFourBlockNonMainRunPlaylist()
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertFalse("连续 4 个非主异常块超过 3 块合并上限时必须整段放弃，不得截断硬删", result.modified)
+        assertEquals(raw, result.playlistText)
+    }
+
+    @Test
+    fun `xifang cowboy bebop ep6 23_976 main with 30fps split ad strips B1 and keeps tail B3`() {
+        val raw = buildXifangCowboyBebopEp6Fixture()
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertTrue(result.modified)
+        assertEquals(1, result.strippedIslandCount)
+        assertEquals(4, result.strippedSegmentCount)
+        assertEquals(16.47, result.strippedDurationSec, 0.02)
+
+        val cleaned = result.playlistText
+        for (adSeq in 125..128) {
+            assertFalse("B1 广告切片 seq=$adSeq 不得残留", cleaned.contains(fakeHex32(adSeq)))
+        }
+        for (keepSeq in 1..124) {
+            assertTrue("B0 主片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        for (keepSeq in 129..374) {
+            assertTrue("B2 主片 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        for (keepSeq in 375..379) {
+            assertTrue("片尾 B3 seq=$keepSeq 必须保留", cleaned.contains(fakeHex32(keepSeq)))
+        }
+        assertEquals(375, cleaned.lines().count { it.trim().startsWith("#EXTINF:") })
+    }
+
+    @Test
+    fun `strong alternative grid lock rejects main block with more than 20 percent alt grid alignment`() {
+        val raw = buildStrongAltGuardPlaylist(altAlignedPerTen = 3)
+        val result = VodHlsPlaylistSanitizer.sanitize(raw)
+
+        assertFalse("主块对 30fps 网格对齐率超过 20% 时强异网格分支必须 fail-closed", result.modified)
+        assertEquals(raw, result.playlistText)
+    }
+
+    @Test
+    fun `strong alternative grid requires at least one hard deviation and three segments`() {
+        val frameDurations = listOf(77, 78, 79, 81, 82).map { it * 1001.0 / 24000.0 }
+        val main1 = List(150) { frameDurations[it % frameDurations.size] }
+        val main2 = main1
+        // 4 片全部落在 2–4ms（无任何 >4ms），强异网格分支不得命中。
+        val softOnly = buildHashPlaylistFromBlocks(listOf(main1, List(4) { 3.333333 }, main2))
+        assertFalse(VodHlsPlaylistSanitizer.sanitize(softOnly).modified)
+        // 2 片虽满足软/硬偏离，但不足强异网格分支最少 3 片。
+        val tooShort = buildHashPlaylistFromBlocks(listOf(main1, listOf(3.333333, 1.700000), main2))
+        assertFalse(VodHlsPlaylistSanitizer.sanitize(tooShort).modified)
+    }
+
+    private fun buildXifangCowboyBebopEp6Fixture(): String {
+        val frameDurations = listOf(77, 78, 79, 81, 82).map { it * 1001.0 / 24000.0 }
+        val main1 = List(124) { frameDurations[it % frameDurations.size] }
+        val main2 = List(246) { frameDurations[it % frameDurations.size] }
+        val ad = listOf(6.633333, 3.333333, 4.800000, 1.700000)
+        val postRoll = listOf(3.533333, 3.566667, 3.500000, 3.600000, 3.466667)
+        return buildHashPlaylistFromBlocks(listOf(main1, ad, main2, postRoll))
+    }
+
+    private fun buildStrongAltGuardPlaylist(altAlignedPerTen: Int): String {
+        val frame23Only = 77 * 1001.0 / 24000.0
+        val common23And30 = 4 * 1001.0 / 24000.0
+        val cycle = List(10) { if (it < altAlignedPerTen) common23And30 else frame23Only }
+        val main1 = List(150) { cycle[it % cycle.size] }
+        val main2 = main1
+        val ad = listOf(6.633333, 3.333333, 4.800000, 1.700000)
+        return buildHashPlaylistFromBlocks(listOf(main1, ad, main2))
     }
 }
