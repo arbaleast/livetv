@@ -8,14 +8,19 @@ import com.livetv.android.data.vod.xifang.XifangCatalogLoader
 import com.livetv.android.data.vod.xifang.XifangPinnedHttpFetcher
 import com.livetv.android.data.vod.xifang.XifangSiteProfile
 import com.livetv.android.data.vod.xifang.XifangSourceAdapter
+import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuCatalogLoader
+import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuPinnedHttpFetcher
+import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuSiteProfile
+import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuSourceAdapter
 
-/** 内置站点有序清单：列表顺序即默认优先级（ikanbot → ncat22 → xingfan → xifang → pomo）。 */
+/** 内置站点有序清单：列表顺序即默认优先级（ikanbot → ncat22 → xingfan → xifang → jisuzhuiju → pomo）。 */
 object VodBuiltinSitePlugins {
     val all: List<VodSitePlugin> = listOf(
         IkanbotSitePlugin(),
         Ncat22SitePlugin(),
         XingfanSitePlugin(),
         XifangSitePlugin(),
+        JisuzhuijuSitePlugin(),
         PomoSitePlugin(),
     )
 }
@@ -94,6 +99,30 @@ class XifangSitePlugin(
         )
         return VodSiteRuntime(
             catalogLoader = XifangCatalogLoaderAdapter(catalogLoader),
+            sourceAdapter = sourceAdapter,
+        )
+    }
+}
+
+class JisuzhuijuSitePlugin(
+    private val logSink: LogSink = NoOpLogSink,
+) : VodSitePlugin {
+    override val siteKey: String = JisuzhuijuSiteProfile.SITE_KEY
+
+    override fun registration(): VodSiteRegistration = JisuzhuijuSiteProfile.createRegistration()
+
+    override fun validatorRegistry(): VodSiteProfileValidator.Registry = JisuzhuijuSiteProfile.registry()
+
+    override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
+        val fetcher = JisuzhuijuPinnedHttpFetcher(client = deps.httpFetcher)
+        val catalogLoader = JisuzhuijuCatalogLoader(fetcher = fetcher, logSink = logSink)
+        val sourceAdapter = JisuzhuijuSourceAdapter(
+            fetcher = fetcher,
+            logSink = logSink,
+            clockMs = deps.clockMs,
+        )
+        return VodSiteRuntime(
+            catalogLoader = JisuzhuijuCatalogLoaderAdapter(catalogLoader),
             sourceAdapter = sourceAdapter,
         )
     }

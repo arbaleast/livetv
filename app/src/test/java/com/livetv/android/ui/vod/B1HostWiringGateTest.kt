@@ -1,6 +1,7 @@
 package com.livetv.android.ui.vod
 
 import com.livetv.android.data.vod.IkanbotSiteProfile
+import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuSiteProfile
 import com.livetv.android.data.vod.Ncat22SiteProfile
 import com.livetv.android.data.vod.PomoSiteProfile
 import com.livetv.android.data.vod.xifang.XifangSiteProfile
@@ -92,11 +93,12 @@ class B1HostWiringGateTest {
             Ncat22SiteProfile.SITE_KEY,
             PomoSiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
+            JisuzhuijuSiteProfile.SITE_KEY,
         ).forEach { assertNull(wiring.catalogLoader(it)) }
     }
 
     @Test
-    fun `open gate dispatches all five registered sites and keeps immutable registry`() {
+    fun `open gate dispatches all six registered sites and keeps immutable registry`() {
         val wiring = buildVodSiteWiring(VodSiteGate { true }, loaderFactory = { FakeLoader() })
         assertEquals(
             setOf(
@@ -104,6 +106,7 @@ class B1HostWiringGateTest {
                 IkanbotSiteProfile.SITE_KEY,
                 Ncat22SiteProfile.SITE_KEY,
                 XifangSiteProfile.SITE_KEY,
+                JisuzhuijuSiteProfile.SITE_KEY,
                 PomoSiteProfile.SITE_KEY,
             ),
             wiring.enabledSiteKeys(),

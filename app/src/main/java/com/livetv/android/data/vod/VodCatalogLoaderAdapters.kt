@@ -7,9 +7,10 @@ import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.data.vod.xifang.XifangCatalogLoader
+import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuCatalogLoader
 
 /**
- * 把四个站点的加载器收敛到 [VodCatalogLoader] 接口，供 `VodHostWiring` 按 siteKey 分发。
+ * 把内置站点的加载器收敛到 [VodCatalogLoader] 接口，供 `VodHostWiring` 按 siteKey 分发。
  *
  * 适配层不缓存清单、不保存请求头、不改写站点特有重载；站点门禁在注册表构建期已生效，
  * 这里只做签名对齐。不支持站内搜索的站点返回 [VodSearchPageResult.PageError]，不发网络请求。
@@ -29,6 +30,19 @@ class XingfanCatalogLoaderAdapter(
 
 class XifangCatalogLoaderAdapter(
     private val delegate: XifangCatalogLoader,
+) : VodCatalogLoader {
+    override fun loadPage(categoryId: String, page: Int): VodPageResult =
+        delegate.loadPage(categoryId, page)
+
+    override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+        delegate.loadDetail(workId, detailPageUrl)
+
+    override fun searchPage(query: String, page: Int): VodSearchPageResult =
+        delegate.searchPage(query, page)
+}
+
+class JisuzhuijuCatalogLoaderAdapter(
+    private val delegate: JisuzhuijuCatalogLoader,
 ) : VodCatalogLoader {
     override fun loadPage(categoryId: String, page: Int): VodPageResult =
         delegate.loadPage(categoryId, page)

@@ -72,11 +72,11 @@ class XifangWiringTest {
     @Test
     fun `builtin registration order inserts xifang after xingfan before pomo`() {
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "pomo"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "pomo"),
             VodBuiltinSitePlugins.all.map { it.siteKey },
         )
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "pomo"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "pomo"),
             vodSiteRegistrations().map { it.profile.siteKey },
         )
         val registry = VodBuiltinSitePlugins.all.map { it.validatorRegistry() }

@@ -125,7 +125,7 @@ object VodStartupDiagnosticFormatter {
     const val USER_BUFFER_ERROR_TEXT: String = "连接波动，正在重试缓冲…"
 
     private val INTERNAL_TOKEN_REGEX = Regex(
-        "(?i)\\b(?:ikanbot|ncat22|xingfan|xifang|pomo|tmdb|sid-\\d+|nid-\\d+)\\b",
+        "(?i)\\b(?:ikanbot|ncat22|xingfan|xifang|jisuzhuiju|pomo|tmdb|sid-\\d+|nid-\\d+)\\b",
     )
     private val DOMAIN_LIKE_REGEX = Regex(
         "(?i)(?:https?://\\S+|\\b[a-z0-9-]+\\.(?:com|net|org|tv|cc|cn|in|io|xyz|top|me|m3u8)\\S*)",

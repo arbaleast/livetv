@@ -746,7 +746,7 @@ class VodSiteWiring(
             ?: siteRegistry.enabledSites.firstOrNull { it.capabilities.categories }?.siteKey
 }
 
-/** 内置站点配置的构建期注册顺序（列表顺序即默认优先级：ikanbot → ncat22 → xingfan → xifang → pomo）。 */
+/** 内置站点配置的构建期注册顺序（列表顺序即默认优先级：ikanbot → ncat22 → xingfan → xifang → jisuzhuiju → pomo）。 */
 fun vodSiteRegistrations(): List<VodSiteRegistration> =
     VodBuiltinSitePlugins.all.map { it.registration() }
 
