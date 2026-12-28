@@ -90,7 +90,7 @@ flowchart LR
     subgraph VodPath["VOD 独立会话链路"]
         VodUi["VodCatalogPaneController<br/>VodSearchActivity / VodDetailActivity"]
         VodCoord["VodPlaybackCoordinator<br/>独立会话与故障转移"]
-        VodPlugin["VodSitePluginAssembly<br/>ikanbot → ncat22 → xingfan → xifang"]
+        VodPlugin["VodSitePluginAssembly<br/>ikanbot → ncat22 → xingfan → xifang → jisuzhuiju"]
     end
 
     subgraph Engine["播放引擎层"]
