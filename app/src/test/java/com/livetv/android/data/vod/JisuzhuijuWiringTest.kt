@@ -22,7 +22,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** jisuzhuiju 档案、插件顺序、生产门禁关闭与可读名称接入守卫。 */
+/** jisuzhuiju 档案、插件顺序、生产门禁放行与可读名称接入守卫。 */
 class JisuzhuijuWiringTest {
 
     @Test
@@ -94,20 +94,22 @@ class JisuzhuijuWiringTest {
     }
 
     @Test
-    fun `production gate keeps jisuzhuiju closed and does not create its runtime`() {
-        assertFalse(VodHostWiring.productionSiteGate.isEnabled("jisuzhuiju"))
+    fun `production gate enables jisuzhuiju with five priority sites and keeps pomo closed`() {
+        assertTrue(VodHostWiring.productionSiteGate.isEnabled("jisuzhuiju"))
         assertTrue(VodHostWiring.productionSiteGate.isEnabled("xifang"))
+        assertFalse(VodHostWiring.productionSiteGate.isEnabled("pomo"))
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
             VodHostWiring.enabledSiteKeys().toList(),
         )
         assertEquals("xingfan", VodHostWiring.primaryCatalogSiteKey())
-        assertNull(VodHostWiring.catalogLoader("jisuzhuiju"))
-        assertNull(VodHostWiring.searchSiteKeys().firstOrNull { it == "jisuzhuiju" })
+        assertNotNull(VodHostWiring.catalogLoader("jisuzhuiju"))
+        assertTrue(VodHostWiring.searchSiteKeys().contains("jisuzhuiju"))
+        assertTrue(VodHostWiring.policyStampFor("jisuzhuiju").isNotBlank())
     }
 
     @Test
-    fun `closed gate returns null without invoking createRuntime`() {
+    fun `custom closed gate returns null without invoking createRuntime`() {
         var createRuntimeCalls = 0
         val delegate = JisuzhuijuSitePlugin()
         val countingPlugin = object : VodSitePlugin {

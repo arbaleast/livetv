@@ -41,12 +41,13 @@ class B1HostWiringGateTest {
     }
 
     @Test
-    fun `production gate exposes four priority sites and keeps pomo closed by default`() {
+    fun `production gate exposes five priority sites and keeps pomo closed by default`() {
         val expectedOrder = listOf(
             IkanbotSiteProfile.SITE_KEY,
             Ncat22SiteProfile.SITE_KEY,
             XingfanSiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
+            JisuzhuijuSiteProfile.SITE_KEY,
         )
         assertEquals(expectedOrder.toSet(), VodHostWiring.enabledSiteKeys())
         assertEquals(expectedOrder, VodHostWiring.siteRegistry.enabledSites.map { it.siteKey })
@@ -56,11 +57,14 @@ class B1HostWiringGateTest {
         assertNotNull(VodHostWiring.catalogLoader(Ncat22SiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(XingfanSiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(XifangSiteProfile.SITE_KEY))
+        assertNotNull(VodHostWiring.catalogLoader(JisuzhuijuSiteProfile.SITE_KEY))
         assertNull("pomo 默认由门禁关闭，不得创建加载器", VodHostWiring.catalogLoader(PomoSiteProfile.SITE_KEY))
         assertFalse(VodHostWiring.siteRegistry.isEnabled(PomoSiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.siteRegistry.isEnabled(XifangSiteProfile.SITE_KEY))
+        assertTrue(VodHostWiring.siteRegistry.isEnabled(JisuzhuijuSiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.productionSiteGate.isEnabled(XifangSiteProfile.SITE_KEY))
-        assertEquals(4, VodHostWiring.siteRegistry.enabledSites.size)
+        assertTrue(VodHostWiring.productionSiteGate.isEnabled(JisuzhuijuSiteProfile.SITE_KEY))
+        assertEquals(5, VodHostWiring.siteRegistry.enabledSites.size)
         assertTrue(VodHostWiring.hasValidatedProfile())
     }
 
@@ -78,6 +82,7 @@ class B1HostWiringGateTest {
             Ncat22SiteProfile.SITE_KEY,
             XingfanSiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
+            JisuzhuijuSiteProfile.SITE_KEY,
         ).forEach { assertTrue(VodHostWiring.policyStampFor(it).isNotBlank()) }
     }
 
