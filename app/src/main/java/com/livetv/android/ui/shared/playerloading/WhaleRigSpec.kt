@@ -1,9 +1,13 @@
 package com.livetv.android.ui.shared.playerloading
 
+import com.livetv.android.R
+
 /**
  * 卫衣款分层骨架的 512 × 512 逻辑舞台常量，与素材导出的 `rig_spec.json` 对齐。
  *
- * 纯 Kotlin 常量对象，供 [WhaleRigPoseEvaluator] 与 [WhaleRigView] 共用，不依赖 Android 框架。
+ * 供 [WhaleRigPoseEvaluator] 与 [WhaleRigView] 共用；手臂以 REST / DIP / EAT 三个
+ * 共画布槽位接入公共 [ArmSlotSpec]，槽位位置在素材导出阶段烘焙，绘制阶段不再叠加
+ * 平移或角度补偿。
  */
 object WhaleRigSpec {
     const val STAGE_SIZE = 512f
@@ -26,19 +30,39 @@ object WhaleRigSpec {
 
     const val ARM_ANCHOR_X = 146f
     const val ARM_ANCHOR_Y = 316f
-    const val ARM_PIVOT_X = 18.9f
-    const val ARM_PIVOT_Y = 18.3f
-    const val ARM_CHOPSTICK_TIP_X = 121.5f
-    const val ARM_CHOPSTICK_TIP_Y = 40.5f
-    const val ARM_REST_DEG = 6f
-    const val ARM_DIP_DEG = 14f
-    const val ARM_EAT_DEG = -45f
-    const val ARM_EAT_OFFSET_X = -10f
-    const val ARM_EAT_OFFSET_Y = -4f
 
-    const val RICE_PIVOT_X = 21f
-    const val RICE_PIVOT_Y = 15.6f
-    const val RICE_TIP_OFFSET_X = -4f
-    const val RICE_TIP_OFFSET_Y = 5f
+    private val ARM_REST_SPEC = ArmSlotSpec(
+        resId = R.drawable.whale_rig_arm_rest,
+        pivotX = 56f,
+        pivotY = 68f,
+        tipX = 95f,
+        tipY = 79f,
+    )
+    private val ARM_DIP_SPEC = ArmSlotSpec(
+        resId = R.drawable.whale_rig_arm_dip,
+        pivotX = 56f,
+        pivotY = 68f,
+        tipX = 92f,
+        tipY = 80f,
+    )
+    private val ARM_EAT_SPEC = ArmSlotSpec(
+        resId = R.drawable.whale_rig_arm_eat,
+        pivotX = 56f,
+        pivotY = 68f,
+        tipX = 121f,
+        tipY = 14f,
+    )
+
+    /** 返回指定动作槽位的贴图资源与共画布几何。 */
+    fun armSpec(slot: ArmSlot): ArmSlotSpec = when (slot) {
+        ArmSlot.REST -> ARM_REST_SPEC
+        ArmSlot.DIP -> ARM_DIP_SPEC
+        ArmSlot.EAT -> ARM_EAT_SPEC
+    }
+
+    const val RICE_PIVOT_X = 24.2f
+    const val RICE_PIVOT_Y = 20.3f
+    const val RICE_TIP_OFFSET_X = -5.8f
+    const val RICE_TIP_OFFSET_Y = -2.7f
     const val RICE_ROTATION_RATIO = 0.35f
 }

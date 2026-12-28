@@ -14,7 +14,8 @@ import com.livetv.android.R
  * 在后台线程解码加载动画素材，不可用时返回 null 由视图降级为原生转圈。
  *
  * 解码线程为全应用共享的单例守护线程，避免反复创建线程与主线程大图解码卡顿。
- * 女仆款读取十一张透明 WebP 分层（含左右耳），卫衣款读取九张透明 WebP 分层，供 Canvas 骨架绘制。
+ * 女仆款读取十三张透明 WebP 分层（三张手臂槽位与左右耳），卫衣款读取十一张透明 WebP 分层，
+ * 供 Canvas 骨架绘制。
  * 两类素材都不经过 GIF 调色板解码，因此不存在黑底噪点或帧缓冲残留。
  */
 object AnimatedLoadingDrawableFactory {
@@ -25,10 +26,12 @@ object AnimatedLoadingDrawableFactory {
         R.drawable.whale_rig_expr_eat,
         R.drawable.whale_rig_expr_chew,
         R.drawable.whale_rig_expr_blink,
-        R.drawable.whale_rig_arm,
+        WhaleRigSpec.armSpec(ArmSlot.REST).resId,
         R.drawable.whale_rig_rice,
         R.drawable.whale_rig_tail,
         R.drawable.whale_rig_ahoge,
+        WhaleRigSpec.armSpec(ArmSlot.DIP).resId,
+        WhaleRigSpec.armSpec(ArmSlot.EAT).resId,
     )
 
     val MAID_RIG_DRAWABLE_RES_IDS: IntArray = intArrayOf(
@@ -37,12 +40,14 @@ object AnimatedLoadingDrawableFactory {
         R.drawable.whale_maid_expr_eat,
         R.drawable.whale_maid_expr_chew,
         R.drawable.whale_maid_expr_blink,
-        R.drawable.whale_maid_arm,
+        WhaleMaidRigSpec.armSpec(ArmSlot.REST).resId,
         R.drawable.whale_maid_rice,
         R.drawable.whale_maid_tail,
         R.drawable.whale_maid_ahoge,
         R.drawable.whale_maid_ear_left,
         R.drawable.whale_maid_ear_right,
+        WhaleMaidRigSpec.armSpec(ArmSlot.DIP).resId,
+        WhaleMaidRigSpec.armSpec(ArmSlot.EAT).resId,
     )
 
     fun rigResIdsFor(characterStyle: LoadingCharacterStyle): IntArray = when (characterStyle) {
@@ -104,12 +109,14 @@ object AnimatedLoadingDrawableFactory {
                 expressionEat = decoded[2],
                 expressionChew = decoded[3],
                 expressionBlink = decoded[4],
-                arm = decoded[5],
+                armRest = decoded[5],
                 rice = decoded[6],
                 tail = decoded[7],
                 ahoge = decoded[8],
                 earLeft = if (isMaid) decoded[9] else null,
                 earRight = if (isMaid) decoded[10] else null,
+                armDip = if (isMaid) decoded[11] else decoded[9],
+                armEat = if (isMaid) decoded[12] else decoded[10],
             )
         } catch (_: Throwable) {
             null

@@ -1,10 +1,13 @@
 package com.livetv.android.ui.shared.playerloading
 
+import com.livetv.android.R
+
 /**
  * 女仆款分层骨架的 512 × 512 逻辑舞台常量。
  *
- * 几何锚点来自素材包 `rig_spec.json`；抬筷入口偏移按实机预览微调，使筷尖米饭落在张开的嘴边。
- * 纯 Kotlin 常量对象，供 [WhaleMaidRigPoseEvaluator] 与 [WhaleRigView] 共用，不依赖 Android 框架。
+ * 几何锚点来自素材包 `rig_spec.json`；手臂按夹饭时的探碗、入嘴和静置拆成三个共画布槽位，
+ * 槽位位置在素材导出阶段烘焙，绘制阶段只绕实测肩点旋转。供 [WhaleMaidRigPoseEvaluator]
+ * 与 [WhaleRigView] 共用。
  */
 object WhaleMaidRigSpec {
     const val STAGE_SIZE = 512f
@@ -38,15 +41,44 @@ object WhaleMaidRigSpec {
 
     const val ARM_ANCHOR_X = 158f
     const val ARM_ANCHOR_Y = 336f
-    const val ARM_PIVOT_X = 66.7f
-    const val ARM_PIVOT_Y = 74.2f
-    const val ARM_CHOPSTICK_TIP_X = 97.4f
-    const val ARM_CHOPSTICK_TIP_Y = 70.8f
     const val ARM_REST_DEG = 0f
-    const val ARM_DIP_DEG = 8f
-    const val ARM_EAT_DEG = -28f
-    const val ARM_EAT_OFFSET_X = 45f
-    const val ARM_EAT_OFFSET_Y = -66f
+    const val ARM_REST_WINDUP_DEG = 4f
+    const val ARM_DIP_LOW_DEG = -6f
+    const val ARM_DIP_HIGH_DEG = 2f
+    const val ARM_EAT_HIGH_DEG = 8f
+    const val ARM_EAT_HOLD_PEAK_DEG = 1f
+    const val ARM_EAT_RETURN_DEG = 7f
+    const val ARM_REST_RECOVER_DEG = -4f
+    const val ARM_REST_WAVE_DEG = 1.5f
+
+    private val ARM_REST_SPEC = ArmSlotSpec(
+        resId = R.drawable.whale_maid_arm_rest,
+        pivotX = 91f,
+        pivotY = 106f,
+        tipX = 121.4f,
+        tipY = 102.8f,
+    )
+    private val ARM_DIP_SPEC = ArmSlotSpec(
+        resId = R.drawable.whale_maid_arm_dip,
+        pivotX = 91f,
+        pivotY = 106f,
+        tipX = 137f,
+        tipY = 101f,
+    )
+    private val ARM_EAT_SPEC = ArmSlotSpec(
+        resId = R.drawable.whale_maid_arm_eat,
+        pivotX = 91f,
+        pivotY = 106f,
+        tipX = 154f,
+        tipY = 22f,
+    )
+
+    /** 返回指定动作槽位的贴图资源与共画布几何。 */
+    fun armSpec(slot: ArmSlot): ArmSlotSpec = when (slot) {
+        ArmSlot.REST -> ARM_REST_SPEC
+        ArmSlot.DIP -> ARM_DIP_SPEC
+        ArmSlot.EAT -> ARM_EAT_SPEC
+    }
 
     const val RICE_PIVOT_X = 20f
     const val RICE_PIVOT_Y = 14.8f

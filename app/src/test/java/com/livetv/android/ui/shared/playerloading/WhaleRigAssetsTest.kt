@@ -1,5 +1,6 @@
 package com.livetv.android.ui.shared.playerloading
 
+import com.livetv.android.R
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,8 +15,10 @@ class WhaleRigAssetsTest {
         "whale_rig_expr_eat" to (168 to 127),
         "whale_rig_expr_chew" to (168 to 127),
         "whale_rig_expr_blink" to (168 to 127),
-        "whale_rig_arm" to (126 to 83),
-        "whale_rig_rice" to (42 to 20),
+        "whale_rig_arm_rest" to (131 to 144),
+        "whale_rig_arm_dip" to (131 to 144),
+        "whale_rig_arm_eat" to (131 to 144),
+        "whale_rig_rice" to (48 to 41),
         "whale_rig_tail" to (152 to 103),
         "whale_rig_ahoge" to (52 to 58),
     )
@@ -26,7 +29,9 @@ class WhaleRigAssetsTest {
         "whale_maid_expr_eat" to (168 to 123),
         "whale_maid_expr_chew" to (168 to 123),
         "whale_maid_expr_blink" to (168 to 123),
-        "whale_maid_arm" to (102 to 121),
+        "whale_maid_arm_rest" to (174 to 162),
+        "whale_maid_arm_dip" to (174 to 162),
+        "whale_maid_arm_eat" to (174 to 162),
         "whale_maid_rice" to (40 to 19),
         "whale_maid_tail" to (155 to 141),
         "whale_maid_ahoge" to (82 to 59),
@@ -50,7 +55,59 @@ class WhaleRigAssetsTest {
             assertEquals(name, size.first, readLittleEndian24(bytes, 24) + 1)
             assertEquals(name, size.second, readLittleEndian24(bytes, 27) + 1)
         }
-        assertTrue("二十张 WebP 总包体应保持轻量，实际 ${totalBytes / 1024} KB", totalBytes <= 240 * 1024)
+        assertFalse(
+            "旧单槽位女仆手臂资源应移除",
+            File(resDir, "whale_maid_arm.webp").exists(),
+        )
+        assertFalse(
+            "旧单槽位卫衣手臂资源应移除",
+            File(resDir, "whale_rig_arm.webp").exists(),
+        )
+        assertTrue("二十四张 WebP 总包体应保持轻量，实际 ${totalBytes / 1024} KB", totalBytes <= 240 * 1024)
+    }
+
+    @Test
+    fun armSlotSpecsUseSharedCanvasAndKeepHoodieGeometry() {
+        assertEquals(
+            listOf("REST", "DIP", "EAT"),
+            ArmSlot.values().map { it.name },
+        )
+
+        val rest = WhaleMaidRigSpec.armSpec(ArmSlot.REST)
+        val dip = WhaleMaidRigSpec.armSpec(ArmSlot.DIP)
+        val eat = WhaleMaidRigSpec.armSpec(ArmSlot.EAT)
+        assertEquals(R.drawable.whale_maid_arm_rest, rest.resId)
+        assertEquals(R.drawable.whale_maid_arm_dip, dip.resId)
+        assertEquals(R.drawable.whale_maid_arm_eat, eat.resId)
+        assertEquals(3, setOf(rest.resId, dip.resId, eat.resId).size)
+        assertEquals(91f, rest.pivotX, 0.001f)
+        assertEquals(106f, rest.pivotY, 0.001f)
+        assertEquals(121.4f, rest.tipX, 0.001f)
+        assertEquals(102.8f, rest.tipY, 0.001f)
+        assertEquals(137f, dip.tipX, 0.001f)
+        assertEquals(101f, dip.tipY, 0.001f)
+        assertEquals(154f, eat.tipX, 0.001f)
+        assertEquals(22f, eat.tipY, 0.001f)
+
+        val hoodieRest = WhaleRigSpec.armSpec(ArmSlot.REST)
+        val hoodieDip = WhaleRigSpec.armSpec(ArmSlot.DIP)
+        val hoodieEat = WhaleRigSpec.armSpec(ArmSlot.EAT)
+        assertEquals(R.drawable.whale_rig_arm_rest, hoodieRest.resId)
+        assertEquals(R.drawable.whale_rig_arm_dip, hoodieDip.resId)
+        assertEquals(R.drawable.whale_rig_arm_eat, hoodieEat.resId)
+        assertEquals(3, setOf(hoodieRest.resId, hoodieDip.resId, hoodieEat.resId).size)
+        assertEquals(56f, hoodieRest.pivotX, 0f)
+        assertEquals(68f, hoodieRest.pivotY, 0f)
+        assertEquals(95f, hoodieRest.tipX, 0f)
+        assertEquals(79f, hoodieRest.tipY, 0f)
+        assertEquals(56f, hoodieDip.pivotX, 0f)
+        assertEquals(68f, hoodieDip.pivotY, 0f)
+        assertEquals(92f, hoodieDip.tipX, 0f)
+        assertEquals(80f, hoodieDip.tipY, 0f)
+        assertEquals(56f, hoodieEat.pivotX, 0f)
+        assertEquals(68f, hoodieEat.pivotY, 0f)
+        assertEquals(121f, hoodieEat.tipX, 0f)
+        assertEquals(14f, hoodieEat.tipY, 0f)
     }
 
     @Test
@@ -82,6 +139,11 @@ class WhaleRigAssetsTest {
         assertTrue(source.contains("override fun onVisibilityChanged(changedView: View, visibility: Int)"))
         assertTrue(source.contains("override fun onWindowVisibilityChanged(visibility: Int)"))
         assertTrue(source.contains("fun pause()"))
+        assertTrue(source.contains("WhaleMaidRigSpec.armSpec(armSlot)"))
+        assertTrue(source.contains("WhaleRigSpec.armSpec(armSlot)"))
+        assertTrue(source.contains("current.armFor(armSlot)"))
+        assertTrue(source.contains("val armSlot = pose.armSlot"))
+        assertFalse(source.contains("ARM_EAT_OFFSET"))
         assertFalse(source.contains("Bitmap.createBitmap"))
 
         val draw = source.substringAfter("override fun onDraw(canvas: Canvas) {")

@@ -15,7 +15,7 @@ params:
 |---|---|---|---|
 | 状态与防抖策略层 | `PlayerLoadingState`、`PlayerLoadingRequest`、`PlayerLoadingScheduler`、`PlayerLoadingDebounceController` | 统一场景枚举、延迟确认、最短展示窗口、生成序号防陈旧回调 | 纯 Kotlin，零 `android.*`；调度时钟由视图注入 |
 | 通用自定义视图层 | `WhaleLoadingView`、`LoadingVisualVariant`、`LoadingVisualTier`、`resolveLoadingVisualTier` | 对外统一状态接口、内置防闪烁、容器尺寸分档、动图 / 转圈视觉、衬底与交互穿透、生命周期停帧 | 依赖策略层、骨架层与解码层，不含具体 Activity |
-| 双风格分层骨架层 | `WhaleRigPoseEvaluator`、`WhaleRigPose`、`WhaleRigExpression`、`WhaleRigSpec`、`WhaleMaidRigPoseEvaluator`、`WhaleMaidRigSpec`、`WhaleRigView`、`WhaleRigBitmaps` | 纯函数姿态时间轴、512 逻辑舞台锚点、双角色透明 WebP 分层绘制与单 `ValueAnimator` 驱动 | 姿态计算为纯 Kotlin；自绘视图仅依赖 Android 框架，不含业务状态机 |
+| 双风格分层骨架层 | `WhaleRigPoseEvaluator`、`WhaleRigPose`、`WhaleRigExpression`、`WhaleRigSpec`、`WhaleMaidRigPoseEvaluator`、`WhaleMaidRigSpec`、`ArmSlot`、`ArmSlotSpec`、`WhaleRigView`、`WhaleRigBitmaps` | 纯函数姿态时间轴、512 逻辑舞台锚点、手臂动作槽位、双角色透明 WebP 分层绘制与单 `ValueAnimator` 驱动 | 姿态计算为纯 Kotlin；自绘视图仅依赖 Android 框架，不含业务状态机 |
 | 通用容器层 | `UniversalPlayerLoadingOverlay` | 进度条上方水平居中 `WhaleLoadingView` 与左下角只读日志双插槽、XML 变体属性映射 | 仅持有上述视图与只读日志 `TextView` |
 | 解码与降级层 | `LoadingStyle`、`LoadingCharacterStyle`、`AnimatedLoadingDrawableFactory` | 按风格选择真 Alpha 分层资源、后台线程异步解码、低内存与异常降级 | 仅依赖 Android 框架与通用资源，不含业务状态机 |
 
@@ -51,18 +51,18 @@ params:
 
 ## 4. 异步解码、内存与降级
 
-`LoadingStyle` 提供 `WHALE_ANIMATION`（动图）与 `MINIMAL_SPINNER`（原生简约转圈）两档，其中后者仍作为低内存与解码失败降级路径。动图角色风格由独立的 `LoadingCharacterStyle` 表达：女仆款与卫衣款均由透明 WebP 分层骨架经 `WhaleRigView` 绘制，单循环 `2400 ms`；女仆款绘制静态底图、4 张表情贴片、手臂与筷子、筷尖米饭、鲸鱼尾、呆毛与双耳，卫衣款绘制静态底图、4 张表情贴片、手臂与筷子、筷尖米饭、鲸鱼尾与呆毛：
+`LoadingStyle` 提供 `WHALE_ANIMATION`（动图）与 `MINIMAL_SPINNER`（原生简约转圈）两档，其中后者仍作为低内存与解码失败降级路径。动图角色风格由独立的 `LoadingCharacterStyle` 表达：女仆款与卫衣款均由透明 WebP 分层骨架经 `WhaleRigView` 绘制，单循环 `2400 ms`；女仆款绘制静态底图、4 张表情贴片、三个共画布手臂槽位、筷尖米饭、鲸鱼尾、呆毛与双耳，卫衣款绘制静态底图、4 张表情贴片、三个共画布手臂槽位、筷尖米饭、鲸鱼尾与呆毛：
 
 | 风格枚举 | 设置文案 | 资源 | 来源 |
 |---|---|---|---|
-| `MAID`（默认） | 女仆款 | `res/drawable-nodpi/whale_maid_base.webp`、`whale_maid_expr_happy.webp`、`whale_maid_expr_eat.webp`、`whale_maid_expr_chew.webp`、`whale_maid_expr_blink.webp`、`whale_maid_arm.webp`、`whale_maid_rice.webp`、`whale_maid_tail.webp`、`whale_maid_ahoge.webp`、`whale_maid_ear_left.webp`、`whale_maid_ear_right.webp` | 深蓝女仆装、持碗吃饭的蓝发女孩 11 张分层部件（1 张 `512 × 512` 底图、4 张 `168 × 123` 表情、`102 × 121` 手臂、`40 × 19` 米饭、`155 × 141` 尾巴、`82 × 59` 呆毛、`78 × 76` 左耳、`80 × 80` 右耳） |
-| `HOODIE` | 卫衣款 | `res/drawable-nodpi/whale_rig_base.webp`、`whale_rig_expr_happy.webp`、`whale_rig_expr_eat.webp`、`whale_rig_expr_chew.webp`、`whale_rig_expr_blink.webp`、`whale_rig_arm.webp`、`whale_rig_rice.webp`、`whale_rig_tail.webp`、`whale_rig_ahoge.webp` | 米色连帽卫衣、鱼发夹的蓝发女孩 9 张分层部件（1 张 `512 × 512` 底图、4 张 `168 × 127` 表情、`126 × 83` 手臂、`42 × 20` 米饭、`152 × 103` 尾巴、`52 × 58` 呆毛） |
+| `MAID`（默认） | 女仆款 | `res/drawable-nodpi/whale_maid_base.webp`、`whale_maid_expr_happy.webp`、`whale_maid_expr_eat.webp`、`whale_maid_expr_chew.webp`、`whale_maid_expr_blink.webp`、`whale_maid_arm_rest.webp`、`whale_maid_arm_dip.webp`、`whale_maid_arm_eat.webp`、`whale_maid_rice.webp`、`whale_maid_tail.webp`、`whale_maid_ahoge.webp`、`whale_maid_ear_left.webp`、`whale_maid_ear_right.webp` | 深蓝女仆装、持碗吃饭的蓝发女孩 13 张分层部件（1 张 `512 × 512` 底图、4 张 `168 × 123` 表情、3 张 `174 × 162` 共画布手臂槽位 REST / DIP / EAT、`40 × 19` 米饭、`155 × 141` 尾巴、`82 × 59` 呆毛、`78 × 76` 左耳、`80 × 80` 右耳） |
+| `HOODIE` | 卫衣款 | `res/drawable-nodpi/whale_rig_base.webp`、`whale_rig_expr_happy.webp`、`whale_rig_expr_eat.webp`、`whale_rig_expr_chew.webp`、`whale_rig_expr_blink.webp`、`whale_rig_arm_rest.webp`、`whale_rig_arm_dip.webp`、`whale_rig_arm_eat.webp`、`whale_rig_rice.webp`、`whale_rig_tail.webp`、`whale_rig_ahoge.webp` | 米色连帽卫衣、鱼发夹的蓝发女孩 11 张分层部件（1 张 `512 × 512` 底图、4 张 `168 × 127` 表情、3 张 `131 × 144` 共画布手臂槽位 REST / DIP / EAT、`48 × 41` 米饭、`152 × 103` 尾巴、`52 × 58` 呆毛） |
 
 风格偏好由 `PlayerUiPreferences` 以 `loading_character_style` 键持久化于双端共用的 `livetv_mobile_ui` 偏好文件，默认 `maid`，另一取值为 `hoodie`。手机端全屏设置页的「外观与交互」分组与电视端设置弹窗提供「加载动图样式」双档切换，点击后立即写入偏好并生效：下一次加载展示直接采用新风格；若当前加载层正在显示，先停止动画并释放旧骨架位图，再按新风格重新解码挂载。替换或新增风格时扩展 `LoadingCharacterStyle`、解码工厂与对应视图挂载分支，视图状态机、防抖与尺寸分档链路不变。
 
-`AnimatedLoadingDrawableFactory` 在后台共享单线程 `HandlerThread` 上按角色风格分两组解码。`decodeRigAsync` 根据 `LoadingCharacterStyle` 按固定顺序将女仆款 11 张或卫衣款 9 张 WebP 解码为 `ARGB_8888` 位图并返回 `WhaleRigBitmaps`，单张失败时回收已解码位图并回调空结果。解码结果回传主线程后按视图代际与解码序号校验，仅在当前请求仍有效时调用 `rigView.setAssets(bitmaps)` 再 `play()`。同一档位与样式的高频 `submit` 只更新文案，不重新解码、不重设素材。`ActivityManager.isLowRamDevice` 为 `true`、解码失败或样式为 `MINIMAL_SPINNER` 时降级为原生转圈；极简 `PIP` 档仅显示文字，不创建动图解码任务。
+`AnimatedLoadingDrawableFactory` 在后台共享单线程 `HandlerThread` 上按角色风格分两组解码。`decodeRigAsync` 根据 `LoadingCharacterStyle` 按固定顺序将女仆款 13 张或卫衣款 11 张 WebP 解码为 `ARGB_8888` 位图并返回 `WhaleRigBitmaps`，单张失败时回收已解码位图并回调空结果。解码结果回传主线程后按视图代际与解码序号校验，仅在当前请求仍有效时调用 `rigView.setAssets(bitmaps)` 再 `play()`。同一档位与样式的高频 `submit` 只更新文案，不重新解码、不重设素材。`ActivityManager.isLowRamDevice` 为 `true`、解码失败或样式为 `MINIMAL_SPINNER` 时降级为原生转圈；极简 `PIP` 档仅显示文字，不创建动图解码任务。
 
-双角色姿态分别由纯函数 `WhaleRigPoseEvaluator` 与 `WhaleMaidRigPoseEvaluator` 按 `progress ∈ [0, 1)` 计算：尾巴以每周期两次正弦轻摆；卫衣款与女仆款的呆毛均保持固定站姿，不参与循环摆动；女仆款双耳按错相位轻颤；手臂采用平滑缓动完成探碗、夹饭抬筷、嘴边停顿、落筷与咀嚼循环，两款手臂与筷子在抬筷阶段把筷尖米饭对齐口部，配合 `HAPPY`、`EAT`、`CHEW`、`BLINK` 四种表情贴片与筷尖米饭显隐。`WhaleRigView` 用单个 `ValueAnimator` 驱动进度，严格按尾巴、双耳、底图、呆毛、表情、米饭、手臂的层级绘制；`onDraw` 复用 `Paint`、矩阵与姿态对象，不随帧分配对象。系统关闭动画时保持 `t = 0` 的开心默认姿态。
+双角色姿态分别由纯函数 `WhaleRigPoseEvaluator` 与 `WhaleMaidRigPoseEvaluator` 按 `progress ∈ [0, 1)` 计算：尾巴以每周期两次正弦轻摆；卫衣款与女仆款的呆毛均保持固定站姿，不参与循环摆动；女仆款双耳按错相位轻颤。双角色手臂均在 REST、DIP、EAT 三个预对齐槽位间按相位硬切，槽位在素材导出阶段已完成筷尖与碗口、张口中心的对齐，绘制阶段只在槽位内绕同一肩点做小角度旋转；卫衣款按进度 `0.14`、`0.34`、`0.52` 切换槽位并在 `0.34` 至 `0.40` 显示米饭，女仆款按 `0.08`、`0.22`、`0.50` 切换槽位并在 `0.14` 至 `0.38` 显示米饭，二者配合 `HAPPY`、`EAT`、`CHEW`、`BLINK` 四种表情贴片。`WhaleRigView` 用单个 `ValueAnimator` 驱动进度，严格按尾巴、双耳、底图、呆毛、表情、米饭、手臂的层级绘制；`onDraw` 复用 `Paint`、矩阵与姿态对象，不随帧分配对象。系统关闭动画时保持 `t = 0` 的开心默认姿态。
 
 自身或祖先不可见、窗口不可见时暂停动画器，重新可见且仍挂载时恢复；`onDetachedFromWindow`、`onStop`、`onDestroy` 或 `cancelNow()` 时停止动画、取消回调并释放当前角色的一套分层位图，保证帧调度与 `ValueAnimator` 不常驻、不与视频硬解争抢主线程与图形内存。
 
@@ -75,4 +75,4 @@ params:
 | 网页兜底（`CctvWebPlayerActivity`） | 复用 `MobilePlayerLoadingOverlay`，自动获得同一自定义视图 | 同上 |
 | 点播（`VodPlayerActivity` / `activity_vod_player.xml`） | XML 中 `UniversalPlayerLoadingOverlay` 声明 `app:loadingVariant="phone"`，承接起播与首帧后缓冲及唯一诊断日志出口 | 起播由 `VodStartupDiagnosticBuffer` 生成四行只读事件流并在首帧后 300 ms 淡出；首帧后缓冲由 `PlayerDiagnosticLogController` 驱动 `VodBufferDiagnosticAggregator`，聚合为最多三行后复用同一插槽，恢复就绪时清除并隐藏 |
 
-纯 JVM 单元测试覆盖防抖控制器的立即展示、缓冲延迟确认、最短展示、待隐藏取消、过期回调丢弃与尺寸分档判定、双角色姿态闭环连续性及表情与米饭相位、20 张 WebP 的 Alpha 标志与逻辑尺寸，以及旧逐帧资源已移除；静态检查覆盖 `player/` 包纯度、分层绘制顺序与单动画器生命周期约束。`check_docs.js` 校验文档索引与交叉引用；双端设置入口双风格切换即时生效与跨重启保留、双角色实机节奏与筷尖对位、亮画面边缘融合、PiP 小窗、TV 焦点穿透与低内存降级需真机验证。
+纯 JVM 单元测试覆盖防抖控制器的立即展示、缓冲延迟确认、最短展示、待隐藏取消、过期回调丢弃与尺寸分档判定、双角色姿态闭环连续性及表情与米饭相位、双角色三手臂槽位与槽位几何、24 张 WebP 的 Alpha 标志与逻辑尺寸，以及旧逐帧资源已移除；静态检查覆盖 `player/` 包纯度、分层绘制顺序与单动画器生命周期约束。`check_docs.js` 校验文档索引与交叉引用；双端设置入口双风格切换即时生效与跨重启保留、双角色实机节奏与筷尖对位、亮画面边缘融合、PiP 小窗、TV 焦点穿透与低内存降级需真机验证。

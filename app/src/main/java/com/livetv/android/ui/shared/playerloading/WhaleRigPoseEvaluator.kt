@@ -21,7 +21,8 @@ class WhaleRigPose {
     var ahogeDeg: Float = 0f
     var earLeftDeg: Float = 0f
     var earRightDeg: Float = 0f
-    var armDeg: Float = WhaleRigSpec.ARM_REST_DEG
+    var armSlot: ArmSlot = ArmSlot.REST
+    var armDeg: Float = 0f
     var armOffsetX: Float = 0f
     var armOffsetY: Float = 0f
     var showRice: Boolean = false
@@ -31,8 +32,9 @@ class WhaleRigPose {
 /**
  * 卫衣款骨架动画的纯函数时间轴。
  *
- * 输入归一化进度，输出身体呼吸 / 咀嚼微弹、尾巴轻摆、夹饭手臂姿态与表情贴片；呆毛保持固定站姿；
- * 所有参数均可在纯 JVM 单测中验证。角度按 Android `Canvas.rotate` 约定，顺时针为正。
+ * 输入归一化进度，输出身体呼吸 / 咀嚼微弹、尾巴轻摆、三槽位手臂、米饭与表情贴片；
+ * 手臂槽位在素材导出阶段完成位置对齐，时间轴只在相位边界硬切，不再叠加旋转或平移补偿；
+ * 呆毛保持固定站姿。所有参数均可在纯 JVM 单测中验证。
  */
 object WhaleRigPoseEvaluator {
     const val CYCLE_DURATION_MS: Long = 2_400L
@@ -59,83 +61,22 @@ object WhaleRigPoseEvaluator {
     fun evaluateInto(progress: Float, out: WhaleRigPose): WhaleRigPose {
         val t = normalize(progress)
 
+        out.armSlot = when {
+            t < DIP_START -> ArmSlot.REST
+            t < EAT_START -> ArmSlot.DIP
+            t < RETURN_END -> ArmSlot.EAT
+            else -> ArmSlot.REST
+        }
+        out.armDeg = 0f
+        out.armOffsetX = 0f
+        out.armOffsetY = 0f
         out.tailDeg = 11f * sin(TWO_PI * t * 2f)
         out.ahogeDeg = 0f
         out.earLeftDeg = 0f
         out.earRightDeg = 0f
         out.bodyScaleY = 1f + BREATH_AMPLITUDE * sin(TWO_PI * t) + chewBounce(t)
 
-        when {
-            t < DIP_START -> {
-                out.armDeg = smoothLerp(
-                    t,
-                    0f,
-                    DIP_START,
-                    WhaleRigSpec.ARM_REST_DEG,
-                    WhaleRigSpec.ARM_DIP_DEG,
-                )
-                out.armOffsetX = 0f
-                out.armOffsetY = 0f
-            }
-            t < EAT_START -> {
-                out.armDeg = smoothLerp(
-                    t,
-                    DIP_START,
-                    EAT_START,
-                    WhaleRigSpec.ARM_DIP_DEG,
-                    WhaleRigSpec.ARM_EAT_DEG,
-                )
-                out.armOffsetX = smoothLerp(
-                    t,
-                    DIP_START,
-                    EAT_START,
-                    0f,
-                    WhaleRigSpec.ARM_EAT_OFFSET_X,
-                )
-                out.armOffsetY = smoothLerp(
-                    t,
-                    DIP_START,
-                    EAT_START,
-                    0f,
-                    WhaleRigSpec.ARM_EAT_OFFSET_Y,
-                )
-            }
-            t < EAT_HOLD_END -> {
-                out.armDeg = WhaleRigSpec.ARM_EAT_DEG
-                out.armOffsetX = WhaleRigSpec.ARM_EAT_OFFSET_X
-                out.armOffsetY = WhaleRigSpec.ARM_EAT_OFFSET_Y
-            }
-            t < RETURN_END -> {
-                out.armDeg = smoothLerp(
-                    t,
-                    EAT_HOLD_END,
-                    RETURN_END,
-                    WhaleRigSpec.ARM_EAT_DEG,
-                    WhaleRigSpec.ARM_REST_DEG,
-                )
-                out.armOffsetX = smoothLerp(
-                    t,
-                    EAT_HOLD_END,
-                    RETURN_END,
-                    WhaleRigSpec.ARM_EAT_OFFSET_X,
-                    0f,
-                )
-                out.armOffsetY = smoothLerp(
-                    t,
-                    EAT_HOLD_END,
-                    RETURN_END,
-                    WhaleRigSpec.ARM_EAT_OFFSET_Y,
-                    0f,
-                )
-            }
-            else -> {
-                out.armDeg = WhaleRigSpec.ARM_REST_DEG
-                out.armOffsetX = 0f
-                out.armOffsetY = 0f
-            }
-        }
-
-        out.showRice = t >= DIP_START && t < RICE_HIDE_START
+        out.showRice = t >= EAT_START && t < RICE_HIDE_START
         out.expression = when {
             t < DIP_START -> WhaleRigExpression.HAPPY
             t < EAT_HOLD_END -> WhaleRigExpression.EAT
@@ -152,14 +93,6 @@ object WhaleRigPoseEvaluator {
         val q = (t - CHEW_BOUNCE_START) / (CHEW_BOUNCE_END - CHEW_BOUNCE_START)
         val envelope = sin(PI.toFloat() * q).let { it * it }
         return CHEW_BOUNCE_AMPLITUDE * envelope * sin(TWO_PI * 3f * q)
-    }
-
-    private fun smoothLerp(t: Float, start: Float, end: Float, from: Float, to: Float): Float {
-        if (t <= start) return from
-        if (t >= end) return to
-        val u = (t - start) / (end - start)
-        val eased = u * u * (3f - 2f * u)
-        return from + (to - from) * eased
     }
 
     private fun normalize(progress: Float): Float {

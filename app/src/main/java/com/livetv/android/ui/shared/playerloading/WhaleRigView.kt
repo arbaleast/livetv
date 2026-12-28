@@ -12,7 +12,7 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** 分层骨架所需的透明 WebP 位图；女仆款额外包含左右耳部件。 */
+/** 分层骨架所需的透明 WebP 位图；两种角色均含三槽位手臂，女仆款额外包含左右耳。 */
 class WhaleRigBitmaps(
     val characterStyle: LoadingCharacterStyle,
     val base: Bitmap,
@@ -20,13 +20,22 @@ class WhaleRigBitmaps(
     val expressionEat: Bitmap,
     val expressionChew: Bitmap,
     val expressionBlink: Bitmap,
-    val arm: Bitmap,
+    val armRest: Bitmap,
     val rice: Bitmap,
     val tail: Bitmap,
     val ahoge: Bitmap,
+    val armDip: Bitmap,
+    val armEat: Bitmap,
     val earLeft: Bitmap? = null,
     val earRight: Bitmap? = null,
 ) {
+    /** 返回当前动作槽位的手臂贴图。 */
+    fun armFor(slot: ArmSlot): Bitmap = when (slot) {
+        ArmSlot.REST -> armRest
+        ArmSlot.DIP -> armDip
+        ArmSlot.EAT -> armEat
+    }
+
     /** 由主线程显式回收全部位图；重复调用安全。 */
     fun recycle() {
         recycle(base)
@@ -34,10 +43,12 @@ class WhaleRigBitmaps(
         recycle(expressionEat)
         recycle(expressionChew)
         recycle(expressionBlink)
-        recycle(arm)
+        recycle(armRest)
         recycle(rice)
         recycle(tail)
         recycle(ahoge)
+        recycle(armDip)
+        recycle(armEat)
         earLeft?.let(::recycle)
         earRight?.let(::recycle)
     }
@@ -230,6 +241,8 @@ class WhaleRigView @JvmOverloads constructor(
             paint,
         )
 
+        val armSlot = pose.armSlot
+        val armSpec = if (isMaid) WhaleMaidRigSpec.armSpec(armSlot) else WhaleRigSpec.armSpec(armSlot)
         val armAnchorX = (if (isMaid) WhaleMaidRigSpec.ARM_ANCHOR_X else WhaleRigSpec.ARM_ANCHOR_X) +
             pose.armOffsetX
         val armAnchorY = (if (isMaid) WhaleMaidRigSpec.ARM_ANCHOR_Y else WhaleRigSpec.ARM_ANCHOR_Y) +
@@ -238,20 +251,10 @@ class WhaleRigView @JvmOverloads constructor(
             val radians = pose.armDeg * DEG_TO_RAD
             val cosA = cos(radians)
             val sinA = sin(radians)
-            val offsetX = (
-                if (isMaid) {
-                    WhaleMaidRigSpec.ARM_CHOPSTICK_TIP_X - WhaleMaidRigSpec.ARM_PIVOT_X
-                } else {
-                    WhaleRigSpec.ARM_CHOPSTICK_TIP_X - WhaleRigSpec.ARM_PIVOT_X
-                }
-                ) + (if (isMaid) WhaleMaidRigSpec.RICE_TIP_OFFSET_X else WhaleRigSpec.RICE_TIP_OFFSET_X)
-            val offsetY = (
-                if (isMaid) {
-                    WhaleMaidRigSpec.ARM_CHOPSTICK_TIP_Y - WhaleMaidRigSpec.ARM_PIVOT_Y
-                } else {
-                    WhaleRigSpec.ARM_CHOPSTICK_TIP_Y - WhaleRigSpec.ARM_PIVOT_Y
-                }
-                ) + (if (isMaid) WhaleMaidRigSpec.RICE_TIP_OFFSET_Y else WhaleRigSpec.RICE_TIP_OFFSET_Y)
+            val offsetX = (armSpec.tipX - armSpec.pivotX) +
+                if (isMaid) WhaleMaidRigSpec.RICE_TIP_OFFSET_X else WhaleRigSpec.RICE_TIP_OFFSET_X
+            val offsetY = (armSpec.tipY - armSpec.pivotY) +
+                if (isMaid) WhaleMaidRigSpec.RICE_TIP_OFFSET_Y else WhaleRigSpec.RICE_TIP_OFFSET_Y
             val riceX = armAnchorX + offsetX * cosA - offsetY * sinA
             val riceY = armAnchorY + offsetX * sinA + offsetY * cosA
             drawPart(
@@ -271,9 +274,9 @@ class WhaleRigView @JvmOverloads constructor(
 
         drawPart(
             canvas,
-            current.arm,
-            if (isMaid) WhaleMaidRigSpec.ARM_PIVOT_X else WhaleRigSpec.ARM_PIVOT_X,
-            if (isMaid) WhaleMaidRigSpec.ARM_PIVOT_Y else WhaleRigSpec.ARM_PIVOT_Y,
+            current.armFor(armSlot),
+            armSpec.pivotX,
+            armSpec.pivotY,
             armAnchorX,
             armAnchorY,
             pose.armDeg,

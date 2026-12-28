@@ -18,14 +18,17 @@ class WhaleRigPoseEvaluatorTest {
 
         assertEquals(start.expression, end.expression)
         assertEquals(WhaleRigExpression.HAPPY, end.expression)
+        assertEquals(ArmSlot.REST, start.armSlot)
+        assertEquals(start.armSlot, end.armSlot)
+        assertEquals(ArmSlot.REST, wrapped.armSlot)
         assertFalse(start.showRice)
         assertFalse(end.showRice)
         assertClose(start.tailDeg, end.tailDeg, 0.05f)
         assertClose(start.ahogeDeg, end.ahogeDeg, 0.05f)
         assertClose(start.bodyScaleY, end.bodyScaleY, 0.001f)
-        assertClose(start.armDeg, end.armDeg, 0.01f)
-        assertClose(start.armOffsetX, end.armOffsetX, 0.01f)
-        assertClose(start.armOffsetY, end.armOffsetY, 0.01f)
+        assertClose(start.armDeg, end.armDeg, 0.001f)
+        assertClose(start.armOffsetX, end.armOffsetX, 0.001f)
+        assertClose(start.armOffsetY, end.armOffsetY, 0.001f)
         assertEquals(start.expression, wrapped.expression)
         assertClose(start.tailDeg, wrapped.tailDeg, 0.0001f)
         assertClose(start.ahogeDeg, wrapped.ahogeDeg, 0.0001f)
@@ -39,6 +42,9 @@ class WhaleRigPoseEvaluatorTest {
             val pose = WhaleRigPoseEvaluator.evaluate(i / 2000f)
             assertTrue("tailDeg=${pose.tailDeg}", pose.tailDeg in -12f..12f)
             assertEquals("ahogeDeg=${pose.ahogeDeg}", 0f, pose.ahogeDeg, 0f)
+            assertEquals(0f, pose.armDeg, 0f)
+            assertEquals(0f, pose.armOffsetX, 0f)
+            assertEquals(0f, pose.armOffsetY, 0f)
         }
     }
 
@@ -67,62 +73,66 @@ class WhaleRigPoseEvaluatorTest {
         assertEquals(WhaleRigExpression.HAPPY, poseAt(0.9999f).expression)
 
         assertFalse(poseAt(0f).showRice)
-        assertFalse(poseAt(0.139f).showRice)
-        assertTrue(poseAt(0.14f).showRice)
-        assertTrue(poseAt(0.39f).showRice)
+        assertFalse(poseAt(0.339f).showRice)
         assertTrue(poseAt(0.34f).showRice)
+        assertTrue(poseAt(0.38f).showRice)
+        assertTrue(poseAt(0.399f).showRice)
         assertFalse(poseAt(0.40f).showRice)
         assertFalse(poseAt(0.52f).showRice)
     }
 
     @Test
-    fun armMovesFromBowlToMouthAndBack() {
-        assertClose(WhaleRigSpec.ARM_REST_DEG, poseAt(0f).armDeg, 0.001f)
-        assertClose(WhaleRigSpec.ARM_DIP_DEG, poseAt(0.14f).armDeg, 0.001f)
-        assertClose(WhaleRigSpec.ARM_EAT_DEG, poseAt(0.34f).armDeg, 0.001f)
-        assertClose(WhaleRigSpec.ARM_EAT_DEG, poseAt(0.42f).armDeg, 0.001f)
-        assertClose(WhaleRigSpec.ARM_EAT_OFFSET_X, poseAt(0.38f).armOffsetX, 0.001f)
-        assertClose(WhaleRigSpec.ARM_EAT_OFFSET_Y, poseAt(0.38f).armOffsetY, 0.001f)
-        assertClose(WhaleRigSpec.ARM_REST_DEG, poseAt(0.52f).armDeg, 0.001f)
-        assertClose(0f, poseAt(0.52f).armOffsetX, 0.001f)
-        assertClose(0f, poseAt(0.52f).armOffsetY, 0.001f)
-        assertClose(WhaleRigSpec.ARM_REST_DEG, poseAt(0.8f).armDeg, 0.001f)
+    fun armSlotsHardCutAndArePreAligned() {
+        assertEquals(ArmSlot.REST, poseAt(0f).armSlot)
+        assertEquals(ArmSlot.REST, poseAt(0.1399f).armSlot)
+        assertEquals(ArmSlot.DIP, poseAt(0.14f).armSlot)
+        assertEquals(ArmSlot.DIP, poseAt(0.3399f).armSlot)
+        assertEquals(ArmSlot.EAT, poseAt(0.34f).armSlot)
+        assertEquals(ArmSlot.EAT, poseAt(0.5199f).armSlot)
+        assertEquals(ArmSlot.REST, poseAt(0.52f).armSlot)
+        assertEquals(ArmSlot.REST, poseAt(0.9999f).armSlot)
 
-        val rising = poseAt(0.24f)
-        assertTrue(rising.armDeg < WhaleRigSpec.ARM_DIP_DEG)
-        assertTrue(rising.armDeg > WhaleRigSpec.ARM_EAT_DEG)
-        assertTrue(rising.armOffsetY < 0f)
+        val dip = poseAt(0.20f)
+        assertEquals(0f, dip.armDeg, 0f)
+        assertEquals(0f, dip.armOffsetX, 0f)
+        assertEquals(0f, dip.armOffsetY, 0f)
 
-        val lowering = poseAt(0.47f)
-        assertTrue(lowering.armDeg > WhaleRigSpec.ARM_EAT_DEG)
-        assertTrue(lowering.armDeg < WhaleRigSpec.ARM_REST_DEG)
-        assertTrue(lowering.armOffsetX < 0f)
-        assertTrue(lowering.armOffsetY < 0f)
+        val restTip = armTip(ArmSlot.REST, poseAt(0f))
+        val dipTip = armTip(ArmSlot.DIP, dip)
+        assertTrue("restTipX=${restTip.first}", restTip.first in 178f..192f)
+        assertTrue("restTipY=${restTip.second}", restTip.second in 320f..338f)
+        assertTrue("dipTipX=${dipTip.first}", dipTip.first in 176f..190f)
+        assertTrue("dipTipY=${dipTip.second}", dipTip.second in 320f..338f)
     }
 
     @Test
     fun eatPoseBringsRiceAndChopsticksToMouth() {
         val eat = poseAt(0.38f)
-        val radians = Math.toRadians(eat.armDeg.toDouble())
-        val cosA = cos(radians).toFloat()
-        val sinA = sin(radians).toFloat()
-        val anchorX = WhaleRigSpec.ARM_ANCHOR_X + eat.armOffsetX
-        val anchorY = WhaleRigSpec.ARM_ANCHOR_Y + eat.armOffsetY
-        val tipX = WhaleRigSpec.ARM_CHOPSTICK_TIP_X - WhaleRigSpec.ARM_PIVOT_X
-        val tipY = WhaleRigSpec.ARM_CHOPSTICK_TIP_Y - WhaleRigSpec.ARM_PIVOT_Y
-        val chopstickX = anchorX + tipX * cosA - tipY * sinA
-        val chopstickY = anchorY + tipX * sinA + tipY * cosA
-        val riceOffsetX = tipX + WhaleRigSpec.RICE_TIP_OFFSET_X
-        val riceOffsetY = tipY + WhaleRigSpec.RICE_TIP_OFFSET_Y
-        val riceX = anchorX + riceOffsetX * cosA - riceOffsetY * sinA
-        val riceY = anchorY + riceOffsetX * sinA + riceOffsetY * cosA
+        assertEquals(ArmSlot.EAT, eat.armSlot)
+        assertTrue(eat.showRice)
 
-        assertTrue("chopstickX=$chopstickX", chopstickX in 218f..234f)
-        assertTrue("chopstickY=$chopstickY", chopstickY in 246f..262f)
-        assertTrue("riceX=$riceX", riceX in 216f..232f)
-        assertTrue("riceY=$riceY", riceY in 250f..266f)
-        assertTrue(abs(chopstickX - riceX) <= 12f)
-        assertTrue(abs(chopstickY - riceY) <= 8f)
+        val tip = armTip(ArmSlot.EAT, eat)
+        assertTrue("chopstickX=${tip.first}", tip.first in 202f..240f)
+        assertTrue("chopstickY=${tip.second}", tip.second in 244f..272f)
+
+        val riceX = tip.first + WhaleRigSpec.RICE_TIP_OFFSET_X
+        val riceY = tip.second + WhaleRigSpec.RICE_TIP_OFFSET_Y
+        assertTrue("riceX=$riceX", riceX in 200f..240f)
+        assertTrue("riceY=$riceY", riceY in 242f..275f)
+        assertTrue(abs(tip.first - riceX) <= 10f)
+        assertTrue(abs(tip.second - riceY) <= 8f)
+    }
+
+    @Test
+    fun riceIsHiddenWheneverTheEatArmIsNotShowingRice() {
+        val samples = 2400
+        for (i in 0 until samples) {
+            val t = i / samples.toFloat()
+            val pose = poseAt(t)
+            if (pose.showRice) {
+                assertEquals("t=$t", ArmSlot.EAT, pose.armSlot)
+            }
+        }
     }
 
     @Test
@@ -144,8 +154,27 @@ class WhaleRigPoseEvaluatorTest {
     fun invalidProgressFallsBackToDefaultHappyPose() {
         val pose = WhaleRigPoseEvaluator.evaluate(Float.NaN)
         assertEquals(WhaleRigExpression.HAPPY, pose.expression)
-        assertClose(WhaleRigSpec.ARM_REST_DEG, pose.armDeg, 0.001f)
+        assertEquals(ArmSlot.REST, pose.armSlot)
+        assertFalse(pose.showRice)
+        assertEquals(0f, pose.armDeg, 0f)
+        assertEquals(0f, pose.armOffsetX, 0f)
+        assertEquals(0f, pose.armOffsetY, 0f)
         assertClose(1f, pose.bodyScaleY, 0.001f)
+    }
+
+    private fun armTip(slot: ArmSlot, pose: WhaleRigPose): Pair<Float, Float> {
+        val spec = WhaleRigSpec.armSpec(slot)
+        val radians = Math.toRadians(pose.armDeg.toDouble())
+        val cosA = cos(radians).toFloat()
+        val sinA = sin(radians).toFloat()
+        val anchorX = WhaleRigSpec.ARM_ANCHOR_X + pose.armOffsetX
+        val anchorY = WhaleRigSpec.ARM_ANCHOR_Y + pose.armOffsetY
+        val tipX = spec.tipX - spec.pivotX
+        val tipY = spec.tipY - spec.pivotY
+        return Pair(
+            anchorX + tipX * cosA - tipY * sinA,
+            anchorY + tipX * sinA + tipY * cosA,
+        )
     }
 
     private fun poseAt(progress: Float): WhaleRigPose = WhaleRigPoseEvaluator.evaluate(progress)
