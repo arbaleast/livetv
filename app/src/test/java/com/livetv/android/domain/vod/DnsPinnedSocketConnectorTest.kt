@@ -41,7 +41,7 @@ class DnsPinnedSocketConnectorTest {
         assertEquals("93.184.216.34", connectedAddress?.hostAddress)
         assertEquals("93.184.216.34", verifiedHost)
         assertEquals("HTTPS", fakeSsl.params?.endpointIdentificationAlgorithm)
-        assertEquals(1_000, fakeSsl.soTimeoutValue)
+        assertTrue(fakeSsl.soTimeoutValue in 1..1_000)
         assertEquals(1, fakeSsl.handshakeCount)
         assertFalse(fakeSsl.closed)
     }
@@ -343,7 +343,7 @@ class DnsPinnedSocketConnectorTest {
     }
 
     @Test
-    fun `cooldown buckets order fresh v4 then fresh v6 then cooled v4 then cooled v6`() {
+    fun `cooldown buckets order fresh v4 then cooled v4 then fresh v6 then cooled v6`() {
         val v4a = InetAddress.getByName("93.184.216.34")
         val v4b = InetAddress.getByName("93.184.216.35")
         val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
@@ -363,7 +363,143 @@ class DnsPinnedSocketConnectorTest {
             cooldownStore = store,
         )
         connector.connect("bucket.example.test", 443, 10_000)
-        assertEquals(listOf(v4b, v6a, v6b, v4a), attempted)
+        assertEquals(listOf(v4b, v4a, v6a, v6b), attempted)
+    }
+
+    @Test
+    fun `cooled v4 is preferred over fresh v6 and success skips v6`() {
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val store = VodEndpointCooldownStore(clockMs = { 1_000L })
+        store.markBad("cooled-v4.example.test", 443, v4a.hostAddress!!)
+        val attempted = mutableListOf<InetAddress>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v4a) },
+            rawSocketFactory = { addr, _, _ ->
+                attempted += addr
+                Socket()
+            },
+            tlsWrapper = { _, _, _ -> FakeSslSocket() },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+            cooldownStore = store,
+        )
+
+        val result = connector.connect("cooled-v4.example.test", 443, 10_000)
+
+        assertTrue(result is VodPinnedConnectResult.Connected)
+        val connection = (result as VodPinnedConnectResult.Connected).connection
+        assertEquals(listOf(v4a), attempted)
+        assertEquals(v4a, connection.connectedAddress)
+        assertEquals("COOLED", connection.ipTier)
+    }
+
+    @Test
+    fun `cooled v4 failure falls back to fresh v6`() {
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val store = VodEndpointCooldownStore(clockMs = { 1_000L })
+        store.markBad("cooled-v4-fallback.example.test", 443, v4a.hostAddress!!)
+        val attempted = mutableListOf<InetAddress>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v4a) },
+            rawSocketFactory = { addr, _, _ ->
+                attempted += addr
+                if (addr == v4a) throw java.io.IOException("v4 down")
+                Socket()
+            },
+            tlsWrapper = { _, _, _ -> FakeSslSocket() },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+            cooldownStore = store,
+        )
+
+        val result = connector.connect("cooled-v4-fallback.example.test", 443, 10_000)
+
+        assertTrue(result is VodPinnedConnectResult.Connected)
+        val connection = (result as VodPinnedConnectResult.Connected).connection
+        assertEquals(listOf(v4a, v6a), attempted)
+        assertEquals(v6a, connection.connectedAddress)
+        assertEquals("FRESH", connection.ipTier)
+    }
+
+    @Test
+    fun `single pure ipv6 address keeps full request budget`() {
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val timeouts = mutableListOf<Int>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a) },
+            rawSocketFactory = { _, _, timeout ->
+                timeouts += timeout
+                Socket()
+            },
+            tlsWrapper = { _, _, _ -> FakeSslSocket() },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+        )
+
+        val result = connector.connect("v6-only-normal.example.test", 443, 3_800)
+
+        assertTrue(result is VodPinnedConnectResult.Connected)
+        assertEquals(listOf(3_800), timeouts)
+    }
+
+    @Test
+    fun `multi address timeout reserves a window for fallback attempt`() {
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val v6b = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1947")
+        var nowMs = 0L
+        val timeouts = mutableListOf<Int>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v6b) },
+            rawSocketFactory = { _, _, timeout ->
+                timeouts += timeout
+                nowMs += timeout.toLong()
+                throw SocketTimeoutException("unreachable")
+            },
+            nanoTimeMs = { nowMs },
+        )
+
+        val result = connector.connect("v6-timeout.example.test", 443, 3_800)
+
+        assertTrue(result is VodPinnedConnectResult.Rejected)
+        assertEquals(listOf(1_900, 1_900), timeouts)
+        assertEquals("V6", (result as VodPinnedConnectResult.Rejected).attemptedIpFamily)
+    }
+
+    @Test
+    fun `multi address per attempt budget includes tls and leaves fallback window`() {
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val v6b = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1947")
+        var nowMs = 0L
+        val rawTimeouts = mutableListOf<Int>()
+        val tlsTimeouts = mutableListOf<Int>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v6b) },
+            rawSocketFactory = { address, _, timeout ->
+                rawTimeouts += timeout
+                if (address == v6a) {
+                    nowMs += 1_500L
+                    Socket()
+                } else {
+                    nowMs += timeout.toLong()
+                    throw SocketTimeoutException("unreachable")
+                }
+            },
+            tlsWrapper = { _, _, _ ->
+                object : FakeSslSocket() {
+                    override fun startHandshake() {
+                        tlsTimeouts += soTimeoutValue
+                        nowMs += soTimeoutValue.toLong()
+                        throw SocketTimeoutException("tls timeout")
+                    }
+                }
+            },
+            nanoTimeMs = { nowMs },
+        )
+
+        val result = connector.connect("v6-tls-timeout.example.test", 443, 3_800)
+
+        assertTrue(result is VodPinnedConnectResult.Rejected)
+        assertEquals(listOf(1_900, 1_900), rawTimeouts)
+        assertEquals(listOf(400), tlsTimeouts)
     }
 
     @Test

@@ -145,6 +145,7 @@ class DnsPinnedSocketConnector(
     private val hostnameVerifier: HostnameVerifier = HttpsURLConnection.getDefaultHostnameVerifier(),
     private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
     private val cooldownStore: VodEndpointCooldownStore = VodEndpointCooldownStore(),
+    private val nanoTimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     init {
         require(timeoutMs > 0) { "timeoutMs must be positive" }
@@ -213,8 +214,9 @@ class DnsPinnedSocketConnector(
             )
         }
 
-        // 仅在全量安全校验通过后按四桶保序排列：健康 V4 → 健康 V6 → 冷却中 V4 → 冷却中 V6；
-        // 重试时可按 rotateOffset 轮转候选起点，避免原地死磕同一个失败地址。
+        // 仅在全量安全校验通过后按四桶保序排列：健康 V4 → 冷却中 V4 → 健康 V6 → 冷却中 V6；
+        // 冷却只表示近期出现过瞬态失败而非不可用，双栈环境优先使用可用 V4，
+        // 纯 IPv6 环境仍按健康 V6 → 冷却中 V6 兜底。重试时可按 rotateOffset 轮转候选起点。
         val cooledFlags = addresses.map { addr ->
             cooldownStore.isCooled(normalizedHost, port, addr.hostAddress.orEmpty())
         }
@@ -233,7 +235,7 @@ class DnsPinnedSocketConnector(
                 else -> cooledV6 += addr to true
             }
         }
-        val bucketed = freshV4 + freshV6 + cooledV4 + cooledV6
+        val bucketed = freshV4 + cooledV4 + freshV6 + cooledV6
         val candidateAddresses = if (rotateOffset > 0 && bucketed.size > 1) {
             val shift = rotateOffset % bucketed.size
             bucketed.drop(shift) + bucketed.take(shift)
@@ -241,24 +243,23 @@ class DnsPinnedSocketConnector(
             bucketed
         }
 
-        val deadlineNs = System.nanoTime() + timeoutMs.toLong() * 1_000_000L
+        val deadlineMs = nanoTimeMs() + timeoutMs.toLong()
         var lastError: VodSiteError = VodSiteError.NetworkUnavailable
         var lastAttemptedIpFamily = "NONE"
         var lastIpTier = "FRESH"
 
         for ((index, entry) in candidateAddresses.withIndex()) {
             val (address, wasCooled) = entry
+            val remainingCandidates = candidateAddresses.size - index
+            val remainingMs = deadlineMs - nanoTimeMs()
+            if (index > 0 && remainingMs <= 0L) break
             val perAttemptTimeoutMs = if (candidateAddresses.size == 1) {
                 timeoutMs
             } else {
-                val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L)
-                if (index > 0 && remainingMs <= 0L) break
-                if (index < candidateAddresses.lastIndex) {
-                    minOf(remainingMs.coerceAtLeast(1L), MULTI_ADDRESS_PER_ATTEMPT_CAP_MS).toInt()
-                } else {
-                    remainingMs.coerceAtLeast(1L).toInt()
-                }
+                val shareMs = (remainingMs / remainingCandidates).coerceAtLeast(1L)
+                minOf(shareMs, MULTI_ADDRESS_PER_ATTEMPT_CAP_MS).toInt()
             }
+            val attemptDeadlineMs = nanoTimeMs() + perAttemptTimeoutMs
 
             lastAttemptedIpFamily = ipFamilyOf(address)
             lastIpTier = if (wasCooled) "COOLED" else "FRESH"
@@ -303,7 +304,9 @@ class DnsPinnedSocketConnector(
             }
 
             try {
-                ssl.soTimeout = perAttemptTimeoutMs
+                val tlsDeadlineMs = minOf(deadlineMs, attemptDeadlineMs)
+                val tlsTimeoutMs = (tlsDeadlineMs - nanoTimeMs()).coerceAtLeast(1L).toInt()
+                ssl.soTimeout = tlsTimeoutMs
                 cancelScope?.token?.registerClose { closeQuietly(ssl) }
                 val params = ssl.sslParameters
                 params.endpointIdentificationAlgorithm = "HTTPS"
