@@ -214,6 +214,12 @@
     <color name="palette_cb_drawer_playing_bg">#29FFFFFF</color>
     <color name="palette_cb_drawer_playing_stroke">#24FFFFFF</color>
     <color name="palette_cb_ink_secondary">#B3000000</color>
+    <color name="palette_cb_vod_hero_scrim_top">#00000000</color>
+    <color name="palette_cb_vod_hero_scrim_mid">#4D000000</color>
+    <color name="palette_cb_vod_hero_scrim_end">#D9000000</color>
+    <color name="palette_cb_vod_hero_outline">#24FFFFFF</color>
+    <color name="palette_cb_vod_hero_meta_bg">#33000000</color>
+    <color name="palette_cb_vod_hero_backdrop_dim">#66000000</color>
 
     <color name="palette_cb_card_variety_start">#FF7A1631</color>
     <color name="palette_cb_card_variety_end">#FF18181B</color>
@@ -288,6 +294,12 @@
     <color name="cb_drawer_playing_bg">@color/palette_cb_drawer_playing_bg</color>
     <color name="cb_drawer_playing_stroke">@color/palette_cb_drawer_playing_stroke</color>
     <color name="cb_drawer_focus_subtitle">@color/palette_cb_ink_secondary</color>
+    <color name="cb_vod_hero_scrim_top">@color/palette_cb_vod_hero_scrim_top</color>
+    <color name="cb_vod_hero_scrim_mid">@color/palette_cb_vod_hero_scrim_mid</color>
+    <color name="cb_vod_hero_scrim_end">@color/palette_cb_vod_hero_scrim_end</color>
+    <color name="cb_vod_hero_outline">@color/palette_cb_vod_hero_outline</color>
+    <color name="cb_vod_hero_meta_bg">@color/palette_cb_vod_hero_meta_bg</color>
+    <color name="cb_vod_hero_backdrop_dim">@color/palette_cb_vod_hero_backdrop_dim</color>
     <color name="cb_scrim_start">@color/palette_cb_scrim_start</color>
     <color name="cb_scrim_mid">@color/palette_black_80</color>
     <color name="cb_scrim_end">@android:color/transparent</color>

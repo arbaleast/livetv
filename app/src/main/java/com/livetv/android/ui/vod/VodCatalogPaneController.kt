@@ -17,7 +17,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityOptionsCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.doOnNextLayout
+import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -30,6 +32,9 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.SimpleItemAnimator
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
+import com.google.android.material.carousel.CarouselLayoutManager
+import com.google.android.material.carousel.CarouselSnapHelper
+import com.google.android.material.carousel.HeroCarouselStrategy
 import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryItem
 import com.livetv.android.data.vod.VodDiscoveryResult
@@ -55,6 +60,7 @@ import com.livetv.android.domain.vod.ui.VodCatalogPageRequestState
 import com.livetv.android.domain.vod.ui.VodCatalogPosterLoadPolicy
 import com.livetv.android.domain.vod.ui.VodCatalogRenderPolicy
 import com.livetv.android.domain.vod.ui.VodCatalogScrollPhase
+import com.livetv.android.domain.vod.ui.VodCatalogScrollLockPolicy
 import com.livetv.android.domain.vod.ui.VodCatalogUiInput
 import com.livetv.android.domain.vod.ui.VodCatalogUiReducer
 import com.livetv.android.domain.vod.ui.VodCatalogUiState
@@ -138,13 +144,14 @@ class VodCatalogPaneController(
     private var headerCollapsed: Boolean = false
     private val categoryCutoutAvoidanceRunnable = Runnable { applyCategoryCutoutAvoidance() }
     private var watchHistoryRepository: VodWatchHistoryRepository? = null
-    private var continueAdapter: VodContinueWatchingAdapter? = null
+    private var continueAdapter: VodContinueHeroAdapter? = null
     private var continueHistoryJob: Job? = null
     private var continueHistoryVisible: Boolean = false
     private var historyResolveJob: Job? = null
     private var historyResolvingKey: String? = null
     private var lastAppBarOffset: Int = 0
     private var appBarCollapsePx: Int = 0
+    private var continueRelayRecycler: RecyclerView? = null
     private val historyTargetResolver by lazy { VodWatchHistoryTargetResolver(hostActivity.applicationContext) }
 
     private val generationOps = object : VodCatalogGenerationPolicy.GenerationOps {
@@ -175,6 +182,7 @@ class VodCatalogPaneController(
     fun attachAndLoad() {
         if (attached) return
         attached = true
+        if (binding.usesAppBarLayout) setupAppBarDragLock()
         updateTopScrimVisibility()
         binding.vodCategoryScroll.visibility = if (inlineCategoryBarVisible) View.VISIBLE else View.GONE
         binding.setCategoryBarBackgroundAlpha(0)
@@ -557,6 +565,7 @@ class VodCatalogPaneController(
         continueHistoryJob?.cancel()
         continueHistoryJob = null
         cancelHistoryResolve()
+        endContinueVerticalDrag()
         continueAdapter?.release()
         continueAdapter = null
         pageHolders.values.forEach { cancelJobs(it) }
@@ -1185,6 +1194,8 @@ class VodCatalogPaneController(
             area = metadata.region,
             tmdbRating = metadata.tmdbRating,
             doubanRating = metadata.doubanRating,
+            titleLogoUrl = metadata.titleLogoUrl,
+            backdropUrl = metadata.backdropUrl,
         )
     }
 
@@ -1410,14 +1421,36 @@ class VodCatalogPaneController(
         val continueAll = binding.vodContinueAll ?: return
         val repository = VodHostWiring.watchHistoryRepository(hostActivity)
         watchHistoryRepository = repository
-        val adapter = VodContinueWatchingAdapter(
+        val adapter = VodContinueHeroAdapter(
             onClick = ::resumeFromHistory,
+            onExpand = { position ->
+                binding.vodContinueRecycler?.smoothScrollToPosition(position)
+            },
             onLongClick = ::showContinueActions,
         )
         continueAdapter = adapter
-        continueRecycler.layoutManager =
-            LinearLayoutManager(hostActivity, RecyclerView.HORIZONTAL, false)
+        val carouselStrategy = HeroCarouselStrategy().apply {
+            setSmallItemSizeMin(
+                hostActivity.resources.getDimensionPixelSize(
+                    R.dimen.vod_continue_hero_small_width_min,
+                ).toFloat(),
+            )
+            setSmallItemSizeMax(
+                hostActivity.resources.getDimensionPixelSize(
+                    R.dimen.vod_continue_hero_small_width_max,
+                ).toFloat(),
+            )
+        }
+        continueRecycler.layoutManager = CarouselLayoutManager(
+            carouselStrategy,
+            CarouselLayoutManager.ALIGNMENT_START,
+        )
         continueRecycler.adapter = adapter
+        (continueRecycler.itemAnimator as? SimpleItemAnimator)
+            ?.supportsChangeAnimations = false
+        if (continueRecycler.onFlingListener == null) {
+            CarouselSnapHelper().attachToRecyclerView(continueRecycler)
+        }
         continueAll.setOnClickListener { openWatchHistoryPage() }
         setupContinueVerticalDragRelay(continueRecycler)
         setupAppBarHeaderSync()
@@ -1429,14 +1462,53 @@ class VodCatalogPaneController(
     }
 
     /**
+     * AppBarLayout 的默认 Behavior 会直接拦截其区域内的触摸并独立改变偏移，
+     * 在全屏海报墙垫底的结构下会造成横幅与分类栏覆盖海报。彻底关闭该直接拖拽，
+     * 所有纵向位移只允许经海报 RecyclerView 的嵌套滚动驱动。
+     */
+    private fun setupAppBarDragLock() {
+        val appBar = binding.appBarLayout ?: return
+        val params = appBar.layoutParams as? CoordinatorLayout.LayoutParams
+        val behavior = (params?.behavior as? AppBarLayout.Behavior)
+            ?: (appBar.behavior as? AppBarLayout.Behavior)
+            ?: return
+        if (params != null && params.behavior !== behavior) {
+            params.behavior = behavior
+        }
+        behavior.setDragCallback(
+            object : AppBarLayout.Behavior.DragCallback() {
+                override fun canDrag(appBarLayout: AppBarLayout): Boolean =
+                    VodCatalogScrollLockPolicy.APP_BAR_DIRECT_DRAG_ALLOWED
+            },
+        )
+    }
+
+    /**
      * 横滑条内横向拖动交给 RecyclerView 自己处理；竖向拖动则由这里转发给当前分类网格，
      * 避免父级 AppBarLayout / ViewPager2 抢手势，同时保证与折叠滚动联动。
      */
     private fun setupContinueVerticalDragRelay(recycler: RecyclerView) {
         if (recycler is ContinueWatchingRecyclerView) {
+            recycler.onVerticalDragStart = ::beginContinueVerticalDrag
             recycler.onVerticalDrag = ::scrollCurrentPageBy
+            recycler.onVerticalDragEnd = ::endContinueVerticalDrag
         }
     }
+
+    private fun beginContinueVerticalDrag() {
+        endContinueVerticalDrag()
+        val recycler = currentPosterRecycler() ?: return
+        continueRelayRecycler = recycler
+        recycler.startNestedScroll(ViewCompat.SCROLL_AXIS_VERTICAL, ViewCompat.TYPE_TOUCH)
+    }
+
+    private fun endContinueVerticalDrag() {
+        continueRelayRecycler?.stopNestedScroll(ViewCompat.TYPE_TOUCH)
+        continueRelayRecycler = null
+    }
+
+    private fun currentPosterRecycler(): RecyclerView? =
+        pageHolders[currentCategory.categoryId]?.binding?.vodWorkRecycler
 
     /** AppBar 展开（继续观看区重新滑出）时，网格自身未滚动，需要把展开量反馈给宿主顶栏。 */
     private fun setupAppBarHeaderSync() {
@@ -1465,16 +1537,37 @@ class VodCatalogPaneController(
 
     private fun scrollCurrentPageBy(dy: Int) {
         if (dy == 0) return
-        val recycler = pageHolders[currentCategory.categoryId]?.binding?.vodWorkRecycler
-            ?: return
-        // 始终交给 RecyclerView 派发嵌套滚动：列表已到顶时 AppBar 仍可借预滚动展开。
-        recycler.scrollBy(0, dy)
+        val recycler = currentPosterRecycler() ?: return
+        if (continueRelayRecycler !== recycler) {
+            beginContinueVerticalDrag()
+            if (continueRelayRecycler !== recycler) {
+                recycler.scrollBy(0, dy)
+                return
+            }
+        }
+        var remaining = dy
+        if (VodCatalogScrollLockPolicy.preScrollAppBarFirst(dy)) {
+            val consumed = IntArray(2)
+            val offset = IntArray(2)
+            recycler.dispatchNestedPreScroll(
+                0,
+                remaining,
+                consumed,
+                offset,
+                ViewCompat.TYPE_TOUCH,
+            )
+            remaining -= consumed[1]
+        }
+        if (remaining != 0) {
+            // scrollBy 内部在列表滚动后派发嵌套滚动，未消费的向下位移才展开 AppBar。
+            recycler.scrollBy(0, remaining)
+        }
     }
 
     private fun renderContinueWatching(state: VodWatchHistoryState) {
         watchHistoryRepository?.requestMetadataBackfill()
         val items = VodWatchHistoryPolicy.continueWatchingItems(state.entries)
-        continueAdapter?.submit(items)
+        continueAdapter?.submitList(items)
         val visible = items.isNotEmpty()
         if (visible != continueHistoryVisible) {
             continueHistoryVisible = visible

@@ -290,6 +290,8 @@ object VodHostWiring {
             network = VodLegacyHistoryMetadata(
                 title = title.takeIf { it.isNotBlank() },
                 posterUrl = detail.metadata.posterUrl?.takeIf { it.isNotBlank() },
+                backdropUrl = detail.metadata.backdropUrl?.takeIf { it.isNotBlank() },
+                titleLogoUrl = detail.metadata.titleLogoUrl?.takeIf { it.isNotBlank() },
                 mediaType = resolvedMediaType,
                 year = detail.metadata.releaseDate?.take(4)?.toIntOrNull()
                     ?: detail.seasons.firstOrNull { it.airYear != null }?.airYear,
@@ -320,6 +322,8 @@ object VodHostWiring {
                 return VodLegacyHistoryMetadata(
                     title = work.title.takeIf { it.isNotBlank() },
                     posterUrl = work.posterUrl.takeIf { it.isNotBlank() },
+                    backdropUrl = work.backdropUrl?.takeIf { it.isNotBlank() },
+                    titleLogoUrl = work.titleLogoUrl?.takeIf { it.isNotBlank() },
                     mediaType = VodWatchHistoryPolicy.mediaTypeFor("tmdb", categoryId),
                     year = work.year,
                     categoryId = categoryId,
@@ -343,6 +347,8 @@ object VodHostWiring {
                 return VodLegacyHistoryMetadata(
                     title = work.title.takeIf { it.isNotBlank() },
                     posterUrl = work.posterUrl.takeIf { it.isNotBlank() },
+                    backdropUrl = work.backdropUrl?.takeIf { it.isNotBlank() },
+                    titleLogoUrl = work.titleLogoUrl?.takeIf { it.isNotBlank() },
                     mediaType = VodWatchHistoryPolicy.mediaTypeFor(
                         registration.siteKey,
                         category.categoryId,
@@ -361,6 +367,8 @@ object VodHostWiring {
         workId: String,
     ): Boolean = !VodWatchHistoryPolicy.isPlaceholderTitle(metadata.title, workId) &&
         !metadata.posterUrl.isNullOrBlank() &&
+        !metadata.backdropUrl.isNullOrBlank() &&
+        !metadata.titleLogoUrl.isNullOrBlank() &&
         metadata.mediaType != null &&
         metadata.year != null
 
@@ -373,6 +381,8 @@ object VodHostWiring {
         return VodLegacyHistoryMetadata(
             title = overlay.title?.takeIf { it.isNotBlank() } ?: base.title,
             posterUrl = overlay.posterUrl?.takeIf { it.isNotBlank() } ?: base.posterUrl,
+            backdropUrl = overlay.backdropUrl?.takeIf { it.isNotBlank() } ?: base.backdropUrl,
+            titleLogoUrl = overlay.titleLogoUrl?.takeIf { it.isNotBlank() } ?: base.titleLogoUrl,
             mediaType = overlay.mediaType ?: base.mediaType,
             year = overlay.year ?: base.year,
             categoryId = overlay.categoryId?.takeIf { it.isNotBlank() } ?: base.categoryId,

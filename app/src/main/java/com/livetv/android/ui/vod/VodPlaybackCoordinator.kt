@@ -1125,6 +1125,8 @@ internal class VodPlaybackCoordinator(
             originWorkId = work.workId,
             title = work.title,
             posterUrl = work.posterUrl.takeIf { it.isNotBlank() },
+            backdropUrl = work.backdropUrl?.takeIf { it.isNotBlank() },
+            titleLogoUrl = work.titleLogoUrl?.takeIf { it.isNotBlank() },
             categoryId = work.categoryId,
             mediaType = VodWatchHistoryPolicy.mediaTypeFor(work.siteKey, work.categoryId),
             year = work.year,

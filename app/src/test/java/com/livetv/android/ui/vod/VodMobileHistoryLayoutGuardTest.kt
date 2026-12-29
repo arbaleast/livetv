@@ -65,10 +65,15 @@ class VodMobileHistoryLayoutGuardTest {
     }
 
     @Test
-    fun `mobile host opts into continue watching while standalone vod keeps default off`() {
+    fun `mobile host gates continue watching by narrow width and uses hero carousel`() {
         val mobileActivity = read("src/main/java/com/livetv/android/ui/mobile/MobileMainActivity.kt")
         assertTrue(mobileActivity.contains("ViewMobileVodCatalogPaneBinding"))
-        assertTrue(mobileActivity.contains("enableContinueWatching = true"))
+        assertTrue(
+            mobileActivity.contains(
+                "enableContinueWatching = resources.configuration.smallestScreenWidthDp < 600",
+            ),
+        )
+        assertFalse(mobileActivity.contains("enableContinueWatching = true"))
         assertFalse(mobileActivity.contains("ViewVodCatalogPaneBinding.inflate"))
 
         val standalone = read("src/main/java/com/livetv/android/ui/vod/VodCatalogActivity.kt")
@@ -81,5 +86,32 @@ class VodMobileHistoryLayoutGuardTest {
                 "enableContinueWatching && inlineCategoryBarVisible && continueHistoryVisible",
             ),
         )
+        assertTrue(controller.contains("VodContinueHeroAdapter"))
+        assertTrue(controller.contains("CarouselLayoutManager"))
+        assertTrue(controller.contains("HeroCarouselStrategy"))
+        assertTrue(controller.contains("CarouselSnapHelper"))
+        assertTrue(controller.contains("setSmallItemSizeMin"))
+        assertTrue(controller.contains("setSmallItemSizeMax"))
+        assertTrue(controller.contains("supportsChangeAnimations = false"))
+        assertFalse(controller.contains("VodContinueWatchingAdapter("))
+    }
+
+    @Test
+    fun `mobile continue hero card uses mask-aware material carousel layout`() {
+        val card = read("src/main/res/layout/item_vod_continue_hero_card.xml")
+        assertTrue(card.contains("com.google.android.material.carousel.MaskableFrameLayout"))
+        assertTrue(card.contains("app:shapeAppearance=\"@style/ShapeAppearanceLiveTvVodContinueHero\""))
+        assertTrue(card.contains("android:id=\"@+id/vodHeroBackdrop\""))
+        assertTrue(card.contains("android:id=\"@+id/vodHeroContentOverlay\""))
+        assertTrue(card.contains("android:id=\"@+id/vodHeroTitleLogo\""))
+        assertTrue(card.contains("android:id=\"@+id/vodHeroFallbackPoster\""))
+        assertTrue(card.contains("@dimen/vod_continue_hero_title_text_size"))
+        assertTrue(card.contains("@dimen/vod_continue_hero_meta_text_size"))
+        assertTrue(card.contains("@dimen/vod_continue_hero_logo_max_height"))
+        assertTrue(card.contains("@dimen/vod_continue_hero_content_padding_end"))
+
+        val adapter = read("src/main/java/com/livetv/android/ui/vod/VodContinueHeroAdapter.kt")
+        assertTrue(adapter.contains("setContentPaddingForPoster("))
+        assertTrue(adapter.contains("vod_continue_hero_content_padding_end_with_poster"))
     }
 }

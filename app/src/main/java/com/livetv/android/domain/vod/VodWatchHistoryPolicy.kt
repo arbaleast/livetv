@@ -217,6 +217,8 @@ object VodWatchHistoryPolicy {
                     existing?.let { titleForStorage(it.title, it.originWorkId ?: it.workKey) }.orEmpty()
                 },
             posterUrl = draft.posterUrl?.takeIf { it.isNotBlank() } ?: existing?.posterUrl,
+            backdropUrl = draft.backdropUrl?.takeIf { it.isNotBlank() } ?: existing?.backdropUrl,
+            titleLogoUrl = draft.titleLogoUrl?.takeIf { it.isNotBlank() } ?: existing?.titleLogoUrl,
             categoryId = draft.categoryId ?: existing?.categoryId,
             mediaType = mediaType,
             year = draft.year ?: existing?.year,

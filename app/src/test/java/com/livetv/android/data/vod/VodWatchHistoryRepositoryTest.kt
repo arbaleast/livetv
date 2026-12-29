@@ -39,18 +39,23 @@ class VodWatchHistoryRepositoryTest {
         workKey: String,
         workId: String = workKey.substringAfterLast(':'),
         title: String = "作品$workId",
+        posterUrl: String? = null,
         episodeNumber: Int = 1,
         positionMs: Long = 600_000L,
         durationMs: Long = 2_400_000L,
         completed: Boolean = false,
         mediaType: VodCrossSiteMediaType = VodCrossSiteMediaType.SERIES,
         categoryId: String = if (mediaType == VodCrossSiteMediaType.MOVIE) "movie" else "tv",
+        backdropUrl: String? = null,
+        titleLogoUrl: String? = null,
     ) = VodWatchHistoryDraft(
         workKey = workKey,
         originSiteKey = "ikanbot",
         originWorkId = workId,
         title = title,
-        posterUrl = null,
+        posterUrl = posterUrl,
+        backdropUrl = backdropUrl,
+        titleLogoUrl = titleLogoUrl,
         categoryId = categoryId,
         mediaType = mediaType,
         year = 2024,
@@ -155,6 +160,33 @@ class VodWatchHistoryRepositoryTest {
     }
 
     @Test
+    fun `non tmdb entry with poster does not chase hero metadata`() {
+        var backfillCalls = 0
+        val repository = VodWatchHistoryRepository(
+            backend = FakeBackend(),
+            legacyStore = null,
+            clockMs = { 10_000L },
+            metadataLookup = { null },
+            metadataBackfill = { backfillCalls++; null },
+            ioExecutor = Executor { it.run() },
+            metadataExecutor = Executor { it.run() },
+            onWarning = {},
+        )
+        val key = "site:ikanbot:w1"
+        repository.submitProgress(
+            draft(
+                workKey = key,
+                posterUrl = "https://img.test/w1.jpg",
+            ),
+            repository.newPlaybackToken(key),
+            20_000L,
+        )
+        repository.requestMetadataBackfill()
+
+        assertEquals(0, backfillCalls)
+    }
+
+    @Test
     fun `delete and clearAll update state immediately and reject late async writes`() {
         var now = 10_000L
         val repository = repository(clock = { now })
@@ -217,6 +249,32 @@ class VodWatchHistoryRepositoryTest {
         assertEquals(1_100_000L, entry.positionMs)
         assertTrue(backend.values.getValue(VodWatchHistoryPolicy.KEY_V2).isNotBlank())
         assertEquals("1", backend.values[VodWatchHistoryPolicy.KEY_V1_MIGRATED])
+    }
+
+    @Test
+    fun `v2 schema round trips hero metadata without bumping version`() {
+        val backend = FakeBackend()
+        val clock = { 50_000L }
+        val repository = repository(backend = backend, clock = clock)
+        val key = "tmdb:tv:1396"
+        repository.submitProgress(
+            draft(
+                workKey = key,
+                workId = "1396",
+                title = "绝命毒师",
+                backdropUrl = "https://image.tmdb.org/t/p/w1280/backdrop.jpg",
+                titleLogoUrl = "https://image.tmdb.org/t/p/w500/logo.png",
+            ),
+            repository.newPlaybackToken(key),
+            30_000L,
+        )
+
+        val restored = repository(backend = backend, clock = clock)
+        val entry = restored.state.value.entries.single()
+        assertEquals("https://image.tmdb.org/t/p/w1280/backdrop.jpg", entry.backdropUrl)
+        assertEquals("https://image.tmdb.org/t/p/w500/logo.png", entry.titleLogoUrl)
+        assertEquals(2, VodWatchHistoryPolicy.SCHEMA_VERSION)
+        assertEquals("vod_watch_history_v2", VodWatchHistoryPolicy.KEY_V2)
     }
 
     @Test
@@ -316,6 +374,8 @@ class VodWatchHistoryRepositoryTest {
                 VodLegacyHistoryMetadata(
                     title = "死神",
                     posterUrl = "https://img.test/41891.jpg",
+                    backdropUrl = "https://img.test/41891-backdrop.jpg",
+                    titleLogoUrl = "https://img.test/41891-logo.png",
                     mediaType = VodCrossSiteMediaType.SERIES,
                     year = 2020,
                     categoryId = "anime",
@@ -333,6 +393,8 @@ class VodWatchHistoryRepositoryTest {
         assertEquals("tmdb:tv:41891", entry.workKey)
         assertEquals("死神", entry.title)
         assertEquals("https://img.test/41891.jpg", entry.posterUrl)
+        assertEquals("https://img.test/41891-backdrop.jpg", entry.backdropUrl)
+        assertEquals("https://img.test/41891-logo.png", entry.titleLogoUrl)
         assertEquals(VodCrossSiteMediaType.SERIES, entry.mediaType)
         assertEquals(2020, entry.year)
         assertEquals("anime", entry.categoryId)

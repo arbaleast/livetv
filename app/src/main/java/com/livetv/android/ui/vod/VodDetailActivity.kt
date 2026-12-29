@@ -247,6 +247,7 @@ class VodDetailActivity : AppCompatActivity() {
             workId = summary.workId,
             title = summary.title,
             posterUrl = summary.posterUrl,
+            backdropUrl = summary.backdropUrl,
             synopsis = summary.subtitle.orEmpty(),
             year = summary.year,
             seasons = listOf(fallbackSeason),
@@ -366,6 +367,7 @@ class VodDetailActivity : AppCompatActivity() {
             tmdbRating = meta.tmdbRating,
             doubanRating = meta.doubanRating,
             titleLogoUrl = meta.titleLogoUrl,
+            backdropUrl = meta.backdropUrl,
             verifiedAliases = data.verifiedAliases,
         )
     }
@@ -632,6 +634,7 @@ class VodDetailActivity : AppCompatActivity() {
                 tmdbRating = d.tmdbRating ?: work.tmdbRating,
                 doubanRating = d.doubanRating ?: work.doubanRating,
                 titleLogoUrl = d.titleLogoUrl?.takeIf { it.isNotBlank() } ?: work.titleLogoUrl,
+                backdropUrl = d.backdropUrl?.takeIf { it.isNotBlank() } ?: work.backdropUrl,
             )
         } ?: work
         val activeSeason = state.activeSeasonNumber ?: 1

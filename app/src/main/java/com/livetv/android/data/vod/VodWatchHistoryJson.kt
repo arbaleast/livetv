@@ -82,6 +82,8 @@ object VodWatchHistoryJson {
             .put("originWorkId", entry.originWorkId ?: JSONObject.NULL)
             .put("title", entry.title)
             .put("posterUrl", entry.posterUrl ?: JSONObject.NULL)
+            .put("backdropUrl", entry.backdropUrl ?: JSONObject.NULL)
+            .put("titleLogoUrl", entry.titleLogoUrl ?: JSONObject.NULL)
             .put("categoryId", entry.categoryId ?: JSONObject.NULL)
             .put("mediaType", entry.mediaType?.name ?: JSONObject.NULL)
             .put("year", entry.year ?: JSONObject.NULL)
@@ -186,6 +188,8 @@ object VodWatchHistoryJson {
             originWorkId = originWorkId,
             title = title,
             posterUrl = obj.nullableString("posterUrl"),
+            backdropUrl = obj.nullableString("backdropUrl"),
+            titleLogoUrl = obj.nullableString("titleLogoUrl"),
             categoryId = obj.nullableString("categoryId"),
             mediaType = parsedMediaType,
             year = obj.nullableInt("year"),

@@ -1098,7 +1098,8 @@ class MobileMainActivity : AppCompatActivity() {
             binding = MobileVodCatalogPaneViews(paneBinding),
             initialCategoryId = savedVodCategoryId,
             showTopScrim = true,
-            enableContinueWatching = true,
+            // 继续观看 Hero 横幅仅面向手机窄屏；平板（sw >= 600dp）与 TV 端保持隔离。
+            enableContinueWatching = resources.configuration.smallestScreenWidthDp < 600,
             onVerticalScroll = ::handleVodVerticalScroll,
             onCategoryStateChanged = { cats, selectedIdx, isLocked, canScroll ->
                 renderLandscapeVodSubtabs(cats, selectedIdx)

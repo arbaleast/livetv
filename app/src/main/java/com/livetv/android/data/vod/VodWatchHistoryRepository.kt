@@ -398,6 +398,8 @@ class VodWatchHistoryRepository(
                 originWorkId = item.workId,
                 title = snapshotTitle,
                 posterUrl = metadata?.posterUrl?.takeIf { it.isNotBlank() },
+                backdropUrl = metadata?.backdropUrl?.takeIf { it.isNotBlank() },
+                titleLogoUrl = metadata?.titleLogoUrl?.takeIf { it.isNotBlank() },
                 categoryId = categoryId,
                 mediaType = mediaType,
                 year = metadata?.year,
@@ -472,6 +474,10 @@ class VodWatchHistoryRepository(
             entry.originSiteKey.equals("tmdb", ignoreCase = true) ||
             entry.workKey.startsWith("legacy:") ||
             entry.workKey.startsWith("tmdb:")
+        // 非 TMDB 源没有横版剧照与标题 Logo，只用竖版海报做模糊兜底，避免无意义回填循环。
+        if (tmdbLike && (entry.backdropUrl.isNullOrBlank() || entry.titleLogoUrl.isNullOrBlank())) {
+            return true
+        }
         return tmdbLike && (entry.mediaType == null || entry.year == null)
     }
 
@@ -547,6 +553,10 @@ class VodWatchHistoryRepository(
         }
         val posterUrl = current.posterUrl?.takeIf { it.isNotBlank() }
             ?: metadata.posterUrl?.takeIf { it.isNotBlank() }
+        val backdropUrl = current.backdropUrl?.takeIf { it.isNotBlank() }
+            ?: metadata.backdropUrl?.takeIf { it.isNotBlank() }
+        val titleLogoUrl = current.titleLogoUrl?.takeIf { it.isNotBlank() }
+            ?: metadata.titleLogoUrl?.takeIf { it.isNotBlank() }
         val mediaType = current.mediaType ?: metadata.mediaType
         val categoryId = current.categoryId?.takeIf { it.isNotBlank() }
             ?: metadata.categoryId?.takeIf { it.isNotBlank() }
@@ -564,6 +574,8 @@ class VodWatchHistoryRepository(
         val enriched = current.copy(
             title = title,
             posterUrl = posterUrl,
+            backdropUrl = backdropUrl,
+            titleLogoUrl = titleLogoUrl,
             categoryId = categoryId,
             mediaType = mediaType,
             year = year,
@@ -636,6 +648,10 @@ class VodWatchHistoryRepository(
         return newest.copy(
             title = title,
             posterUrl = sequenceOf(newest.posterUrl, older.posterUrl)
+                .firstOrNull { !it.isNullOrBlank() },
+            backdropUrl = sequenceOf(newest.backdropUrl, older.backdropUrl)
+                .firstOrNull { !it.isNullOrBlank() },
+            titleLogoUrl = sequenceOf(newest.titleLogoUrl, older.titleLogoUrl)
                 .firstOrNull { !it.isNullOrBlank() },
             categoryId = newest.categoryId?.takeIf { it.isNotBlank() }
                 ?: older.categoryId?.takeIf { it.isNotBlank() },

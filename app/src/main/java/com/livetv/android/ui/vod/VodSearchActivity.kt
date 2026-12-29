@@ -469,6 +469,8 @@ class VodSearchActivity : AppCompatActivity() {
                         area = item.metadata.region,
                         tmdbRating = item.metadata.tmdbRating,
                         doubanRating = item.metadata.doubanRating,
+                        titleLogoUrl = item.metadata.titleLogoUrl,
+                        backdropUrl = item.metadata.backdropUrl,
                     )
                 }
                 VodSearchPageResult.Success(

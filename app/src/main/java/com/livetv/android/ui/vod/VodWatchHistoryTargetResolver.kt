@@ -45,6 +45,8 @@ fun VodWatchHistoryEntry.toDetailWorkSummary(): VodWorkSummary = VodWorkSummary(
     title = VodWatchHistoryPolicy.displayTitle(this),
     posterUrl = posterUrl.orEmpty(),
     detailPageUrl = "",
+    titleLogoUrl = titleLogoUrl,
+    backdropUrl = backdropUrl,
     year = year,
     area = area,
     genres = genres,
@@ -167,6 +169,7 @@ class VodWatchHistoryTargetResolver(
             tmdbRating = metadata.tmdbRating,
             doubanRating = metadata.doubanRating,
             titleLogoUrl = metadata.titleLogoUrl,
+            backdropUrl = metadata.backdropUrl,
         )
         val seasons = if (isMovie) {
             normalizedSeasons(detail.seasons, true, work)
