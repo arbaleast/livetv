@@ -196,4 +196,49 @@ class LxyyPayloadParserTest {
             ) is LxyyParseResult.Invalid,
         )
     }
+
+    @Test
+    fun `year fields use the range parser for strings and bounded numbers`() {
+        val ranged = LxyyPayloadParser.parseSearch(
+            searchBody(searchRow("mj", "1", "作品", year = "2023–2024")),
+        ) as LxyyParseResult.Success
+        assertEquals(2023, ranged.value.single().key.year)
+
+        val trailingSeparator = LxyyPayloadParser.parseSearch(
+            searchBody(searchRow("mj", "2", "作品", year = "2023-")),
+        ) as LxyyParseResult.Success
+        assertEquals(2023, trailingSeparator.value.single().key.year)
+
+        val numeric = LxyyPayloadParser.parseSearch(
+            """{"success":true,"results":[
+                {"source":"mj","id":"3","name":"作品A","year":2024,"type":"国产剧","area":"大陆"},
+                {"source":"360zy","id":"4","name":"作品B","year":1800,"type":"国产剧","area":"大陆"}
+            ]}""",
+        ) as LxyyParseResult.Success
+        assertEquals(setOf(2024, null), numeric.value.map { it.key.year }.toSet())
+
+        val detail = LxyyPayloadParser.parseDetails(
+            """{"success":true,"details":[{"source":"mj","id":"5","name":"三体","type":"国产剧",
+                "year":"2020–2021","area":"大陆","content":"简介","pic":"https://img.example.invalid/p.jpg",
+                "episodes":[{"group":"g","episodes":[{"name":"第1集","url":"https://cdn.example.invalid/1.m3u8"}]}]}]}""",
+            false,
+        ) as LxyyParseResult.Success
+        assertEquals(2020, detail.value.single().year)
+
+        val trailingDetail = LxyyPayloadParser.parseDetails(
+            """{"success":true,"details":[{"source":"mj","id":"6","name":"三体","type":"国产剧",
+                "year":"2019–","area":"大陆","content":"简介","pic":"https://img.example.invalid/p.jpg",
+                "episodes":[{"group":"g","episodes":[{"name":"第1集","url":"https://cdn.example.invalid/1.m3u8"}]}]}]}""",
+            false,
+        ) as LxyyParseResult.Success
+        assertEquals(2019, trailingDetail.value.single().year)
+
+        val invalidDetail = LxyyPayloadParser.parseDetails(
+            """{"success":true,"details":[{"source":"mj","id":"7","name":"三体","type":"国产剧",
+                "year":"2019-05-01","area":"大陆","content":"简介","pic":"https://img.example.invalid/p.jpg",
+                "episodes":[{"group":"g","episodes":[{"name":"第1集","url":"https://cdn.example.invalid/1.m3u8"}]}]}]}""",
+            false,
+        ) as LxyyParseResult.Success
+        assertNull(invalidDetail.value.single().year)
+    }
 }

@@ -6,6 +6,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 interface VodCancellationHandle {
     val isCancelled: Boolean
     fun registerClose(handler: () -> Unit)
+    fun unregisterClose(handler: () -> Unit) = Unit
 }
 
 /** 单次准备/解析令牌；取消后在途工作必须尽快停止且不提交结果。 */
@@ -29,7 +30,14 @@ class VodPreparationToken : VodCancellationHandle {
             runCatching { handler() }
         } else {
             closeHandlers.add(handler)
+            if (isCancelled && closeHandlers.remove(handler)) {
+                runCatching { handler() }
+            }
         }
+    }
+
+    override fun unregisterClose(handler: () -> Unit) {
+        closeHandlers.remove(handler)
     }
 }
 

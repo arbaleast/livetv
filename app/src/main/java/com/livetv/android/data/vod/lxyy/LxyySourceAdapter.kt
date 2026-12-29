@@ -5,6 +5,7 @@ import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.UrlSafetyState
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLineCandidate
 import com.livetv.android.domain.vod.VodResolveResult
@@ -23,6 +24,7 @@ class LxyySourceAdapter(
     override val siteKey: String = LxyySiteProfile.SITE_KEY
 
     override fun resolve(ref: VodEpisodeRef): VodResolveResult {
+        if (cancellationRequested()) return cancelledFailure()
         if (ref.siteKey != LxyySiteProfile.SITE_KEY) {
             return failure(StreamResolveError.UNSUPPORTED_SOURCE, "unsupported_source", "site mismatch")
         }
@@ -75,6 +77,7 @@ class LxyySourceAdapter(
             is FetchResult.Failure -> return fetched.result
             is FetchResult.Response -> fetched.response
         }
+        if (cancellationRequested()) return cancelledFailure()
         if (LxyyProtocol.isChallenge(response.headers, response.body)) {
             return failureLogged(
                 StreamResolveError.HTTP_FORBIDDEN,
@@ -162,6 +165,7 @@ class LxyySourceAdapter(
                 source = sourceKey.source,
             )
         }
+        if (cancellationRequested()) return cancelledFailure()
         return VodResolveResult.Success(
             VodResolvedSession(
                 episodeRef = ref,
@@ -187,36 +191,67 @@ class LxyySourceAdapter(
         data class Failure(val result: VodResolveResult.Failure) : FetchResult
     }
 
-    private fun safeGet(url: String): FetchResult = try {
-        FetchResult.Response(fetcher.get(url))
-    } catch (_: LxyyBodyTooLargeException) {
-        FetchResult.Failure(
-            failureLogged(
-                StreamResolveError.PARSE_ERROR,
-                "body_too_large",
-                "detail response too large",
-            ),
-        )
-    } catch (_: LxyyControlRejectedException) {
-        FetchResult.Failure(
-            failureLogged(
-                StreamResolveError.HTTP_FORBIDDEN,
-                "safety_rejected",
-                "detail request rejected",
-            ),
-        )
-    } catch (_: SocketTimeoutException) {
-        FetchResult.Failure(
-            failureLogged(StreamResolveError.NETWORK_ERROR, "timeout", "detail request timeout"),
-        )
-    } catch (_: IOException) {
-        FetchResult.Failure(
-            failureLogged(StreamResolveError.NETWORK_ERROR, "network_error", "detail network failure"),
-        )
-    } catch (_: Exception) {
-        FetchResult.Failure(
-            failureLogged(StreamResolveError.PARSE_ERROR, "parse_error", "detail parse failure"),
-        )
+    private fun cancellationRequested(): Boolean =
+        VodControlCancellation.isCancelled() || Thread.currentThread().isInterrupted
+
+    private fun cancelledFailure(): VodResolveResult.Failure =
+        failure(StreamResolveError.NETWORK_ERROR, "cancelled", "detail request cancelled")
+
+    private fun safeGet(url: String): FetchResult {
+        if (cancellationRequested()) return FetchResult.Failure(cancelledFailure())
+        return try {
+            val response = fetcher.get(url)
+            if (cancellationRequested()) {
+                FetchResult.Failure(cancelledFailure())
+            } else {
+                FetchResult.Response(response)
+            }
+        } catch (_: LxyyRequestCancelledException) {
+            FetchResult.Failure(cancelledFailure())
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            FetchResult.Failure(cancelledFailure())
+        } catch (_: LxyyBodyTooLargeException) {
+            FetchResult.Failure(
+                failureLogged(
+                    StreamResolveError.PARSE_ERROR,
+                    "body_too_large",
+                    "detail response too large",
+                ),
+            )
+        } catch (_: LxyyControlRejectedException) {
+            FetchResult.Failure(
+                failureLogged(
+                    StreamResolveError.HTTP_FORBIDDEN,
+                    "safety_rejected",
+                    "detail request rejected",
+                ),
+            )
+        } catch (_: SocketTimeoutException) {
+            if (cancellationRequested()) {
+                FetchResult.Failure(cancelledFailure())
+            } else {
+                FetchResult.Failure(
+                    failureLogged(StreamResolveError.NETWORK_ERROR, "timeout", "detail request timeout"),
+                )
+            }
+        } catch (_: IOException) {
+            if (cancellationRequested()) {
+                FetchResult.Failure(cancelledFailure())
+            } else {
+                FetchResult.Failure(
+                    failureLogged(StreamResolveError.NETWORK_ERROR, "network_error", "detail network failure"),
+                )
+            }
+        } catch (_: Exception) {
+            if (cancellationRequested()) {
+                FetchResult.Failure(cancelledFailure())
+            } else {
+                FetchResult.Failure(
+                    failureLogged(StreamResolveError.PARSE_ERROR, "parse_error", "detail parse failure"),
+                )
+            }
+        }
     }
 
     private fun statusFailure(status: Int, source: String): VodResolveResult.Failure {

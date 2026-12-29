@@ -4,7 +4,10 @@ import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.UrlSafetyState
+import com.livetv.android.domain.vod.VodControlCancellation
+import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisodeRef
+import com.livetv.android.domain.vod.VodPreparationToken
 import com.livetv.android.domain.vod.VodResolveResult
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -257,5 +260,50 @@ class LxyySourceAdapterTest {
             assertFalse(output.contains("up-1"))
             assertFalse(output.contains("第1集"))
         }
+    }
+
+    @Test
+    fun `adapter fetches fresh detail instead of reading loader cache`() {
+        val search = """{"success":true,"results":[{"source":"mj","id":"up-1","name":"三体","year":"2023","type":"国产剧","area":"大陆","source_name":"线路mj"}]}"""
+        var calls = 0
+        val fetcher = LxyyHttpFetcher { url ->
+            calls += 1
+            if (url.contains("action=search")) {
+                LxyyHttpResult(200, search, emptyMap())
+            } else {
+                LxyyHttpResult(200, detailBody(), emptyMap())
+            }
+        }
+        val loader = LxyyCatalogLoader(fetcher = fetcher, clockMs = { 1_000L })
+        assertTrue(loader.loadDetail(workId(), "") is VodDetailResult.Success)
+        val afterLoader = calls
+
+        val adapter = LxyySourceAdapter(fetcher = fetcher, clockMs = { 1_234L })
+        val resolved = adapter.resolve(ref())
+
+        assertTrue(resolved is VodResolveResult.Success)
+        assertEquals(afterLoader + 1, calls)
+    }
+
+    @Test
+    fun `cancelled scope stops before request and cancellation exception maps to network error`() {
+        val token = VodPreparationToken()
+        var calls = 0
+        val adapter = adapter { calls += 1; error("must not fetch") }
+        val cancelled = VodControlCancellation.withScope(
+            VodControlCancellation.Scope(token = token),
+        ) {
+            token.cancel()
+            failure(adapter.resolve(ref()))
+        }
+        assertEquals(StreamResolveError.NETWORK_ERROR, cancelled.error)
+        assertEquals("cancelled", cancelled.detailCode)
+        assertEquals(0, calls)
+
+        val thrown = failure(
+            adapter { throw LxyyRequestCancelledException() }.resolve(ref()),
+        )
+        assertEquals(StreamResolveError.NETWORK_ERROR, thrown.error)
+        assertEquals("cancelled", thrown.detailCode)
     }
 }

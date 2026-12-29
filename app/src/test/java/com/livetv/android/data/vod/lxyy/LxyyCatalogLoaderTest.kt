@@ -3,12 +3,26 @@ package com.livetv.android.data.vod.lxyy
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.vod.VodAsyncSourcesState
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodPreparationToken
+import com.livetv.android.domain.vod.VodRequestPolicy
+import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodSearchPageResult
+import com.livetv.android.domain.vod.VodSiteEndpointConfig
+import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.data.vod.ControlHttpResult
+import com.livetv.android.data.vod.VodControlHttpFetcher
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -36,8 +50,9 @@ class LxyyCatalogLoaderTest {
         id: String = "id-$source",
         groups: String = """[{"group":"g-$source","episodes":[{"name":"第1集","url":"https://cdn.example.invalid/$source.m3u8"}]}]""",
         sourceName: String = "线路$source",
+        year: String = "2023",
     ): String =
-        """{"success":true,"details":[{"source":"$source","id":"$id","name":"三体","type":"国产剧","year":"2023","area":"大陆","content":"简介","pic":"https://img.example.invalid/poster.jpg","source_name":"$sourceName","episodes":$groups}]}"""
+        """{"success":true,"details":[{"source":"$source","id":"$id","name":"三体","type":"国产剧","year":"$year","area":"大陆","content":"简介","pic":"https://img.example.invalid/poster.jpg","source_name":"$sourceName","episodes":$groups}]}"""
 
     private fun workId(title: String = "三体", year: Int? = 2023, type: String = "国产剧"): String =
         LxyyProtocol.encodeWorkId(LxyyProtocol.workKey(title, year, type))!!
@@ -142,7 +157,8 @@ class LxyyCatalogLoaderTest {
         val result = l.loadDetail(workId(), "") as VodDetailResult.Success
         assertEquals(5, calls.size)
         val detailSources = calls.drop(1).map { Regex("source=([^&]+)").find(it)!!.groupValues[1] }
-        assertEquals(listOf("mj", "360zy", "ik", "md"), detailSources)
+        assertEquals(setOf("mj", "360zy", "ik", "md"), detailSources.toSet())
+        assertEquals(4, detailSources.size)
         assertFalse(calls.any { it.contains("source=jl&") || it.contains("source=dytt&") })
         assertEquals("三体", result.detail.title)
         assertEquals("简介", result.detail.synopsis)
@@ -157,6 +173,20 @@ class LxyyCatalogLoaderTest {
         assertEquals("lxyy", ref.siteKey)
         assertEquals("md", ref.providerId)
         assertNull(ref.playPageUrl)
+    }
+
+    @Test
+    fun `loadDetail parses detail year from a trailing range separator`() {
+        val l = loader { url ->
+            when {
+                url.contains("action=search") ->
+                    LxyyHttpResult(200, searchBody(row("mj")), emptyMap())
+                else -> LxyyHttpResult(200, detailBody("mj", year = "2019–"), emptyMap())
+            }
+        }
+
+        val result = l.loadDetail(workId(), "") as VodDetailResult.Success
+        assertEquals(2019, result.detail.year)
     }
 
     @Test
@@ -188,7 +218,8 @@ class LxyyCatalogLoaderTest {
         }.loadDetail(workId(), "")
         assertTrue(stopped is VodDetailResult.Failure)
         assertEquals("http_429", (stopped as VodDetailResult.Failure).detailCode)
-        assertEquals(2, calls.size)
+        assertTrue(calls.size in 2..5)
+        assertEquals(calls.size, calls.distinct().size)
 
         val partialCalls = mutableListOf<String>()
         val partial = loader { url ->
@@ -260,5 +291,271 @@ class LxyyCatalogLoaderTest {
         assertFalse(logged.contains("tv.lxyy.club"))
         assertFalse(logged.contains("action="))
         assertTrue(logged.contains("work_not_found"))
+    }
+
+    @Test
+    fun `search and detail caches expire independently and avoid repeat requests`() {
+        val now = AtomicLong(1_000L)
+        var searchCalls = 0
+        var detailCalls = 0
+        val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
+        val l = LxyyCatalogLoader(
+            fetcher = LxyyHttpFetcher { url ->
+                if (url.contains("action=search")) {
+                    searchCalls += 1
+                    LxyyHttpResult(200, search, emptyMap())
+                } else {
+                    detailCalls += 1
+                    val source = Regex("source=([^&]+)").find(url)!!.groupValues[1]
+                    LxyyHttpResult(200, detailBody(source), emptyMap())
+                }
+            },
+            clockMs = { now.get() },
+        )
+
+        assertTrue(l.loadDetail(workId(), "") is VodDetailResult.Success)
+        assertEquals(1, searchCalls)
+        assertEquals(4, detailCalls)
+
+        now.set(60_999L)
+        assertTrue(l.loadDetail(workId(), "") is VodDetailResult.Success)
+        assertEquals(1, searchCalls)
+        assertEquals(4, detailCalls)
+
+        now.set(61_000L)
+        assertTrue(l.loadDetail(workId(), "") is VodDetailResult.Success)
+        assertEquals(1, searchCalls)
+        assertEquals(8, detailCalls)
+
+        now.set(151_000L)
+        assertTrue(l.loadDetail(workId(), "") is VodDetailResult.Success)
+        assertEquals(2, searchCalls)
+        assertEquals(12, detailCalls)
+    }
+
+    @Test
+    fun `stopped or timeout partial results are not written to detail cache`() {
+        val now = AtomicLong(1_000L)
+        var detailCalls = 0
+        val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
+        val stoppedLoader = LxyyCatalogLoader(
+            fetcher = LxyyHttpFetcher { url ->
+                if (url.contains("action=search")) {
+                    LxyyHttpResult(200, search, emptyMap())
+                } else {
+                    detailCalls += 1
+                    val source = Regex("source=([^&]+)").find(url)!!.groupValues[1]
+                    if (source == "mj") LxyyHttpResult(429, "rate limited", emptyMap())
+                    else LxyyHttpResult(200, detailBody(source), emptyMap())
+                }
+            },
+            clockMs = { now.get() },
+        )
+        stoppedLoader.loadDetail(workId(), "")
+        val afterStopped = detailCalls
+        stoppedLoader.loadDetail(workId(), "")
+        assertTrue(detailCalls > afterStopped)
+
+        val timeoutNow = AtomicLong(1_000L)
+        var timeoutDetailCalls = 0
+        val timeoutLoader = LxyyCatalogLoader(
+            fetcher = LxyyHttpFetcher { url ->
+                if (url.contains("action=search")) {
+                    LxyyHttpResult(200, search, emptyMap())
+                } else {
+                    timeoutDetailCalls += 1
+                    timeoutNow.set(14_000L)
+                    val source = Regex("source=([^&]+)").find(url)!!.groupValues[1]
+                    LxyyHttpResult(200, detailBody(source), emptyMap())
+                }
+            },
+            clockMs = { timeoutNow.get() },
+        )
+        timeoutLoader.loadDetail(workId(), "")
+        val afterTimeout = timeoutDetailCalls
+        timeoutLoader.loadDetail(workId(), "")
+        assertTrue(timeoutDetailCalls > afterTimeout)
+    }
+
+    @Test
+    fun `detail loading bounds concurrency at four and preserves source order`() {
+        val started = CountDownLatch(4)
+        val release = CountDownLatch(1)
+        val active = AtomicInteger(0)
+        val maxActive = AtomicInteger(0)
+        val detailExecutor = Executors.newFixedThreadPool(4)
+        val caller = Executors.newSingleThreadExecutor()
+        val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
+        val l = LxyyCatalogLoader(
+            fetcher = LxyyHttpFetcher { url ->
+                if (url.contains("action=search")) {
+                    LxyyHttpResult(200, search, emptyMap())
+                } else {
+                    val running = active.incrementAndGet()
+                    maxActive.accumulateAndGet(running) { current, next -> maxOf(current, next) }
+                    try {
+                        started.countDown()
+                        if (!release.await(3, TimeUnit.SECONDS)) throw IOException("test wait timeout")
+                        val source = Regex("source=([^&]+)").find(url)!!.groupValues[1]
+                        LxyyHttpResult(200, detailBody(source), emptyMap())
+                    } finally {
+                        active.decrementAndGet()
+                    }
+                }
+            },
+            clockMs = { 1_000L },
+            detailExecutor = detailExecutor,
+        )
+        try {
+            val future = caller.submit<VodDetailResult> { l.loadDetail(workId(), "") }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            assertEquals(4, maxActive.get())
+            release.countDown()
+            val result = future.get(3, TimeUnit.SECONDS) as VodDetailResult.Success
+            val groups = (result.detail.sourcesState as VodAsyncSourcesState.Loaded).groups
+            assertEquals(listOf("mj", "360zy", "ik", "md"), groups.map { it.providerId })
+        } finally {
+            release.countDown()
+            caller.shutdownNow()
+            detailExecutor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `caller cancellation interrupts in-flight detail requests without retry or cache`() {
+        val token = VodPreparationToken()
+        val started = CountDownLatch(4)
+        val calls = AtomicInteger(0)
+        val blockDetails = AtomicBoolean(true)
+        val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
+        val l = LxyyCatalogLoader(
+            fetcher = LxyyHttpFetcher { url ->
+                calls.incrementAndGet()
+                if (url.contains("action=search")) {
+                    LxyyHttpResult(200, search, emptyMap())
+                } else if (blockDetails.get()) {
+                    started.countDown()
+                    Thread.sleep(30_000L)
+                    error("detail request should be interrupted")
+                } else {
+                    val source = Regex("source=([^&]+)").find(url)!!.groupValues[1]
+                    LxyyHttpResult(200, detailBody(source), emptyMap())
+                }
+            },
+            clockMs = { 1_000L },
+        )
+        val caller = Executors.newSingleThreadExecutor()
+        try {
+            val future = caller.submit<VodDetailResult> {
+                VodControlCancellation.withScope(VodControlCancellation.Scope(token = token)) {
+                    l.loadDetail(workId(), "")
+                }
+            }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            token.cancel()
+            val cancelled = future.get(3, TimeUnit.SECONDS) as VodDetailResult.Failure
+            assertEquals(VodLoadError.NETWORK, cancelled.error)
+            assertEquals("cancelled", cancelled.detailCode)
+            val afterCancel = calls.get()
+            Thread.sleep(100L)
+            assertEquals(afterCancel, calls.get())
+            assertTrue(afterCancel <= 5)
+
+            blockDetails.set(false)
+            val beforeSecond = calls.get()
+            caller.submit<VodDetailResult> { l.loadDetail(workId(), "") }.get(3, TimeUnit.SECONDS)
+            assertTrue(calls.get() > beforeSecond)
+        } finally {
+            blockDetails.set(false)
+            caller.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `fetcher clamps timeout to remaining budget and preserves site key`() {
+        val fetcher = LxyyPinnedHttpFetcher()
+        val clamped = fetcher.effectivePolicy("https://www.lxyy.club/api", 2_500L)!!
+        assertEquals(2_250, clamped.timeoutMs)
+        assertEquals(LxyySiteProfile.SITE_KEY, clamped.siteKey)
+        assertEquals(8_000, fetcher.effectivePolicy("https://www.lxyy.club/api", null)!!.timeoutMs)
+        assertNull(fetcher.effectivePolicy("https://www.lxyy.club/api", 1_000L))
+        assertNull(fetcher.effectivePolicy("https://www.lxyy.club/api", 999L))
+        assertEquals(999, fetcher.effectivePolicy("https://www.lxyy.club/api", 1_249L)!!.timeoutMs)
+    }
+
+    @Test
+    fun `detail requests do not start when remaining budget is one second or less`() {
+        val now = AtomicLong(1_000L)
+        var detailCalls = 0
+        val l = LxyyCatalogLoader(
+            fetcher = LxyyHttpFetcher { url ->
+                if (url.contains("action=search")) {
+                    now.set(12_000L)
+                    LxyyHttpResult(200, searchBody(row("mj")), emptyMap())
+                } else {
+                    detailCalls += 1
+                    LxyyHttpResult(200, detailBody("mj"), emptyMap())
+                }
+            },
+            clockMs = { now.get() },
+        )
+
+        val result = l.loadDetail(workId(), "") as VodDetailResult.Failure
+        assertEquals(VodLoadError.TIMEOUT, result.error)
+        assertEquals("timeout", result.detailCode)
+        assertEquals(0, detailCalls)
+    }
+
+    @Test
+    fun `pinned fetcher treats a cancelled timeout response as explicit cancellation`() {
+        val token = VodPreparationToken()
+        val fetcher = LxyyPinnedHttpFetcher(
+            client = object : VodControlHttpFetcher {
+                override fun execute(
+                    url: String,
+                    policy: VodRequestPolicy,
+                    endpoint: VodSiteEndpointConfig,
+                    body: String?,
+                    contentType: String?,
+                ): ControlHttpResult {
+                    token.cancel()
+                    return ControlHttpResult.Failure(
+                        VodSiteError.Timeout(
+                            VodRequestStage.CATALOG,
+                            VodSiteError.Timeout.REASON_READ,
+                        ),
+                    )
+                }
+            },
+            policies = LxyySiteProfile.requestPolicies(),
+        )
+        var cancelled = false
+        try {
+            VodControlCancellation.withScope(VodControlCancellation.Scope(token = token)) {
+                fetcher.get("https://www.xifanys.com/api")
+            }
+        } catch (_: LxyyRequestCancelledException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+    }
+
+    @Test
+    fun `loader stops without retrying explicit cancellation exception`() {
+        val token = VodPreparationToken()
+        var calls = 0
+        val l = loader {
+            calls += 1
+            token.cancel()
+            throw LxyyRequestCancelledException()
+        }
+        val result = VodControlCancellation.withScope(
+            VodControlCancellation.Scope(token = token),
+        ) {
+            l.loadDetail(workId(), "")
+        } as VodDetailResult.Failure
+        assertEquals(VodLoadError.NETWORK, result.error)
+        assertEquals("cancelled", result.detailCode)
+        assertEquals(1, calls)
     }
 }

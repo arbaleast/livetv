@@ -57,6 +57,7 @@ object LxyyProtocol {
     )
     private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9._-]+$")
     private val YEAR_REGEX = Regex("^\\d{4}$")
+    private val YEAR_RANGE_REGEX = Regex("^([0-9]{4})\\s*[-–—~～]\\s*([0-9]{4})?$")
     private val SEASON_REGEX = Regex("^s(\\d+)$")
     private val EPISODE_SEASON_SPLIT = Regex("[\\s\\u00A0\\u3000]+")
     private val TC_PATTERN = Regex("(?<![A-Za-z])TC(?![A-Za-z])", RegexOption.IGNORE_CASE)
@@ -92,8 +93,23 @@ object LxyyProtocol {
 
     fun parseYear(raw: String?): Int? {
         val text = raw?.trim().orEmpty()
-        if (!YEAR_REGEX.matches(text)) return null
-        return text.toIntOrNull()
+        if (text.isEmpty()) return null
+        val startText: String
+        val endText: String?
+        if (YEAR_REGEX.matches(text)) {
+            startText = text
+            endText = null
+        } else {
+            val match = YEAR_RANGE_REGEX.matchEntire(text) ?: return null
+            startText = match.groupValues[1]
+            endText = match.groupValues[2].takeIf { it.isNotEmpty() }
+        }
+        val start = startText.toIntOrNull()?.takeIf { it in MIN_YEAR..MAX_YEAR } ?: return null
+        if (endText != null) {
+            val end = endText.toIntOrNull()?.takeIf { it in MIN_YEAR..MAX_YEAR } ?: return null
+            if (end < start) return null
+        }
+        return start
     }
 
     fun titleIdentity(rawTitle: String): TitleIdentity {
@@ -127,7 +143,11 @@ object LxyyProtocol {
         if (key.markers.any { it !in MARKER_CODES }) return null
         val titlePart = encodeBase64Url(key.normalizedTitle) ?: return null
         val yearPart = key.year?.toString() ?: "n"
-        if (key.year != null && !YEAR_REGEX.matches(yearPart)) return null
+        if (key.year != null &&
+            (key.year !in MIN_YEAR..MAX_YEAR || !YEAR_REGEX.matches(yearPart))
+        ) {
+            return null
+        }
         val seasonPart = key.season?.let { "s$it" } ?: "sx"
         val markerPart = if (key.markers.isEmpty()) "0" else key.markers.sorted().joinToString("-")
         val value = "lxyy-1.$titlePart.$yearPart.${key.mediaType.code}.$seasonPart.$markerPart"
@@ -145,6 +165,7 @@ object LxyyProtocol {
         val year = if (parts[2] == "n") {
             null
         } else {
+            if (!YEAR_REGEX.matches(parts[2])) return null
             parseYear(parts[2]) ?: return null
         }
         val mediaType = LxyyMediaType.entries.firstOrNull { it.code == parts[3] } ?: return null
@@ -341,4 +362,7 @@ object LxyyProtocol {
         val season: Int?,
         val markers: Set<String>,
     )
+
+    private const val MIN_YEAR = 1900
+    private const val MAX_YEAR = 2100
 }

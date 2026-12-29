@@ -98,4 +98,59 @@ class LxyyProtocolTest {
         assertEquals(LxyyMediaType.MOVIE, LxyyProtocol.mediaType("纪录片"))
         assertEquals(LxyyMediaType.UNKNOWN, LxyyProtocol.mediaType("其他"))
     }
+
+    @Test
+    fun `parse year accepts bounded years and valid ranges including trailing separators`() {
+        assertEquals(2023, LxyyProtocol.parseYear("2023"))
+        assertEquals(1900, LxyyProtocol.parseYear("1900"))
+        assertEquals(2100, LxyyProtocol.parseYear("2100"))
+        assertEquals(2023, LxyyProtocol.parseYear("2023–2024"))
+        assertEquals(2023, LxyyProtocol.parseYear("2023-2023"))
+        assertEquals(2023, LxyyProtocol.parseYear("2023 ~ 2025"))
+        assertEquals(2023, LxyyProtocol.parseYear("2023—2025"))
+        assertEquals(2023, LxyyProtocol.parseYear("2023～2025"))
+        assertEquals(2019, LxyyProtocol.parseYear("2019–"))
+        assertEquals(2019, LxyyProtocol.parseYear("2019-"))
+        assertEquals(2019, LxyyProtocol.parseYear("2019—"))
+        assertEquals(2019, LxyyProtocol.parseYear("2019~"))
+        assertEquals(2019, LxyyProtocol.parseYear("2019～"))
+        assertEquals(2019, LxyyProtocol.parseYear("2019 – 2021"))
+
+        listOf(
+            "1899",
+            "2101",
+            "2024-2023",
+            "24",
+            "20234",
+            "2023/2024",
+            "2023--2024",
+            "2023-20245",
+            "2019-05-01",
+            "2019-05",
+            "未定",
+            "2023年",
+        ).forEach { raw ->
+            assertNull(raw, LxyyProtocol.parseYear(raw))
+        }
+    }
+
+    @Test
+    fun `work id year must stay in protocol range`() {
+        assertNull(
+            LxyyProtocol.encodeWorkId(
+                LxyyProtocol.workKey("三体", 1800, "国产剧"),
+            ),
+        )
+        assertNull(
+            LxyyProtocol.encodeWorkId(
+                LxyyProtocol.workKey("三体", 2101, "国产剧"),
+            ),
+        )
+        assertNull(LxyyProtocol.decodeWorkId("lxyy-1.AA.1800.m.sx.0"))
+        assertNull(LxyyProtocol.decodeWorkId("lxyy-1.AA.2101.m.sx.0"))
+        val lower = LxyyProtocol.encodeWorkId(LxyyProtocol.workKey("三体", 1900, "国产剧"))!!
+        val upper = LxyyProtocol.encodeWorkId(LxyyProtocol.workKey("三体", 2100, "国产剧"))!!
+        assertEquals(1900, LxyyProtocol.decodeWorkId(lower)!!.year)
+        assertEquals(2100, LxyyProtocol.decodeWorkId(upper)!!.year)
+    }
 }

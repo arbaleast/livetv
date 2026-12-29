@@ -4,6 +4,9 @@ import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.vod.VodAsyncSourcesState
+import com.livetv.android.domain.vod.VodCancellationHandle
+import com.livetv.android.domain.vod.VodControlCancellation
+import com.livetv.android.domain.vod.VodCrossSiteMatcher
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodEpisodeRef
@@ -16,15 +19,34 @@ import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodSourceGroup
 import com.livetv.android.domain.vod.VodWorkDetail
 import com.livetv.android.domain.vod.VodWorkSummary
+import com.livetv.android.domain.vod.VodPreparationToken
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletionService
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** lxyy 目录加载器：目录页本地拒绝，搜索单页聚合，详情串行拉取直连来源。 */
+/** lxyy 目录加载器：目录页本地拒绝，搜索单页聚合，详情有界并发拉取直连来源。 */
 class LxyyCatalogLoader(
     private val fetcher: LxyyHttpFetcher = LxyyPinnedHttpFetcher(),
     private val logSink: LogSink = NoOpLogSink,
-    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val detailExecutor: ExecutorService = SHARED_DETAIL_EXECUTOR,
 ) {
+
+    private data class CachedSearch(val groups: List<LxyySearchGroup>, val storedAtMs: Long)
+    private data class CachedDetail(val detail: VodWorkDetail, val storedAtMs: Long)
+
+    private val cacheLock = Any()
+    private val searchCache = LinkedHashMap<String, CachedSearch>()
+    private val detailCache = LinkedHashMap<String, CachedDetail>()
 
     @Suppress("UNUSED_PARAMETER")
     fun loadPage(categoryId: String, page: Int): VodPageResult =
@@ -32,27 +54,48 @@ class LxyyCatalogLoader(
 
     @Suppress("UNUSED_PARAMETER")
     fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult {
+        if (cancellationRequested()) return cancelledDetail()
         val key = LxyyProtocol.decodeWorkId(workId)
             ?: return VodDetailResult.Failure(VodLoadError.PARSE, "contract_mismatch")
         val searchUrl = LxyyProtocol.searchUrl(key.normalizedTitle, 1)
             ?: return VodDetailResult.Failure(VodLoadError.PARSE, "contract_mismatch")
         val budget = Budget(clockMs)
-        val searchOutcome = fetchWithRetry(searchUrl, budget)
-        if (searchOutcome is FetchOutcome.Failure) {
-            logFailure("search", searchOutcome.failure)
-            return VodDetailResult.Failure(searchOutcome.failure.error, searchOutcome.failure.detailCode)
+        val now = clockMs()
+        getCachedDetail(workId, now)?.let {
+            return if (cancellationRequested()) cancelledDetail() else VodDetailResult.Success(it)
         }
-        val searchResponse = (searchOutcome as FetchOutcome.Response).response
-        val searchParsed = LxyyPayloadParser.parseSearch(searchResponse.body)
-        val allGroups = when (searchParsed) {
-            is LxyyParseResult.Invalid ->
-                return VodDetailResult.Failure(VodLoadError.PARSE, searchParsed.detailCode)
-            is LxyyParseResult.Rejected -> {
-                logFailure("search", FetchFailure(VodLoadError.UPSTREAM, searchParsed.detailCode, false))
-                return VodDetailResult.Failure(VodLoadError.UPSTREAM, searchParsed.detailCode)
+
+        val searchKey = normalizedSearchKey(key.normalizedTitle)
+        var searchPartial = false
+        val allGroups: List<LxyySearchGroup>
+        val cachedGroups = getCachedSearch(searchKey, now)
+        if (cachedGroups != null) {
+            allGroups = cachedGroups
+        } else {
+            val searchOutcome = fetchWithRetry(searchUrl, budget)
+            if (searchOutcome is FetchOutcome.Failure) {
+                val failure = searchOutcome.failure
+                if (!failure.cancelled) logFailure("search", failure)
+                return failure.asDetailResult()
             }
-            is LxyyParseResult.Success -> searchParsed.value
+            val searchResponse = (searchOutcome as FetchOutcome.Response).response
+            when (val parsed = LxyyPayloadParser.parseSearch(searchResponse.body)) {
+                is LxyyParseResult.Invalid ->
+                    return VodDetailResult.Failure(VodLoadError.PARSE, parsed.detailCode)
+                is LxyyParseResult.Rejected -> {
+                    logFailure("search", FetchFailure(VodLoadError.UPSTREAM, parsed.detailCode, false))
+                    return VodDetailResult.Failure(VodLoadError.UPSTREAM, parsed.detailCode)
+                }
+                is LxyyParseResult.Success -> {
+                    allGroups = parsed.value
+                    searchPartial = parsed.partial
+                }
+            }
+            if (cancellationRequested()) return cancelledDetail()
+            if (!searchPartial) cacheSearch(searchKey, allGroups, clockMs())
         }
+        if (cancellationRequested()) return cancelledDetail()
+
         val group = allGroups.firstOrNull { it.key == key }
             ?: run {
                 val failure = FetchFailure(VodLoadError.UPSTREAM, "work_not_found", stopAll = false)
@@ -61,74 +104,30 @@ class LxyyCatalogLoader(
             }
         val usableRows = group.usableRows()
         if (usableRows.isEmpty()) {
+            if (cancellationRequested()) return cancelledDetail()
             return VodDetailResult.Success(baseDetailFromSearch(workId, group))
         }
 
-        val successes = ArrayList<LxyyDetailRow>()
-        val failures = ArrayList<FetchFailure>()
-        var stopped = false
-        for (searchRow in usableRows) {
-            if (stopped) break
-            val url = LxyyProtocol.detailUrl(searchRow.source, searchRow.upstreamId)
-            if (url == null) {
-                failures.add(FetchFailure(VodLoadError.PARSE, "contract_mismatch", false))
-                continue
-            }
-            val outcome = fetchWithRetry(url, budget)
-            if (outcome is FetchOutcome.Failure) {
-                failures.add(outcome.failure)
-                logFailure("detail", outcome.failure, searchRow.source)
-                if (outcome.failure.stopAll) stopped = true
-                continue
-            }
-            val response = (outcome as FetchOutcome.Response).response
-            val parsed = LxyyPayloadParser.parseDetails(response.body, key.mediaType == LxyyMediaType.MOVIE)
-            when (parsed) {
-                is LxyyParseResult.Invalid -> {
-                    failures.add(FetchFailure(VodLoadError.PARSE, parsed.detailCode, false, response.status))
-                    logFailure("detail", failures.last(), searchRow.source)
-                }
-                is LxyyParseResult.Rejected -> {
-                    val stop = parsed.detailCode == "need_captcha"
-                    val failure = FetchFailure(
-                        VodLoadError.UPSTREAM,
-                        parsed.detailCode,
-                        stop,
-                        response.status,
-                    )
-                    failures.add(failure)
-                    logFailure("detail", failure, searchRow.source)
-                    if (stop) stopped = true
-                }
-                is LxyyParseResult.Success -> {
-                    val row = parsed.value.firstOrNull {
-                        it.source == searchRow.source && it.upstreamId == searchRow.upstreamId
-                    }
-                    if (row == null) {
-                        val failure = FetchFailure(
-                            VodLoadError.PARSE,
-                            "parse_error",
-                            false,
-                            response.status,
-                        )
-                        failures.add(failure)
-                        logFailure("detail", failure, searchRow.source)
-                    } else {
-                        successes.add(row)
-                    }
-                }
-            }
-        }
-
-        if (successes.isEmpty()) {
-            val failure = aggregateFailure(failures)
+        val batch = fetchDetailRows(key, usableRows, budget)
+        if (batch.cancelled || cancellationRequested()) return cancelledDetail()
+        if (batch.successes.isEmpty()) {
+            val failure = aggregateFailure(batch.failures)
+            if (failure.cancelled) return cancelledDetail()
             logFailure("detail", failure)
             return VodDetailResult.Failure(failure.error, failure.detailCode)
         }
-        return VodDetailResult.Success(buildDetailFromSuccess(workId, key, successes))
+        val detail = buildDetailFromSuccess(workId, key, batch.successes)
+        if (!searchPartial && !batch.stopped && !batch.timedOut && !cancellationRequested()) {
+            cacheDetail(workId, detail, clockMs())
+        }
+        if (cancellationRequested()) return cancelledDetail()
+        return VodDetailResult.Success(detail)
     }
 
     fun searchPage(query: String, page: Int): VodSearchPageResult {
+        if (cancellationRequested()) {
+            return VodSearchPageResult.PageError(page, VodLoadError.NETWORK)
+        }
         if (page > 1) {
             return VodSearchPageResult.Success(page, emptyList(), hasMore = false, totalCount = 0)
         }
@@ -138,10 +137,21 @@ class LxyyCatalogLoader(
         }
         val url = LxyyProtocol.searchUrl(trimmed, 1)
             ?: return VodSearchPageResult.PageError(page, VodLoadError.PARSE)
+        val cacheKey = normalizedSearchKey(trimmed)
+        getCachedSearch(cacheKey, clockMs())?.let {
+            return if (cancellationRequested()) {
+                VodSearchPageResult.PageError(page, VodLoadError.NETWORK)
+            } else {
+                searchResult(page, it)
+            }
+        }
         val outcome = fetchOnce(url)
         if (outcome is FetchOutcome.Failure) {
-            logFailure("search", outcome.failure)
-            return VodSearchPageResult.PageError(page, outcome.failure.error)
+            if (!outcome.failure.cancelled) logFailure("search", outcome.failure)
+            return VodSearchPageResult.PageError(
+                page,
+                if (outcome.failure.cancelled) VodLoadError.NETWORK else outcome.failure.error,
+            )
         }
         val response = (outcome as FetchOutcome.Response).response
         val parsed = when (val body = LxyyPayloadParser.parseSearch(response.body)) {
@@ -153,9 +163,22 @@ class LxyyCatalogLoader(
                 logFailure("search", FetchFailure(VodLoadError.UPSTREAM, body.detailCode, false, response.status))
                 return VodSearchPageResult.PageError(page, VodLoadError.UPSTREAM)
             }
-            is LxyyParseResult.Success -> body.value
+            is LxyyParseResult.Success -> body
         }
-        val works = parsed.filter { it.isVisible() }.map { toSummary(it) }
+        if (cancellationRequested()) {
+            return VodSearchPageResult.PageError(page, VodLoadError.NETWORK)
+        }
+        if (!parsed.partial) {
+            cacheSearch(cacheKey, parsed.value, clockMs())
+        }
+        if (cancellationRequested()) {
+            return VodSearchPageResult.PageError(page, VodLoadError.NETWORK)
+        }
+        return searchResult(page, parsed.value)
+    }
+
+    private fun searchResult(page: Int, groups: List<LxyySearchGroup>): VodSearchPageResult {
+        val works = groups.filter { it.isVisible() }.map { toSummary(it) }
         return VodSearchPageResult.Success(
             page = page,
             works = works,
@@ -316,6 +339,260 @@ class LxyyCatalogLoader(
             .filter { it.isNotEmpty() }
             .distinct()
 
+    private fun cancellationRequested(): Boolean =
+        VodControlCancellation.isCancelled() || Thread.currentThread().isInterrupted
+
+    private fun cancelledFailure(): FetchFailure =
+        FetchFailure(VodLoadError.NETWORK, "cancelled", stopAll = false, cancelled = true)
+
+    private fun cancelledDetail(): VodDetailResult =
+        VodDetailResult.Failure(VodLoadError.NETWORK, "cancelled")
+
+    private fun FetchFailure.asDetailResult(): VodDetailResult =
+        if (cancelled) cancelledDetail() else VodDetailResult.Failure(error, detailCode)
+
+    private fun normalizedSearchKey(query: String): String =
+        VodCrossSiteMatcher.normalizeTitle(query)
+
+    private fun getCachedSearch(key: String, now: Long): List<LxyySearchGroup>? = synchronized(cacheLock) {
+        val entry = searchCache[key]
+        when {
+            entry == null -> null
+            now - entry.storedAtMs >= SEARCH_CACHE_TTL_MS -> {
+                searchCache.remove(key)
+                null
+            }
+            else -> entry.groups
+        }
+    }
+
+    private fun cacheSearch(key: String, groups: List<LxyySearchGroup>, now: Long) {
+        synchronized(cacheLock) {
+            searchCache.remove(key)
+            searchCache[key] = CachedSearch(groups, now)
+            if (searchCache.size > CACHE_MAX_ENTRIES) {
+                searchCache.keys.firstOrNull()?.let(searchCache::remove)
+            }
+        }
+    }
+
+    private fun getCachedDetail(workId: String, now: Long): VodWorkDetail? = synchronized(cacheLock) {
+        val entry = detailCache[workId]
+        when {
+            entry == null -> null
+            now - entry.storedAtMs >= DETAIL_CACHE_TTL_MS -> {
+                detailCache.remove(workId)
+                null
+            }
+            else -> entry.detail
+        }
+    }
+
+    private fun cacheDetail(workId: String, detail: VodWorkDetail, now: Long) {
+        synchronized(cacheLock) {
+            detailCache.remove(workId)
+            detailCache[workId] = CachedDetail(detail, now)
+            if (detailCache.size > CACHE_MAX_ENTRIES) {
+                detailCache.keys.firstOrNull()?.let(detailCache::remove)
+            }
+        }
+    }
+
+    private fun fetchDetailRows(
+        key: LxyyWorkKey,
+        rows: List<LxyySearchRow>,
+        budget: Budget,
+    ): DetailBatch {
+        val outcomes = arrayOfNulls<DetailOutcome>(rows.size)
+        val tasks = arrayOfNulls<DetailTask>(rows.size)
+        val parentScope = VodControlCancellation.current()
+        val completion: CompletionService<IndexedDetail> = ExecutorCompletionService(detailExecutor)
+        var pending = 0
+        var callerCancelled = false
+        for ((index, searchRow) in rows.withIndex()) {
+            if (cancellationRequested()) {
+                callerCancelled = true
+                break
+            }
+            val url = LxyyProtocol.detailUrl(searchRow.source, searchRow.upstreamId)
+            if (url == null) {
+                outcomes[index] = DetailOutcome.Failure(
+                    FetchFailure(VodLoadError.PARSE, "contract_mismatch", stopAll = false),
+                )
+                continue
+            }
+            val token = LinkedCancellationToken(parentScope?.token)
+            val future = completion.submit(Callable {
+                val scope = VodControlCancellation.Scope(
+                    token = token,
+                    trace = parentScope?.trace,
+                )
+                VodControlCancellation.withScope(scope) {
+                    val outcome = try {
+                        val fetched = if (cancellationRequested()) {
+                            FetchOutcome.Failure(cancelledFailure())
+                        } else {
+                            fetchWithRetry(url, budget)
+                        }
+                        when (fetched) {
+                            is FetchOutcome.Failure -> DetailOutcome.Failure(fetched.failure)
+                            is FetchOutcome.Response ->
+                                parseDetailResponse(fetched.response, key, searchRow)
+                        }
+                    } catch (_: InterruptedException) {
+                        DetailOutcome.Failure(cancelledFailure())
+                    } catch (_: Exception) {
+                        DetailOutcome.Failure(
+                            FetchFailure(VodLoadError.PARSE, "parse_error", stopAll = false),
+                        )
+                    } finally {
+                        token.dispose()
+                    }
+                    IndexedDetail(index, outcome)
+                }
+            })
+            tasks[index] = DetailTask(future, token)
+            pending += 1
+        }
+
+        var timedOut = false
+        var stopped = false
+        while (pending > 0) {
+            if (cancellationRequested()) {
+                callerCancelled = true
+                cancelTasks(tasks)
+                break
+            }
+            if (budget.remainingMs() <= 0) {
+                timedOut = true
+                cancelTasks(tasks)
+                break
+            }
+            val done = try {
+                completion.poll(POLL_SLICE_MS, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                callerCancelled = true
+                cancelTasks(tasks)
+                break
+            } ?: continue
+            pending -= 1
+            val item = try {
+                done.get()
+            } catch (_: CancellationException) {
+                continue
+            } catch (_: ExecutionException) {
+                continue
+            }
+            outcomes[item.index] = item.outcome
+            if (item.outcome is DetailOutcome.Failure && item.outcome.failure.stopAll) {
+                stopped = true
+                cancelTasks(tasks)
+                break
+            }
+        }
+        drainCompleted(completion, outcomes)
+        for (task in tasks) task?.token?.dispose()
+
+        val successes = ArrayList<LxyyDetailRow>()
+        val failures = ArrayList<FetchFailure>()
+        for (index in rows.indices) {
+            val outcome = outcomes[index] ?: continue
+            val searchRow = rows[index]
+            when (outcome) {
+                is DetailOutcome.Failure -> {
+                    val failure = outcome.failure
+                    if (failure.cancelled) continue
+                    failures.add(failure)
+                    logFailure("detail", failure, searchRow.source)
+                    if (failure.stopAll) stopped = true
+                }
+                is DetailOutcome.Row -> successes.add(outcome.row)
+            }
+        }
+        if (timedOut && failures.none { it.error == VodLoadError.TIMEOUT }) {
+            failures.add(FetchFailure(VodLoadError.TIMEOUT, "timeout", stopAll = false))
+        }
+        if (failures.any { it.stopAll }) stopped = true
+        return DetailBatch(
+            successes = successes,
+            failures = failures,
+            stopped = stopped,
+            timedOut = timedOut,
+            cancelled = callerCancelled || cancellationRequested(),
+        )
+    }
+
+    private fun parseDetailResponse(
+        response: LxyyHttpResult,
+        key: LxyyWorkKey,
+        searchRow: LxyySearchRow,
+    ): DetailOutcome = when (
+        val parsed = LxyyPayloadParser.parseDetails(
+            response.body,
+            key.mediaType == LxyyMediaType.MOVIE,
+        )
+    ) {
+        is LxyyParseResult.Invalid -> DetailOutcome.Failure(
+            FetchFailure(
+                VodLoadError.PARSE,
+                parsed.detailCode,
+                stopAll = false,
+                httpCode = response.status,
+            ),
+        )
+        is LxyyParseResult.Rejected -> DetailOutcome.Failure(
+            FetchFailure(
+                VodLoadError.UPSTREAM,
+                parsed.detailCode,
+                stopAll = parsed.detailCode == "need_captcha",
+                httpCode = response.status,
+            ),
+        )
+        is LxyyParseResult.Success -> {
+            val row = parsed.value.firstOrNull {
+                it.source == searchRow.source && it.upstreamId == searchRow.upstreamId
+            }
+            if (row == null) {
+                DetailOutcome.Failure(
+                    FetchFailure(
+                        VodLoadError.PARSE,
+                        "parse_error",
+                        stopAll = false,
+                        httpCode = response.status,
+                    ),
+                )
+            } else {
+                DetailOutcome.Row(row)
+            }
+        }
+    }
+
+    private fun cancelTasks(tasks: Array<DetailTask?>) {
+        for (task in tasks) {
+            if (task == null || task.future.isDone) continue
+            task.token.cancel()
+            task.future.cancel(true)
+        }
+    }
+
+    private fun drainCompleted(
+        completion: CompletionService<IndexedDetail>,
+        outcomes: Array<DetailOutcome?>,
+    ) {
+        while (true) {
+            val done = completion.poll() ?: return
+            try {
+                val item = done.get()
+                outcomes[item.index] = item.outcome
+            } catch (_: CancellationException) {
+                // Canceled tasks have no outcome to merge.
+            } catch (_: ExecutionException) {
+                // An unexpected worker failure is converted by the missing outcome path.
+            }
+        }
+    }
+
     private fun aggregateFailure(failures: List<FetchFailure>): FetchFailure {
         if (failures.isEmpty()) return FetchFailure(VodLoadError.UPSTREAM, "upstream_rejected", false)
         val rank = mapOf(
@@ -338,19 +615,80 @@ class LxyyCatalogLoader(
         val stopAll: Boolean,
         val httpCode: Int? = null,
         val retryable: Boolean = false,
+        val cancelled: Boolean = false,
     )
 
+    private data class IndexedDetail(val index: Int, val outcome: DetailOutcome)
+
+    private sealed interface DetailOutcome {
+        data class Row(val row: LxyyDetailRow) : DetailOutcome
+        data class Failure(val failure: FetchFailure) : DetailOutcome
+    }
+
+    private class DetailTask(
+        val future: Future<IndexedDetail>,
+        val token: LinkedCancellationToken,
+    )
+
+    private data class DetailBatch(
+        val successes: List<LxyyDetailRow>,
+        val failures: List<FetchFailure>,
+        val stopped: Boolean,
+        val timedOut: Boolean,
+        val cancelled: Boolean,
+    )
+
+    private class LinkedCancellationToken(parent: VodCancellationHandle?) : VodCancellationHandle {
+        private val token = VodPreparationToken()
+        private val parentRef = parent
+        private val disposed = AtomicBoolean(false)
+        private val parentHandler: (() -> Unit)? = if (parent != null) {
+            val handler: () -> Unit = { token.cancel() }
+            parent.registerClose(handler)
+            handler
+        } else {
+            null
+        }
+
+        init {
+            if (parent?.isCancelled == true) token.cancel()
+        }
+
+        override val isCancelled: Boolean
+            get() = token.isCancelled
+
+        override fun registerClose(handler: () -> Unit) = token.registerClose(handler)
+
+        override fun unregisterClose(handler: () -> Unit) = token.unregisterClose(handler)
+
+        fun cancel() = token.cancel()
+
+        fun dispose() {
+            if (!disposed.compareAndSet(false, true)) return
+            val handler = parentHandler ?: return
+            parentRef?.unregisterClose(handler)
+        }
+    }
+
     private class Budget(private val clockMs: () -> Long) {
-        val deadlineMs: Long = clockMs() + TOTAL_BUDGET_MS
-        var attemptsLeft: Int = MAX_HTTP_ATTEMPTS
+        private val deadlineMs: Long = clockMs() + TOTAL_BUDGET_MS
+        private var attemptsLeft: Int = MAX_HTTP_ATTEMPTS
         fun remainingMs(): Long = deadlineMs - clockMs()
+
+        @Synchronized
+        fun tryAcquireAttempt(): Boolean {
+            if (attemptsLeft <= 0 || remainingMs() <= MIN_REQUEST_MARGIN_MS) return false
+            attemptsLeft -= 1
+            return true
+        }
     }
 
     private fun fetchWithRetry(url: String, budget: Budget): FetchOutcome {
         var attempt = 0
         var last: FetchFailure? = null
         while (true) {
-            if (budget.attemptsLeft <= 0 || budget.remainingMs() < MIN_REQUEST_MARGIN_MS) {
+            if (cancellationRequested()) return FetchOutcome.Failure(cancelledFailure())
+            if (!budget.tryAcquireAttempt()) {
                 return FetchOutcome.Failure(
                     last ?: FetchFailure(
                         VodLoadError.TIMEOUT,
@@ -360,52 +698,93 @@ class LxyyCatalogLoader(
                     ),
                 )
             }
-            budget.attemptsLeft -= 1
-            val outcome = executeOnce(url)
+            val remaining = budget.remainingMs()
+            if (remaining <= 0) {
+                return FetchOutcome.Failure(
+                    last ?: FetchFailure(
+                        VodLoadError.TIMEOUT,
+                        "timeout",
+                        stopAll = false,
+                        retryable = false,
+                    ),
+                )
+            }
+            val outcome = executeOnce(url, remaining)
             if (outcome is FetchOutcome.Response) return outcome
             val failure = (outcome as FetchOutcome.Failure).failure
+            if (failure.cancelled) return outcome
             last = failure
             attempt += 1
             if (attempt >= 2 || !failure.retryable) return outcome
+            if (cancellationRequested()) return FetchOutcome.Failure(cancelledFailure())
             if (budget.remainingMs() < RETRY_MARGIN_MS) return outcome
         }
     }
 
-    private fun fetchOnce(url: String): FetchOutcome = executeOnce(url)
+    private fun fetchOnce(url: String): FetchOutcome = executeOnce(url, null)
 
-    private fun executeOnce(url: String): FetchOutcome = try {
-        val response = fetcher.get(url)
-        when {
-            response.status !in 200..299 -> FetchOutcome.Failure(
-                FetchFailure(
-                    VodLoadError.UPSTREAM,
-                    httpDetailCode(response.status),
-                    stopAll = response.status == 403 || response.status == 429,
-                    httpCode = response.status,
-                ),
-            )
-            LxyyProtocol.isChallenge(response.headers, response.body) -> FetchOutcome.Failure(
-                FetchFailure(
-                    VodLoadError.UPSTREAM,
-                    "safety_rejected",
-                    stopAll = true,
-                    httpCode = response.status,
-                ),
-            )
-            else -> FetchOutcome.Response(response)
+    private fun executeOnce(url: String, remainingBudgetMs: Long?): FetchOutcome {
+        if (cancellationRequested()) return FetchOutcome.Failure(cancelledFailure())
+        return try {
+            val response = if (remainingBudgetMs == null) {
+                fetcher.get(url)
+            } else {
+                fetcher.get(url, remainingBudgetMs)
+            }
+            if (cancellationRequested()) return FetchOutcome.Failure(cancelledFailure())
+            when {
+                response.status !in 200..299 -> FetchOutcome.Failure(
+                    FetchFailure(
+                        VodLoadError.UPSTREAM,
+                        httpDetailCode(response.status),
+                        stopAll = response.status == 403 || response.status == 429,
+                        httpCode = response.status,
+                    ),
+                )
+                LxyyProtocol.isChallenge(response.headers, response.body) -> FetchOutcome.Failure(
+                    FetchFailure(
+                        VodLoadError.UPSTREAM,
+                        "safety_rejected",
+                        stopAll = true,
+                        httpCode = response.status,
+                    ),
+                )
+                else -> FetchOutcome.Response(response)
+            }
+        } catch (_: LxyyRequestCancelledException) {
+            FetchOutcome.Failure(cancelledFailure())
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            FetchOutcome.Failure(cancelledFailure())
+        } catch (_: LxyyBodyTooLargeException) {
+            FetchOutcome.Failure(FetchFailure(VodLoadError.PARSE, "body_too_large", stopAll = false))
+        } catch (_: LxyyControlRejectedException) {
+            FetchOutcome.Failure(FetchFailure(VodLoadError.UPSTREAM, "safety_rejected", stopAll = true))
+        } catch (_: SocketTimeoutException) {
+            if (cancellationRequested()) {
+                FetchOutcome.Failure(cancelledFailure())
+            } else {
+                FetchOutcome.Failure(
+                    FetchFailure(VodLoadError.TIMEOUT, "timeout", stopAll = false, retryable = true),
+                )
+            }
+        } catch (_: IOException) {
+            if (cancellationRequested()) {
+                FetchOutcome.Failure(cancelledFailure())
+            } else {
+                FetchOutcome.Failure(
+                    FetchFailure(VodLoadError.NETWORK, "network_error", stopAll = false, retryable = true),
+                )
+            }
+        } catch (_: Exception) {
+            if (cancellationRequested()) {
+                FetchOutcome.Failure(cancelledFailure())
+            } else {
+                FetchOutcome.Failure(
+                    FetchFailure(VodLoadError.PARSE, "parse_error", stopAll = false),
+                )
+            }
         }
-    } catch (e: InterruptedException) {
-        throw e
-    } catch (_: LxyyBodyTooLargeException) {
-        FetchOutcome.Failure(FetchFailure(VodLoadError.PARSE, "body_too_large", stopAll = false))
-    } catch (_: LxyyControlRejectedException) {
-        FetchOutcome.Failure(FetchFailure(VodLoadError.UPSTREAM, "safety_rejected", stopAll = true))
-    } catch (_: SocketTimeoutException) {
-        FetchOutcome.Failure(FetchFailure(VodLoadError.TIMEOUT, "timeout", stopAll = false, retryable = true))
-    } catch (_: IOException) {
-        FetchOutcome.Failure(FetchFailure(VodLoadError.NETWORK, "network_error", stopAll = false, retryable = true))
-    } catch (_: Exception) {
-        FetchOutcome.Failure(FetchFailure(VodLoadError.PARSE, "parse_error", stopAll = false))
     }
 
     private fun httpDetailCode(status: Int): String = when (status) {
@@ -425,9 +804,19 @@ class LxyyCatalogLoader(
 
     companion object {
         private val TAG = LogTag.HTTP
-        private const val TOTAL_BUDGET_MS = 18_000L
+        private const val TOTAL_BUDGET_MS = 12_000L
         private const val MIN_REQUEST_MARGIN_MS = 1_000L
         private const val RETRY_MARGIN_MS = 2_000L
         private const val MAX_HTTP_ATTEMPTS = 6
+        private const val MAX_DETAIL_CONCURRENCY = 4
+        private const val POLL_SLICE_MS = 25L
+        private const val SEARCH_CACHE_TTL_MS = 90_000L
+        private const val DETAIL_CACHE_TTL_MS = 60_000L
+        private const val CACHE_MAX_ENTRIES = 32
+        private val SHARED_DETAIL_EXECUTOR: ExecutorService = Executors.newFixedThreadPool(
+            MAX_DETAIL_CONCURRENCY,
+        ) { runnable ->
+            Thread(runnable, "lxyy-detail").apply { isDaemon = true }
+        }
     }
 }
