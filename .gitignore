@@ -55,3 +55,4 @@ go.work.sum
 
 # ---- Node（Cloudflare Workers 预览构建依赖）----
 node_modules/
+.agent/worktree/
