@@ -35,6 +35,7 @@ sealed interface VodSiteError {
             const val REASON_TLS_HANDSHAKE: String = "tls_handshake"
             const val REASON_READ: String = "read"
             const val REASON_TOTAL: String = "total"
+            const val REASON_DNS: String = "dns"
         }
     }
 

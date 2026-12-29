@@ -8,6 +8,17 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
@@ -146,6 +157,7 @@ class DnsPinnedSocketConnector(
     private val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
     private val cooldownStore: VodEndpointCooldownStore = VodEndpointCooldownStore(),
     private val nanoTimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val dnsExecutor: ExecutorService = DEFAULT_DNS_EXECUTOR,
 ) {
     init {
         require(timeoutMs > 0) { "timeoutMs must be positive" }
@@ -181,6 +193,11 @@ class DnsPinnedSocketConnector(
         if (!hostSafetyCheck(normalizedHost)) {
             return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("host rejected by safety policy"))
         }
+        val cancelScope = VodControlCancellation.current()
+        if (cancelScope?.isCancelled == true) {
+            return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+        }
+        val deadlineMs = nanoTimeMs() + timeoutMs.toLong()
 
         val addresses: List<InetAddress> = when {
             normalizedHost.contains(':') -> {
@@ -195,8 +212,20 @@ class DnsPinnedSocketConnector(
                 return VodPinnedConnectResult.Rejected(VodSiteError.TlsOrSafetyReject("ambiguous IPv4 literal"))
 
             else -> try {
-                resolver(normalizedHost)
-            } catch (e: Exception) {
+                when (val resolution = resolveAddresses(normalizedHost, deadlineMs, cancelScope)) {
+                    is DnsResolution.Resolved -> resolution.addresses
+                    DnsResolution.Cancelled ->
+                        return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                    DnsResolution.TimedOut -> return VodPinnedConnectResult.Rejected(
+                        VodSiteError.Timeout(
+                            stage = VodRequestStage.CATALOG,
+                            reason = VodSiteError.Timeout.REASON_DNS,
+                        ),
+                    )
+                    DnsResolution.Failed ->
+                        return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                }
+            } catch (_: Exception) {
                 return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
             }
         }
@@ -243,7 +272,6 @@ class DnsPinnedSocketConnector(
             bucketed
         }
 
-        val deadlineMs = nanoTimeMs() + timeoutMs.toLong()
         var lastError: VodSiteError = VodSiteError.NetworkUnavailable
         var lastAttemptedIpFamily = "NONE"
         var lastIpTier = "FRESH"
@@ -252,9 +280,17 @@ class DnsPinnedSocketConnector(
             val (address, wasCooled) = entry
             val remainingCandidates = candidateAddresses.size - index
             val remainingMs = deadlineMs - nanoTimeMs()
-            if (index > 0 && remainingMs <= 0L) break
+            if (remainingMs <= 0L) {
+                if (lastAttemptedIpFamily == "NONE") {
+                    lastError = VodSiteError.Timeout(
+                        stage = VodRequestStage.CATALOG,
+                        reason = VodSiteError.Timeout.REASON_TOTAL,
+                    )
+                }
+                break
+            }
             val perAttemptTimeoutMs = if (candidateAddresses.size == 1) {
-                timeoutMs
+                minOf(remainingMs, timeoutMs.toLong()).coerceAtLeast(1L).toInt()
             } else {
                 val shareMs = (remainingMs / remainingCandidates).coerceAtLeast(1L)
                 minOf(shareMs, MULTI_ADDRESS_PER_ATTEMPT_CAP_MS).toInt()
@@ -264,7 +300,6 @@ class DnsPinnedSocketConnector(
             lastAttemptedIpFamily = ipFamilyOf(address)
             lastIpTier = if (wasCooled) "COOLED" else "FRESH"
             val canonicalIp = address.hostAddress.orEmpty()
-            val cancelScope = VodControlCancellation.current()
             if (cancelScope?.isCancelled == true) return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
             var connectedSocket: java.net.Socket? = null
             val connected = try {
@@ -420,8 +455,89 @@ class DnsPinnedSocketConnector(
         if (socket != null) runCatching { socket.close() }
     }
 
+    private fun resolveAddresses(
+        host: String,
+        deadlineMs: Long,
+        cancelScope: VodControlCancellation.Scope?,
+    ): DnsResolution {
+        if (cancelScope?.isCancelled == true) return DnsResolution.Cancelled
+        if (deadlineMs <= nanoTimeMs()) return DnsResolution.TimedOut
+
+        val task = FutureTask<List<InetAddress>>(Callable { resolver(host) })
+        val cancelTask: () -> Unit = { task.cancel(true) }
+        cancelScope?.token?.registerClose(cancelTask)
+        try {
+            if (cancelScope?.isCancelled == true) {
+                task.cancel(true)
+                return DnsResolution.Cancelled
+            }
+            val remainingMs = deadlineMs - nanoTimeMs()
+            if (remainingMs <= 0L) {
+                task.cancel(true)
+                return DnsResolution.TimedOut
+            }
+            try {
+                dnsExecutor.execute(task)
+            } catch (_: RejectedExecutionException) {
+                task.cancel(true)
+                return DnsResolution.Failed
+            }
+            return try {
+                val addresses = task.get(remainingMs, TimeUnit.MILLISECONDS)
+                if (cancelScope?.isCancelled == true) {
+                    DnsResolution.Cancelled
+                } else {
+                    DnsResolution.Resolved(addresses)
+                }
+            } catch (_: TimeoutException) {
+                task.cancel(true)
+                if (cancelScope?.isCancelled == true) {
+                    DnsResolution.Cancelled
+                } else {
+                    DnsResolution.TimedOut
+                }
+            } catch (_: CancellationException) {
+                DnsResolution.Cancelled
+            } catch (_: ExecutionException) {
+                if (cancelScope?.isCancelled == true) {
+                    DnsResolution.Cancelled
+                } else {
+                    DnsResolution.Failed
+                }
+            } catch (_: InterruptedException) {
+                task.cancel(true)
+                Thread.currentThread().interrupt()
+                DnsResolution.Cancelled
+            }
+        } finally {
+            cancelScope?.token?.unregisterClose(cancelTask)
+        }
+    }
+
+    private sealed interface DnsResolution {
+        data class Resolved(val addresses: List<InetAddress>) : DnsResolution
+        data object Cancelled : DnsResolution
+        data object TimedOut : DnsResolution
+        data object Failed : DnsResolution
+    }
+
     companion object {
         const val DEFAULT_TIMEOUT_MS = 3_800
         const val MULTI_ADDRESS_PER_ATTEMPT_CAP_MS = 4_500L
+        private const val DEFAULT_DNS_THREADS = 4
+        private val dnsThreadCounter = AtomicInteger(0)
+        private val DEFAULT_DNS_EXECUTOR: ExecutorService = ThreadPoolExecutor(
+            DEFAULT_DNS_THREADS,
+            DEFAULT_DNS_THREADS,
+            30L,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            { runnable ->
+                Thread(runnable, "vod-dns-resolver-${dnsThreadCounter.incrementAndGet()}").apply {
+                    isDaemon = true
+                }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
     }
 }

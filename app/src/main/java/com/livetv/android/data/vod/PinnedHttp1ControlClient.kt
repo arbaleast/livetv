@@ -290,7 +290,7 @@ class PinnedHttp1ControlClient(
     private fun shouldRetryTransient(result: ControlHttpResult): Boolean {
         val failure = result as? ControlHttpResult.Failure ?: return false
         return when (val err = failure.error) {
-            is VodSiteError.Timeout -> true
+            is VodSiteError.Timeout -> err.reason != VodSiteError.Timeout.REASON_DNS
             is VodSiteError.NetworkUnavailable -> true
             else -> false
         }

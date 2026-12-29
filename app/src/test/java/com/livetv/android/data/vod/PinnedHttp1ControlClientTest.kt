@@ -1,5 +1,6 @@
 package com.livetv.android.data.vod
 
+import com.livetv.android.domain.vod.DnsPinnedSocketConnector
 import com.livetv.android.domain.vod.VodHttpMethod
 import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodRequestPolicy
@@ -15,9 +16,13 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
 import java.util.zip.GZIPOutputStream
@@ -803,6 +808,131 @@ class PinnedHttp1ControlClientTest {
             assertEquals(2, events.size)
             assertEquals("network", events.last().errorClass)
         } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun blockingDnsCancellationIsReportedAsCancelledWithoutRetry() {
+        VodTraceRecorder.clear()
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-pinned-dns-cancel").apply { isDaemon = true }
+        }
+        val resolverStarted = CountDownLatch(1)
+        val releaseResolver = CountDownLatch(1)
+        val token = VodPreparationToken()
+        var resolverCalls = 0
+        var rawCalls = 0
+        try {
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+            val connector = DnsPinnedSocketConnector(
+                resolver = {
+                    resolverCalls += 1
+                    resolverStarted.countDown()
+                    releaseResolver.await(5, TimeUnit.SECONDS)
+                    listOf(InetAddress.getByName("93.184.216.34"))
+                },
+                rawSocketFactory = { _, _, _ ->
+                    rawCalls += 1
+                    java.net.Socket()
+                },
+                timeoutMs = 5_000,
+                dnsExecutor = executor,
+            )
+            val client = PinnedHttp1ControlClient(connector = connector, maxTransientRetries = 1)
+            val canceller = Thread {
+                resolverStarted.await(5, TimeUnit.SECONDS)
+                token.cancel()
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            val startedAtMs = System.nanoTime() / 1_000_000L
+            val result = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(
+                    token = token,
+                    trace = VodTraceContext(sessionId, 1),
+                ),
+            ) {
+                client.get(
+                    url = "https://www2.ikanbot.com/cancel-dns",
+                    policy = policy(),
+                    endpoint = IkanbotSiteProfile.ENDPOINT,
+                )
+            }
+            val elapsedMs = System.nanoTime() / 1_000_000L - startedAtMs
+            canceller.interrupt()
+
+            assertTrue(result is ControlHttpResult.Failure)
+            assertTrue(resolverStarted.await(1, TimeUnit.SECONDS))
+            assertTrue("cancelled DNS should return quickly, elapsed=$elapsedMs", elapsedMs < 1_500L)
+            assertEquals(1, resolverCalls)
+            assertEquals(0, rawCalls)
+            val event = VodTraceRecorder.snapshot().single().events.single()
+            assertEquals("cancelled", event.errorClass)
+            assertEquals(1, event.attempt)
+        } finally {
+            releaseResolver.countDown()
+            executor.shutdownNow()
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun blockingDnsTimeoutIsReportedAsTimeoutWithoutRetry() {
+        VodTraceRecorder.clear()
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-pinned-dns-timeout").apply { isDaemon = true }
+        }
+        val resolverStarted = CountDownLatch(1)
+        val releaseResolver = CountDownLatch(1)
+        var resolverCalls = 0
+        var rawCalls = 0
+        try {
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+            val connector = DnsPinnedSocketConnector(
+                resolver = {
+                    resolverCalls += 1
+                    resolverStarted.countDown()
+                    releaseResolver.await(5, TimeUnit.SECONDS)
+                    listOf(InetAddress.getByName("93.184.216.34"))
+                },
+                rawSocketFactory = { _, _, _ ->
+                    rawCalls += 1
+                    java.net.Socket()
+                },
+                timeoutMs = 200,
+                dnsExecutor = executor,
+            )
+            val client = PinnedHttp1ControlClient(connector = connector, maxTransientRetries = 1)
+            val startedAtMs = System.nanoTime() / 1_000_000L
+            val result = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(
+                    trace = VodTraceContext(sessionId, 1),
+                ),
+            ) {
+                client.get(
+                    url = "https://www2.ikanbot.com/timeout-dns",
+                    policy = policy(timeoutMs = 200),
+                    endpoint = IkanbotSiteProfile.ENDPOINT,
+                )
+            }
+            val elapsedMs = System.nanoTime() / 1_000_000L - startedAtMs
+
+            assertTrue(result is ControlHttpResult.Failure)
+            val error = (result as ControlHttpResult.Failure).error
+            assertTrue(error is VodSiteError.Timeout)
+            assertEquals(VodSiteError.Timeout.REASON_DNS, (error as VodSiteError.Timeout).reason)
+            assertTrue(resolverStarted.await(1, TimeUnit.SECONDS))
+            assertTrue("DNS timeout should honor budget, elapsed=$elapsedMs", elapsedMs < 1_500L)
+            assertEquals(1, resolverCalls)
+            assertEquals(0, rawCalls)
+            val event = VodTraceRecorder.snapshot().single().events.single()
+            assertEquals("timeout", event.errorClass)
+            assertEquals(1, event.attempt)
+        } finally {
+            releaseResolver.countDown()
+            executor.shutdownNow()
             VodTraceRecorder.clear()
         }
     }

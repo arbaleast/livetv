@@ -8,6 +8,13 @@ import java.lang.reflect.Proxy
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HandshakeCompletedListener
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLParameters
@@ -422,7 +429,7 @@ class DnsPinnedSocketConnectorTest {
     }
 
     @Test
-    fun `single pure ipv6 address keeps full request budget`() {
+    fun `single pure ipv6 address uses remaining request budget after dns`() {
         val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
         val timeouts = mutableListOf<Int>()
         val connector = DnsPinnedSocketConnector(
@@ -438,7 +445,9 @@ class DnsPinnedSocketConnectorTest {
         val result = connector.connect("v6-only-normal.example.test", 443, 3_800)
 
         assertTrue(result is VodPinnedConnectResult.Connected)
-        assertEquals(listOf(3_800), timeouts)
+        val timeoutMs = timeouts.single()
+        assertTrue("timeout should not exceed original budget, actual=$timeoutMs", timeoutMs <= 3_800)
+        assertTrue("single address should keep the remaining budget, actual=$timeoutMs", timeoutMs >= 3_500)
     }
 
     @Test
@@ -582,6 +591,161 @@ class DnsPinnedSocketConnectorTest {
         assertTrue(store.isCooled("a.example.test", 443, "93.184.216.34"))
         store.markGood("a.example.test", 443, "93.184.216.34")
         assertFalse(store.isCooled("a.example.test", 443, "93.184.216.34"))
+    }
+
+    @Test
+    fun `blocking dns cancellation wakes promptly without cooldown or socket attempt`() {
+        val resolverStarted = CountDownLatch(1)
+        val releaseResolver = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-dns-cancel").apply { isDaemon = true }
+        }
+        val token = VodPreparationToken()
+        val cooldown = VodEndpointCooldownStore()
+        var rawCalled = false
+        val connector = DnsPinnedSocketConnector(
+            resolver = {
+                resolverStarted.countDown()
+                releaseResolver.await(5, TimeUnit.SECONDS)
+                listOf(InetAddress.getByName("93.184.216.34"))
+            },
+            rawSocketFactory = { _, _, _ ->
+                rawCalled = true
+                Socket()
+            },
+            timeoutMs = 5_000,
+            cooldownStore = cooldown,
+            dnsExecutor = executor,
+        )
+        val canceller = Thread {
+            resolverStarted.await(5, TimeUnit.SECONDS)
+            token.cancel()
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        val startedAtMs = System.nanoTime() / 1_000_000L
+        val result = try {
+            VodControlCancellation.withScope(
+                VodControlCancellation.Scope(token = token),
+            ) {
+                connector.connect("dns-cancel.example.test", 443)
+            }
+        } finally {
+            releaseResolver.countDown()
+            executor.shutdownNow()
+            canceller.interrupt()
+        }
+        val elapsedMs = System.nanoTime() / 1_000_000L - startedAtMs
+
+        assertTrue(result is VodPinnedConnectResult.Rejected)
+        assertTrue("cancel should not wait for blocked resolver, elapsed=$elapsedMs", elapsedMs < 1_000L)
+        assertFalse(rawCalled)
+        assertFalse(cooldown.isCooled("dns-cancel.example.test", 443, "93.184.216.34"))
+    }
+
+    @Test
+    fun `dns time is charged against the single address socket budget`() {
+        val now = AtomicLong(0L)
+        var rawTimeoutMs = -1
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-dns-budget").apply { isDaemon = true }
+        }
+        val connector = DnsPinnedSocketConnector(
+            resolver = {
+                now.addAndGet(600L)
+                listOf(InetAddress.getByName("93.184.216.34"))
+            },
+            rawSocketFactory = { _, _, timeoutMs ->
+                rawTimeoutMs = timeoutMs
+                throw java.io.IOException("fail")
+            },
+            timeoutMs = 1_000,
+            nanoTimeMs = { now.get() },
+            dnsExecutor = executor,
+        )
+
+        try {
+            val result = connector.connect("dns-budget.example.test", 443)
+            assertTrue(result is VodPinnedConnectResult.Rejected)
+            assertEquals(400, rawTimeoutMs)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `saturated dns executor fails fast without invoking resolver`() {
+        val releaseWorker = CountDownLatch(1)
+        val workerStarted = CountDownLatch(1)
+        val executor = ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            SynchronousQueue(),
+            { runnable -> Thread(runnable, "test-dns-saturated").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+        executor.execute {
+            workerStarted.countDown()
+            releaseWorker.await(5, TimeUnit.SECONDS)
+        }
+        assertTrue(workerStarted.await(2, TimeUnit.SECONDS))
+        val resolverCalled = AtomicBoolean(false)
+        val connector = DnsPinnedSocketConnector(
+            resolver = {
+                resolverCalled.set(true)
+                listOf(InetAddress.getByName("93.184.216.34"))
+            },
+            timeoutMs = 1_000,
+            dnsExecutor = executor,
+        )
+
+        val startedAtMs = System.nanoTime() / 1_000_000L
+        val result = try {
+            connector.connect("dns-saturated.example.test", 443)
+        } finally {
+            releaseWorker.countDown()
+            executor.shutdownNow()
+        }
+        val elapsedMs = System.nanoTime() / 1_000_000L - startedAtMs
+
+        assertTrue(result is VodPinnedConnectResult.Rejected)
+        assertFalse(resolverCalled.get())
+        assertTrue("saturation should fail fast, elapsed=$elapsedMs", elapsedMs < 500L)
+    }
+
+    @Test
+    fun `normal dns resolution through injected executor preserves order and address counts`() {
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-dns-normal").apply { isDaemon = true }
+        }
+        val v6 = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val v4 = InetAddress.getByName("93.184.216.34")
+        val attempted = mutableListOf<InetAddress>()
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6, v4) },
+            rawSocketFactory = { address, _, _ ->
+                attempted += address
+                throw java.io.IOException("fail")
+            },
+            timeoutMs = 1_000,
+            dnsExecutor = executor,
+        )
+
+        try {
+            val result = connector.connect("dns-order.example.test", 443)
+            assertTrue(result is VodPinnedConnectResult.Rejected)
+            assertEquals(listOf(v4, v6), attempted)
+            val rejected = result as VodPinnedConnectResult.Rejected
+            assertEquals("V6", rejected.attemptedIpFamily)
+            assertEquals(1, rejected.dnsV4Count)
+            assertEquals(1, rejected.dnsV6Count)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 }
 
