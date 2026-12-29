@@ -7,6 +7,7 @@ import org.junit.Test
 import java.lang.reflect.Proxy
 import java.net.InetAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import javax.net.ssl.HandshakeCompletedListener
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLParameters
@@ -254,6 +255,62 @@ class DnsPinnedSocketConnectorTest {
         assertEquals("V6", rejected.attemptedIpFamily)
         assertEquals(0, rejected.dnsV4Count)
         assertEquals(1, rejected.dnsV6Count)
+    }
+
+    @Test
+    fun `tls handshake socket timeout maps to tls timeout and falls through to next address`() {
+        val v4a = InetAddress.getByName("93.184.216.34")
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        var attempts = 0
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a, v4a) },
+            rawSocketFactory = { _, _, _ -> Socket() },
+            tlsWrapper = { _, _, _ ->
+                attempts += 1
+                if (attempts == 1) {
+                    object : FakeSslSocket() {
+                        override fun startHandshake() {
+                            throw SocketTimeoutException("handshake timeout")
+                        }
+                    }
+                } else {
+                    FakeSslSocket()
+                }
+            },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+        )
+
+        val res = connector.connect("handshake-timeout.example.test", 443, 10_000)
+
+        assertTrue(res is VodPinnedConnectResult.Connected)
+        assertEquals(v6a, (res as VodPinnedConnectResult.Connected).connection.connectedAddress)
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `tls handshake socket timeout on only address maps to tls timeout reason`() {
+        val v6a = InetAddress.getByName("2606:2800:220:1:248:1893:25c8:1946")
+        val connector = DnsPinnedSocketConnector(
+            resolver = { listOf(v6a) },
+            rawSocketFactory = { _, _, _ -> Socket() },
+            tlsWrapper = { _, _, _ ->
+                object : FakeSslSocket() {
+                    override fun startHandshake() {
+                        throw SocketTimeoutException("handshake timeout")
+                    }
+                }
+            },
+        )
+
+        val res = connector.connect("handshake-timeout-only.example.test", 443, 10_000)
+
+        assertTrue(res is VodPinnedConnectResult.Rejected)
+        val rejected = res as VodPinnedConnectResult.Rejected
+        assertEquals(
+            VodSiteError.Timeout(VodRequestStage.CATALOG, VodSiteError.Timeout.REASON_TLS_HANDSHAKE),
+            rejected.error,
+        )
+        assertEquals("V6", rejected.attemptedIpFamily)
     }
 
     @Test

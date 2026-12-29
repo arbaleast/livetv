@@ -83,14 +83,15 @@ object XifangSiteProfile {
             siteHeaders = siteHeaders,
             followRedirects = true,
             allowedRedirectHosts = REDIRECT_ALLOWED_HOSTS,
+            siteKey = SITE_KEY,
         )
         return VodSiteRequestPolicies(
             catalog = control(VodRequestStage.CATALOG),
             detail = control(VodRequestStage.DETAIL),
             resolve = control(VodRequestStage.RESOLVE),
             playbackPage = control(VodRequestStage.PLAYBACK_PAGE),
-            media = VodRequestPolicy(stage = VodRequestStage.MEDIA),
-            poster = VodRequestPolicy(stage = VodRequestStage.POSTER),
+            media = VodRequestPolicy(stage = VodRequestStage.MEDIA, siteKey = SITE_KEY),
+            poster = VodRequestPolicy(stage = VodRequestStage.POSTER, siteKey = SITE_KEY),
         )
     }
 

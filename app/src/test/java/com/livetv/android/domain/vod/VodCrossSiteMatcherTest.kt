@@ -140,6 +140,52 @@ class VodCrossSiteMatcherTest {
     }
 
     @Test
+    fun `structural rejection reasons outrank missing year`() {
+        val baseRequest = request(
+            title = "合成多季剧集",
+            year = 2024,
+            mediaType = VodCrossSiteMediaType.SERIES,
+            season = 1,
+            episode = 2,
+        )
+        val missingYear = candidate(year = null, payload = "missing-year")
+
+        val seasonResult = VodCrossSiteMatcher.match(
+            baseRequest,
+            listOf(
+                missingYear,
+                candidate(season = 2, payload = "season-mismatch"),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, seasonResult.status)
+        assertEquals("season_mismatch", seasonResult.rejectReason)
+
+        val episodeResult = VodCrossSiteMatcher.match(
+            baseRequest,
+            listOf(
+                missingYear,
+                candidate(episode = 4, payload = "episode-mismatch"),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, episodeResult.status)
+        assertEquals("episode_mismatch", episodeResult.rejectReason)
+
+        val typeResult = VodCrossSiteMatcher.match(
+            baseRequest,
+            listOf(
+                missingYear,
+                candidate(mediaType = VodCrossSiteMediaType.MOVIE, payload = "type-mismatch"),
+            ),
+        )
+        assertEquals(VodMatchStatus.NOT_FOUND, typeResult.status)
+        assertEquals("type_mismatch", typeResult.rejectReason)
+
+        val yearMissingResult = VodCrossSiteMatcher.match(baseRequest, listOf(missingYear))
+        assertEquals(VodMatchStatus.NOT_FOUND, yearMissingResult.status)
+        assertEquals("year_missing", yearMissingResult.rejectReason)
+    }
+
+    @Test
     fun `season and episode mismatch is rejected while equivalent season spellings match`() {
         val seasonMismatch = VodCrossSiteMatcher.match(
             request(season = 2, episode = 1),

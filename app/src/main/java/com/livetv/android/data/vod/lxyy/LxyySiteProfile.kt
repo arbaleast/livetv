@@ -59,6 +59,7 @@ object LxyySiteProfile {
             siteHeaders = apiHeaders,
             followRedirects = false,
             allowedRedirectHosts = emptySet(),
+            siteKey = SITE_KEY,
         )
 
         return VodSiteRequestPolicies(
@@ -66,8 +67,8 @@ object LxyySiteProfile {
             detail = api(VodRequestStage.DETAIL),
             resolve = api(VodRequestStage.RESOLVE),
             playbackPage = api(VodRequestStage.PLAYBACK_PAGE),
-            media = VodRequestPolicy(stage = VodRequestStage.MEDIA),
-            poster = VodRequestPolicy(stage = VodRequestStage.POSTER),
+            media = VodRequestPolicy(stage = VodRequestStage.MEDIA, siteKey = SITE_KEY),
+            poster = VodRequestPolicy(stage = VodRequestStage.POSTER, siteKey = SITE_KEY),
         )
     }
 

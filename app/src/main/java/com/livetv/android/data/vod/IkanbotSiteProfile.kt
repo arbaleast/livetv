@@ -194,11 +194,13 @@ object IkanbotSiteProfile {
             stage = VodRequestStage.CATALOG,
             method = com.livetv.android.domain.vod.VodHttpMethod.GET,
             siteHeaders = siteHeaders,
+            siteKey = SITE_KEY,
         )
         val detail = VodRequestPolicy(
             stage = VodRequestStage.DETAIL,
             method = com.livetv.android.domain.vod.VodHttpMethod.GET,
             siteHeaders = siteHeaders,
+            siteKey = SITE_KEY,
         )
         val resolve = VodRequestPolicy(
             stage = VodRequestStage.RESOLVE,
@@ -206,6 +208,7 @@ object IkanbotSiteProfile {
             siteHeaders = siteHeaders,
             // getResN 响应较大且上游偶发慢响应；10 秒超时会导致详情已出但线路永久失败。
             timeoutMs = RESOLVE_TIMEOUT_MS,
+            siteKey = SITE_KEY,
         )
         return VodSiteRequestPolicies(
             catalog = catalog,
@@ -215,9 +218,10 @@ object IkanbotSiteProfile {
                 stage = VodRequestStage.PLAYBACK_PAGE,
                 method = com.livetv.android.domain.vod.VodHttpMethod.GET,
                 siteHeaders = siteHeaders,
+                siteKey = SITE_KEY,
             ),
-            media = VodRequestPolicy(stage = VodRequestStage.MEDIA),
-            poster = VodRequestPolicy(stage = VodRequestStage.POSTER),
+            media = VodRequestPolicy(stage = VodRequestStage.MEDIA, siteKey = SITE_KEY),
+            poster = VodRequestPolicy(stage = VodRequestStage.POSTER, siteKey = SITE_KEY),
         )
     }
 

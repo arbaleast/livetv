@@ -20,8 +20,23 @@ sealed interface VodSiteError {
     /** 无网络或连接失败，不计入熔断失败率。 */
     data object NetworkUnavailable : VodSiteError
 
-    /** 指定阶段请求超时；单次波动不计入熔断失败率。 */
-    data class Timeout(val stage: VodRequestStage) : VodSiteError
+    /**
+     * 指定阶段请求超时；单次波动不计入熔断失败率。
+     *
+     * [reason] 为可选的中性分类（连接、TLS 握手、读响应、总预算），用于区分超时来源；
+     * 旧调用方只填 [stage] 时保持 null，兼容既有构造与匹配。
+     */
+    data class Timeout(
+        val stage: VodRequestStage,
+        val reason: String? = null,
+    ) : VodSiteError {
+        companion object {
+            const val REASON_CONNECT: String = "connect"
+            const val REASON_TLS_HANDSHAKE: String = "tls_handshake"
+            const val REASON_READ: String = "read"
+            const val REASON_TOTAL: String = "total"
+        }
+    }
 
     /** 指定阶段返回非 2xx。 */
     data class HttpStatus(val code: Int, val stage: VodRequestStage) : VodSiteError

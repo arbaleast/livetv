@@ -46,6 +46,8 @@ data class VodRequestPolicy(
     val allowedRedirectHosts: Set<String> = emptySet(),
     val timeoutMs: Int = DEFAULT_TIMEOUT_MS,
     val maxResponseBytes: Long = DEFAULT_MAX_RESPONSE_BYTES,
+    /** 可选站点标识，仅用于脱敏诊断；为空时诊断侧回退 hostClass。 */
+    val siteKey: String? = null,
 ) {
     init {
         require(timeoutMs > 0) { "timeoutMs must be positive" }

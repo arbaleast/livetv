@@ -2,11 +2,13 @@ package com.livetv.android.data.vod
 
 import com.livetv.android.domain.vod.VodAsyncSourcesState
 import com.livetv.android.domain.vod.VodCatalogLoader
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
+import com.livetv.android.domain.vod.VodPreparationToken
 import com.livetv.android.domain.vod.VodSearchPageResult
 import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSourceAvailability
@@ -814,5 +816,125 @@ class VodWorkCandidateResolverTest {
         assertEquals("timed-out in-flight entry must not be reused", 2, gated.searchCalls.get())
         release.countDown()
         assertTrue(secondDone.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `cancelling one waiter keeps shared in-flight query alive for other waiter`() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gated = GatedCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-shared", "共享反查剧", 2024)),
+            detailByWorkId = mapOf("ik-shared" to detailWithGroup("ikanbot", "ik-shared", "s1", "优选线路", 1)),
+            searchStarted = started,
+            searchRelease = release,
+        )
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot"),
+            catalogLoaderProvider = { if (it == "ikanbot") gated else null },
+        )
+        val request = VodWorkLookupRequest(
+            titleZh = "共享反查剧",
+            year = 2024,
+            mediaType = "tv",
+            seasonNumber = 1,
+            episodeNumber = 1,
+        )
+        val firstToken = VodPreparationToken()
+        val secondToken = VodPreparationToken()
+        val secondDone = CountDownLatch(1)
+        val secondSummary = AtomicReference<com.livetv.android.domain.vod.VodWorkLookupSummary>()
+
+        VodControlCancellation.withScope(VodControlCancellation.Scope(token = firstToken)) {
+            resolver.resolveProgressive(
+                request = request,
+                onCandidateReady = { _, _ -> },
+                onAllCompleted = { error("cancelled waiter must not report completion") },
+            )
+        }
+        VodControlCancellation.withScope(VodControlCancellation.Scope(token = secondToken)) {
+            resolver.resolveProgressive(
+                request = request,
+                onCandidateReady = { _, _ -> },
+                onAllCompleted = {
+                    secondSummary.set(it)
+                    secondDone.countDown()
+                },
+            )
+        }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+
+        firstToken.cancel()
+        release.countDown()
+
+        assertTrue(secondDone.await(2, TimeUnit.SECONDS))
+        assertEquals(1, gated.searchCalls.get())
+        assertEquals(setOf("ikanbot"), secondSummary.get().completedSites)
+        assertTrue(secondSummary.get().isComplete)
+    }
+
+    @Test
+    fun `cancelling the last waiter interrupts site execution and evicts in-flight query`() {
+        val started = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val searchCalls = AtomicInteger(0)
+        val loader = object : VodCatalogLoader {
+            override fun loadPage(categoryId: String, page: Int): VodPageResult =
+                VodPageResult.PageError(page, VodLoadError.UPSTREAM)
+
+            override fun loadDetail(workId: String, detailPageUrl: String): VodDetailResult =
+                VodDetailResult.Success(detailWithGroup("ikanbot", workId, "s1", "优选线路", 1))
+
+            override fun searchPage(query: String, page: Int): VodSearchPageResult {
+                if (searchCalls.incrementAndGet() == 1) {
+                    started.countDown()
+                    try {
+                        Thread.sleep(30_000)
+                    } catch (e: InterruptedException) {
+                        interrupted.countDown()
+                        throw e
+                    }
+                }
+                return VodSearchPageResult.Success(
+                    page = page,
+                    works = listOf(work("ikanbot", "ik-last", "取消共享剧", 2024)),
+                    hasMore = false,
+                    totalCount = 1,
+                )
+            }
+        }
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot"),
+            catalogLoaderProvider = { if (it == "ikanbot") loader else null },
+        )
+        val request = VodWorkLookupRequest(
+            titleZh = "取消共享剧",
+            year = 2024,
+            mediaType = "tv",
+            seasonNumber = 1,
+            episodeNumber = 1,
+        )
+        val token = VodPreparationToken()
+        val cancellations = AtomicInteger(0)
+
+        VodControlCancellation.withScope(VodControlCancellation.Scope(token = token)) {
+            resolver.resolveProgressive(
+                request = request,
+                onCandidateReady = { _, _ -> },
+                onAllCompleted = { cancellations.incrementAndGet() },
+            )
+        }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        token.cancel()
+        assertTrue("last waiter cancellation must interrupt site execution", interrupted.await(2, TimeUnit.SECONDS))
+
+        val secondDone = CountDownLatch(1)
+        resolver.resolveProgressive(
+            request = request,
+            onCandidateReady = { _, _ -> },
+            onAllCompleted = { secondDone.countDown() },
+        )
+        assertTrue(secondDone.await(2, TimeUnit.SECONDS))
+        assertEquals(2, searchCalls.get())
+        assertEquals(0, cancellations.get())
     }
 }

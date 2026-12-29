@@ -1,6 +1,7 @@
 package com.livetv.android.data.vod
 
 import com.livetv.android.domain.vod.VodAsyncSourcesState
+import com.livetv.android.domain.vod.VodCancellationHandle
 import com.livetv.android.domain.vod.VodCatalogLoader
 import com.livetv.android.domain.vod.VodCrossSiteCandidate
 import com.livetv.android.domain.vod.VodCrossSiteMatcher
@@ -23,11 +24,16 @@ import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.VodWorkLookupSummary
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** L3 后台按需反查站点的输入请求（纯逻辑元数据，不含流地址或凭据）。 */
@@ -118,14 +124,30 @@ class VodWorkCandidateResolver(
         val savedAtMs: Long,
     )
 
-    private class InFlightSeasonQuery {
+    private class InFlightSeasonQuery(
+        val cacheKey: SeasonCacheKey,
+        trace: VodTraceContext?,
+    ) {
         val lock = Any()
         val future: CompletableFuture<SeasonQueryOutcome> = CompletableFuture()
+        val controlToken = VodPreparationToken()
+        val controlScope = VodControlCancellation.Scope(token = controlToken, trace = trace)
+        val waiters = ArrayList<SeasonQueryWaiter>()
+        val siteFutures = CopyOnWriteArrayList<Future<*>>()
         val listeners = CopyOnWriteArrayList<(SeasonProgressSnapshot) -> Unit>()
         val subscribers = CopyOnWriteArrayList<CandidateSubscriber>()
         val siteResults = ArrayList<SiteQueryResult>()
         @Volatile
         var latestSnapshot: SeasonProgressSnapshot? = null
+        @Volatile
+        var finished: Boolean = false
+        @Volatile
+        var cancelled: Boolean = false
+    }
+
+    private class SeasonQueryWaiter {
+        val completion: CompletableFuture<SeasonQueryOutcome> = CompletableFuture()
+        val detachOnce = AtomicBoolean(false)
     }
 
     private class CandidateSubscriber(
@@ -342,6 +364,80 @@ class VodWorkCandidateResolver(
     }
 
     /**
+     * 为单个等待方登记共享查询。等待方取消只清理自己；无等待方时才取消底层查询。
+     */
+    private fun attachWaiter(
+        query: InFlightSeasonQuery,
+        callerToken: VodCancellationHandle?,
+    ): SeasonQueryWaiter {
+        val waiter = SeasonQueryWaiter()
+        val attached = synchronized(query.lock) {
+            if (query.finished || query.cancelled) {
+                false
+            } else {
+                query.waiters += waiter
+                true
+            }
+        }
+        if (!attached) {
+            query.future.whenComplete { outcome, error ->
+                if (error != null) {
+                    waiter.completion.completeExceptionally(error)
+                } else if (outcome != null) {
+                    waiter.completion.complete(outcome)
+                }
+            }
+        }
+        callerToken?.registerClose { detachWaiter(query, waiter) }
+        return waiter
+    }
+
+    private fun detachWaiter(query: InFlightSeasonQuery, waiter: SeasonQueryWaiter) {
+        if (!waiter.detachOnce.compareAndSet(false, true)) return
+        var cancelNow = false
+        synchronized(query.lock) {
+            query.waiters.remove(waiter)
+            if (!query.finished && !query.cancelled && query.waiters.isEmpty()) {
+                query.cancelled = true
+                query.finished = true
+                cancelNow = true
+            }
+        }
+        waiter.completion.completeExceptionally(CancellationException("waiter_cancelled"))
+        if (cancelNow) cancelQueryResources(query)
+    }
+
+    private fun cancelQueryResources(query: InFlightSeasonQuery) {
+        query.controlToken.cancel()
+        query.siteFutures.forEach { runCatching { it.cancel(true) } }
+        inFlightQueries.remove(query.cacheKey, query)
+        query.future.completeExceptionally(CancellationException("in_flight_cancelled"))
+    }
+
+    private fun completeSeasonQuery(
+        query: InFlightSeasonQuery,
+        outcome: SeasonQueryOutcome,
+        cacheable: Boolean,
+    ) {
+        val waiters: List<SeasonQueryWaiter>
+        synchronized(query.lock) {
+            if (query.finished) return
+            query.finished = true
+            waiters = query.waiters.toList()
+            query.waiters.clear()
+        }
+        try {
+            if (cacheable && !query.cancelled && inFlightQueries[query.cacheKey] === query) {
+                seasonCache[query.cacheKey] = SeasonCacheEntry(outcome, clockMs())
+            }
+        } finally {
+            inFlightQueries.remove(query.cacheKey, query)
+            waiters.forEach { it.completion.complete(outcome) }
+            query.future.complete(outcome)
+        }
+    }
+
+    /**
      * L2 独立整季播放源存在性检查入口（三源并行 + 部分成功优先 + 与 L3 共享在途查询与缓存）。
      *
      * - 复用按作品反查，禁止逐集独立发网；
@@ -388,6 +484,19 @@ class VodWorkCandidateResolver(
             return emptyResult
         }
 
+        val callerToken = VodControlCancellation.current()?.token
+        if (callerToken?.isCancelled == true) {
+            val cancelledResult = VodSeasonAvailabilityResult(
+                seasonNumber = seasonNum,
+                episodeStatuses = expectedEps.associateWith { VodEpisodeSourceStatus.UNKNOWN },
+                completedSites = emptySet(),
+                failedSites = emptySet(),
+                isComplete = false,
+            )
+            if (!isCancelled()) onProgress?.invoke(cancelledResult)
+            return cancelledResult
+        }
+
         val mediaType = parseMediaType(request.mediaType)
         val inFlight = getOrStartSeasonQuery(
             cacheKey = cacheKey,
@@ -403,6 +512,7 @@ class VodWorkCandidateResolver(
             forceRefresh = request.forceRefresh,
             trace = VodControlCancellation.currentTrace(),
         )
+        val waiter = attachWaiter(inFlight, callerToken)
 
         val listener: (SeasonProgressSnapshot) -> Unit = { snap ->
             if (!isCancelled() && onProgress != null) {
@@ -414,16 +524,43 @@ class VodWorkCandidateResolver(
             inFlight.latestSnapshot?.let(listener)
         }
 
-        val outcome = try {
-            inFlight.future.get()
+        var outcome: SeasonQueryOutcome? = null
+        var waiterTerminated = false
+        try {
+            while (!waiterTerminated) {
+                if (isCancelled() || callerToken?.isCancelled == true) break
+                try {
+                    outcome = waiter.completion.get(INSPECT_WAIT_POLL_MS, TimeUnit.MILLISECONDS)
+                    break
+                } catch (_: TimeoutException) {
+                    continue
+                } catch (_: CancellationException) {
+                    waiterTerminated = true
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    waiterTerminated = true
+                }
+            }
         } finally {
             if (onProgress != null) {
                 inFlight.listeners -= listener
             }
+            detachWaiter(inFlight, waiter)
         }
 
-        val finalResult = buildAvailabilityResult(outcome.snapshot, seasonNum, expectedEps, isFinal = true)
-        if (!isCancelled()) {
+        val finalResult = if (outcome != null) {
+            buildAvailabilityResult(outcome.snapshot, seasonNum, expectedEps, isFinal = true)
+        } else {
+            val partial = inFlight.latestSnapshot ?: SeasonProgressSnapshot(
+                availableEpisodes = emptySet(),
+                completedSites = emptySet(),
+                failedSites = emptySet(),
+                hasUnmappedSourceEntries = false,
+                isComplete = false,
+            )
+            buildAvailabilityResult(partial, seasonNum, expectedEps, isFinal = false)
+        }
+        if (!isCancelled() && callerToken?.isCancelled != true) {
             onProgress?.invoke(finalResult)
         }
         return finalResult
@@ -446,7 +583,7 @@ class VodWorkCandidateResolver(
         if (!forceRefresh) {
             inFlightQueries[cacheKey]?.let { return it }
         }
-        val created = InFlightSeasonQuery()
+        val created = InFlightSeasonQuery(cacheKey, trace)
         val existing = if (forceRefresh) {
             inFlightQueries[cacheKey] = created
             null
@@ -469,8 +606,7 @@ class VodWorkCandidateResolver(
                     isComplete = false,
                 ),
             )
-            inFlightQueries.remove(cacheKey, created)
-            created.future.complete(emptyOutcome)
+            completeSeasonQuery(created, emptyOutcome, cacheable = false)
             return created
         }
 
@@ -483,12 +619,12 @@ class VodWorkCandidateResolver(
         var remaining = applicableSites.size
 
         for ((siteIdx, siteKey, loader) in applicableSites) {
-            val scope = VodControlCancellation.current()
-            siteExecutor.execute {
+            val scope = created.controlScope
+            val siteFuture: Future<*> = siteExecutor.submit(Runnable {
                 VodControlCancellation.withScope(scope) {
                     val siteStartedMs = clockMs()
-                    var cancelled = scope?.isCancelled == true
-                    val siteResult = if (cancelled) {
+                    var siteCancelled = scope.isCancelled == true
+                    val siteResult = if (siteCancelled) {
                         null
                     } else {
                         try {
@@ -508,19 +644,17 @@ class VodWorkCandidateResolver(
                             )
                         } catch (e: InterruptedException) {
                             Thread.currentThread().interrupt()
-                            cancelled = true
+                            siteCancelled = true
                             null
                         } catch (_: java.util.concurrent.CancellationException) {
-                            cancelled = true
+                            siteCancelled = true
                             null
                         } catch (_: Throwable) {
                             SiteQueryResult(siteKey = siteKey, succeeded = false, droppedReason = "exception")
                         }
                     }
-                    if (!cancelled && scope?.isCancelled == true) {
-                        cancelled = true
-                    }
-                    if (!cancelled && siteResult != null) {
+                    if (created.cancelled || scope.isCancelled) return@withScope
+                    if (!siteCancelled && siteResult != null) {
                         VodTraceRecorder.record(
                             stage = VodTraceStage.B,
                             siteKey = siteKey,
@@ -537,7 +671,8 @@ class VodWorkCandidateResolver(
                     var finalOutcome: SeasonQueryOutcome? = null
 
                     synchronized(lock) {
-                        if (!cancelled && siteResult != null) {
+                        if (created.cancelled) return@withScope
+                        if (!siteCancelled && siteResult != null) {
                             if (siteResult.succeeded) {
                                 completedSites += siteResult.siteKey
                                 availableEpisodes.addAll(siteResult.availableEpisodes)
@@ -553,6 +688,7 @@ class VodWorkCandidateResolver(
                         }
                         remaining -= 1
                     }
+                    if (created.cancelled) return@withScope
                     val isComplete = remaining == 0 && failedSites.isEmpty()
                     val snapshot = SeasonProgressSnapshot(
                         availableEpisodes = availableEpisodes.toSet(),
@@ -577,24 +713,22 @@ class VodWorkCandidateResolver(
                     }
 
                 progressToEmit?.let { snap ->
+                    if (created.cancelled) return@withScope
                     for (listener in created.listeners) {
                         runCatching { listener(snap) }
                     }
                 }
                 finalOutcome?.let { outcome ->
-                    try {
-                        if ((outcome.snapshot.isComplete || outcome.snapshot.availableEpisodes.isNotEmpty()) &&
-                            inFlightQueries[cacheKey] === created
-                        ) {
-                            seasonCache[cacheKey] = SeasonCacheEntry(outcome, clockMs())
-                        }
-                    } finally {
-                        inFlightQueries.remove(cacheKey, created)
-                        created.future.complete(outcome)
-                    }
+                    completeSeasonQuery(
+                        query = created,
+                        outcome = outcome,
+                        cacheable = outcome.snapshot.isComplete || outcome.snapshot.availableEpisodes.isNotEmpty(),
+                    )
                 }
                 }
-            }
+            })
+            created.siteFutures += siteFuture
+            if (created.cancelled) siteFuture.cancel(true)
         }
         return created
     }
@@ -871,8 +1005,15 @@ class VodWorkCandidateResolver(
             seasonCache.remove(cacheKey)
         }
 
-        val outcome = try {
-            (if (request.forceRefresh) null else getCachedOutcome(cacheKey)) ?: getOrStartSeasonQuery(
+        val callerToken = VodControlCancellation.current()?.token
+        if (callerToken?.isCancelled == true) {
+            return VodWorkLookupResult.Failed(LOOKUP_FAILED_REASON)
+        }
+        val cached = if (request.forceRefresh) null else getCachedOutcome(cacheKey)
+        val outcome = if (cached != null) {
+            cached
+        } else {
+            val inFlight = getOrStartSeasonQuery(
                 cacheKey = cacheKey,
                 primaryTitle = request.titleZh.trim().ifEmpty { request.originalTitle?.trim().orEmpty() },
                 queries = queries,
@@ -884,9 +1025,20 @@ class VodWorkCandidateResolver(
                 seasonNumber = seasonNum,
                 expectedTitleByNumber = emptyMap(),
                 forceRefresh = request.forceRefresh,
-            ).future.get(stageBTimeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-        } catch (_: java.util.concurrent.TimeoutException) {
-            return VodWorkLookupResult.Failed(LOOKUP_TIMEOUT_REASON)
+            )
+            val waiter = attachWaiter(inFlight, callerToken)
+            try {
+                waiter.completion.get(stageBTimeoutMs, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                return VodWorkLookupResult.Failed(LOOKUP_TIMEOUT_REASON)
+            } catch (_: CancellationException) {
+                return VodWorkLookupResult.Failed(LOOKUP_FAILED_REASON)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
+            } finally {
+                detachWaiter(inFlight, waiter)
+            }
         }
 
         val index = outcome.playableIndex
@@ -1029,6 +1181,9 @@ class VodWorkCandidateResolver(
             cacheHit = cacheHit,
         )
 
+        val callerToken = VodControlCancellation.current()?.token
+        if (callerToken?.isCancelled == true) return
+
         if (!request.forceRefresh) {
             getCachedOutcome(cacheKey)?.let { cached ->
                 val cachedCandidates = candidatesForIndex(cached.playableIndex, targetKey, fallbackKey)
@@ -1089,6 +1244,8 @@ class VodWorkCandidateResolver(
             forceRefresh = request.forceRefresh,
             trace = trace,
         )
+        val waiter = attachWaiter(inFlight, callerToken)
+        if (callerToken?.isCancelled == true) return
         // 必须先挂候选订阅（含已完成站点回放），再挂完成监听：保证候选回调总在 onAllCompleted 之前。
         attachSubscriber(
             inFlight,
@@ -1101,9 +1258,9 @@ class VodWorkCandidateResolver(
             {
                 val (snap, siteResultsSnapshot) = synchronized(inFlight.lock) {
                     if (!completedOnce.compareAndSet(false, true)) return@schedule
-                    inFlightQueries.remove(cacheKey, inFlight)
                     inFlight.latestSnapshot to ArrayList(inFlight.siteResults)
                 }
+                detachWaiter(inFlight, waiter)
                 val completedSites = snap?.completedSites.orEmpty()
                 val fallbackSummary = VodWorkLookupSummary(
                     candidates = emptyList(),
@@ -1133,9 +1290,13 @@ class VodWorkCandidateResolver(
         inFlight.future.whenComplete { outcome, error ->
             if (!completedOnce.compareAndSet(false, true)) return@whenComplete
             timeoutTask.cancel(false)
+            detachWaiter(inFlight, waiter)
+            if (callerToken?.isCancelled == true) return@whenComplete
             if (outcome != null) {
                 val candidates = candidatesForIndex(outcome.playableIndex, targetKey, fallbackKey)
                 runCatching { onAllCompleted(summaryFor(outcome, candidates, cacheHit = false)) }
+            } else if (error is CancellationException) {
+                return@whenComplete
             } else {
                 val emptyIndex = VodEpisodePlayableIndex.build(emptyList(), sitePriority)
                 runCatching {
@@ -1165,6 +1326,7 @@ class VodWorkCandidateResolver(
         const val LOOKUP_TIMEOUT_REASON: String = "播放源检索超时，请稍后重试"
         const val DEFAULT_SEASON_CACHE_TTL_MS: Long = 300_000L
         const val DEFAULT_STAGE_B_TIMEOUT_MS: Long = 20_000L
+        private const val INSPECT_WAIT_POLL_MS: Long = 25L
 
         /** 将底层站点与线路名归一为面向用户的脱敏可读展示名（绝不透出 siteKey/tmdb/URL）。 */
         fun readableSourceDisplayName(siteKey: String, rawGroupName: String?): String {

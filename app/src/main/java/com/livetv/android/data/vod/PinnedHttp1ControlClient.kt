@@ -216,12 +216,18 @@ class PinnedHttp1ControlClient(
             durationMs = (clockMs() - attemptStartMs).coerceAtLeast(0L),
             sessionId = cancelScope?.trace?.sessionId,
             generation = cancelScope?.trace?.generation,
+            siteKey = policy.siteKey,
         )
 
+        if (Thread.currentThread().isInterrupted) {
+            return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+        }
         if (cancelScope?.isCancelled == true) {
             return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
         }
-        if (maxTransientRetries > 0 && policy.method == VodHttpMethod.GET && shouldRetryTransient(result)) {
+        if (maxTransientRetries > 0 && policy.method == VodHttpMethod.GET &&
+            shouldRetryTransient(result) && !Thread.currentThread().isInterrupted
+        ) {
             val elapsedMs = (clockMs() - startedMs).coerceAtLeast(0L)
             val remainingBudgetMs = totalBudgetMs - elapsedMs
             if (remainingBudgetMs >= MIN_RETRY_BUDGET_MS && cancelScope?.isCancelled != true) {
@@ -264,10 +270,15 @@ class PinnedHttp1ControlClient(
                     durationMs = (clockMs() - attemptStartMs).coerceAtLeast(0L),
                     sessionId = cancelScope?.trace?.sessionId,
                     generation = cancelScope?.trace?.generation,
+                    siteKey = policy.siteKey,
                 )
             }
         }
-        return result
+        return if (Thread.currentThread().isInterrupted) {
+            ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
+        } else {
+            result
+        }
     }
 
     private fun shouldRetryTransient(result: ControlHttpResult): Boolean {
@@ -275,7 +286,6 @@ class PinnedHttp1ControlClient(
         return when (val err = failure.error) {
             is VodSiteError.Timeout -> true
             is VodSiteError.NetworkUnavailable -> true
-            is VodSiteError.TlsOrSafetyReject -> err.reason == "tls handshake failed"
             else -> false
         }
     }
@@ -293,9 +303,14 @@ class PinnedHttp1ControlClient(
         durationMs: Long,
         sessionId: String? = null,
         generation: Int? = null,
+        siteKey: String? = null,
     ) {
         val origHost = runCatching { URI(initialUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
         val hostClass = classifyHost(origHost)
+        val effectiveSiteKey = siteKey
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && '\n' !in it && '\r' !in it }
+            ?: hostClass
         val httpCode: String
         val errorClass: String
         val redirect: String
@@ -324,7 +339,8 @@ class PinnedHttp1ControlClient(
                 redirect = "none"
             }
         }
-        val line = "sid=${sessionId ?: "-"} gen=${generation ?: 0} stage=${stage.name} hostClass=$hostClass httpCode=$httpCode " +
+        val line = "sid=${sessionId ?: "-"} gen=${generation ?: 0} stage=${stage.name} " +
+            "siteKey=$effectiveSiteKey hostClass=$hostClass httpCode=$httpCode " +
             "errorClass=$errorClass ipFamily=$ipFamily dnsV4=$dnsV4 dnsV6=$dnsV6 " +
             "ipTier=$ipTier cooledCount=$cooledCount attempt=$attempt durationMs=$durationMs redirect=$redirect"
         runCatching { android.util.Log.i("LTV.NetDiag", line) }
@@ -358,6 +374,7 @@ class PinnedHttp1ControlClient(
             redirect = redirect,
             sessionId = sessionId,
             generation = generation,
+            siteKey = effectiveSiteKey,
         )
     }
 
@@ -365,6 +382,9 @@ class PinnedHttp1ControlClient(
         host.contains("ikanbot") -> "ikanbot"
         host.contains("ncat22") -> "ncat22"
         host.contains("xingfan") -> "xingfan"
+        host.contains("xifanys") -> "xifang"
+        host.contains("jisuzhuiju") -> "jisuzhuiju"
+        host.contains("lxyy") -> "lxyy"
         host.contains("themoviedb") -> "tmdb_api"
         host.contains("tmdb") -> "tmdb_proxy"
         host.isBlank() -> "unknown"
@@ -408,7 +428,9 @@ class PinnedHttp1ControlClient(
             val connectRemaining = try {
                 deadline.remainingMs()
             } catch (_: DeadlineExceededException) {
-                return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
+                return ControlHttpResult.Failure(
+                    VodSiteError.Timeout(stage, VodSiteError.Timeout.REASON_TOTAL),
+                )
             }
             val openResult = try {
                 val bareHost = host.removePrefix("[").removeSuffix("]")
@@ -416,7 +438,9 @@ class PinnedHttp1ControlClient(
                 attemptOpener?.invoke(bareHost, port, timeoutArg, attempt)
                     ?: opener.open(bareHost, port, timeoutArg)
             } catch (_: SocketTimeoutException) {
-                return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
+                return ControlHttpResult.Failure(
+                    VodSiteError.Timeout(stage, VodSiteError.Timeout.REASON_CONNECT),
+                )
             } catch (e: InterruptedIOException) {
                 if (e !is SocketTimeoutException) Thread.currentThread().interrupt()
                 return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
@@ -524,14 +548,18 @@ class PinnedHttp1ControlClient(
                 )
             } catch (e: DeadlineExceededException) {
                 connection.onResponseTransientFailure()
-                return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
+                return ControlHttpResult.Failure(
+                    VodSiteError.Timeout(stage, VodSiteError.Timeout.REASON_TOTAL),
+                )
             } catch (e: ResponseLimitExceededException) {
                 return ControlHttpResult.Failure(VodSiteError.ContractMismatch(stage, "maxResponseBytes"))
             } catch (e: ControlFramingException) {
                 return ControlHttpResult.Failure(VodSiteError.ContractMismatch(stage, e.field))
             } catch (_: SocketTimeoutException) {
                 connection.onResponseTransientFailure()
-                return ControlHttpResult.Failure(VodSiteError.Timeout(stage))
+                return ControlHttpResult.Failure(
+                    VodSiteError.Timeout(stage, VodSiteError.Timeout.REASON_READ),
+                )
             } catch (_: InterruptedIOException) {
                 return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
             } catch (_: IOException) {
@@ -547,9 +575,13 @@ class PinnedHttp1ControlClient(
         stage: VodRequestStage,
         deadline: Deadline,
     ): VodSiteError = when (error) {
-        is VodSiteError.Timeout -> VodSiteError.Timeout(stage)
+        is VodSiteError.Timeout -> VodSiteError.Timeout(stage, error.reason)
         VodSiteError.NetworkUnavailable -> {
-            if (deadline.isExpired()) VodSiteError.Timeout(stage) else VodSiteError.NetworkUnavailable
+            if (deadline.isExpired()) {
+                VodSiteError.Timeout(stage, VodSiteError.Timeout.REASON_TOTAL)
+            } else {
+                VodSiteError.NetworkUnavailable
+            }
         }
         else -> error
     }

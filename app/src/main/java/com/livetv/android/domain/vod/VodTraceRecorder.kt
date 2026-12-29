@@ -142,12 +142,13 @@ private var activeSessionId: String? = null
         redirect: String,
         generation: Int? = null,
         sessionId: String? = null,
+        siteKey: String? = null,
     ) {
         record(
             stage = stage,
             sessionId = sessionId,
             generation = generation,
-            siteKey = hostClass,
+            siteKey = siteKey ?: hostClass,
             hostClass = hostClass,
             ipFamily = ipFamily,
             dnsV4 = dnsV4,

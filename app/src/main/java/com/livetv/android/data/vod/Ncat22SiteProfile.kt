@@ -218,6 +218,7 @@ object Ncat22SiteProfile {
             method = VodHttpMethod.GET,
             siteHeaders = siteHeaders,
             followRedirects = true,
+            siteKey = SITE_KEY,
         )
 
         return VodSiteRequestPolicies(
@@ -225,8 +226,8 @@ object Ncat22SiteProfile {
             detail = control(VodRequestStage.DETAIL),
             resolve = control(VodRequestStage.RESOLVE),
             playbackPage = control(VodRequestStage.PLAYBACK_PAGE),
-            media = VodRequestPolicy(stage = VodRequestStage.MEDIA),
-            poster = VodRequestPolicy(stage = VodRequestStage.POSTER),
+            media = VodRequestPolicy(stage = VodRequestStage.MEDIA, siteKey = SITE_KEY),
+            poster = VodRequestPolicy(stage = VodRequestStage.POSTER, siteKey = SITE_KEY),
         )
     }
 

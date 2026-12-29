@@ -6,6 +6,7 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.Locale
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
@@ -268,6 +269,13 @@ class DnsPinnedSocketConnector(
             val connected = try {
                 cancelScope?.token?.registerClose { connectedSocket?.let { closeQuietly(it) } }
                 rawSocketFactory(address, port, perAttemptTimeoutMs)
+            } catch (_: SocketTimeoutException) {
+                cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                lastError = VodSiteError.Timeout(
+                    stage = VodRequestStage.CATALOG,
+                    reason = VodSiteError.Timeout.REASON_CONNECT,
+                )
+                continue
             } catch (_: Exception) {
                 cooldownStore.markBad(normalizedHost, port, canonicalIp)
                 lastError = VodSiteError.NetworkUnavailable
@@ -292,6 +300,15 @@ class DnsPinnedSocketConnector(
                 params.endpointIdentificationAlgorithm = "HTTPS"
                 ssl.sslParameters = params
                 ssl.startHandshake()
+            } catch (_: SocketTimeoutException) {
+                closeQuietly(ssl)
+                closeQuietly(connected)
+                cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                lastError = VodSiteError.Timeout(
+                    stage = VodRequestStage.CATALOG,
+                    reason = VodSiteError.Timeout.REASON_TLS_HANDSHAKE,
+                )
+                continue
             } catch (_: Exception) {
                 closeQuietly(ssl)
                 closeQuietly(connected)

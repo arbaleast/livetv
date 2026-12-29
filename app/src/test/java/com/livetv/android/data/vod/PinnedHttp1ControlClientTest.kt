@@ -4,6 +4,8 @@ import com.livetv.android.domain.vod.VodHttpMethod
 import com.livetv.android.domain.vod.VodRequestPolicy
 import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodSiteEndpointConfig
+import com.livetv.android.domain.vod.VodTraceRecorder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -468,7 +470,7 @@ class PinnedHttp1ControlClientTest {
             endpoint = IkanbotSiteProfile.ENDPOINT,
         )
         assertEquals(
-            VodSiteError.Timeout(VodRequestStage.CATALOG),
+            VodSiteError.Timeout(VodRequestStage.CATALOG, VodSiteError.Timeout.REASON_READ),
             (socketResult as ControlHttpResult.Failure).error,
         )
 
@@ -497,7 +499,7 @@ class PinnedHttp1ControlClientTest {
             endpoint = IkanbotSiteProfile.ENDPOINT,
         )
         assertEquals(
-            VodSiteError.Timeout(VodRequestStage.CATALOG),
+            VodSiteError.Timeout(VodRequestStage.CATALOG, VodSiteError.Timeout.REASON_TOTAL),
             (deadlineResult as ControlHttpResult.Failure).error,
         )
     }
@@ -536,9 +538,11 @@ class PinnedHttp1ControlClientTest {
     }
 
     @Test
-    fun idempotentGetRetriesOnceOnTransientTlsHandshakeFailure() {
+    fun idempotentGetRetriesOnceOnTlsHandshakeTimeout() {
         val server = FakePinnedServer()
-        server.enqueueError(VodSiteError.TlsOrSafetyReject("tls handshake failed"))
+        server.enqueueError(
+            VodSiteError.Timeout(VodRequestStage.CATALOG, VodSiteError.Timeout.REASON_TLS_HANDSHAKE),
+        )
         server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8)))
         val client = PinnedHttp1ControlClient(opener = server, maxTransientRetries = 1)
 
@@ -551,6 +555,117 @@ class PinnedHttp1ControlClientTest {
         assertTrue(result is ControlHttpResult.Success)
         assertEquals("ok", (result as ControlHttpResult.Success).response.body)
         assertEquals(2, server.openCalls)
+    }
+
+    @Test
+    fun idempotentGetDoesNotRetryOnTlsHandshakeReject() {
+        val server = FakePinnedServer()
+        server.enqueueError(VodSiteError.TlsOrSafetyReject("tls handshake failed"))
+        val client = PinnedHttp1ControlClient(opener = server, maxTransientRetries = 1)
+
+        val result = client.get(
+            url = "https://www2.ikanbot.com/tls-reject",
+            policy = policy(method = VodHttpMethod.GET, timeoutMs = 6_000),
+            endpoint = IkanbotSiteProfile.ENDPOINT,
+        )
+
+        assertTrue(result is ControlHttpResult.Failure)
+        assertEquals(
+            VodSiteError.TlsOrSafetyReject("tls handshake failed"),
+            (result as ControlHttpResult.Failure).error,
+        )
+        assertEquals(1, server.openCalls)
+    }
+
+    @Test
+    fun interruptedRequestDoesNotRetryOrReportSuccess() {
+        val server = FakePinnedServer()
+        server.enqueueError(
+            VodSiteError.Timeout(VodRequestStage.CATALOG, VodSiteError.Timeout.REASON_TLS_HANDSHAKE),
+        )
+        server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8)))
+        val client = PinnedHttp1ControlClient(opener = server, maxTransientRetries = 1)
+
+        Thread.currentThread().interrupt()
+        try {
+            val result = client.get(
+                url = "https://www2.ikanbot.com/interrupted",
+                policy = policy(method = VodHttpMethod.GET, timeoutMs = 6_000),
+                endpoint = IkanbotSiteProfile.ENDPOINT,
+            )
+            assertTrue(result is ControlHttpResult.Failure)
+            assertEquals(VodSiteError.NetworkUnavailable, (result as ControlHttpResult.Failure).error)
+            assertEquals(1, server.openCalls)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun netDiagUsesExplicitSiteKeyAndExpandedHostClasses() {
+        VodTraceRecorder.clear()
+        try {
+            VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+            val server = FakePinnedServer()
+            repeat(5) { server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8))) }
+            val client = PinnedHttp1ControlClient(server, clockMs = { 0L })
+            val endpoint = VodSiteEndpointConfig(baseUrl = "https://tv.lxyy.club")
+
+            client.get(
+                url = "https://www.xifanys.com/api/a",
+                policy = policy(siteHeaders = emptyMap()),
+                endpoint = endpoint,
+            )
+            client.get(
+                url = "https://www.jisuzhuiju.com/api/a",
+                policy = policy(siteHeaders = emptyMap()),
+                endpoint = endpoint,
+            )
+            client.get(
+                url = "https://tv.lxyy.club/api/a",
+                policy = policy(siteHeaders = emptyMap()),
+                endpoint = endpoint,
+            )
+            client.get(
+                url = "https://www.xifanys.com/api/a",
+                policy = policy(siteHeaders = emptyMap(), siteKey = "xifang"),
+                endpoint = endpoint,
+            )
+            val mixedCase = client.get(
+                url = "https://www.XIFANYS.com/api/a",
+                policy = policy(siteHeaders = emptyMap()),
+                endpoint = endpoint,
+            )
+            assertTrue(mixedCase is ControlHttpResult.Success)
+
+            val events = VodTraceRecorder.snapshot().single().events
+            assertEquals(
+                listOf("xifang", "jisuzhuiju", "lxyy", "xifang", "xifang"),
+                events.map { it.siteKey },
+            )
+            assertEquals(
+                listOf("xifang", "jisuzhuiju", "lxyy", "xifang", "xifang"),
+                events.map { it.hostClass },
+            )
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun explicitSiteKeyDoesNotBypassHttpsRequirement() {
+        val server = FakePinnedServer()
+        val client = PinnedHttp1ControlClient(server, clockMs = { 0L })
+
+        val result = client.get(
+            url = "http://www.xifanys.com/api/a",
+            policy = policy(siteHeaders = mapOf("X-Site" to "secret"), siteKey = "xifang"),
+            endpoint = VodSiteEndpointConfig(baseUrl = "https://www.xifanys.com"),
+        )
+
+        assertTrue(result is ControlHttpResult.Failure)
+        assertTrue((result as ControlHttpResult.Failure).error is VodSiteError.TlsOrSafetyReject)
+        assertEquals(0, server.openCalls)
     }
 
     @Test
@@ -650,6 +765,7 @@ class PinnedHttp1ControlClientTest {
         siteHeaders: Map<String, String> = mapOf("User-Agent" to "ikanbot-test"),
         timeoutMs: Int = 5_000,
         maxResponseBytes: Long = 1_024L * 1_024L,
+        siteKey: String? = null,
     ): VodRequestPolicy = VodRequestPolicy(
         stage = stage,
         method = method,
@@ -657,6 +773,7 @@ class PinnedHttp1ControlClientTest {
         followRedirects = followRedirects,
         timeoutMs = timeoutMs,
         maxResponseBytes = maxResponseBytes,
+        siteKey = siteKey,
     )
 }
 

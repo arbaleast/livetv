@@ -89,6 +89,7 @@ object JisuzhuijuSiteProfile {
                 siteHeaders = headers,
                 followRedirects = false,
                 allowedRedirectHosts = emptySet(),
+                siteKey = SITE_KEY,
             )
 
         return VodSiteRequestPolicies(
@@ -96,8 +97,8 @@ object JisuzhuijuSiteProfile {
             detail = control(VodRequestStage.DETAIL, pageHeaders),
             resolve = control(VodRequestStage.RESOLVE, apiHeaders),
             playbackPage = control(VodRequestStage.PLAYBACK_PAGE, pageHeaders),
-            media = VodRequestPolicy(stage = VodRequestStage.MEDIA),
-            poster = VodRequestPolicy(stage = VodRequestStage.POSTER),
+            media = VodRequestPolicy(stage = VodRequestStage.MEDIA, siteKey = SITE_KEY),
+            poster = VodRequestPolicy(stage = VodRequestStage.POSTER, siteKey = SITE_KEY),
         )
     }
 

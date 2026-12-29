@@ -529,11 +529,11 @@ object VodCrossSiteMatcher {
             }
         }
         return when {
-            sawYearMissing -> "year_missing"
             sawYearMismatch -> "year_mismatch"
             sawSeasonMismatch -> "season_mismatch"
             sawEpisodeMismatch -> "episode_mismatch"
             sawTypeMismatch -> "type_mismatch"
+            sawYearMissing -> "year_missing"
             else -> "title_mismatch"
         }
     }
