@@ -1,11 +1,13 @@
 package com.livetv.android.data.vod
 
 import com.livetv.android.domain.vod.VodHttpMethod
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodRequestPolicy
 import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -605,40 +607,43 @@ class PinnedHttp1ControlClientTest {
     fun netDiagUsesExplicitSiteKeyAndExpandedHostClasses() {
         VodTraceRecorder.clear()
         try {
-            VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
             val server = FakePinnedServer()
             repeat(5) { server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8))) }
             val client = PinnedHttp1ControlClient(server, clockMs = { 0L })
             val endpoint = VodSiteEndpointConfig(baseUrl = "https://tv.lxyy.club")
 
-            client.get(
-                url = "https://www.xifanys.com/api/a",
-                policy = policy(siteHeaders = emptyMap()),
-                endpoint = endpoint,
-            )
-            client.get(
-                url = "https://www.jisuzhuiju.com/api/a",
-                policy = policy(siteHeaders = emptyMap()),
-                endpoint = endpoint,
-            )
-            client.get(
-                url = "https://tv.lxyy.club/api/a",
-                policy = policy(siteHeaders = emptyMap()),
-                endpoint = endpoint,
-            )
-            client.get(
-                url = "https://www.xifanys.com/api/a",
-                policy = policy(siteHeaders = emptyMap(), siteKey = "xifang"),
-                endpoint = endpoint,
-            )
-            val mixedCase = client.get(
-                url = "https://www.XIFANYS.com/api/a",
-                policy = policy(siteHeaders = emptyMap()),
-                endpoint = endpoint,
-            )
-            assertTrue(mixedCase is ControlHttpResult.Success)
-
-            val events = VodTraceRecorder.snapshot().single().events
+            val events = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(trace = VodTraceContext(sessionId, 1)),
+            ) {
+                client.get(
+                    url = "https://www.xifanys.com/api/a",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                client.get(
+                    url = "https://www.jisuzhuiju.com/api/a",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                client.get(
+                    url = "https://tv.lxyy.club/api/a",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                client.get(
+                    url = "https://www.xifanys.com/api/a",
+                    policy = policy(siteHeaders = emptyMap(), siteKey = "xifang"),
+                    endpoint = endpoint,
+                )
+                val mixedCase = client.get(
+                    url = "https://www.XIFANYS.com/api/a",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                assertTrue(mixedCase is ControlHttpResult.Success)
+                VodTraceRecorder.snapshot().single().events
+            }
             assertEquals(
                 listOf("xifang", "jisuzhuiju", "lxyy", "xifang", "xifang"),
                 events.map { it.siteKey },

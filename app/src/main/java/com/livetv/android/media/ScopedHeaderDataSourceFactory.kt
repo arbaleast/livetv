@@ -61,6 +61,8 @@ class ScopedHeaderDataSourceFactory(
     private val oneShotSessionKey: String? = null,
     private val oneShotPlaylistUrl: String? = null,
     private val oneShotClockMs: () -> Long = { System.currentTimeMillis() },
+    private val traceSessionId: String? = null,
+    private val traceGeneration: Int? = null,
 ) : DataSource.Factory {
 
     override fun createDataSource(): DataSource =
@@ -68,7 +70,7 @@ class ScopedHeaderDataSourceFactory(
             delegate.createDataSource(), headers, allowedHostSuffixes, logSink,
             requireHttps, urlSafetyCheck,
             oneShotHandoff, oneShotGeneration, oneShotSessionKey,
-            oneShotPlaylistUrl, oneShotClockMs,
+            oneShotPlaylistUrl, oneShotClockMs, traceSessionId, traceGeneration,
         )
 }
 
@@ -85,6 +87,8 @@ private class ScopedHeaderDataSource(
     private val oneShotSessionKey: String? = null,
     private val oneShotPlaylistUrl: String? = null,
     private val oneShotClockMs: () -> Long = { System.currentTimeMillis() },
+    private val traceSessionId: String? = null,
+    private val traceGeneration: Int? = null,
     private val onMediaRequestObserved: ((oneShotHit: Boolean, cdnHash: String?) -> Unit)? = null,
 ) : DataSource by delegate {
 
@@ -109,6 +113,8 @@ private class ScopedHeaderDataSource(
             if (requireHttps) {
                 com.livetv.android.domain.vod.VodTraceRecorder.record(
                     stage = com.livetv.android.domain.vod.VodTraceStage.D,
+                    sessionId = traceSessionId,
+                    generation = traceGeneration,
                     cacheHit = isOneShotHit,
                     cdnHash = cdnHash,
                 )

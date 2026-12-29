@@ -33,6 +33,7 @@ class VodTraceRecorderTest {
 
         VodTraceRecorder.record(
             stage = VodTraceStage.A,
+            sessionId = sessionId,
             generation = 7,
             siteKey = "xingfan",
             hostClass = "xingfan",
@@ -44,12 +45,14 @@ class VodTraceRecorderTest {
         )
         VodTraceRecorder.record(
             stage = VodTraceStage.B,
+            sessionId = sessionId,
             siteKey = "xingfan",
             droppedReason = "title_mismatch",
             timestampMs = 1_010,
         )
         VodTraceRecorder.record(
             stage = VodTraceStage.C,
+            sessionId = sessionId,
             siteKey = "xingfan",
             httpCode = 404,
             errorClass = "http_404",
@@ -58,6 +61,7 @@ class VodTraceRecorderTest {
         )
         VodTraceRecorder.record(
             stage = VodTraceStage.D,
+            sessionId = sessionId,
             hostClass = "xingfan",
             ipFamily = "ipv4",
             dnsV4 = 2,
@@ -73,6 +77,7 @@ class VodTraceRecorderTest {
         )
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
+            sessionId = sessionId,
             siteKey = "xingfan",
             droppedReason = "winner",
             durationMs = 1,
@@ -162,6 +167,7 @@ class VodTraceRecorderTest {
         val report = run {
             VodTraceRecorder.record(
                 stage = VodTraceStage.C,
+                sessionId = sessionId,
                 siteKey = unsafe,
                 hostClass = "xingfan.example.test",
                 ipFamily = "10.0.0.8",
@@ -201,6 +207,67 @@ class VodTraceRecorderTest {
         assertTrue(VodTraceRecorder.snapshot().single().events.isEmpty())
         VodTraceRecorder.record(stage = VodTraceStage.B, sessionId = active, droppedReason = "empty")
         assertEquals(1, VodTraceRecorder.snapshot().single().events.size)
+    }
+
+    @Test
+    fun `endSession clears only the matching active session`() {
+        val first = VodTraceRecorder.beginSession(generation = 1)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.A,
+            sessionId = first,
+            droppedReason = "metadata_entry",
+        )
+
+        VodTraceRecorder.endSession(first)
+        assertNull(VodTraceRecorder.activeSessionId())
+
+        VodTraceRecorder.record(stage = VodTraceStage.B, droppedReason = "title_mismatch")
+        VodTraceRecorder.recordControl(
+            stage = VodTraceStage.C,
+            hostClass = "xingfan",
+            ipFamily = null,
+            dnsV4 = 0,
+            dnsV6 = 0,
+            ipTier = null,
+            attempt = 0,
+            httpCode = 0,
+            errorClass = null,
+            durationMs = 0,
+            redirect = "none",
+            sessionId = null,
+        )
+        assertEquals(1, VodTraceRecorder.snapshot().single().events.size)
+
+        val second = VodTraceRecorder.beginSession(generation = 2)
+        VodTraceRecorder.endSession(first)
+        assertEquals(second, VodTraceRecorder.activeSessionId())
+        VodTraceRecorder.record(
+            stage = VodTraceStage.B,
+            sessionId = second,
+            droppedReason = "title_mismatch",
+        )
+        assertEquals(1, VodTraceRecorder.snapshot().single { it.sessionId == second }.events.size)
+    }
+
+    @Test
+    fun `released session without first frame reports stopped instead of running`() {
+        val sessionId = VodTraceRecorder.beginSession(generation = 3, startedAtMs = 100)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.A,
+            sessionId = sessionId,
+            droppedReason = "metadata_entry",
+            timestampMs = 110,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = sessionId,
+            droppedReason = "session_released",
+            timestampMs = 120,
+        )
+
+        val snapshot = VodTraceRecorder.snapshot().single()
+        assertEquals("stopped", snapshot.outcomeSummary)
+        assertEquals("-", snapshot.winningSiteKey)
     }
 
     @Test

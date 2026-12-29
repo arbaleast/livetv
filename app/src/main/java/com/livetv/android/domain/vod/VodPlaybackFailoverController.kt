@@ -339,7 +339,10 @@ class VodPlaybackFailoverController(
      * 处理一次播放错误。[VodPlaybackErrorContext.nowMs] 为 0 时使用注入的时钟。
      */
     @Synchronized
-    fun onPlaybackError(context: VodPlaybackErrorContext): VodFailoverDecision {
+    fun onPlaybackError(
+        context: VodPlaybackErrorContext,
+        trace: VodTraceContext? = null,
+    ): VodFailoverDecision {
         if (context.generation != activeGeneration) {
             return VodFailoverDecision.StaleGenerationIgnored(
                 callbackGeneration = context.generation,
@@ -367,7 +370,7 @@ class VodPlaybackFailoverController(
                 VodSiteError.GeoOrRoleBlocked,
                 userCancelled = context.userCancelled,
             )
-            recordStageE(current, cached, context.userCancelled)
+            recordStageE(current, cached, context.userCancelled, trace = trace)
             surface.cancelPendingPreparations()
             return fatal(GEO_OR_PERMISSION_BLOCKED_REASON, cause)
         }
@@ -379,6 +382,8 @@ class VodPlaybackFailoverController(
             alreadyRefetched = true
             VodTraceRecorder.record(
                 stage = VodTraceStage.E,
+                sessionId = trace?.sessionId,
+                generation = trace?.generation,
                 siteKey = current.siteKey,
                 droppedReason = "signed_url_refetch",
             )
@@ -398,6 +403,8 @@ class VodPlaybackFailoverController(
             providerCooldownUntilMs[current.siteKey] = nowMs + rateLimitCooldownMs.coerceAtLeast(1L)
             VodTraceRecorder.record(
                 stage = VodTraceStage.E,
+                sessionId = trace?.sessionId,
+                generation = trace?.generation,
                 siteKey = current.siteKey,
                 errorClass = "http_rate_limited",
                 droppedReason = "rate_limited_cooldown",
@@ -415,6 +422,8 @@ class VodPlaybackFailoverController(
                 val delayMs = serverErrorBackoffMs * serverErrorRetryAttempt
                 VodTraceRecorder.record(
                     stage = VodTraceStage.E,
+                    sessionId = trace?.sessionId,
+                    generation = trace?.generation,
                     siteKey = current.siteKey,
                     errorClass = "http_server",
                     droppedReason = "retry_backoff",
@@ -437,7 +446,7 @@ class VodPlaybackFailoverController(
         val currentKey = current.negativeKey()
         attemptedKeys.add(currentKey)
         val cached = negativeCache.recordFailure(currentKey, classified, userCancelled = context.userCancelled)
-        recordStageE(current, cached, context.userCancelled, classified)
+        recordStageE(current, cached, context.userCancelled, classified, trace)
 
         // 6. 两级回退链：同源换线 → 跨源换命中（按 sitePriority 顺序）。
         val target = nextExactMatchCandidate(current, nowMs)
@@ -559,7 +568,10 @@ class VodPlaybackFailoverController(
 
     /** 结束一次观测并提交到质量库；污染类 outcome 不拉低成功率或重缓冲率。 */
     @Synchronized
-    fun commitObservation(outcome: VodQualityOutcome) {
+    fun commitObservation(
+        outcome: VodQualityOutcome,
+        trace: VodTraceContext? = null,
+    ) {
         val key = active?.qualityKey ?: return
         val observationCopy = observation
         val recorded = runCatching {
@@ -585,6 +597,8 @@ class VodPlaybackFailoverController(
         )
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
+            sessionId = trace?.sessionId,
+            generation = trace?.generation,
             siteKey = key.siteKey,
             errorClass = outcome.name.lowercase(),
             droppedReason = if (accepted) "quality_written" else "quality_skip",
@@ -650,9 +664,12 @@ class VodPlaybackFailoverController(
         cached: Boolean,
         userCancelled: Boolean,
         error: VodSiteError? = null,
+        trace: VodTraceContext? = null,
     ) {
         VodTraceRecorder.record(
             stage = VodTraceStage.E,
+            sessionId = trace?.sessionId,
+            generation = trace?.generation,
             siteKey = candidate.siteKey,
             errorClass = error?.let(::traceErrorClass),
             droppedReason = when {

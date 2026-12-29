@@ -270,7 +270,8 @@ class B1FailoverControllerTest {
         val key = VodQualityKey("site-a", "p1")
         val current = candidate("site-a", "p1", displayName = "高清线路")
         VodTraceRecorder.clear()
-        VodTraceRecorder.beginSession()
+        val sessionId = VodTraceRecorder.beginSession()
+        val trace = VodTraceContext(sessionId = sessionId, generation = 1)
         controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
 
         controller.observeTimeToFirstByte(120L)
@@ -281,7 +282,7 @@ class B1FailoverControllerTest {
         controller.observeRebuffer(atDiscontinuity = true) // #EXT-X-DISCONTINUITY 不当作广告重缓冲
         controller.observePlayedDuration(30_000L)
         controller.observePlayedDuration(60_000L)
-        controller.commitObservation(VodQualityOutcome.SUCCESS)
+        controller.commitObservation(VodQualityOutcome.SUCCESS, trace)
         assertEquals(
             "quality_written",
             VodTraceRecorder.snapshot().last().events.last().droppedReason,
@@ -306,7 +307,7 @@ class B1FailoverControllerTest {
         ).forEach { polluted ->
             controller.beginPlayback(current, listOf(current))
             repeat(4) { controller.observeRebuffer(false) }
-            controller.commitObservation(polluted)
+            controller.commitObservation(polluted, trace)
             assertEquals(
                 "污染 outcome 不得标记为已写入质量库",
                 "quality_skip",

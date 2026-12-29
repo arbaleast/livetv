@@ -858,6 +858,8 @@ internal class VodPlaybackCoordinator(
             droppedReason = "session_released",
             durationMs = (clockMs() - playStartedAtMs).coerceAtLeast(0L),
         )
+        VodTraceRecorder.endSession(traceSessionId)
+        traceSessionId = null
         pendingResolveFailureGeneration = 0L
         entrySiteKey = null
         sessionPlanner.cancelSession()
@@ -892,6 +894,11 @@ internal class VodPlaybackCoordinator(
     }
 
     private fun traceSiteKey(): String? = activeEpisodeRef?.siteKey ?: entrySiteKey
+
+    private fun currentTraceContext(): VodTraceContext = VodTraceContext(
+        sessionId = traceSessionId,
+        generation = activeSession.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
+    )
 
     private fun recordResolveFailure(
         generation: Long,
@@ -1244,6 +1251,7 @@ internal class VodPlaybackCoordinator(
                 nowMs = clockMs(),
                 generation = generation,
             ),
+            trace = currentTraceContext(),
         )
         return false
     }
@@ -1315,7 +1323,7 @@ internal class VodPlaybackCoordinator(
         mainHandler.removeCallbacks(historyFlushRunnable)
         historyFlushScheduled = false
         flushHistoryProgress(completedOverride = true)
-        failoverController.commitObservation(VodQualityOutcome.SUCCESS)
+        failoverController.commitObservation(VodQualityOutcome.SUCCESS, currentTraceContext())
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

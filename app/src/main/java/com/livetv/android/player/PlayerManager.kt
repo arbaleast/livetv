@@ -1717,6 +1717,8 @@ class PlayerManager(
                 oneShotGeneration = if (isVod) session?.oneShotGeneration ?: -1L else -1L,
                 oneShotSessionKey = if (isVod) session?.oneShotSessionKey else null,
                 oneShotPlaylistUrl = if (isVod) session?.oneShotPlaylistUrl else null,
+                traceSessionId = if (isVod) vodTraceContext?.sessionId else null,
+                traceGeneration = if (isVod) vodTraceContext?.generation else null,
             )
         } else {
             baseFactory

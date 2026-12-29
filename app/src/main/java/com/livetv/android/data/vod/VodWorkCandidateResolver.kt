@@ -1124,6 +1124,8 @@ class VodWorkCandidateResolver(
             for (skippedSite in sitePriority.filterNot { it in activeSites }) {
                 VodTraceRecorder.record(
                     stage = VodTraceStage.A,
+                    sessionId = trace?.sessionId,
+                    generation = trace?.generation,
                     siteKey = skippedSite,
                     droppedReason = "site_skipped",
                 )

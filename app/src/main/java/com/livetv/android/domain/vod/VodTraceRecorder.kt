@@ -39,6 +39,16 @@ private var activeSessionId: String? = null
 
     fun activeSessionId(): String? = synchronized(lock) { activeSessionId }
 
+    /**
+     * 结束指定会话的活跃归属；仅当它仍是当前活跃会话时清空。
+     * 旧会话的迟到 release 不得误关之后开启的新会话。
+     */
+    fun endSession(sessionId: String?): Unit = synchronized(lock) {
+        if (sessionId != null && activeSessionId == sessionId) {
+            activeSessionId = null
+        }
+    }
+
     fun clear() = synchronized(lock) {
         sessions.clear()
         totalEvents = 0
@@ -46,8 +56,8 @@ private var activeSessionId: String? = null
     }
 
     /**
-     * 写入一条白名单事件。未显式给 session 时归到当前会话；不存在的 session 直接丢弃，
-     * 防止任意输入撑大内存。
+     * 写入一条白名单事件。必须显式给出会话标识；缺少或不存在时直接丢弃，
+     * 严禁回落到全局活跃会话，同时防止任意输入撑大内存。
      */
     fun record(
         stage: VodTraceStage,
@@ -72,11 +82,7 @@ private var activeSessionId: String? = null
         timestampMs: Long = System.currentTimeMillis(),
     ) {
         synchronized(lock) {
-            val resolvedId = if (sessionId == null) {
-                activeSessionId
-            } else {
-                safeSessionId(sessionId)
-            }
+            val resolvedId = sessionId?.let(::safeSessionId) ?: return
             val session = sessions.firstOrNull { it.sessionId == resolvedId } ?: return
             val safeDroppedReason = safeCode(droppedReason)
             if (safeDroppedReason == "host_stopped") {
@@ -462,7 +468,9 @@ data class VodTraceSessionSnapshot(
                     it.droppedReason == "first_frame" ||
                     it.droppedReason == "winner"
             }
-            return if (success != null) "ok" else "running"
+            if (success != null) return "ok"
+            if (events.any { it.droppedReason == "session_released" }) return "stopped"
+            return "running"
         }
 
     val winningSiteKey: String

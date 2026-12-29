@@ -14,8 +14,10 @@ import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodSourceGroup
 import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodTraceStage
 import com.livetv.android.domain.vod.VodWorkDetail
+import com.livetv.android.domain.vod.VodWorkLookupSummary
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodDetailEvent
 import com.livetv.android.domain.vod.ui.VodDetailUiReducer
@@ -37,7 +39,7 @@ class VodWorkCandidateResolverTest {
     fun `progressive resolve records skipped sites for Stage A diagnostics without network`() {
         VodTraceRecorder.clear()
         try {
-            VodTraceRecorder.beginSession(generation = 3, startedAtMs = 1_000)
+            val sessionId = VodTraceRecorder.beginSession(generation = 3, startedAtMs = 1_000)
             val resolver = VodWorkCandidateResolver(
                 sitePriority = listOf("ikanbot", "ncat22", "xingfan"),
                 catalogLoaderProvider = { null },
@@ -54,6 +56,7 @@ class VodWorkCandidateResolverTest {
                 onCandidateReady = { _, _ -> },
                 onAllCompleted = { done.countDown() },
                 generation = 3L,
+                trace = VodTraceContext(sessionId, 3),
             )
             assertTrue(done.await(2, TimeUnit.SECONDS))
             val skipped = VodTraceRecorder.snapshot()
@@ -69,7 +72,7 @@ class VodWorkCandidateResolverTest {
     fun `successful site query records lookup_ok as an event instead of a bare B line`() {
         VodTraceRecorder.clear()
         try {
-            VodTraceRecorder.beginSession(generation = 4, startedAtMs = 2_000)
+            val sessionId = VodTraceRecorder.beginSession(generation = 4, startedAtMs = 2_000)
             val loader = FakeCatalogLoader(
                 searchResults = listOf(work("ikanbot", "ik-ok", "测试剧集", 2024)),
                 detailByWorkId = mapOf(
@@ -81,17 +84,27 @@ class VodWorkCandidateResolverTest {
                 catalogLoaderProvider = { if (it == "ikanbot") loader else null },
             )
 
-            val result = resolver.resolve(
-                VodWorkLookupRequest(
+            val done = CountDownLatch(1)
+            val summary = AtomicReference<VodWorkLookupSummary>()
+            resolver.resolveProgressive(
+                request = VodWorkLookupRequest(
                     titleZh = "测试剧集",
                     year = 2024,
                     mediaType = "tv",
                     seasonNumber = 1,
                     episodeNumber = 1,
                 ),
+                onCandidateReady = { _, _ -> },
+                onAllCompleted = {
+                    summary.set(it)
+                    done.countDown()
+                },
+                generation = 4L,
+                trace = VodTraceContext(sessionId, 4),
             )
 
-            assertTrue(result is VodWorkLookupResult.Success)
+            assertTrue(done.await(2, TimeUnit.SECONDS))
+            assertTrue(summary.get().candidates.isNotEmpty())
             val bEvent = VodTraceRecorder.snapshot().single().events
                 .single { it.stage == VodTraceStage.B }
             assertEquals("ikanbot", bEvent.siteKey)
@@ -707,7 +720,7 @@ class VodWorkCandidateResolverTest {
 
         // L3 开启新诊断会话并命中缓存
         com.livetv.android.domain.vod.VodTraceRecorder.clear()
-        com.livetv.android.domain.vod.VodTraceRecorder.beginSession(generation = 1)
+        val sessionId = com.livetv.android.domain.vod.VodTraceRecorder.beginSession(generation = 1)
         val done = CountDownLatch(1)
         resolver.resolveProgressive(
             request = VodWorkLookupRequest(
@@ -720,6 +733,7 @@ class VodWorkCandidateResolverTest {
             ),
             onCandidateReady = { _, _ -> },
             onAllCompleted = { done.countDown() },
+            trace = VodTraceContext(sessionId, 1),
         )
         assertTrue(done.await(2, TimeUnit.SECONDS))
 

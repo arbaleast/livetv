@@ -17,15 +17,37 @@ import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodSourceGroup
 import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceContext
+import com.livetv.android.domain.vod.VodTraceEvent
 import com.livetv.android.domain.vod.VodWorkDetail
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.ui.vod.VodPlaybackCoordinator
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Wave 2 纯 JVM 回归单测：覆盖 detailCode 透传、empty_source 三分、episode_not_found 与单侧空 area 消歧。 */
 class VodWave2DetailAndAmbiguousFixTest {
+
+    private fun resolveWithTrace(
+        resolver: VodWorkCandidateResolver,
+        request: VodWorkLookupRequest,
+        sessionId: String,
+        generation: Int,
+    ): List<VodTraceEvent> {
+        val done = CountDownLatch(1)
+        resolver.resolveProgressive(
+            request = request,
+            onCandidateReady = { _, _ -> },
+            onAllCompleted = { done.countDown() },
+            generation = generation.toLong(),
+            trace = VodTraceContext(sessionId, generation),
+        )
+        assertTrue(done.await(2, TimeUnit.SECONDS))
+        return VodTraceRecorder.snapshot().first { it.sessionId == sessionId }.events
+    }
 
     @Test
     fun `matcher merges single-sided blank area into EXACT_MATCH but keeps distinct non-blank areas AMBIGUOUS`() {
@@ -92,8 +114,12 @@ class VodWave2DetailAndAmbiguousFixTest {
             sitePriority = listOf("ikanbot"),
             catalogLoaderProvider = { singleSiteLoader(VodDetailResult.Failure(VodLoadError.PARSE, "detail_missing_e_token")) },
         )
-        r1.resolve(VodWorkLookupRequest("测试剧", year = 2024, mediaType = "tv", seasonNumber = 1, episodeNumber = 1, workId = "w1"))
-        val events1 = VodTraceRecorder.snapshot().first { it.sessionId == sid1 }.events
+        val events1 = resolveWithTrace(
+            r1,
+            VodWorkLookupRequest("测试剧", year = 2024, mediaType = "tv", seasonNumber = 1, episodeNumber = 1, workId = "w1"),
+            sid1,
+            1,
+        )
         assertTrue(events1.any { it.droppedReason == "detail_missing_e_token" })
 
         // 2. empty_source_unavailable
@@ -121,8 +147,12 @@ class VodWave2DetailAndAmbiguousFixTest {
             sitePriority = listOf("ikanbot"),
             catalogLoaderProvider = { singleSiteLoader(VodDetailResult.Success(unavailableDetail)) },
         )
-        r2.resolve(VodWorkLookupRequest("测试剧", year = 2024, mediaType = "tv", seasonNumber = 1, episodeNumber = 1, workId = "w2"))
-        val events2 = VodTraceRecorder.snapshot().first { it.sessionId == sid2 }.events
+        val events2 = resolveWithTrace(
+            r2,
+            VodWorkLookupRequest("测试剧", year = 2024, mediaType = "tv", seasonNumber = 1, episodeNumber = 1, workId = "w2"),
+            sid2,
+            2,
+        )
         assertTrue(events2.any { it.droppedReason == "empty_source_unavailable" })
 
         // 3. season_not_found（详情只有 S1，但请求 S2）
@@ -146,8 +176,12 @@ class VodWave2DetailAndAmbiguousFixTest {
             sitePriority = listOf("ikanbot"),
             catalogLoaderProvider = { singleSiteLoader(VodDetailResult.Success(s1OnlyDetail), cardTitle = "测试剧 第2季") },
         )
-        r3.resolve(VodWorkLookupRequest("测试剧", year = 2024, mediaType = "tv", seasonNumber = 2, episodeNumber = 1, workId = "w3"))
-        val events3 = VodTraceRecorder.snapshot().first { it.sessionId == sid3 }.events
+        val events3 = resolveWithTrace(
+            r3,
+            VodWorkLookupRequest("测试剧", year = 2024, mediaType = "tv", seasonNumber = 2, episodeNumber = 1, workId = "w3"),
+            sid3,
+            3,
+        )
         assertTrue(events3.any { it.droppedReason == "season_not_found" })
     }
 

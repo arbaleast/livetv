@@ -4,6 +4,7 @@ import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.UrlSafetyState
 import com.livetv.android.domain.vod.VodCircuitBreaker
 import com.livetv.android.domain.vod.VodCircuitLayer
+import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLoadError
@@ -17,6 +18,7 @@ import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteGate
 import com.livetv.android.domain.vod.VodSiteRegistry
 import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceContext
 import com.livetv.android.domain.vod.VodTraceStage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -193,7 +195,11 @@ class IkanbotCatalogLoaderAndAdapterTest {
             val (loader, fetcher) = recordingLoader(server)
             val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
 
-            val detail = loader.loadDetail("movie-1001", "/play/movie-1001")
+            val detail = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(trace = VodTraceContext(sessionId, 1)),
+            ) {
+                loader.loadDetail("movie-1001", "/play/movie-1001")
+            }
             assertTrue(detail is VodDetailResult.Success)
 
             val resolveCall = fetcher.calls.single { it.url.contains("/api/getResN?") }
@@ -226,7 +232,11 @@ class IkanbotCatalogLoaderAndAdapterTest {
             val (loader, fetcher) = recordingLoader(server)
             val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
 
-            val detail = loader.loadDetail("tv-2001", "/play/tv-2001")
+            val detail = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(trace = VodTraceContext(sessionId, 1)),
+            ) {
+                loader.loadDetail("tv-2001", "/play/tv-2001")
+            }
             assertTrue(detail is VodDetailResult.Success)
 
             val resolveCalls = fetcher.calls.filter { it.url.contains("/api/getResN?") }
@@ -256,7 +266,11 @@ class IkanbotCatalogLoaderAndAdapterTest {
             val (loader, fetcher) = recordingLoader(server)
             val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
 
-            val result = loader.loadSources("movie-1001")
+            val result = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(trace = VodTraceContext(sessionId, 1)),
+            ) {
+                loader.loadSources("movie-1001")
+            }
             assertTrue(result is IkanbotResolveParseResult.Success)
 
             val resolveCall = fetcher.calls.single { it.url.contains("/api/getResN?") }
@@ -281,7 +295,11 @@ class IkanbotCatalogLoaderAndAdapterTest {
             val adapter = IkanbotSourceAdapter(fetcher = fetcher, clockMs = { 0L }, ttlMs = 30_000L)
             val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
 
-            val result = adapter.resolve(parsedRef())
+            val result = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(trace = VodTraceContext(sessionId, 1)),
+            ) {
+                adapter.resolve(parsedRef())
+            }
             assertTrue(result is VodResolveResult.Success)
 
             val resolveCall = fetcher.calls.single { it.url.contains("/api/getResN?") }
