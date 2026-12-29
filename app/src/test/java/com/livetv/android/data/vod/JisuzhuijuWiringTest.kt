@@ -87,7 +87,7 @@ class JisuzhuijuWiringTest {
 
     @Test
     fun `builtin registration keeps jisuzhuiju after xifang`() {
-        val expected = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju")
+        val expected = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "lxyy")
         assertEquals(expected, VodBuiltinSitePlugins.all.map { it.siteKey })
         assertEquals(expected, vodSiteRegistrations().map { it.profile.siteKey })
         assertTrue(vodPolicyRegistry().parserVersions.contains(JisuzhuijuSiteProfile.PARSER_VERSION))

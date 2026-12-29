@@ -100,5 +100,6 @@ fun readableVodSourceDisplayName(siteKey: String): String = when (siteKey.trim()
     "xingfan" -> "星帆线路"
     "xifang" -> "稀饭线路"
     "jisuzhuiju" -> "极速线路"
+    "lxyy" -> "洛雪线路"
     else -> "其他来源"
 }
