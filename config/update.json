@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "versionCode": 20261228,
-  "versionName": "2026.12.28",
+  "versionCode": 20261229,
+  "versionName": "2026.12.29",
   "minSdk": 28,
   "forceUpdate": false,
   "changelog": [],
-  "apkUrl": "https://github.com/arbaleast/livetv/releases/download/2026.12.28/livetv-2026.12.28-release.apk",
+  "apkUrl": "https://github.com/arbaleast/livetv/releases/download/2026.12.29/livetv-2026.12.29-release.apk",
   "mirrors": [
-    "https://gh-proxy.com/https://github.com/arbaleast/livetv/releases/download/2026.12.28/livetv-2026.12.28-release.apk",
-    "https://ghfast.top/https://github.com/arbaleast/livetv/releases/download/2026.12.28/livetv-2026.12.28-release.apk",
-    "https://ghproxy.net/https://github.com/arbaleast/livetv/releases/download/2026.12.28/livetv-2026.12.28-release.apk"
+    "https://gh-proxy.com/https://github.com/arbaleast/livetv/releases/download/2026.12.29/livetv-2026.12.29-release.apk",
+    "https://ghfast.top/https://github.com/arbaleast/livetv/releases/download/2026.12.29/livetv-2026.12.29-release.apk",
+    "https://ghproxy.net/https://github.com/arbaleast/livetv/releases/download/2026.12.29/livetv-2026.12.29-release.apk"
   ],
-  "sizeBytes": 44443130,
-  "sha256": "5806ea2744b5b92d36c5979201722b31c3fea4b4b0069bff0939df1798bc58fc"
+  "sizeBytes": 44553212,
+  "sha256": "8dde84dec129f58072d985edc51a336f0e0955d3d527dc65439c6d93852998c1"
 }
