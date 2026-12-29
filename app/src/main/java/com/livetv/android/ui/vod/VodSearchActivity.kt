@@ -45,9 +45,11 @@ import com.livetv.android.domain.vod.ui.VodSearchHistoryUiState
 import com.livetv.android.domain.vod.ui.VodSearchHotDiscoveryPolicy
 import com.livetv.android.domain.vod.ui.VodSearchHotItem
 import com.livetv.android.domain.vod.ui.VodSearchHotTab
+import com.livetv.android.domain.vod.ui.VodSearchInitialQueryPolicy
 import com.livetv.android.domain.vod.ui.VodSearchLocalSuggestPolicy
 import com.livetv.android.domain.vod.ui.VodSearchSuggestEntry
 import com.livetv.android.domain.vod.ui.VodSearchSuggestItem
+import com.livetv.android.domain.vod.ui.VodSearchTextEditPolicy
 import com.livetv.android.domain.vod.ui.VodSearchUiReducer
 import com.livetv.android.domain.vod.ui.VodSearchUiState
 import com.livetv.android.domain.vod.ui.VodSearchViewState
@@ -91,6 +93,7 @@ class VodSearchActivity : AppCompatActivity() {
     private var historyUi: VodSearchHistoryUiState = VodSearchHistoryUiPolicy.initial()
     private var activeGeneration: Long = 0L
     private var searchJob: Job? = null
+    private var suppressTextWatcher: Boolean = false
     private var hotTab: VodSearchHotTab = VodSearchHotTab.ZH_HOT
     private var hotBatch: Int = 0
     private var hotLoading: Boolean = false
@@ -126,12 +129,15 @@ class VodSearchActivity : AppCompatActivity() {
         backCallback.isEnabled = true
         loadLocalSuggestionBankAsync()
 
-        val initialQuery = savedInstanceState?.getString(STATE_QUERY)
-            ?: intent.getStringExtra(EXTRA_INITIAL_QUERY).orEmpty()
-        if (initialQuery.isNotBlank()) {
-            binding.vodSearchInput.setText(initialQuery)
-            binding.vodSearchInput.setSelection(initialQuery.length)
-            submitSearch(initialQuery)
+        val initial = VodSearchInitialQueryPolicy.decide(
+            restored = savedInstanceState != null,
+            restoredQuery = savedInstanceState?.getString(STATE_QUERY),
+            explicitQuery = intent.getStringExtra(EXTRA_INITIAL_QUERY),
+            recentHistory = history,
+        )
+        if (initial.shouldSubmit) {
+            setSearchInputSilently(initial.query)
+            submitSearch(initial.query, recordHistory = initial.shouldRecordHistory)
         } else {
             render()
             binding.vodSearchInput.requestFocus()
@@ -270,17 +276,21 @@ class VodSearchActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
                 val text = s?.toString().orEmpty()
-                refreshSuggestions(text)
-                updateHeaderButtons()
-                val empty = text.isEmpty()
-                if (empty && state.view != VodSearchViewState.IDLE) {
-                    searchJob?.cancel()
-                    state = VodSearchUiReducer.reduce(state, VodSearchEvent.Clear)
-                    activeGeneration = state.generation
-                    historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
+                if (VodSearchTextEditPolicy.shouldResetToIdle(
+                        suppressed = suppressTextWatcher,
+                        view = state.view,
+                        hasActiveSearch = searchJob?.isActive == true,
+                    )
+                ) {
+                    resetSearchStateToIdle()
                     render()
                     onEnteredIdleState()
-                } else if (state.view == VodSearchViewState.IDLE) {
+                    return
+                }
+                if (suppressTextWatcher) return
+                refreshSuggestions(text)
+                updateHeaderButtons()
+                if (state.view == VodSearchViewState.IDLE) {
                     applyIdleContent()
                     applyHistoryUi()
                 }
@@ -342,13 +352,8 @@ class VodSearchActivity : AppCompatActivity() {
     }
 
     private fun clearInputAndReset() {
-        if (state.view != VodSearchViewState.IDLE) {
-            searchJob?.cancel()
-            searchJob = null
-            activeGeneration++
-            state = VodSearchUiReducer.reduce(state, VodSearchEvent.Clear)
-                .copy(generation = activeGeneration)
-            historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
+        if (state.view != VodSearchViewState.IDLE || searchJob?.isActive == true) {
+            resetSearchStateToIdle()
         }
         binding.vodSearchInput.setText("")
         render()
@@ -375,17 +380,22 @@ class VodSearchActivity : AppCompatActivity() {
 
     /** L2：取消在途搜索、递增世代、清空输入并重置回 IDLE 历史区。 */
     private fun resetResultsToIdle() {
+        resetSearchStateToIdle()
+        binding.vodSearchInput.setText("")
+        render()
+        onEnteredIdleState()
+        binding.vodSearchInput.requestFocus()
+        hideKeyboard()
+    }
+
+    /** 取消在途搜索、推进世代并把搜索归约器与历史 UI 收敛回 IDLE；不改输入框文本。 */
+    private fun resetSearchStateToIdle() {
         searchJob?.cancel()
         searchJob = null
         activeGeneration++
         state = VodSearchUiReducer.reduce(state, VodSearchEvent.Clear)
             .copy(generation = activeGeneration)
         historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
-        binding.vodSearchInput.setText("")
-        render()
-        onEnteredIdleState()
-        binding.vodSearchInput.requestFocus()
-        hideKeyboard()
     }
 
     /** 进入 IDLE 后统一按需补拉当前热门 Tab，避免回退路径各自散落恢复逻辑。 */
@@ -394,22 +404,34 @@ class VodSearchActivity : AppCompatActivity() {
         ensureHotTabLoaded()
     }
 
-    private fun submitSearch(rawQuery: String) {
+    private fun submitSearch(rawQuery: String, recordHistory: Boolean = true) {
         val normalized = VodSearchHistoryPolicy.normalize(rawQuery)
         if (normalized.isEmpty()) return
         hideKeyboard()
         cancelHotDiscovery()
         if (binding.vodSearchInput.text?.toString() != normalized) {
-            binding.vodSearchInput.setText(normalized)
-            binding.vodSearchInput.setSelection(normalized.length)
+            setSearchInputSilently(normalized)
         }
-        history = historyStore.record(normalized)
+        if (recordHistory) {
+            history = historyStore.record(normalized)
+        }
         historyUi = VodSearchHistoryUiPolicy.onSearchSubmitted(historyUi)
         activeGeneration++
         state = VodSearchUiReducer.reduce(state, VodSearchEvent.Submit(normalized, activeGeneration))
         render()
         if (DeviceUtils.isTvDevice(this)) binding.vodSearchInput.requestFocus()
         fetchPage(normalized, page = 1, generation = activeGeneration)
+    }
+
+    /** 静默写入输入框并把光标放到末尾，不触发 TextWatcher 的联想刷新或状态重置。 */
+    private fun setSearchInputSilently(value: String) {
+        suppressTextWatcher = true
+        try {
+            binding.vodSearchInput.setText(value)
+            binding.vodSearchInput.setSelection(value.length)
+        } finally {
+            suppressTextWatcher = false
+        }
     }
 
     private fun maybeLoadNextPage() {
@@ -740,11 +762,7 @@ class VodSearchActivity : AppCompatActivity() {
     }
 
     private fun refreshSuggestions(text: String) {
-        val next = if (
-            state.view == VodSearchViewState.IDLE &&
-            !historyUi.editing &&
-            text.isNotBlank()
-        ) {
+        val next = if (VodSearchLocalSuggestPolicy.shouldSuggest(state.view, historyUi.editing, text)) {
             VodSearchLocalSuggestPolicy.suggest(
                 query = text,
                 history = history,

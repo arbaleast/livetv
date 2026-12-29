@@ -35,6 +35,13 @@ data class VodSearchSuggestItem(
 object VodSearchLocalSuggestPolicy {
     const val MAX_SUGGESTIONS = 8
 
+    /** 仅未提交的 IDLE 输入态展示本地联想；加载中/结果态与历史管理态不展示。 */
+    fun shouldSuggest(
+        view: VodSearchViewState,
+        historyEditing: Boolean,
+        text: String,
+    ): Boolean = view == VodSearchViewState.IDLE && !historyEditing && text.isNotBlank()
+
     fun suggest(
         query: String,
         history: List<String>,
