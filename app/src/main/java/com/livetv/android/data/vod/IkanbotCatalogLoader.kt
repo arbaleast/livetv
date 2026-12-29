@@ -289,7 +289,14 @@ class IkanbotCatalogLoader(
             }
             is IkanbotDetailResult.Success -> {
                 val detail = result.detail
-                when (val resolved = loadResolveWithFallback(detail.videoId, detail.mType, allowHalfOpenProbe)) {
+                when (
+                    val resolved = loadResolveWithFallback(
+                        videoId = detail.videoId,
+                        parsedMType = detail.mType,
+                        allowHalfOpenProbe = allowHalfOpenProbe,
+                        stage = VodRequestStage.DETAIL,
+                    )
+                ) {
                     is IkanbotResolveParseResult.Failure -> VodDetailResult.Success(
                         VodWorkDetail(
                             siteKey = IkanbotSiteProfile.SITE_KEY,
@@ -332,6 +339,7 @@ class IkanbotCatalogLoader(
         videoId: String,
         mType: Int,
         allowHalfOpenProbe: Boolean = false,
+        stage: VodRequestStage = VodRequestStage.RESOLVE,
     ): IkanbotResolveParseResult {
         if (!IkanbotSiteProfile.isValidVideoId(videoId)) {
             return IkanbotResolveParseResult.Failure(
@@ -349,7 +357,7 @@ class IkanbotCatalogLoader(
                 IkanbotResolveParseResult.Failure(VodSiteError.NetworkUnavailable)
             },
             execute = {
-                when (val result = client.execute(url, policies.resolve, endpoint)) {
+                when (val result = client.execute(url, policies.resolve.copy(stage = stage), endpoint)) {
                     is ControlHttpResult.Failure -> IkanbotResolveParseResult.Failure(result.error)
                     is ControlHttpResult.Success -> IkanbotParser.parseGetResN(
                         json = result.response.body,
@@ -413,9 +421,10 @@ class IkanbotCatalogLoader(
         videoId: String,
         parsedMType: Int?,
         allowHalfOpenProbe: Boolean,
+        stage: VodRequestStage = VodRequestStage.RESOLVE,
     ): IkanbotResolveParseResult {
         if (parsedMType == 1 || parsedMType == 2) {
-            return loadResolve(videoId, parsedMType, allowHalfOpenProbe)
+            return loadResolve(videoId, parsedMType, allowHalfOpenProbe, stage)
         }
         val candidates = listOf(2, 1)
         var lastResult: IkanbotResolveParseResult? = null
@@ -423,7 +432,7 @@ class IkanbotCatalogLoader(
             if (com.livetv.android.domain.vod.VodControlCancellation.isCancelled()) {
                 return IkanbotResolveParseResult.Failure(VodSiteError.NetworkUnavailable)
             }
-            val attempt = loadResolve(videoId, candidate, allowHalfOpenProbe)
+            val attempt = loadResolve(videoId, candidate, allowHalfOpenProbe, stage)
             if (attempt is IkanbotResolveParseResult.Success && attempt.groups.isNotEmpty()) {
                 return attempt
             }

@@ -6,12 +6,18 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class VodTraceRecorderTest {
+
+    @Before
+    fun setUp() {
+        VodTraceRecorder.clear()
+    }
 
     @After
     fun cleanup() {
@@ -78,11 +84,12 @@ class VodTraceRecorderTest {
         assertEquals(5, snapshot.events.size)
         assertEquals(listOf("A", "B", "C", "D", "E"), snapshot.events.map { it.stage.name })
         assertEquals("ok", snapshot.outcomeSummary)
-        assertEquals("xingfan", snapshot.winningSiteKey)
+        assertEquals("-", snapshot.winningSiteKey)
         assertEquals(101, snapshot.totalDurationMs)
 
         val report = VodTraceRecorder.formatSanitizedReport()
         assertTrue(report.contains("会话总时长=101ms"))
+        assertTrue(report.contains("胜出=-"))
         assertTrue(report.contains("A elapsedMs=0"))
         assertTrue(report.contains("E elapsedMs=101"))
         assertTrue(report.contains("dnsV4=2 dnsV6=0"))
@@ -297,5 +304,134 @@ class VodTraceRecorderTest {
 
         val snap = VodTraceRecorder.snapshot().single()
         assertEquals("playback_fatal", snap.outcomeSummary)
+        assertEquals("-", snap.winningSiteKey)
+    }
+
+    @Test
+    fun `stage C ok and stage D playback fatal with terminal failure report no winner`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.C,
+            sessionId = sid,
+            siteKey = "other",
+            httpCode = 200,
+            errorClass = "ok",
+            timestampMs = 200L,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.D,
+            sessionId = sid,
+            siteKey = "ikanbot",
+            httpCode = 404,
+            errorClass = "http_not_found",
+            droppedReason = "playback_fatal",
+            timestampMs = 300L,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = sid,
+            siteKey = "ikanbot",
+            errorClass = "http_not_found",
+            droppedReason = "terminal_failure",
+            timestampMs = 400L,
+        )
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("http_not_found", snap.outcomeSummary)
+        assertEquals("-", snap.winningSiteKey)
+        assertTrue(VodTraceRecorder.formatSanitizedReport().contains("胜出=-"))
+    }
+
+    @Test
+    fun `stage C winner or ok without stage D first frame does not name a winning site`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.B,
+            sessionId = sid,
+            siteKey = "ncat22",
+            droppedReason = "winner",
+            timestampMs = 200L,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.C,
+            sessionId = sid,
+            siteKey = "ikanbot",
+            httpCode = 200,
+            errorClass = "ok",
+            timestampMs = 300L,
+        )
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("ok", snap.outcomeSummary)
+        assertEquals("-", snap.winningSiteKey)
+    }
+
+    @Test
+    fun `stage D first frame wins over later stage C ok`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.D,
+            sessionId = sid,
+            siteKey = "xifang",
+            httpCode = 200,
+            errorClass = "ok",
+            droppedReason = "first_frame",
+            timestampMs = 200L,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.C,
+            sessionId = sid,
+            siteKey = "ikanbot",
+            httpCode = 200,
+            errorClass = "ok",
+            timestampMs = 300L,
+        )
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("ok", snap.outcomeSummary)
+        assertEquals("xifang", snap.winningSiteKey)
+    }
+
+    @Test
+    fun `stage D first frame followed by terminal failure reports no winner`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.D,
+            sessionId = sid,
+            siteKey = "jisuzhuiju",
+            httpCode = 200,
+            errorClass = "ok",
+            droppedReason = "first_frame",
+            timestampMs = 200L,
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = sid,
+            siteKey = "jisuzhuiju",
+            errorClass = "network_error",
+            droppedReason = "terminal_failure",
+            timestampMs = 300L,
+        )
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("network_error", snap.outcomeSummary)
+        assertEquals("-", snap.winningSiteKey)
+    }
+
+    @Test
+    fun `stage D ok without dropped reason falls back to its site`() {
+        val sid = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 100L)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.D,
+            sessionId = sid,
+            siteKey = "jisuzhuiju",
+            httpCode = 200,
+            errorClass = "ok",
+            timestampMs = 200L,
+        )
+
+        val snap = VodTraceRecorder.snapshot().single()
+        assertEquals("ok", snap.outcomeSummary)
+        assertEquals("jisuzhuiju", snap.winningSiteKey)
     }
 }

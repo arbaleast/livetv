@@ -9,11 +9,15 @@ import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodPageResult
 import com.livetv.android.domain.vod.VodRequestHeaderPolicy
+import com.livetv.android.domain.vod.VodRequestPolicy
 import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodSiteError
+import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodSiteGate
 import com.livetv.android.domain.vod.VodSiteRegistry
+import com.livetv.android.domain.vod.VodTraceRecorder
+import com.livetv.android.domain.vod.VodTraceStage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -177,6 +181,118 @@ class IkanbotCatalogLoaderAndAdapterTest {
         val detail = loader.loadDetail("tv-2001", "/play/tv-2001") as VodDetailResult.Success
         assertTrue(detail.detail.sourcesState is com.livetv.android.domain.vod.VodAsyncSourcesState.Failed)
         assertEquals(3, server.openCalls)
+    }
+
+    @Test
+    fun `loadDetail getResN uses DETAIL stage with resolve policy and trace stage B`() {
+        VodTraceRecorder.clear()
+        try {
+            val server = FakePinnedServer()
+            server.enqueueRaw(httpBytes(body = fixture("play_detail_movie.html").toByteArray(StandardCharsets.UTF_8)))
+            server.enqueueRaw(httpBytes(body = fixture("getResN_multi_entry.json").toByteArray(StandardCharsets.UTF_8)))
+            val (loader, fetcher) = recordingLoader(server)
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+
+            val detail = loader.loadDetail("movie-1001", "/play/movie-1001")
+            assertTrue(detail is VodDetailResult.Success)
+
+            val resolveCall = fetcher.calls.single { it.url.contains("/api/getResN?") }
+            val expected = IkanbotSiteProfile.requestPolicies().resolve.copy(stage = VodRequestStage.DETAIL)
+            assertEquals(VodRequestStage.DETAIL, resolveCall.policy.stage)
+            assertEquals(expected, resolveCall.policy)
+
+            val trace = VodTraceRecorder.snapshot().single { it.sessionId == sessionId }
+            assertEquals(listOf(VodTraceStage.B, VodTraceStage.B), trace.events.map { it.stage })
+            assertEquals(listOf("ikanbot", "ikanbot"), trace.events.map { it.siteKey })
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun `loadDetail mtype fallback keeps DETAIL stage for both getResN attempts`() {
+        VodTraceRecorder.clear()
+        try {
+            val server = FakePinnedServer()
+            server.enqueueRaw(
+                httpBytes(body = fixture("play_detail_missing_mtype.html").toByteArray(StandardCharsets.UTF_8)),
+            )
+            server.enqueueRaw(
+                httpBytes(body = fixture("getResN_state_error.json").toByteArray(StandardCharsets.UTF_8)),
+            )
+            server.enqueueRaw(
+                httpBytes(body = fixture("getResN_multi_entry.json").toByteArray(StandardCharsets.UTF_8)),
+            )
+            val (loader, fetcher) = recordingLoader(server)
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+
+            val detail = loader.loadDetail("tv-2001", "/play/tv-2001")
+            assertTrue(detail is VodDetailResult.Success)
+
+            val resolveCalls = fetcher.calls.filter { it.url.contains("/api/getResN?") }
+            assertEquals(2, resolveCalls.size)
+            assertTrue(resolveCalls[0].url.contains("videoId=tv-2001&mtype=2"))
+            assertTrue(resolveCalls[1].url.contains("videoId=tv-2001&mtype=1"))
+            val expected = IkanbotSiteProfile.requestPolicies().resolve.copy(stage = VodRequestStage.DETAIL)
+            assertTrue(resolveCalls.all { it.policy == expected })
+
+            val trace = VodTraceRecorder.snapshot().single { it.sessionId == sessionId }
+            assertEquals(
+                listOf(VodTraceStage.B, VodTraceStage.B, VodTraceStage.B),
+                trace.events.map { it.stage },
+            )
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun `loadSources getResN uses RESOLVE stage and trace stage C`() {
+        VodTraceRecorder.clear()
+        try {
+            val server = FakePinnedServer()
+            server.enqueueRaw(httpBytes(body = fixture("play_detail_movie.html").toByteArray(StandardCharsets.UTF_8)))
+            server.enqueueRaw(httpBytes(body = fixture("getResN_multi_entry.json").toByteArray(StandardCharsets.UTF_8)))
+            val (loader, fetcher) = recordingLoader(server)
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+
+            val result = loader.loadSources("movie-1001")
+            assertTrue(result is IkanbotResolveParseResult.Success)
+
+            val resolveCall = fetcher.calls.single { it.url.contains("/api/getResN?") }
+            assertEquals(VodRequestStage.RESOLVE, resolveCall.policy.stage)
+            assertEquals(IkanbotSiteProfile.requestPolicies().resolve, resolveCall.policy)
+
+            val trace = VodTraceRecorder.snapshot().single { it.sessionId == sessionId }
+            assertEquals(listOf(VodTraceStage.B, VodTraceStage.C), trace.events.map { it.stage })
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun `adapter resolve getResN uses RESOLVE stage and trace stage C`() {
+        VodTraceRecorder.clear()
+        try {
+            val server = FakePinnedServer()
+            server.enqueueRaw(httpBytes(body = fixture("play_detail_movie.html").toByteArray(StandardCharsets.UTF_8)))
+            server.enqueueRaw(httpBytes(body = fixture("getResN_multi_entry.json").toByteArray(StandardCharsets.UTF_8)))
+            val fetcher = RecordingHttpFetcher(PinnedHttp1ControlClient(server, clockMs = { 0L }))
+            val adapter = IkanbotSourceAdapter(fetcher = fetcher, clockMs = { 0L }, ttlMs = 30_000L)
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+
+            val result = adapter.resolve(parsedRef())
+            assertTrue(result is VodResolveResult.Success)
+
+            val resolveCall = fetcher.calls.single { it.url.contains("/api/getResN?") }
+            assertEquals(VodRequestStage.RESOLVE, resolveCall.policy.stage)
+            assertEquals(IkanbotSiteProfile.requestPolicies().resolve, resolveCall.policy)
+
+            val trace = VodTraceRecorder.snapshot().single { it.sessionId == sessionId }
+            assertEquals(listOf(VodTraceStage.B, VodTraceStage.C), trace.events.map { it.stage })
+        } finally {
+            VodTraceRecorder.clear()
+        }
     }
 
     @Test
@@ -618,6 +734,13 @@ class IkanbotCatalogLoaderAndAdapterTest {
             breaker = breaker,
         )
 
+    private fun recordingLoader(
+        server: FakePinnedServer,
+    ): Pair<IkanbotCatalogLoader, RecordingHttpFetcher> {
+        val fetcher = RecordingHttpFetcher(PinnedHttp1ControlClient(server, clockMs = { 0L }))
+        return IkanbotCatalogLoader(client = fetcher, clockMs = { 0L }) to fetcher
+    }
+
     private fun adapter(server: FakePinnedServer, clockMs: Long, ttlMs: Long): IkanbotSourceAdapter =
         IkanbotSourceAdapter(
             loader = loader(server),
@@ -641,4 +764,23 @@ class IkanbotCatalogLoaderAndAdapterTest {
 
     private fun fixture(name: String): String =
         javaClass.getResource("/vod/ikanbot/$name")!!.readText()
+}
+
+private class RecordingHttpFetcher(
+    private val delegate: VodControlHttpFetcher,
+) : VodControlHttpFetcher {
+    data class Call(val url: String, val policy: VodRequestPolicy)
+
+    val calls = mutableListOf<Call>()
+
+    override fun execute(
+        url: String,
+        policy: VodRequestPolicy,
+        endpoint: VodSiteEndpointConfig,
+        body: String?,
+        contentType: String?,
+    ): ControlHttpResult {
+        calls += Call(url, policy)
+        return delegate.execute(url, policy, endpoint, body, contentType)
+    }
 }

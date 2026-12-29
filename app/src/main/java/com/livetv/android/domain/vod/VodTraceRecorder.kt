@@ -466,13 +466,22 @@ data class VodTraceSessionSnapshot(
         }
 
     val winningSiteKey: String
-        get() = events.lastOrNull {
-            it.droppedReason == "winner" ||
-                (it.stage == VodTraceStage.C && it.errorClass == "ok") ||
-                (it.stage == VodTraceStage.D && (it.httpCode in 200..299 || it.errorClass == "ok" || it.droppedReason == "first_frame"))
-        }?.siteKey
-            ?.takeIf { it.isNotBlank() }
-            ?: "-"
+        get() {
+            if (outcomeSummary != "ok") return "-"
+            val firstFrameWinner = events.lastOrNull {
+                it.stage == VodTraceStage.D &&
+                    it.droppedReason == "first_frame" &&
+                    !it.siteKey.isNullOrBlank()
+            }
+            if (firstFrameWinner != null) return firstFrameWinner.siteKey!!
+            val confirmedWinner = events.lastOrNull {
+                it.stage == VodTraceStage.D &&
+                    it.errorClass == "ok" &&
+                    it.droppedReason == null &&
+                    !it.siteKey.isNullOrBlank()
+            }
+            return confirmedWinner?.siteKey ?: "-"
+        }
 
     companion object {
         private val TERMINAL_FAILURE_REASONS = setOf(
