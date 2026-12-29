@@ -153,12 +153,15 @@ flowchart TD
 
 #### 手机影视继续观看与观看历史
 
-- **继续观看条**：手机竖屏影视页在分类栏上方展示「继续观看」横滑区，汇总电影、电视剧、动漫的观看记录；按作品去重后取最近播放的 8 部。标题行左侧为弱对比「继续观看」，右侧为「全部 ›」入口，点击进入独立「观看历史」二级页。无记录时整个区域隐藏，分类芯片直接回到首屏顶部。
-- **卡片与手势**：横滑卡片宽约屏宽 62%、高 70 dp，左侧为 2:3 小海报，右侧为单行作品名、断点摘要与底部细进度条；点击卡片直接进入播放器续播，长按弹出统一暗炭 BottomSheet。横滑条内横向拖动不触发下方分类子 Tab 切换，竖向滚动由外层嵌套滚动消费。作品标题或海报缺失时显示「加载中…」并保持可点击，由后台元数据回填补齐；无有效总时长时隐藏进度条，避免空轨。
+- **继续观看横幅**：手机竖屏影视页在分类栏上方展示「继续观看」Hero 横幅，汇总电影、电视剧、动漫的观看记录；按作品去重后最多展示 8 部。标题行左侧为弱对比「继续观看」，右侧为「全部 ›」入口，点击进入独立「观看历史」二级页。0 条记录时容器 `GONE`、`appBarLayout.setExpanded(true, false)` 且列表顶部间距归零，分类芯片直接回到首屏顶部；1 条记录时由 `HeroCarouselStrategy` 自动铺满全宽。
+- **Carousel 与视觉**：`vodContinueRecycler` 使用 Material `1.12.0` 的 `CarouselLayoutManager(HeroCarouselStrategy(), ALIGNMENT_START)`、`CarouselSnapHelper` 与 `MaskableFrameLayout`；卡片由 `VodContinueHeroAdapter`（`ListAdapter` + `DiffUtil` + payload）与 `item_vod_continue_hero_card.xml` 承载，关闭 `supportsChangeAnimations` 消除刷新闪烁。Material 版本与全局 `Theme.LiveTv.Mobile` 主题保持不变，卡片圆角由独立 `ShapeAppearanceModel` 显式指定。尺寸、Logo 上限、胶囊与进度条资源见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+- **底图与前景**：优先加载横版 `backdropUrl`；缺失、加载失败或非 TMDB 来源时使用 `posterUrl` 模糊压暗作底，并在右侧显示清晰的 2:3 圆角小竖海报。`titleLogoUrl` 可用时显示标题 Logo，失败则回退粗体白字片名；胶囊展示季 / 集与剩余时间摘要，无有效时长时隐藏进度条轨道。横版底图模式释放内容右侧宽度，仅兜底小竖海报可见时避让海报区，避免胶囊提前截断。
+- **遮罩与点击分流**：`MaskableFrameLayout.setOnMaskChangedListener` 按 `visibleRatio = maskRect.width() / width` 在 `VodContinueHeroPolicy` 的淡出区间 `[0.55f, 0.82f]` 线性更新前景、暗角与兜底海报的 alpha，并同步 `contentOverlay.translationX = maskRect.left`；右侧被挤压的卡片只露画面不切文字。主展开卡（`visibleRatio >= 0.75f`）点击沿用 `resumeFromHistory` 直达续播，解析失败回退详情；右侧窄卡（`visibleRatio < 0.75f`）点击先 `smoothScrollToPosition` 展开；长按调用 `showContinueActions`。
+- **纵向手势与 AppBar 锁步**：通过 `AppBarLayout.Behavior.DragCallback` 让 `canDrag` 始终返回 false，禁止 `vodAppBar` 脱离海报 `RecyclerView` 单独拖拽。`ContinueWatchingRecyclerView` 识别纵向拖动后，以当前海报 `RecyclerView` 的嵌套滚动驱动位移：向上推先 `dispatchNestedPreScroll` 让 AppBar 收拢，向下拉先滚海报列表、回顶后的剩余位移再展开 AppBar；手势结束停止嵌套滚动。纵向拖动拦截并取消子卡片触摸，横向拖动仍由 Carousel 处理，不与 `vodCategoryPager` 的横滑冲突。
 - **折叠与吸顶**：手机竖屏影视页使用独立 `CoordinatorLayout` + `AppBarLayout` 承载继续观看区，极简文字 Tab 栏固定悬浮在列表之上并带顶部渐隐遮罩；向上滚动海报列表时继续观看区随 AppBar 折叠滚出视口，海报穿入顶部遮罩下方渐隐；外层顶栏执行回缩时整页上提使 Tab 栏贴近状态栏下方，竖屏 Dock 模式下外层顶栏整体隐藏，不触发外层收起联动。切换分类只切换下方 `ViewPager2` 页面，继续观看区保持原实例。
 - **历史页与空态**：`VodWatchHistoryActivity` 不显示底部 Dock，按状态栏与手势导航安全区留白；顶栏为返回、标题「观看历史」与右侧「清空」。列表按「今天 / 昨天 / 更早」分组，行内展示海报、进度条、作品名、断点摘要、精确时长与纵向三点按钮；剧集摘要含季号（季号大于 0 时显示「第 X 季 第 Y 集」），有时长显示剩余分钟与 `MM:SS / MM:SS`，无总时长隐藏进度条并显示已看时间或「已看完」。分组删空后同步移除组头，列表为空时在页面中央显示「暂无观看记录」。
-- **点击分流与同步**：点击历史行主体或继续观看卡片进入统一续播解析；点击 `⋮` 或长按行弹出仅含「查看作品详情」「删除此条记录」的 BottomSheet；顶栏「清空」使用统一二次确认弹窗。删除或清空后共享 `StateFlow` 立即驱动历史页与首屏横滑条同步，全部删除时继续观看区立即隐藏。
-- **电视端隔离**：电视端与独立目录页继续使用共享 `view_vod_catalog_pane.xml`，不创建继续观看区、不订阅移动端观看历史，原有焦点、按键、滚动与返回行为不变。
+- **点击分流与同步**：点击历史行主体或继续观看横幅进入统一续播解析；点击 `⋮` 或长按行弹出仅含「查看作品详情」「删除此条记录」的 BottomSheet；顶栏「清空」使用统一二次确认弹窗。删除或清空后共享 `StateFlow` 立即驱动历史页与首屏横幅同步，全部删除时继续观看区立即隐藏。
+- **电视端与平板隔离**：电视端与独立目录页继续使用共享 `view_vod_catalog_pane.xml`，不创建继续观看区、不订阅移动端观看历史；`enableContinueWatching` 仅在手机宿主 `smallestScreenWidthDp < 600` 时为 true。手机横屏由 `inlineCategoryBarVisible` 动态隐藏并在返回竖屏后恢复；`w600dp` 平板与 TV 不启用横幅，原有焦点、按键、滚动与返回行为不变。
 
 #### 手机竖屏底部 Dock
 

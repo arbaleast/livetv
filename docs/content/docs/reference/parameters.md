@@ -294,15 +294,37 @@ aliases: ["/docs/develop/parameters"]
 |---|---|---|---|
 | 历史存储结构 | `schemaVersion = 2`；键 `vod_watch_history_v2`、`vod_watch_history_v1`、`vod_watch_history_v1_migrated` | `VodWatchHistoryPolicy`、`VodWatchHistoryRepository` | 位于 `vod_local_library_prefs`；v2 缺失且未迁移时一次性读取 v1，清空后写迁移标记阻止回迁 |
 | 历史容量上限 | `100` 部作品 / 每部作品 `200` 条单集进度 | `VodWatchHistoryPolicy` | 超限按最近播放时间淘汰最旧条目，当前提交的作品与单集保留 |
-| 首屏继续观看数量 | `8` 部作品 | `VodWatchHistoryPolicy`、`VodCatalogPaneController` | 按作品聚合去重后取最近播放的 8 部，横滑展示 |
+| 首屏继续观看数量 | `8` 部作品（`CONTINUE_LIMIT = 8`） | `VodWatchHistoryPolicy`、`VodCatalogPaneController` | 按作品聚合去重后取最近播放的 8 部，横滑展示 |
 | 进度采样周期 | `250 ms` | `ui/vod/VodPlayerActivity` | 播放页读取当前位置与时长并交给 `VodPlaybackCoordinator`，不直接写盘 |
 | 历史落盘防抖 | `1000 ms` | `VodWatchHistoryPolicy.PROGRESS_DEBOUNCE_MS`、`VodPlaybackCoordinator` | 进度提交合并后延迟落盘；暂停、片尾、退出与切集立即 flush；`NOT_HYDRATED` 最多重试 2 次，间隔 `300 ms` |
 | 短播保护阈值 | `5000 ms` | `VodWatchHistoryPolicy.MIN_VALID_PLAYBACK_MS` | 实际播放不足 5 秒时非完播提交不覆盖已有断点或完成态 |
 | 完播判定 | 位置 `>= 95%` 或剩余 `<= 30000 ms` | `VodWatchHistoryPolicy.COMPLETION_RATIO` / `COMPLETION_REMAINING_MS` | 满足任一条件标记已看完；再次续播按已看完规则选择下一集或重播 |
-| 继续观看卡片尺寸 | 宽 `62%` 屏宽、高 `70 dp`；海报 `38 x 57 dp` | `VodWatchHistoryUi`、`res/values/dimens.xml` | 单卡比例与横滑露出下一张卡片，左右边距跟随网格 |
 | 历史行海报尺寸 | `48 x 72 dp` | `res/values/dimens.xml` | 2:3 竖版缩略图，底部贴细进度条 |
 | 历史元数据回填 | 每进程每个 flightKey 最多 `1` 次；TMDB 数字 ID 与 `legacy:<id>` 归一为 `tmdb:<id>` | `VodWatchHistoryRepository`、`VodHostWiring` | 优先查快照，快照不完整再走 TMDB 详情；成功后合并到规范键并落盘，占位标题显示「加载中…」 |
 {#vod-watch-history-param-table .wide}
+
+### 手机影视继续观看横幅
+
+> 本表登记手机影视首页继续观看 Hero 横幅的当前参数，归属 `VodContinueHeroPolicy`、`VodContinueHeroAdapter`、`VodCatalogPaneController`、`ContinueWatchingRecyclerView` 与 `res/values/dimens.xml`；机制见[移动端 VOD 观看历史与续播]({{< relref "/docs/develop/player/vod-resume-history" >}})与[点播界面与交互]({{< relref "/docs/develop/ui/vod-interaction" >}})。数量上限 `CONTINUE_LIMIT = 8` 与短播保护 `MIN_VALID_PLAYBACK_MS = 5000 ms` 沿用上表。
+
+| 参数 / 规则 | 当前设定值 | 归属类 / 资源 | 作用说明 |
+|---|---|---|---|
+| 横幅历史字段 | `backdropUrl`、`titleLogoUrl` 可空；`schemaVersion = 2` | `VodWatchHistoryEntry`、`VodWatchHistoryJson`、`VodWorkSummary`、`VodWorkDetail` | v2 向后兼容扩展，不升级 v3；播放写入时从详情 / 元数据链路透传，存量记录由 `requestMetadataBackfill()` 异步回填；快照兼容旧 8 列、第 9 列 `year` 及可选两列 |
+| 横幅区段与卡片高度 | `vod_continue_section_height = 206 dp`；`vod_continue_hero_card_height = 162 dp` | `res/values/dimens.xml`、`VodCatalogPaneController` | 区段含标题栏与横幅；`mobileRecyclerTopPadding` 按 AppBar 实际折叠高度动态计算 |
+| 横幅卡片圆角与描边 | 圆角 `22 dp`；描边 `1 dp` / `#24FFFFFF`（`cb_vod_hero_outline`） | `ShapeAppearanceLiveTvVodContinueHero`、`bg_vod_continue_hero_border.xml`、`res/values/dimens.xml` | 独立 `ShapeAppearanceModel` 显式指定，不依赖 Material3 主题属性；不修改全局 `Theme.LiveTv.Mobile` |
+| 小卡宽度参数 | `smallItemSizeMin = 44 dp`、`smallItemSizeMax = 54 dp` | `VodCatalogPaneController`、`HeroCarouselStrategy` | 通过 `CarouselStrategy.setSmallItemSizeMin/Max` 约束右侧预告卡宽度 |
+| 兜底小竖海报 | `48 x 72 dp`；圆角 `stage_radius_sm`（`10 dp`）；`marginEnd = 16 dp` | `item_vod_continue_hero_card.xml`、`res/values/dimens.xml`、`ShapeAppearanceLiveTvVodContinuePoster` | 仅兜底底图模式显示；2:3 竖版清晰海报，位于横幅右侧 |
+| 标题 Logo 与回退片名 | Logo `maxWidth = 220 dp`、`maxHeight = 60 dp`；回退片名 `20 sp` 粗体白字 | `item_vod_continue_hero_card.xml`、`res/values/dimens.xml` | `adjustViewBounds = true`、`fitStart`、左对齐；Logo 缺失或加载失败时回退片名 |
+| 元数据胶囊 | 胶囊 `11 sp`；内边距水平 `7 dp` / 垂直 `2 dp`；上边距 `6 dp`；`maxWidth = 240 dp` | `item_vod_continue_hero_card.xml`、`res/values/dimens.xml`、`bg_vod_continue_hero_meta_pill.xml` | 低透明度背景 `cb_vod_hero_meta_bg`（`#33000000`）、`stage_radius_pill`；`tnum`；背景保持次级信息权重 |
+| 内容内边距与进度条 | 内容 `paddingStart = 18 dp`、`paddingBottom = 12 dp`；`paddingEnd = 14 dp`（无兜底海报）/ `76 dp`（有兜底海报）；进度条高 `3 dp`，左右 margin `8 dp`，上 margin `10 dp` | `item_vod_continue_hero_card.xml`、`res/values/dimens.xml`、`bg_vod_seek_progress.xml` | 进度条复用 `bg_vod_seek_progress`；左右安全内边距避免被 `22 dp` 圆角裁切；横版底图模式释放右侧宽度，仅兜底海报可见时避让 |
+| 底部渐变暗角与压暗 | 顶部透明，`centerY = 0.35` 处 `#4D000000`，底部 `#D9000000`；兜底模式叠加 `backdrop_dim = #66000000` | `bg_vod_continue_hero_scrim.xml`、`res/values/colors.xml` | 暗角覆盖下半区域并柔和过渡，提升 Logo、白字与胶囊对比度；兜底海报模式额外压暗底图 |
+| 遮罩淡出与点击阈值 | 淡出区间 `0.55f` 至 `0.82f`；主展开点击阈值 `0.75f` | `VodContinueHeroPolicy`、`VodContinueHeroAdapter` | `visibleRatio = maskRect.width() / width`；线性 alpha，并同步 `contentOverlay.translationX = maskRect.left`；`visibleRatio >= 0.75f` 续播，低于阈值先 `smoothScrollToPosition` 展开 |
+| 手机门禁 | `smallestScreenWidthDp < 600` | `MobileMainActivity`、`VodCatalogPaneController` | `enableContinueWatching` 在手机窄屏为 `true`；手机横屏由 `inlineCategoryBarVisible` 动态隐藏、返回竖屏恢复；`w600dp` 平板与 TV 不启用 |
+| AppBar 直接拖拽与纵向锁步 | `canDrag = false`；向上推先预滚动 AppBar，向下拉先滚海报列表 | `VodCatalogScrollLockPolicy`、`VodCatalogPaneController`、`ContinueWatchingRecyclerView` | `AppBarLayout.Behavior.DragCallback` 禁止脱离列表拖拽；纵向手势经海报 `RecyclerView` 的 `startNestedScroll` / `dispatchNestedPreScroll` / 嵌套滚动 / `stopNestedScroll` 完成锁步；横向手势仍由 Carousel 处理 |
+| 横幅底图解码 | 目标尺寸上限 `640 x 360 px` | `VodContinueHeroAdapter` | 按控件尺寸桶解码并封顶，避免多张 `w1280` 位图挤占共享海报内存 LRU |
+| 横幅刷新动画 | `vodContinueRecycler.supportsChangeAnimations = false` | `VodCatalogPaneController` | 消除返回刷新闪烁；历史页复用的 `VodHistoryListAdapter` 不受影响 |
+| 数量与短播保护 | `CONTINUE_LIMIT = 8`；`MIN_VALID_PLAYBACK_MS = 5000 ms` | `VodWatchHistoryPolicy` | 首屏最多 8 部；短播保护沿用上表规则 |
+{#vod-continue-hero-param-table .wide}
 
 ### 点播起播看门狗与诊断归因（规划中，未实现）
 
