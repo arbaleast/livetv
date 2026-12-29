@@ -44,16 +44,16 @@ params:
 - **按集映射**：构造同一作品下不同剧集对应不同提供者、不同线路与不同清晰度；每集只看到自己的候选，切换剧集后会话重新映射，不串用上一集候选。来源 A 有 40 集、来源 B 有 38 集时，第 39 集自动跳过来源 B；第 38 集播完连到第 39 集时，无缝切往拥有第 39 集的可用来源。
 - **缺集处理**：提供者缺少某集时只移除该集候选，不补造集号，不借用其他提供者的剧集，也不把其他集的可播状态复制过来。
 - **单集失败**：注入一集候选失败而其他集正常；失败只影响该集提示与重试，其他集仍可播放；提供者级冷却不能误杀全部剧集的映射。
-- **身份稳定**：按[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})的生成依据验收。`ikanbot` 的 `providerId` 取规范化 `flag`，`sourceId` 为 `siteId:videoId:providerId`（重复时追加序号），`episodeId` 为去 query/fragment 的媒体 URL；`ncat22` 的 `providerId` 取 `data-provider-id`（缺失时为 `ncat22-{sourceId}`），`sourceId`、`episodeId` 取规范播放路径；`xingfan` 取播放链接第一段与季集组合段，缺失线路号时按 `detail_line_N` 回退（当前结构性例外，依赖上游页面结构）；`xifang` 使用固定 `xifang` 与 `sid-`/`nid-`；`jisuzhuiju` 使用固定 `jisuzhuiju`、来源组 `playFrom` 与播放链接中的 `index` 十进制字符串。除此之外不得使用数组下标、展示序号或页面位置；签名 URL、临时 Token、播放期请求头、会话缓存与质量统计不得充当身份字段；上游插入、删除或重排条目后已生成的身份保持稳定。
+- **身份稳定**：按[点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}})的生成依据验收。`ikanbot` 的 `providerId` 取规范化 `flag`，`sourceId` 为 `siteId:videoId:providerId`（重复时追加序号），`episodeId` 为去 query/fragment 的媒体 URL；`ncat22` 的 `providerId` 取 `data-provider-id`（缺失时为 `ncat22-{sourceId}`），`sourceId`、`episodeId` 取规范播放路径；`xingfan` 取播放链接第一段与季集组合段，缺失线路号时按 `detail_line_N` 回退（当前结构性例外，依赖上游页面结构）；`xifang` 使用固定 `xifang` 与 `sid-`/`nid-`；`jisuzhuiju` 使用固定 `jisuzhuiju`、来源组 `playFrom` 与播放链接中的 `index` 十进制字符串；`lxyy` 的 `workId` 由规范标题、年份、类型、季与标记生成，`sourceId`、`episodeId` 使用 `s-1.`、`e-1.` Base64URL 可逆标识并按 `(source, group, upstreamId/规范化集名)` 定位。除此之外不得使用数组下标、展示序号或页面位置；签名 URL、临时 Token、播放期请求头、会话缓存与质量统计不得充当身份字段；上游插入、删除或重排条目后已生成的身份保持稳定。
 
 ## 5. 自动会话与故障转移
 
 - **主候选起播**：点播入口只给主候选，不并发预拉多个提供者；首帧前不等待其他候选，播放页不创建第二个真实播放器。
 - **401/403 分类**：验证签名或临时令牌过期时仅在当前提供者内按会话预算有限次重新解析；验证明确无权限、角色校验或地区限制时立即停止当前提供者，不重试、不跨站规避、不绕过。
-- **故障转移顺序**：同源重新解析、同站备用线路、跨站候选按顺序推进；跨站候选按默认五站优先级 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju` 切换。后台反查与 `sitePriority` 只是并发查询及候选排序，不等同于播放层切换顺序；跨站候选必须通过作品身份、季集、媒体类型与可用性门禁。
+- **故障转移顺序**：同源重新解析、同站备用线路、跨站候选按顺序推进；跨站候选按默认六站优先级 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju → lxyy` 切换。后台反查与 `sitePriority` 只是并发查询及候选排序，不等同于播放层切换顺序；跨站候选必须通过作品身份、季集、媒体类型与可用性门禁。
 - **429 限流**：单提供者返回 429 后记录冷却并停止请求；调度继续尝试其他独立提供者；所有独立提供者均不可用或处于冷却期时进入终态。验证不无限重试、不绕过限流、不写永久失败。
 - **5xx 退避**：服务端 5xx 按有限退避重试当前提供者；预算耗尽后切换其他独立提供者，验证不会无限重试或永久标记提供者。
-- **五个生产站点的状态码矩阵**：播放解析适配器的 401、403、CF 挑战页、404、429 与 5xx 按各自细分语义归一；目录与搜索加载器只使用 `VodLoadError`，非 2xx 与挑战页等折叠为 `UPSTREAM`，不能与播放适配器的细分状态码混测。响应体超限与套接字超时分别归入解析错误与网络错误；同一站点适配器实例在多线程并发解析不同错误时结果互不串错。`jisuzhuiju` 额外覆盖 API 的 `code=500`、非整数 `code`、`mode=iframe`、非 HTTPS 或非 `.m3u8` 地址，以及 `seasons` 取首来源组、跨面板 `playFrom` 合并规则；离线夹具只使用合成地址。
+- **六个生产站点的状态码矩阵**：播放解析适配器的 401、403、CF 挑战页、404、429 与 5xx 按各自细分语义归一；目录与搜索加载器只使用 `VodLoadError`，非 2xx 与挑战页等折叠为 `UPSTREAM`，不能与播放适配器的细分状态码混测。响应体超限与套接字超时分别归入解析错误与网络错误；同一站点适配器实例在多线程并发解析不同错误时结果互不串错。`jisuzhuiju` 额外覆盖 API 的 `code=500`、非整数 `code`、`mode=iframe`、非 HTTPS 或非 `.m3u8` 地址，以及 `seasons` 取首来源组、跨面板 `playFrom` 合并规则；`lxyy` 额外覆盖 `need_captcha` 与 429 的加载/播放映射、四源白名单与部分来源失败、四源固定组装顺序以及成功候选的空媒体头；离线夹具只使用合成地址。
 - **实际播放态**：验证解析成功但首帧失败按当前候选失败处理并切换；首帧成功但持续缓冲超过运行阈值且不可恢复时自动切换，短暂重缓冲不切换；播中来源失效按语义重解析或切换；自动切换成功后界面只读来源信息更新；连续切换耗尽进入终态并保留重试与“更多”菜单中的“换一条”。
 - **错误写入**：确定性失败按 `VodLineNegativeKey(siteKey, lineId)` 写入短期负缓存；`lineId` 默认由 `providerId`、`sourceId`、`episodeId` 拼接，`normalizedRouteKey` 为可选段，播放故障转移当前未传入该段。403、404、410、契约不符、地区或角色限制、TLS 或安全拒绝与空可播来源写入；无网络、本地 DNS 故障、用户取消、瞬时超时、401、签名过期重取与匹配歧义不写入。429 只进入提供者冷却，不写永久失败；明确无权限或地区限制立即终止当前会话，不存在提供者级停止状态。
 - **无巡检**：注入时间推进与用户不操作，确认没有后台候选轮询、没有定时健康检查、没有进入详情页时预拉提供者。
@@ -82,13 +82,28 @@ params:
 - **错误归因单测**：覆盖 C 阶段解析失败的 `httpCode` 与细化 `errorClass` 白名单、`direct_entry` 首次解析失败不写入 D 阶段 `playlist`、`activeEpisodeRef` 未赋值时 D/E 事件仍携带已知 `siteKey`，以及 5xx 不落入不支持来源。
 - **控制面与共享反查边界**：覆盖 TLS 握手超时归类且不落入安全拒绝、取消后不重试不返回成功、显式站点标识写入网络诊断，以及跨站拒绝原因的结构性冲突优先于缺年；共享在途反查覆盖单个等待者取消不影响其他等待者、最后一个等待者取消时中断站点执行并移除单飞条目。
 - **诊断摘要与 ikanbot 阶段归因**：覆盖会话非 `ok` 时摘要 `胜出=` 固定 `-`、`ok` 时仅采用 Stage D 首帧站点并在缺失时回退 Stage D 无丢弃原因的 `ok` 事件、Stage B/C 的 `winner` 或 `ok` 不参与胜出判定；ikanbot 详情回填 getResN 记为 Stage B（DETAIL）且沿用 resolve 策略的超时与重试，播放解析 getResN 记为 Stage C（RESOLVE）。
+- **lxyy 聚合与并发边界**：覆盖年份范围解析与完整日期、年月、倒挂区间拒绝，`workId`、`sourceId`、`episodeId` 编解码与跨来源数量稳定性；搜索单页、类型拆分、缺年分组、排除来源与同来源重复 id；详情四源并发上限 4、5 次逻辑请求与最多 6 次 HTTP 尝试、8000 ms 单请求基础超时与 12 秒总预算、动态超时裁剪、剩余不超过 1000 ms 拒绝新请求与重试、部分失败保留、错误聚合优先级与空来源组；搜索 90 秒/32 条与详情 60 秒/32 条的进程内缓存写入条件、过期与容量淘汰；`LxyySourceAdapter` 播放解析绕过详情缓存并发起新鲜详情，成功候选固定空 `headers` 与空 `allowedHosts`；共享取消的父令牌、链接子令牌与监听清理；六站门禁、默认顺序和可读名称同步。
 - 外部站点实测只作为补充证据，不替代统一 Fixture 与离线断言；外部实测结果与脱敏记录按设备复核清单留档。
 
 ## 9. 外部实测与真机复核
 
-- 逐站验证当前放行的五个提供者：目录与搜索反查、详情与选集、播放页解析、HTTPS 限制、302 跟随与起播稳定性；失败按脱敏错误记录。
+- 逐站验证当前放行的六个提供者：目录与搜索反查、详情与选集、播放页解析、HTTPS 限制、302 跟随与起播稳定性；失败按脱敏错误记录。
 - 手机端与电视端分别复核 L1、L2、L3 的入口、选集、“更多”菜单中的换一条、失败提示与返回栈；记录设备信息、方向、密度与系统设置恢复情况。
 - 截图与日志不包含签名 URL、Token、Cookie、真实 IP 或个人标识。
+
+### 9.1 lxyy 四源与六站实机记录
+
+- 测试环境与基线：2026-12-29，OnePlus PKG110（192.168.98.105:6437），`feat/vod-lxyy-source` 基线 `0bd0b10`（含 Track A 六项与 Track B 五项修复）；Debug 包 `versionName=dev`、`versionCode=2`，`lastUpdateTime=2026-12-29 17:41:16`。六站并存临时顺序为 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju → lxyy`。第一轮使用 `mj → 360zy → ik → md` 四源隔离包，在 Wi-Fi 与蜂窝出口完成起播、换线与续播，全部通过；第二轮六站联调暴露的问题经 Track A（六项）与 Track B（五项）修复及离线单测闭环；第三轮复核六站并存下的反查、换线、预算与诊断。
+- 第三轮两批导出共 7 个会话、190 条事件（第一批 [s1] 1 个会话 32 条，第二批 s1–s6 6 个会话 158 条）。`year_missing` 为 0 次，第二轮 s1/s9 误掉的 `year_missing` 已纠正；`lxyy` 在第一批 [s1] 正常 `lookup_ok`（`count=1`、`matched=1`、`durationMs=9474`），手动换线后新鲜详情 `durationMs=1884`，随后拉流 `cdnHash=d0c69500` / `b026f078`；s2、s4 准确报出 `title_mismatch`（`count=53`）与 `year_mismatch`（`count=8`）。
+- `site=other` 为 0 次，`host=other` 为 1 次（s3，7381 ms，`site=xingfan`、`host=other`，非 lxyy 主站）；`error=blocked` 为 0 次，`error=timeout` 为 8 次（lxyy 6 次、ikanbot 1 次、tmdb_proxy 1 次），TLS/连接握手超时不再误报为 blocked。`winningSiteKey`（A5）7/7 个会话与实际结果一致（第一批 [s1] jisuzhuiju、s1 `metadata_failed` 为 `-`、s2 `running` 为 `-`、s3 xingfan、s4 ikanbot、s5 ncat22、s6 jisuzhuiju），后台晚返回站点未覆写首帧胜出站。
+- ikanbot 阶段分离（A6）：反查期全部为 Stage B，仅第一批 [s1] 的 133824 ms 主动换线出现 Stage C。lxyy 并发与超时收口：s6 实证 1 次 search 耗时 1659 ms 后并发发起 4 条 detail（约 1695 ms 起点，1 条 2589 ms 返回 ok，3 条在 8258 ms `host_stopped` 时于 8257–8258 ms 同步终止，释放后 0 事件）；s1、s5 超时收口在约 10.0 s、s3 在 12.47 s，均未击穿 Stage B 的 20 s 预算；[s1] 的 207516 ms 与 s3、s6 在 `session_released` 后均为 0 事件；s5 的在途 ikanbot 请求在 `host_stopped` 前 1 ms 终止。
+
+### 9.2 事实边界与后续观测
+
+- 共享底座跟踪：s2、s4、s5 在 `session_released` 后仍记录到整批 6 站与 tmdb_proxy 请求，并在 1–3 ms 内同步终止，疑似新发起的后台反查沿用了已释放会话的追踪 sessionId；s2 有一条释放前发起的 ncat22 请求晚于释放约 2.04 s（4966 ms）返回 `error=network`。
+- s1、s3、s5 中 lxyy（以及 s3 的 ikanbot）在 V4 进入 COOLED 后优先尝试 FRESH V6，空等 4–8 s 才超时，压缩后续 V4 重试预算。
+- 诊断低优项：取消态仍记为 `error=network`，未单列 cancelled；[s1] 的 157880 ms 手动换线时 lxyy 解析记入 Stage B（其余三站为 Stage C）；s3 在 7381 ms 出现一次 `site=xingfan`、`host=other` 的副域名事件。
+- 两批导出未单列独立纯 4G/5G 与短 TTL 复进缓存命中样本；Wi-Fi 与蜂窝下的四源隔离起播、换线、续播已在首轮通过。
 
 ## 10. 风险与收口
 
