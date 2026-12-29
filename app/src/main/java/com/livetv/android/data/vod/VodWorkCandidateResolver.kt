@@ -126,7 +126,7 @@ class VodWorkCandidateResolver(
 
     private class InFlightSeasonQuery(
         val cacheKey: SeasonCacheKey,
-        trace: VodTraceContext?,
+        val trace: VodTraceContext?,
     ) {
         val lock = Any()
         val future: CompletableFuture<SeasonQueryOutcome> = CompletableFuture()
@@ -145,7 +145,9 @@ class VodWorkCandidateResolver(
         var cancelled: Boolean = false
     }
 
-    private class SeasonQueryWaiter {
+    private class SeasonQueryWaiter(
+        val trace: VodTraceContext?,
+    ) {
         val completion: CompletableFuture<SeasonQueryOutcome> = CompletableFuture()
         val detachOnce = AtomicBoolean(false)
     }
@@ -369,8 +371,9 @@ class VodWorkCandidateResolver(
     private fun attachWaiter(
         query: InFlightSeasonQuery,
         callerToken: VodCancellationHandle?,
+        trace: VodTraceContext? = null,
     ): SeasonQueryWaiter {
-        val waiter = SeasonQueryWaiter()
+        val waiter = SeasonQueryWaiter(trace)
         val attached = synchronized(query.lock) {
             if (query.finished || query.cancelled) {
                 false
@@ -390,6 +393,26 @@ class VodWorkCandidateResolver(
         }
         callerToken?.registerClose { detachWaiter(query, waiter) }
         return waiter
+    }
+
+    /**
+     * 共享查询的事件只归属于仍在场的 waiter；旧 L3 waiter 离场后，
+     * 同一查询上的 L2 等待方不得再继承旧会话的 trace。
+     */
+    private fun recordingTraces(query: InFlightSeasonQuery): List<VodTraceContext> {
+        synchronized(query.lock) {
+            if (query.waiters.isEmpty()) {
+                val trace = query.trace ?: return emptyList()
+                return if (trace.sessionId != null) listOf(trace) else emptyList()
+            }
+            val unique = LinkedHashMap<String, VodTraceContext>()
+            query.waiters.forEach { waiter ->
+                val trace = waiter.trace ?: return@forEach
+                val sessionId = trace.sessionId ?: return@forEach
+                unique.putIfAbsent("$sessionId:${trace.generation ?: -1}", trace)
+            }
+            return unique.values.toList()
+        }
     }
 
     private fun detachWaiter(query: InFlightSeasonQuery, waiter: SeasonQueryWaiter) {
@@ -512,7 +535,7 @@ class VodWorkCandidateResolver(
             forceRefresh = request.forceRefresh,
             trace = VodControlCancellation.currentTrace(),
         )
-        val waiter = attachWaiter(inFlight, callerToken)
+        val waiter = attachWaiter(inFlight, callerToken, VodControlCancellation.currentTrace())
 
         val listener: (SeasonProgressSnapshot) -> Unit = { snap ->
             if (!isCancelled() && onProgress != null) {
@@ -655,17 +678,19 @@ class VodWorkCandidateResolver(
                     }
                     if (created.cancelled || scope.isCancelled) return@withScope
                     if (!siteCancelled && siteResult != null) {
-                        VodTraceRecorder.record(
-                            stage = VodTraceStage.B,
-                            siteKey = siteKey,
-                            durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
-                            droppedReason = siteResult.droppedReason
-                                ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
-                            count = siteResult.episodeCount ?: siteResult.searchResultCount,
-                            matchedCount = siteResult.matchedCount,
-                            sessionId = trace?.sessionId,
-                            generation = trace?.generation,
-                        )
+                        recordingTraces(created).forEach { target ->
+                            VodTraceRecorder.record(
+                                stage = VodTraceStage.B,
+                                siteKey = siteKey,
+                                durationMs = (clockMs() - siteStartedMs).coerceAtLeast(0L),
+                                droppedReason = siteResult.droppedReason
+                                    ?: if (siteResult.succeeded) "lookup_ok" else "lookup_failed",
+                                count = siteResult.episodeCount ?: siteResult.searchResultCount,
+                                matchedCount = siteResult.matchedCount,
+                                sessionId = target.sessionId,
+                                generation = target.generation,
+                            )
+                        }
                     }
                     var progressToEmit: SeasonProgressSnapshot? = null
                     var finalOutcome: SeasonQueryOutcome? = null
@@ -1026,7 +1051,7 @@ class VodWorkCandidateResolver(
                 expectedTitleByNumber = emptyMap(),
                 forceRefresh = request.forceRefresh,
             )
-            val waiter = attachWaiter(inFlight, callerToken)
+            val waiter = attachWaiter(inFlight, callerToken, VodControlCancellation.currentTrace())
             try {
                 waiter.completion.get(stageBTimeoutMs, TimeUnit.MILLISECONDS)
             } catch (_: TimeoutException) {
@@ -1220,6 +1245,7 @@ class VodWorkCandidateResolver(
                         forceRefresh = false,
                         trace = trace,
                     )
+                    attachWaiter(refreshQuery, callerToken, trace)
                     attachSubscriber(
                         refreshQuery,
                         CandidateSubscriber(targetKey, fallbackKey) { candidate, _ ->
@@ -1246,7 +1272,7 @@ class VodWorkCandidateResolver(
             forceRefresh = request.forceRefresh,
             trace = trace,
         )
-        val waiter = attachWaiter(inFlight, callerToken)
+        val waiter = attachWaiter(inFlight, callerToken, trace)
         if (callerToken?.isCancelled == true) return
         // 必须先挂候选订阅（含已完成站点回放），再挂完成监听：保证候选回调总在 onAllCompleted 之前。
         attachSubscriber(

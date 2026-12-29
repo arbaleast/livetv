@@ -9,11 +9,13 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HandshakeCompletedListener
 import javax.net.ssl.HostnameVerifier
@@ -713,6 +715,13 @@ class DnsPinnedSocketConnectorTest {
         val elapsedMs = System.nanoTime() / 1_000_000L - startedAtMs
 
         assertTrue(result is VodPinnedConnectResult.Rejected)
+        assertEquals(
+            VodSiteError.Timeout(
+                stage = VodRequestStage.CATALOG,
+                reason = VodSiteError.Timeout.REASON_DNS,
+            ),
+            (result as VodPinnedConnectResult.Rejected).error,
+        )
         assertFalse(resolverCalled.get())
         assertTrue("saturation should fail fast, elapsed=$elapsedMs", elapsedMs < 500L)
     }
@@ -746,6 +755,137 @@ class DnsPinnedSocketConnectorTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+
+    @Test
+    fun `ten concurrent lookups across six hosts and four same-host waiters are not rejected`() {
+        val resolverStarted = CountDownLatch(1)
+        val releaseResolver = CountDownLatch(1)
+        val startedHosts = ConcurrentHashMap.newKeySet<String>()
+        val resolverCalls = ConcurrentHashMap<String, AtomicInteger>()
+        val executor = ThreadPoolExecutor(
+            16,
+            16,
+            30L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.ArrayBlockingQueue(64),
+            { runnable -> Thread(runnable, "test-dns-concurrent").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+        val connector = DnsPinnedSocketConnector(
+            resolver = { host ->
+                resolverCalls.getOrPut(host) { AtomicInteger(0) }.incrementAndGet()
+                startedHosts += host
+                if (startedHosts.size == 7) resolverStarted.countDown()
+                releaseResolver.await(5, TimeUnit.SECONDS)
+                listOf(InetAddress.getByName("93.184.216.34"))
+            },
+            rawSocketFactory = { _, _, _ -> Socket() },
+            tlsWrapper = { _, _, _ -> FakeSslSocket() },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+            timeoutMs = 5_000,
+            dnsExecutor = executor,
+        )
+        val hosts = listOf(
+            "one.example.test",
+            "two.example.test",
+            "three.example.test",
+            "four.example.test",
+            "five.example.test",
+            "six.example.test",
+        ) + List(4) { "shared.example.test" }
+        val startGate = CountDownLatch(1)
+        val results = java.util.Collections.synchronizedList(mutableListOf<VodPinnedConnectResult>())
+        val workers = hosts.map { host ->
+            Thread {
+                startGate.await(5, TimeUnit.SECONDS)
+                results += connector.connect(host, 443)
+            }.apply {
+                isDaemon = true
+                start()
+            }
+        }
+        try {
+            startGate.countDown()
+            assertTrue("all seven distinct hosts should start", resolverStarted.await(5, TimeUnit.SECONDS))
+            Thread.sleep(150)
+            releaseResolver.countDown()
+            workers.forEach { it.join(5_000) }
+        } finally {
+            releaseResolver.countDown()
+            executor.shutdownNow()
+        }
+
+        assertEquals(10, results.size)
+        assertTrue("all concurrent lookups should succeed: $results", results.all { it is VodPinnedConnectResult.Connected })
+        assertEquals(7, resolverCalls.values.sumOf { it.get() })
+        assertEquals(1, resolverCalls["shared.example.test"]?.get())
+    }
+
+    @Test
+    fun `cancelling one shared-host waiter does not cancel its peer`() {
+        val resolverStarted = CountDownLatch(1)
+        val releaseResolver = CountDownLatch(1)
+        val resolverCalls = AtomicInteger(0)
+        val token = VodPreparationToken()
+        val firstFinished = CountDownLatch(1)
+        val executor = ThreadPoolExecutor(
+            4,
+            4,
+            30L,
+            TimeUnit.SECONDS,
+            java.util.concurrent.ArrayBlockingQueue(8),
+            { runnable -> Thread(runnable, "test-dns-shared-cancel").apply { isDaemon = true } },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
+        val connector = DnsPinnedSocketConnector(
+            resolver = {
+                resolverCalls.incrementAndGet()
+                resolverStarted.countDown()
+                releaseResolver.await(5, TimeUnit.SECONDS)
+                listOf(InetAddress.getByName("93.184.216.34"))
+            },
+            rawSocketFactory = { _, _, _ -> Socket() },
+            tlsWrapper = { _, _, _ -> FakeSslSocket() },
+            hostnameVerifier = HostnameVerifier { _, _ -> true },
+            timeoutMs = 5_000,
+            dnsExecutor = executor,
+        )
+        val cancelledResult = java.util.concurrent.atomic.AtomicReference<VodPinnedConnectResult>()
+        val cancelledWorker = Thread {
+            cancelledResult.set(
+                VodControlCancellation.withScope(VodControlCancellation.Scope(token = token)) {
+                    connector.connect("shared.example.test", 443)
+                },
+            )
+            firstFinished.countDown()
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        assertTrue(resolverStarted.await(5, TimeUnit.SECONDS))
+        val peerResult = java.util.concurrent.atomic.AtomicReference<VodPinnedConnectResult>()
+        val peerWorker = Thread {
+            peerResult.set(connector.connect("shared.example.test", 443))
+        }.apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            Thread.sleep(150)
+            token.cancel()
+            assertTrue("cancelled waiter should return promptly", firstFinished.await(1, TimeUnit.SECONDS))
+            assertTrue("cancel must not finish the shared resolver", releaseResolver.count > 0)
+            releaseResolver.countDown()
+            peerWorker.join(5_000)
+        } finally {
+            releaseResolver.countDown()
+            executor.shutdownNow()
+        }
+
+        assertTrue(cancelledResult.get() is VodPinnedConnectResult.Rejected)
+        assertTrue("peer waiter should still receive addresses: ${peerResult.get()}", peerResult.get() is VodPinnedConnectResult.Connected)
+        assertEquals(1, resolverCalls.get())
     }
 }
 

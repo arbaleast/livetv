@@ -40,11 +40,14 @@ private var activeSessionId: String? = null
     fun activeSessionId(): String? = synchronized(lock) { activeSessionId }
 
     /**
-     * 结束指定会话的活跃归属；仅当它仍是当前活跃会话时清空。
+     * 结束指定会话的活跃归属并将其封口；仅当它仍是当前活跃会话时清空活跃指针。
+     * 封口后任何迟到事件都不得再追加进该会话，仅旧会话自身的 release 注入在封口前写入。
      * 旧会话的迟到 release 不得误关之后开启的新会话。
      */
     fun endSession(sessionId: String?): Unit = synchronized(lock) {
-        if (sessionId != null && activeSessionId == sessionId) {
+        val resolvedId = sessionId?.let(::safeSessionId) ?: return
+        sessions.firstOrNull { it.sessionId == resolvedId }?.sealed = true
+        if (activeSessionId == resolvedId) {
             activeSessionId = null
         }
     }
@@ -84,6 +87,7 @@ private var activeSessionId: String? = null
         synchronized(lock) {
             val resolvedId = sessionId?.let(::safeSessionId) ?: return
             val session = sessions.firstOrNull { it.sessionId == resolvedId } ?: return
+            if (session.sealed) return
             val safeDroppedReason = safeCode(droppedReason)
             if (safeDroppedReason == "host_stopped") {
                 if (session.hostStoppedRecorded) return
@@ -195,6 +199,7 @@ private var activeSessionId: String? = null
         val safeGen = generation.coerceAtLeast(0)
         synchronized(lock) {
             val session = sessions.firstOrNull { it.sessionId == safeId } ?: return
+            if (session.sealed) return
             if (session.currentGeneration != safeGen) return
             if (cachedBytesDelta > 0L) session.cachedBytes += cachedBytesDelta
             if (networkMediaBytesDelta > 0L) session.networkMediaBytes += networkMediaBytesDelta
@@ -211,6 +216,7 @@ private var activeSessionId: String? = null
         val safeGen = generation.coerceAtLeast(0)
         synchronized(lock) {
             val session = sessions.firstOrNull { it.sessionId == safeId } ?: return
+            if (session.sealed) return
             if (session.currentGeneration != safeGen) return
             session.cacheIgnoredCount += 1
             if (isUnsetLength) {
@@ -227,6 +233,7 @@ private var activeSessionId: String? = null
         val safeGen = generation.coerceAtLeast(0)
         synchronized(lock) {
             val session = sessions.firstOrNull { it.sessionId == safeId } ?: return
+            if (session.sealed) return
             if (session.currentGeneration != safeGen) return
             session.fallbackUsed = true
         }
@@ -350,6 +357,7 @@ private var activeSessionId: String? = null
         var cacheIgnoredUnsetLengthCount: Int = 0,
         var cacheIgnoredErrorCount: Int = 0,
         var fallbackUsed: Boolean = false,
+        var sealed: Boolean = false,
     )
 }
 

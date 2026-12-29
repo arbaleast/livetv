@@ -250,6 +250,54 @@ class VodTraceRecorderTest {
     }
 
     @Test
+    fun `sealed session rejects late record and control events without affecting the next session`() {
+        val first = VodTraceRecorder.beginSession(generation = 1)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.A,
+            sessionId = first,
+            droppedReason = "metadata_entry",
+        )
+        VodTraceRecorder.record(
+            stage = VodTraceStage.E,
+            sessionId = first,
+            droppedReason = "session_released",
+        )
+        VodTraceRecorder.endSession(first)
+
+        VodTraceRecorder.record(
+            stage = VodTraceStage.B,
+            sessionId = first,
+            droppedReason = "title_mismatch",
+        )
+        VodTraceRecorder.recordControl(
+            stage = VodTraceStage.C,
+            hostClass = "xingfan",
+            ipFamily = null,
+            dnsV4 = 0,
+            dnsV6 = 0,
+            ipTier = null,
+            attempt = 0,
+            httpCode = 0,
+            errorClass = "network",
+            durationMs = 1,
+            redirect = "none",
+            sessionId = first,
+        )
+        assertEquals(
+            listOf("metadata_entry", "session_released"),
+            VodTraceRecorder.snapshot().single { it.sessionId == first }.events.map { it.droppedReason },
+        )
+
+        val second = VodTraceRecorder.beginSession(generation = 2)
+        VodTraceRecorder.record(
+            stage = VodTraceStage.B,
+            sessionId = second,
+            droppedReason = "lookup_ok",
+        )
+        assertEquals(1, VodTraceRecorder.snapshot().single { it.sessionId == second }.events.size)
+    }
+
+    @Test
     fun `released session without first frame reports stopped instead of running`() {
         val sessionId = VodTraceRecorder.beginSession(generation = 3, startedAtMs = 100)
         VodTraceRecorder.record(

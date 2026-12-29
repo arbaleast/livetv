@@ -622,6 +622,75 @@ class VodWorkCandidateResolverTest {
     }
 
     @Test
+    fun `cancelling cache hit background refresh stops the shared query without retries`() {
+        VodTraceRecorder.clear()
+        val warmLoader = FakeCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-cache-cancel", "缓存取消", 2024)),
+            detailByWorkId = mapOf(
+                "ik-cache-cancel" to detailWithGroup("ikanbot", "ik-cache-cancel", "s1", "优选线路", 12),
+            ),
+        )
+        val refreshStarted = CountDownLatch(1)
+        val refreshRelease = CountDownLatch(1)
+        val refreshLoader = GatedCatalogLoader(
+            searchResults = listOf(work("ikanbot", "ik-cache-cancel", "缓存取消", 2024)),
+            detailByWorkId = mapOf(
+                "ik-cache-cancel" to detailWithGroup("ikanbot", "ik-cache-cancel", "s1", "优选线路", 12),
+            ),
+            searchStarted = refreshStarted,
+            searchRelease = refreshRelease,
+        )
+        var activeLoader: VodCatalogLoader? = warmLoader
+        val resolver = VodWorkCandidateResolver(
+            sitePriority = listOf("ikanbot"),
+            catalogLoaderProvider = { if (it == "ikanbot") activeLoader else null },
+        )
+        val request = VodWorkLookupRequest(
+            titleZh = "缓存取消",
+            year = 2024,
+            mediaType = "tv",
+            seasonNumber = 1,
+            episodeNumber = 2,
+            workId = "tmdb-cache-cancel",
+        )
+        assertTrue(resolver.resolve(request) is VodWorkLookupResult.Success)
+        activeLoader = refreshLoader
+
+        val token = VodPreparationToken()
+        val completed = AtomicInteger(0)
+        val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+        try {
+            VodControlCancellation.withScope(
+                VodControlCancellation.Scope(
+                    token = token,
+                    trace = VodTraceContext(sessionId = sessionId, generation = 1),
+                ),
+            ) {
+                resolver.resolveProgressive(
+                    request = request,
+                    onCandidateReady = { _, _ -> },
+                    onAllCompleted = { completed.incrementAndGet() },
+                    onFirstCandidateMeta = { _, _ -> },
+                    generation = 1L,
+                    trace = VodTraceContext(sessionId = sessionId, generation = 1),
+                )
+            }
+            assertTrue("SWR refresh should start behind the cache hit", refreshStarted.await(2, TimeUnit.SECONDS))
+
+            token.cancel()
+            refreshRelease.countDown()
+            Thread.sleep(250)
+
+            assertEquals(1, refreshLoader.searchCalls.get())
+            assertEquals(1, completed.get())
+        } finally {
+            refreshRelease.countDown()
+            VodTraceRecorder.endSession(sessionId)
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
     fun `L2 and L3 share single-flight query for same work season and gate version`() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

@@ -8,17 +8,19 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
@@ -159,6 +161,8 @@ class DnsPinnedSocketConnector(
     private val nanoTimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val dnsExecutor: ExecutorService = DEFAULT_DNS_EXECUTOR,
 ) {
+    private val dnsLookups = HashMap<String, InFlightDnsLookup>()
+
     init {
         require(timeoutMs > 0) { "timeoutMs must be positive" }
     }
@@ -217,6 +221,12 @@ class DnsPinnedSocketConnector(
                     DnsResolution.Cancelled ->
                         return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
                     DnsResolution.TimedOut -> return VodPinnedConnectResult.Rejected(
+                        VodSiteError.Timeout(
+                            stage = VodRequestStage.CATALOG,
+                            reason = VodSiteError.Timeout.REASON_DNS,
+                        ),
+                    )
+                    DnsResolution.Busy -> return VodPinnedConnectResult.Rejected(
                         VodSiteError.Timeout(
                             stage = VodRequestStage.CATALOG,
                             reason = VodSiteError.Timeout.REASON_DNS,
@@ -462,35 +472,22 @@ class DnsPinnedSocketConnector(
     ): DnsResolution {
         if (cancelScope?.isCancelled == true) return DnsResolution.Cancelled
         if (deadlineMs <= nanoTimeMs()) return DnsResolution.TimedOut
-
-        val task = FutureTask<List<InetAddress>>(Callable { resolver(host) })
-        val cancelTask: () -> Unit = { task.cancel(true) }
-        cancelScope?.token?.registerClose(cancelTask)
+        val lookup = acquireDnsLookup(host, deadlineMs) ?: return DnsResolution.Busy
+        val waitThread = Thread.currentThread()
+        val cancelWait: () -> Unit = { waitThread.interrupt() }
+        cancelScope?.token?.registerClose(cancelWait)
         try {
-            if (cancelScope?.isCancelled == true) {
-                task.cancel(true)
-                return DnsResolution.Cancelled
-            }
+            if (cancelScope?.isCancelled == true) return DnsResolution.Cancelled
             val remainingMs = deadlineMs - nanoTimeMs()
-            if (remainingMs <= 0L) {
-                task.cancel(true)
-                return DnsResolution.TimedOut
-            }
-            try {
-                dnsExecutor.execute(task)
-            } catch (_: RejectedExecutionException) {
-                task.cancel(true)
-                return DnsResolution.Failed
-            }
+            if (remainingMs <= 0L) return DnsResolution.TimedOut
             return try {
-                val addresses = task.get(remainingMs, TimeUnit.MILLISECONDS)
+                val addresses = lookup.task.get(remainingMs, TimeUnit.MILLISECONDS)
                 if (cancelScope?.isCancelled == true) {
                     DnsResolution.Cancelled
                 } else {
                     DnsResolution.Resolved(addresses)
                 }
             } catch (_: TimeoutException) {
-                task.cancel(true)
                 if (cancelScope?.isCancelled == true) {
                     DnsResolution.Cancelled
                 } else {
@@ -498,40 +495,121 @@ class DnsPinnedSocketConnector(
                 }
             } catch (_: CancellationException) {
                 DnsResolution.Cancelled
-            } catch (_: ExecutionException) {
+            } catch (error: ExecutionException) {
                 if (cancelScope?.isCancelled == true) {
                     DnsResolution.Cancelled
                 } else {
-                    DnsResolution.Failed
+                    when (error.cause) {
+                        is TimeoutException -> DnsResolution.TimedOut
+                        is CancellationException -> DnsResolution.Cancelled
+                        else -> DnsResolution.Failed
+                    }
                 }
             } catch (_: InterruptedException) {
-                task.cancel(true)
-                Thread.currentThread().interrupt()
+                if (cancelScope?.isCancelled != true) {
+                    Thread.currentThread().interrupt()
+                }
                 DnsResolution.Cancelled
             }
         } finally {
-            cancelScope?.token?.unregisterClose(cancelTask)
+            cancelScope?.token?.unregisterClose(cancelWait)
+            releaseDnsLookup(lookup)
+            // 取消回调可能在本线程进入 get 之前就触发 interrupt；返回前清掉自设中断位，
+            // 避免把取消信号泄漏给上层调用线程。
+            if (cancelScope?.isCancelled == true) {
+                Thread.interrupted()
+            }
         }
+    }
+
+    private fun acquireDnsLookup(host: String, deadlineMs: Long): InFlightDnsLookup? {
+        synchronized(dnsLookups) {
+            val existing = dnsLookups[host]
+            if (existing != null && !existing.task.isDone && !existing.cancelled.get()) {
+                existing.addWaiter(deadlineMs)
+                return existing
+            }
+            val created = InFlightDnsLookup(host, deadlineMs, nanoTimeMs, resolver)
+            created.addWaiter(deadlineMs)
+            try {
+                dnsExecutor.execute(created.task)
+            } catch (_: RejectedExecutionException) {
+                created.cancelled.set(true)
+                created.removeWaiter()
+                return null
+            }
+            dnsLookups[host] = created
+            return created
+        }
+    }
+
+    private fun releaseDnsLookup(lookup: InFlightDnsLookup) {
+        if (lookup.removeWaiter() > 0) return
+        lookup.cancelled.set(true)
+        lookup.task.cancel(true)
+        synchronized(dnsLookups) {
+            if (dnsLookups[lookup.host] === lookup) {
+                dnsLookups.remove(lookup.host)
+            }
+        }
+    }
+
+    /**
+     * 同一主机的在途解析单飞：多个等待方共享一次 native 查询，各自按自己的 deadline 等待，
+     * 单个等待方取消只中断自己，最后一个等待方离开时才取消底层查询。
+     */
+    private class InFlightDnsLookup(
+        val host: String,
+        initialDeadlineMs: Long,
+        private val nanoTimeMs: () -> Long,
+        private val resolver: (String) -> List<InetAddress>,
+    ) {
+        val waiters = AtomicInteger(0)
+        val cancelled = AtomicBoolean(false)
+        val deadlineMs = AtomicLong(initialDeadlineMs)
+        val task: FutureTask<List<InetAddress>> = FutureTask(Callable {
+            if (cancelled.get() || waiters.get() <= 0) {
+                throw CancellationException("dns lookup abandoned")
+            }
+            if (nanoTimeMs() >= deadlineMs.get()) {
+                throw TimeoutException("dns lookup deadline exceeded before resolver start")
+            }
+            resolver(host)
+        })
+
+        fun addWaiter(deadline: Long) {
+            while (true) {
+                val current = deadlineMs.get()
+                if (deadline <= current || deadlineMs.compareAndSet(current, deadline)) break
+            }
+            waiters.incrementAndGet()
+        }
+
+        fun removeWaiter(): Int = waiters.decrementAndGet()
     }
 
     private sealed interface DnsResolution {
         data class Resolved(val addresses: List<InetAddress>) : DnsResolution
         data object Cancelled : DnsResolution
         data object TimedOut : DnsResolution
+        data object Busy : DnsResolution
         data object Failed : DnsResolution
     }
 
     companion object {
         const val DEFAULT_TIMEOUT_MS = 3_800
         const val MULTI_ADDRESS_PER_ATTEMPT_CAP_MS = 4_500L
-        private const val DEFAULT_DNS_THREADS = 4
+        // 有界队列满之前线程池不会扩到 max，因此 core 必须直接覆盖六站 + lxyy 四源并发。
+        private const val DEFAULT_DNS_CORE_THREADS = 16
+        private const val DEFAULT_DNS_MAX_THREADS = 16
+        private const val DEFAULT_DNS_QUEUE_CAPACITY = 64
         private val dnsThreadCounter = AtomicInteger(0)
         private val DEFAULT_DNS_EXECUTOR: ExecutorService = ThreadPoolExecutor(
-            DEFAULT_DNS_THREADS,
-            DEFAULT_DNS_THREADS,
+            DEFAULT_DNS_CORE_THREADS,
+            DEFAULT_DNS_MAX_THREADS,
             30L,
             TimeUnit.SECONDS,
-            SynchronousQueue(),
+            ArrayBlockingQueue(DEFAULT_DNS_QUEUE_CAPACITY),
             { runnable ->
                 Thread(runnable, "vod-dns-resolver-${dnsThreadCounter.incrementAndGet()}").apply {
                     isDaemon = true
