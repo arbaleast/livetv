@@ -37,7 +37,7 @@ params:
   github_branch: main
   github_subdir: docs
   copyright:
-    authors: '[arbaleast](https://github.com/arbaleast)'
+    authors: "[arbaleast](https://github.com/arbaleast)"
     from_year: 2026
   ui:
     preset: paper
@@ -45,6 +45,7 @@ params:
     dark_mode: true
     sidebar_menu_foldable: true
     section_index: cards
+    sidebar_root_menu: false
   mermaid:
     theme: neutral
     flowchart:

@@ -1,4 +1,13 @@
-# CCTV VDN 直播鉴权逆向分析报告
+---
+title: "CCTV VDN 直播鉴权逆向分析报告"
+linkTitle: "CCTV VDN 直播鉴权逆向（归档）"
+weight: 15
+params:
+  doc_status: archived
+---
+
+> [!NOTE] 已归档
+> 本文为 2026-12-13 的逆向研究历史档案，记录央视网移动端直播 VDN 鉴权链路的分析过程与结论，**不作为现行实现说明**。
 
 > 分析日期：2026-12-13（Asia/Shanghai）
 > 分析对象：央视网移动端直播页 `https://tv.cctv.com/live/cctv1/m/` 的 VDN 播放鉴权链路
