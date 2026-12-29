@@ -108,6 +108,131 @@ params:
 
 VOD HLS 插播广告过滤属于播放内核的 Media Playlist 解析阶段，入口、算法、失败边界与阈值见[VOD HLS 插播广告过滤]({{< relref "/docs/develop/player/vod-hls-ad-filter" >}})；阈值绝对值统一登记在[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})的 VOD HLS 阈值表。
 
+## 7. lxyy 聚合源接入（待真机验收）
+
+> [!NOTE] 待验收
+> `lxyy` 的代码、离线合成测试与线上只读探针已完成：`mj`、`360zy`、`ik`、`md` 四源通过无头媒体探针，`jl`、`dytt` 因无头清单返回 HTTP 403 被排除。生产门禁保持关闭，待真机验收通过后放行并并入第 1 至 5 节；当前生产门禁、站点清单、默认顺序与测试仍以第 1 至 5 节的五站现状为准。
+
+### 7.1 站点与接入范围
+
+`lxyy` 聚合源以 `tv.lxyy.club` 为站点主机，通过同主机 `/api/proxy.php` 的 JSON 接口读取搜索与详情。站点档案声明搜索、详情、多来源与换线能力，不声明分类和分页；该站点只用于后台按元数据反查，不提供独立分类浏览。
+
+允许请求的接口行为仅限 `action=search&wd={关键词}&page=1` 与 `action=detail&source={来源}&id={作品 id}`。搜索固定只取第 1 页，`page` 大于 1 时不发请求并返回空页；`page` 小于 1 或 `wd` 为空白时不发请求并返回本地参数错误；未知 `action` 不转发代理请求。响应必须满足 JSON 契约，`success = false`、`need_captcha`、限流和风控状态按失败处理，不重试、不绕过验证码。
+
+直连 HLS 上游固定为 `mj`、`360zy`、`ik`、`md`，顺序沿用站点配置中剔除官方源后的 `source_order`，并只保留已通过无头探针的四源。`qilin`、`fy` 依赖外部播放器或解析器，不接入；`jlplayer` 分组返回播放页而非媒体地址，同样跳过。`jl`（`jlm3u8`）与 `dytt`（`dyttm3u8`）经线上只读探针确认，无头媒体清单返回 HTTP 403 `access_denied`/`forbidden`，不满足空媒体头契约，移入排除来源。接入分组为 `mj` 的 `mjzy`、`360zy` 的 `360zy`、`ik` 的 `ikm3u8` 与 `md` 的 `modum3u8`；同一来源后续新增的其他分组仅在同时满足直连 HTTPS HLS 校验时按同一规则处理。
+
+### 7.2 搜索聚合与作品身份
+
+搜索行的 `name`、`year`、`area`、`type`、`pic` 与来源 `source` 只作为上游事实。标题按跨站匹配器的规范化规则（NFKC、小写、仅保留字母数字）得到规范标题；年份仅接受四位数字，缺失时记录为无年份；`area` 不参与作品身份键，仅用于展示并从固定来源顺序中的首个非空值取得，避免不同上游的地区文案差异制造歧义。
+
+类型标签按包含关系归一：包含 `剧`、`综艺`、`国综`、`日综`、`韩综`、`港综`、`台综`、`动漫`、`动画`、`番剧` 任一文案的归为剧集；否则包含 `电影` 或以 `片` 结尾的归为电影；其余保持 UNKNOWN。判定按上述顺序进行，不猜测补全。
+
+同一规范标题、年份、媒体类型、季标记与版本标记的搜索结果合并为一个作品；缺少年份的条目单独成组，不并入有年份的同名组，也不在再次搜索或 `partial` 响应后自动迁移到另一年份组。同一作品键下若同时出现明确的电影与剧集类型，则按类型拆分；只有一种明确类型时 UNKNOWN 行并入该类型，没有明确类型时保持 UNKNOWN 组。季标记与版本标记沿用匹配器对 `第N季`、`S1`、`Season 1`、`特别篇`、`总集篇`、`剧场版`、`OVA`、`SP`、`TC` 等的识别结果；同一作品的不同季、不同标记以及未进入标记表的 `加更版` 均分别成组。仅含被排除来源的组不产出搜索结果；组内同一来源出现多个不同上游 id 时该来源不可用于详情请求；全部来源均不可用时该组不产出。
+
+作品主键采用可逆的版本化编码，不使用数组下标、来源集合或展示字段，`workId` 格式为：
+
+```text
+lxyy-1.<Base64URL(规范标题)>.<YYYY|n>.<m|t|u>.<sN|sx>.<标记码|0>
+```
+
+- 字段以 `.` 分隔，Base64URL 使用 UTF-8 且不带 `=` 填充；标记码固定为 `DC`（导演剪辑版）、`EX`（加长版）、`UC`（未删减）、`PR`（抢先版）、`TC`、`SPL`（特别篇）、`REC`（总集篇）、`MOV`（剧场版）、`OVA`、`SP`，按字典序用 `-` 连接，无标记为 `0`；类型 `m` 为电影、`t` 为剧集、`u` 为未知；季号 `sN` 为已识别数字，缺失为 `sx`。
+- 规范化标题为空、UTF-8 超过 300 字节、`workId` 超过 512 字符、年份不是四位数字且不为 `n`，或编码后含 `A-Za-z0-9._-` 之外字符时不产出作品。解码时逐段校验版本、字段数量、Base64URL、年份、类型、季号与标记码，任一项非法按无效主键处理。
+- 无年份条目的 `workId` 固定带 `n` 字段；再次搜索或 `partial` 响应中若该无年份组消失，不寻找其他年份的同名组替代。同一标题、年份、类型、季与标记重新出现时得到同一 `workId`，不受来源数量、来源顺序或 `partial` 截断影响。
+
+`VodWorkSummary` 的 `categoryId` 只取 `movie`、`tv` 或空字符串，`detailPageUrl` 置空；来源集合、上游 `source:id` 与原始标题不写入 `workId`。搜索固定返回 `hasMore = false`，`totalCount` 为聚合后的作品数；`partial = true` 仍按可用行解析，不重试、不将其视为完整列表，也不提高 `hasMore`。
+
+### 7.3 详情、来源组与剧集
+
+`loadDetail` 从 `workId` 还原规范标题、年份、类型、季与标记，用 `action=search&wd={规范标题}&page=1` 复核并找到同一作品键的分组；`detailPageUrl` 不参与请求。复核无分组时返回详情失败；复核成功但只含排除来源时保留基础详情并给出无可用来源状态。随后仅向该组内通过唯一性检查的四个直连来源串行请求 `action=detail`，同一来源最多 1 次，不访问其他未在组内的来源。搜索响应已观察到 `partial` 字段；详情接口的线上只读探针确认正常响应不含 `partial` 字段，缺失按 `false` 处理。某来源失败只丢弃该来源，至少一个来源成功即保留基础详情与成功来源组；全部来源失败才返回详情失败，聚合错误优先级为 `UPSTREAM`、`PARSE`、`TIMEOUT`、`NETWORK`。若至少一个来源成功但没有任何有效 HLS 来源组，则返回基础详情、`sourcesState = Failed(EmptyPlayableSources)`，不编造空组或借用其他作品集数。
+
+单次 `loadDetail` 的逻辑请求上限为 1 次搜索复核加 4 次来源详情（共 5 次）；只有网络或超时类单次失败且总预算仍有至少 2 秒时才允许重试同一请求 1 次，最多 6 次 HTTP 尝试，非 2xx、风控、验证码和解析失败不重试。单请求超时沿用 8000 ms，整次 `loadDetail` 总预算为 18 秒，剩余不足 1 秒时不再发起新请求，为外层候选解析的 20 秒阶段预算留出余量。
+
+集名统一去除首尾空白、把内部连续空白折叠为单个空格，其余字符保持原样；空集名跳过。`episodes[]` 的每个 `(source, group)` 分开处理，不合并同名来源的不同分组。每个分组先过滤掉非 HTTPS、路径不以 `.m3u8` 结尾、名称为空或字段类型不符的集；规范化名称后同一 `(source, group)` 内重名的集全部丢弃，不保留首条。剧集保持详情响应顺序；电影（类型 `m`）仅保留过滤后的首条有效集，剧集保留全部不重名有效集。有效集为空的分组不进入 `sourcesState`。
+
+详情的基础字段取固定来源顺序下首个成功的来源响应，后续成功响应只补充空字段，不覆盖已有非空字段。每个有效 `(source, group)` 生成一个 `VodSourceGroup`，`sourceId` 使用下述来源键（`upstreamId` 取该来源详情响应中的作品 id），`providerId` 为上游来源代码（`mj`、`360zy`、`ik`、`md`），`displayName` 使用该来源的 `source_name`（去除首尾空白，为空时退回来源代码），同一来源存在多个有效分组时追加 ` · {group}` 区分，不暴露 API 地址。`VodWorkDetail.seasons` 使用有效集数最多的来源组作为唯一当季剧集来源，并列时按固定来源顺序、再按上游分组顺序取首个，不把多个上游的季混合补齐。
+
+来源与集身份采用可逆且带来源信息的编码：
+
+```text
+sourceId = s-1.<Base64URL(source)>.<Base64URL(group)>.<Base64URL(upstreamId)>
+episodeId = e-1.<Base64URL(source)>.<Base64URL(group)>.<Base64URL(规范化集名)>
+```
+
+`sourceId` 超过 256 字符、`episodeId` 超过 192 字符或上游 id、分组、集名为空时跳过该条，不使用数组下标。`playPageUrl` 为空；详情接口的 `url` 不写入 `workId`、`sourceId`、`episodeId` 或持久层。`VodEpisodeRef.providerId` 记录上游来源代码，`VodEpisodeRef.sourceId` 与 `episodeId` 分别使用上述编码，且与所属 `VodSourceGroup.sourceId` 一致；同一作品同一来源的同一集必须得到相同 `sourceId` 与 `episodeId`。
+
+播放解析不调用 `action=search`：直接解码 `sourceId` 与 `episodeId` 得到 `(source, group, upstreamId)` 与规范化集名，校验 `siteKey == "lxyy"`、`providerId` 属于四个允许直连来源且与 `sourceId`、`episodeId` 中的 `source` 一致，并校验两个标识中的 `(source, group)` 一致、`workId` 可逆解码合法后，仅向该来源发起 1 次 `action=detail&source={source}&id={upstreamId}`。按 `episodeId` 中的稳定集名在该 `(source, group)` 内重新查找目标集；找不到来源或分组、该集不在返回中时返回 `NO_PLAYABLE_SOURCE`，不借用同名其他集，也不遍历其他来源。仅接受 HTTPS 且 `URI.path`（不含 query 与 fragment、忽略大小写）以 `.m3u8` 结尾的地址；`jlplayer`、官方外链和其他播放页返回 `UNSUPPORTED_SOURCE`。成功候选固定 `headers = emptyMap()`、`allowedHeaderHosts = emptySet()`、`mimeType = HLS MIME`、`urlSafety = VALIDATED_HTTPS`、`providerKey = "lxyy"`；空 `headers` 表示不携带任何站点请求头，空 `allowedHeaderHosts` 不是拒绝全部媒体请求，而是不额外限制 Host 归属，单测直接断言这两个字段与 `providerKey`。
+
+### 7.4 请求、错误与安全
+
+所有请求经统一固定地址控制客户端发往 `tv.lxyy.club`，GET 请求不携带 Cookie、Referer、Origin 与 Range，不执行页面脚本、不打开 WebView。请求策略不跟随重定向，禁止访问私网、环回与非法地址；请求参数由规范参数编码，不能把任意 URL 作为代理参数转发。`success`、`results`、`details`、`partial` 等字段类型不符、响应体超过 2 MiB 或 JSON 解析失败归为解析错误；超时归为超时；IO 失败归为网络错误；非 2xx、限流、验证码与风控归为上游或对应播放错误。
+
+`need_captcha` 在所有入口统一按限流处理：在搜索与详情加载层归为 `VodLoadError.UPSTREAM`，在播放解析层归为 `StreamResolveError.HTTP_RATE_LIMITED`（记录实际 HTTP 状态码，不因状态码为 200 而改判），不以 `HTTP_FORBIDDEN` 表示验证码。播放层不依赖原始 HTTP 状态码是否为 429：枚举 `HTTP_RATE_LIMITED` 在通用错误映射中转为 429 并按候选 `providerKey` 进入提供者冷却，冷却不写线路负缓存，也不继续对同一提供者重试；`HTTP_FORBIDDEN` 只用于明确的 403 安全拒绝，按现有规则可能写入权限类负缓存并立即终止当前会话。429 与验证码均不重试、不绕过；风控响应立即停止本次后续来源请求。
+
+搜索与详情加载的错误决策如下（`detailCode` 为详情失败或播放失败使用的固定短码）：
+
+| 场景 | 搜索接口结果 | 详情接口结果 | `detailCode` |
+|---|---|---|---|
+| `page > 1` | `Success(page, emptyList(), hasMore=false, totalCount=0)`，不发请求 | 不适用 | 不适用 |
+| `page < 1` 或 `wd` 为空白 | `PageError(page, PARSE)`，不发请求 | 不适用 | 不适用 |
+| 任意分类页 `loadPage` | `PageError(page, PARSE)`，不发请求 | 不适用 | 不适用 |
+| `workId` 解码失败 | 不适用 | `Failure(PARSE, "contract_mismatch")`，不发请求 | `contract_mismatch` |
+| `partial = true` | 使用可解析作品，不重试、不提高 `hasMore` | 使用可用来源继续 | 不适用 |
+| 响应体超限或非 JSON/字段类型不符 | `PageError(page, PARSE)` | `VodDetailResult.Failure(PARSE, "parse_error")` | `body_too_large` / `parse_error` |
+| `success = false` 且 `need_captcha` | `PageError(page, UPSTREAM)` | `Failure(UPSTREAM, "need_captcha")` | `need_captcha` |
+| `success = false` 且声明无可用地址（错误字段与错误码待上游抓包确认） | `PageError(page, UPSTREAM)` | `Failure(UPSTREAM, "no_playable_source")` | `no_playable_source` |
+| 其他 `success = false` | `PageError(page, UPSTREAM)` | `Failure(UPSTREAM, "upstream_rejected")` | `upstream_rejected` |
+| HTTP 429 或 403/404/410/401 等非 2xx | `PageError(page, UPSTREAM)` | `Failure(UPSTREAM, "http_<status>")` | `http_429`、`http_forbidden`、`http_404` 等 |
+| 单请求超时 / IO 失败 | `PageError(page, TIMEOUT/NETWORK)` | `Failure(TIMEOUT/NETWORK, "timeout"/"network_error")` | `timeout` / `network_error` |
+| 搜索复核找不到作品键或全部来源详情失败 | 不适用 | `Failure(UPSTREAM, "work_not_found")` 或按 `UPSTREAM > PARSE > TIMEOUT > NETWORK` 聚合 | 对应聚合错误码 |
+
+播放解析的错误决策如下：
+
+| 场景 | `StreamResolveError` | `detailCode` |
+|---|---|---|
+| 站点不匹配或来源不属于四个直连来源（含 `jl`、`dytt` 等排除来源） | `UNSUPPORTED_SOURCE` | `unsupported_source` / `not_direct_hls` |
+| `workId`、`sourceId`、`episodeId` 解码或校验失败，或 `providerId` 与来源/分组不一致 | `PARSE_ERROR` | `contract_mismatch` |
+| 来源详情中找不到目标来源或分组 | `NO_PLAYABLE_SOURCE` | `source_not_found` / `group_not_found` |
+| 目标集在来源详情中不存在 | `NO_PLAYABLE_SOURCE` | `episode_not_found` |
+| 来源分组只含被排除外链或非 HLS 地址 | `UNSUPPORTED_SOURCE` | `not_direct_hls` |
+| 目标来源详情 `success = false` 且 `need_captcha`；详情 HTTP 429 | `HTTP_RATE_LIMITED` | `need_captcha` / `http_429` |
+| 来源详情 `success = false` 且声明无可用播放地址（字段待上游抓包确认） | `NO_PLAYABLE_SOURCE` | `no_playable_source` |
+| 目标来源详情其他 `success = false` | `NETWORK_ERROR` | `upstream_rejected` |
+| HTTP 403 / 404 或 410 / 401 | `HTTP_FORBIDDEN` / `HTTP_NOT_FOUND` / `AUTH_UNAVAILABLE` | `http_forbidden` / `http_404` / `http_401` |
+| HTTP 5xx 或其他非 2xx | `NETWORK_ERROR` | `http_5xx` / `http_error` |
+| 超时 / IO 失败 | `NETWORK_ERROR` | `timeout` / `network_error` |
+| 目标来源详情 JSON/字段契约非法或响应体超限 | `PARSE_ERROR` | `parse_error` / `contract_mismatch` / `body_too_large` |
+| HTTPS 或路径 `.m3u8` 校验不通过 | `UNSUPPORTED_SOURCE` | `not_direct_hls` |
+
+诊断只记录错误分类、状态码与来源代码，不记录 API URL、完整媒体 URL、查询串或响应正文；`lxyy` 站点 key、作品键、来源键与集键在诊断中按现有密钥脱敏规则处理。
+
+### 7.5 门禁与验收
+
+实现阶段把 `lxyy` 作为独立插件注册在现有站点之后，生产门禁白名单在打开前保持关闭：关闭状态下该站不进入启用站点列表，搜索、反查与播放解析均不发请求。打开门禁时同步把 `lxyy` 加入默认站点优先级与播放故障转移顺序末尾，并补充可读来源名“洛雪线路”；不得改变现有五站的相对顺序。无分类、无分页的站点不应成为 `primaryCatalogSiteKey`，搜索入口按搜索能力纳入；`loadPage` 仍须在本地返回安全错误而不发请求。
+
+直连白名单固定为通过无头探针的 `mj`、`360zy`、`ik`、`md` 四源；`jl` 与 `dytt` 不进入详情请求，播放解析收到其来源标识时返回 `UNSUPPORTED_SOURCE`。
+
+单测必须使用离线 JSON fixture，覆盖多源搜索聚合、同名多季与版本分离、缺年份不误并、类型拆分、单页截断、`partial`、`need_captcha`、429、非 HLS 与官方来源过滤、四源固定顺序及 `jl`/`dytt` 排除、详情部分来源失败、`workId`/`sourceId`/`episodeId` 稳定可逆、空来源组、请求策略和日志脱敏；门禁测试同时断言五站现状在未启用时保持不变。真机验收至少覆盖搜索结果进入详情、换线与起播，并确认错误态、验证码态和弱网退出路径；未完成验收前不打开生产门禁。
+
+### 7.6 能力声明与接线同步
+
+`lxyy` 的 `VodSiteCapabilities` 目标值如下：
+
+| 能力 | 目标值 | 约束 |
+|---|---|---|
+| `categories` | `false` | 不提供分类页；不进入目录主站选择 |
+| `paging` | `false` | 搜索固定单页，`hasMore=false` |
+| `search` | `true` | 单页聚合搜索；`searchSiteKeys` 纳入 |
+| `detail` | `true` | 需要 `catalogLoader` 与详情缓存容量 |
+| `detailSecondaryEpisodeFetch` | `false` | 详情响应已含全部来源与集，不二次拉取 |
+| `multiProvider` | `true` | 同作品下多个独立上游来源组 |
+| `lineSwitch` | `true` | 支持来源组间换线 |
+
+`VodSiteProfile` 的 `normalizedHost` 为 `tv.lxyy.club`，`parserVersion` 与策略 ID 使用该插件注册的常量；`VodSitePluginAssembly` 对 `search`/`detail` 要求提供 `catalogLoader`，对 `multiProvider`/`lineSwitch` 要求提供 `siteKey` 匹配的 `sourceAdapter`，因此 lxyy 插件必须同时注册两者。插件注册顺序与生产站点注册列表在末尾追加，不改变既有五站顺序。
+
+实现时需同步修改以下可读名与脱敏位置：`VodProtocolModels.kt` 的 `readableVodSourceDisplayName`、`VodWorkCandidateResolver.kt` 的站点默认顺序与显示名映射、`VodWatchHistoryPolicy.kt` 的 `sourceDisplayName`、`VodPlaybackCoordinator.kt` 的 `readableSourceDisplayName`、`VodStartupDiagnostics.kt` 的站点键脱敏正则，以及门禁/接线测试中的站点清单与显示名断言；`VodPlayerSubtitleFormatter.kt` 的前缀清理与推断映射也需加入“洛雪线路”，防止副标题把站点名当作线路名重复显示。`VodCatalogSnapshotStore`、`VodWatchHistoryJson`、`VodLineNegativeCache` 的现有键约束决定 `workId` 必须使用上述安全字符集与长度上限；详情与搜索适配器通过 `VodCatalogLoaderAdapters` 对齐接口，播放解析通过 `VodProtocolModels.kt` 的 `VodLineCandidate` 字段契约暴露。
+
+代码、离线合成测试与线上只读探针已完成，生产门禁保持关闭，待真机验收通过后放行并并入第 1 至 5 节；当前不改变第 1 至 5 节的五站生产清单、门禁、排序与测试断言。
+
 ## 相关文档
 
 - [点播数据架构]({{< relref "/docs/develop/data/vod" >}})
