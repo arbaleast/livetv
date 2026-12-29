@@ -14,8 +14,8 @@ params:
 
 开始前只需要准备两样工具：**JDK 17** 与 **Android SDK（Platform 34 + Build-Tools 34.0.0）**；Gradle 无需手动安装，一律使用仓库自带的 `./gradlew`（自动拉取 Gradle 8.7）。这些版本是本项目的唯一基线，数值以[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})为准，日常命令见[命令、日志与参数速查]({{< relref "/docs/reference/commands" >}})。
 
-> [!IMPORTANT] 必须使用 JDK 17，且产物文件名带 `arm64-v8a`
-> - **锁死 JDK 17**：工程编译目标与 Android Gradle Plugin 8.5.2 均锁定在 Java 17。若本机默认是 JDK 21 或 JDK 11，编译期会直接报 `Unsupported class file major version`。
+> [!IMPORTANT] 推荐使用 JDK 17，且产物文件名带 `arm64-v8a`
+> - **JDK 17 推荐基线**：工程编译目标为 Java 17（`sourceCompatibility` / `targetCompatibility` / `jvmTarget = 17`），推荐使用 JDK 17。低于 JDK 17 不满足当前 Android Gradle Plugin 8.5.2 的最低要求；若使用更高版本 JDK（如 JDK 21），需自行验证与当前 Gradle、AGP、Kotlin 组合的兼容性，不建议直接替换默认工具链。
 > - **认准 64 位产物名**：为了容纳端侧语音检测库并控制包体积，工程只输出 64 位包，生成路径为 `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`（而非默认的 `app-debug.apk`）。
 
 先在终端跑四条命令检查本机现成环境：
