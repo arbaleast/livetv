@@ -41,13 +41,14 @@ class B1HostWiringGateTest {
     }
 
     @Test
-    fun `production gate exposes five priority sites`() {
+    fun `production gate exposes six priority sites`() {
         val expectedOrder = listOf(
             IkanbotSiteProfile.SITE_KEY,
             Ncat22SiteProfile.SITE_KEY,
             XingfanSiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
             JisuzhuijuSiteProfile.SITE_KEY,
+            LxyySiteProfile.SITE_KEY,
         )
         assertEquals(expectedOrder.toSet(), VodHostWiring.enabledSiteKeys())
         assertEquals(expectedOrder, VodHostWiring.siteRegistry.enabledSites.map { it.siteKey })
@@ -58,11 +59,14 @@ class B1HostWiringGateTest {
         assertNotNull(VodHostWiring.catalogLoader(XingfanSiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(XifangSiteProfile.SITE_KEY))
         assertNotNull(VodHostWiring.catalogLoader(JisuzhuijuSiteProfile.SITE_KEY))
+        assertNotNull(VodHostWiring.catalogLoader(LxyySiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.siteRegistry.isEnabled(XifangSiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.siteRegistry.isEnabled(JisuzhuijuSiteProfile.SITE_KEY))
+        assertTrue(VodHostWiring.siteRegistry.isEnabled(LxyySiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.productionSiteGate.isEnabled(XifangSiteProfile.SITE_KEY))
         assertTrue(VodHostWiring.productionSiteGate.isEnabled(JisuzhuijuSiteProfile.SITE_KEY))
-        assertEquals(5, VodHostWiring.siteRegistry.enabledSites.size)
+        assertTrue(VodHostWiring.productionSiteGate.isEnabled(LxyySiteProfile.SITE_KEY))
+        assertEquals(6, VodHostWiring.siteRegistry.enabledSites.size)
         assertTrue(VodHostWiring.hasValidatedProfile())
     }
 
@@ -81,6 +85,7 @@ class B1HostWiringGateTest {
             XingfanSiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
             JisuzhuijuSiteProfile.SITE_KEY,
+            LxyySiteProfile.SITE_KEY,
         ).forEach { assertTrue(VodHostWiring.policyStampFor(it).isNotBlank()) }
     }
 
@@ -96,6 +101,7 @@ class B1HostWiringGateTest {
             Ncat22SiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
             JisuzhuijuSiteProfile.SITE_KEY,
+            LxyySiteProfile.SITE_KEY,
         ).forEach { assertNull(wiring.catalogLoader(it)) }
     }
 

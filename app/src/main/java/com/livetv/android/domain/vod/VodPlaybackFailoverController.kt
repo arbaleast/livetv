@@ -956,6 +956,6 @@ class VodPlaybackFailoverController(
         const val NO_OTHER_AVAILABLE_LINE_REASON: String = "暂无其他可用线路"
         const val GEO_OR_PERMISSION_BLOCKED_REASON: String = "当前来源受地区或权限限制，已停止播放"
         const val ALL_PROVIDERS_RATE_LIMITED_REASON: String = "当前所有来源均处于限流冷却期，请稍后重试"
-        val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju")
+        val DEFAULT_SITE_PRIORITY: List<String> = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "lxyy")
     }
 }

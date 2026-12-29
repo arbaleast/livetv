@@ -95,19 +95,18 @@ class XifangWiringTest {
     }
 
     @Test
-    fun `production gate enables xifang and jisuzhuiju`() {
-        assertTrue(VodHostWiring.productionSiteGate.isEnabled("xifang"))
-        assertTrue(VodHostWiring.productionSiteGate.isEnabled("jisuzhuiju"))
-        listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju").forEach {
+    fun `production gate enables xifang jisuzhuiju and lxyy`() {
+        listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "lxyy").forEach {
             assertTrue(VodHostWiring.productionSiteGate.isEnabled(it))
         }
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "lxyy"),
             VodHostWiring.enabledSiteKeys().toList(),
         )
         assertEquals("xingfan", VodHostWiring.primaryCatalogSiteKey())
         assertNotNull(VodHostWiring.catalogLoader("xifang"))
         assertNotNull(VodHostWiring.catalogLoader("jisuzhuiju"))
+        assertNotNull(VodHostWiring.catalogLoader("lxyy"))
         assertTrue(VodHostWiring.policyStampFor("xifang").isNotBlank())
     }
 

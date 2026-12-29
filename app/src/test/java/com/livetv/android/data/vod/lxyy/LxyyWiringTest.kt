@@ -6,10 +6,7 @@ import com.livetv.android.data.vod.VodSitePlugin
 import com.livetv.android.data.vod.VodSitePluginAssembly
 import com.livetv.android.data.vod.VodSitePluginDependencies
 import com.livetv.android.data.vod.VodSiteRuntime
-import com.livetv.android.domain.stream.StreamResolveError
-import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodHttpMethod
-import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodSiteGate
 import com.livetv.android.domain.vod.VodSiteProfileValidator
 import com.livetv.android.domain.vod.VodWatchHistoryPolicy
@@ -28,7 +25,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** lxyy 插件能力、生产门禁关闭态、打开态装配与可读名称接线守卫。 */
+/** lxyy 插件能力、生产门禁状态、打开态装配与可读名称接线守卫。 */
 class LxyyWiringTest {
 
     @Test
@@ -90,54 +87,48 @@ class LxyyWiringTest {
     }
 
     @Test
-    fun `production gate keeps lxyy closed with five enabled sites`() {
-        assertFalse(VodHostWiring.productionSiteGate.isEnabled("lxyy"))
+    fun `production gate enables lxyy with six priority sites`() {
+        val expected = listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "lxyy")
+        expected.forEach { assertTrue(VodHostWiring.productionSiteGate.isEnabled(it)) }
+        assertTrue(VodHostWiring.productionSiteGate.isEnabled("lxyy"))
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
+            expected,
             VodHostWiring.enabledSiteKeys().toList(),
         )
-        assertFalse(VodHostWiring.searchSiteKeys().contains("lxyy"))
+        assertTrue(VodHostWiring.searchSiteKeys().contains("lxyy"))
         assertEquals("xingfan", VodHostWiring.primaryCatalogSiteKey())
-        assertNull(VodHostWiring.catalogLoader("lxyy"))
-        val disabledResult = VodHostWiring.resolverFor("lxyy").resolve(
-            VodEpisodeRef(
-                siteKey = "lxyy",
-                workId = "lxyy-1.AA.n.m.sx.0",
-                sourceId = "s-1.mj.g.up",
-                episodeId = "e-1.mj.g.1",
-                playPageUrl = null,
-            ),
-        )
-        assertTrue(disabledResult is VodResolveResult.Failure)
-        assertEquals(
-            StreamResolveError.UNSUPPORTED_SOURCE,
-            (disabledResult as VodResolveResult.Failure).error,
-        )
+        assertTrue(VodHostWiring.catalogLoader("lxyy") is LxyyCatalogLoaderAdapter)
+        assertTrue(VodHostWiring.policyStampFor("lxyy").isNotBlank())
     }
 
     @Test
     fun `closed gate runtime returns null without invoking lxyy createRuntime`() {
-        var createRuntimeCalls = 0
-        val delegate = VodBuiltinSitePlugins.all.single { it.siteKey == LxyySiteProfile.SITE_KEY }
-        val countingPlugin = object : VodSitePlugin {
-            override val siteKey: String = delegate.siteKey
+        listOf(
+            VodSiteGate.Closed,
+            VodSiteGate { it != LxyySiteProfile.SITE_KEY },
+        ).forEach { gate ->
+            var createRuntimeCalls = 0
+            val delegate = VodBuiltinSitePlugins.all.single { it.siteKey == LxyySiteProfile.SITE_KEY }
+            val countingPlugin = object : VodSitePlugin {
+                override val siteKey: String = delegate.siteKey
 
-            override fun registration() = delegate.registration()
+                override fun registration() = delegate.registration()
 
-            override fun validatorRegistry() = delegate.validatorRegistry()
+                override fun validatorRegistry() = delegate.validatorRegistry()
 
-            override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
-                createRuntimeCalls++
-                return delegate.createRuntime(deps)
+                override fun createRuntime(deps: VodSitePluginDependencies): VodSiteRuntime {
+                    createRuntimeCalls++
+                    return delegate.createRuntime(deps)
+                }
             }
-        }
-        val assembly = VodSitePluginAssembly.build(
-            plugins = listOf(countingPlugin),
-            gate = VodSiteGate { false },
-        )
+            val assembly = VodSitePluginAssembly.build(
+                plugins = listOf(countingPlugin),
+                gate = gate,
+            )
 
-        assertNull(assembly.runtime(LxyySiteProfile.SITE_KEY))
-        assertEquals(0, createRuntimeCalls)
+            assertNull(assembly.runtime(LxyySiteProfile.SITE_KEY))
+            assertEquals(0, createRuntimeCalls)
+        }
     }
 
     @Test

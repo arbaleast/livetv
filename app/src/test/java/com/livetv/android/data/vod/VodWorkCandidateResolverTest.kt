@@ -186,7 +186,7 @@ class VodWorkCandidateResolverTest {
     }
 
     @Test
-    fun `resolver queries enabled sites in five site priority order with exact match and sanitized display names`() {
+    fun `resolver queries enabled sites in six site priority order with exact match and sanitized display names`() {
         val ikLoader = FakeCatalogLoader(
             searchResults = listOf(work("ikanbot", "ik-1", "测试剧集", 2024)),
             detailByWorkId = mapOf("ik-1" to detailWithGroup("ikanbot", "ik-1", "s1", "高速云", 12)),
@@ -207,12 +207,17 @@ class VodWorkCandidateResolverTest {
             searchResults = listOf(work("jisuzhuiju", "js-1", "测试剧集", 2024)),
             detailByWorkId = mapOf("js-1" to detailWithGroup("jisuzhuiju", "js-1", "s5", "线路甲", 12)),
         )
+        val lxyyLoader = FakeCatalogLoader(
+            searchResults = listOf(work("lxyy", "lx-1", "测试剧集", 2024)),
+            detailByWorkId = mapOf("lx-1" to detailWithGroup("lxyy", "lx-1", "s6", "洛雪线路", 12)),
+        )
         val loaders = mapOf(
             "ikanbot" to ikLoader,
             "ncat22" to ncLoader,
             "xingfan" to xfLoader,
             "xifang" to xifangLoader,
             "jisuzhuiju" to jisuzhuijuLoader,
+            "lxyy" to lxyyLoader,
         )
         val resolver = VodWorkCandidateResolver(catalogLoaderProvider = { loaders[it] })
 
@@ -228,7 +233,7 @@ class VodWorkCandidateResolverTest {
         assertTrue(result is VodWorkLookupResult.Success)
         val success = result as VodWorkLookupResult.Success
         assertEquals(
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju"),
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "lxyy"),
             success.candidates.map { it.siteKey },
         )
         assertEquals("ep-3", success.candidates.first().episodeRef.episodeId)

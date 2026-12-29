@@ -1320,7 +1320,7 @@ class VodWorkCandidateResolver(
         private val COLON_WITH_SPACES_REGEX = Regex("\\s*[:：]\\s*")
         const val MAX_DETAIL_YEAR_HYDRATE_CANDIDATES: Int = 2
         val DEFAULT_SITE_PRIORITY: List<String> =
-            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju")
+            listOf("ikanbot", "ncat22", "xingfan", "xifang", "jisuzhuiju", "lxyy")
         const val NO_PLAYABLE_SOURCE_REASON: String = "暂无可用播放源，请稍后重试"
         const val LOOKUP_FAILED_REASON: String = "播放源检索失败，请稍后重试"
         const val LOOKUP_TIMEOUT_REASON: String = "播放源检索超时，请稍后重试"

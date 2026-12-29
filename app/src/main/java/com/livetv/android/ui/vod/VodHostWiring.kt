@@ -32,6 +32,7 @@ import com.livetv.android.data.vod.VodWorkCandidateResolver
 import com.livetv.android.data.vod.VodWatchHistoryRepository
 import com.livetv.android.data.vod.XingfanCatalogLoader
 import com.livetv.android.data.vod.XingfanSiteProfile
+import com.livetv.android.data.vod.lxyy.LxyySiteProfile
 import com.livetv.android.data.vod.jisuzhuiju.JisuzhuijuSiteProfile
 import com.livetv.android.data.vod.xifang.XifangSiteProfile
 import com.livetv.android.data.vod.XingfanSourceAdapter
@@ -425,6 +426,7 @@ object VodHostWiring {
             XingfanSiteProfile.SITE_KEY,
             XifangSiteProfile.SITE_KEY,
             JisuzhuijuSiteProfile.SITE_KEY,
+            LxyySiteProfile.SITE_KEY,
         )
     }
 
