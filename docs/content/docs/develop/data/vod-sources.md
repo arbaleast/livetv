@@ -35,7 +35,9 @@ params:
 
 - **身份与门禁**：反查以 `VodWork` 的规范化中文名、原名或别名、年份、`mediaType` 与 `seasonNumber` 为准，并用稳定外部 ID 校验作品与季集身份。匹配必须通过 `EXACT_MATCH`；名称、年份、媒体类型、季集冲突或候选版本不确定时，不进入自动候选。
 - **严格匹配**：`EXACT_MATCH` 才允许建立提供者与剧集的关系；同名同年的多个候选、特别篇与正片混排、版本不确定或元数据不足时拒绝自动匹配，不自动选首条，也不凭片名替换孤儿作品。
+- **拒绝原因顺序**：跨站匹配的拒绝原因优先返回结构性冲突，`year_mismatch`、`season_mismatch`、`episode_mismatch`、`type_mismatch` 先于 `year_missing`；缺年只在没有结构性冲突时作为原因，标题不一致返回 `title_mismatch`，严格 `EXACT_MATCH` 门禁不因缺年放宽。
 - **后台反查调度**：`VodWorkCandidateResolver` 把 `sitePriority` 中所有当前可用站点同时提交到后台执行器，优先级只在候选索引与排序中体现，不按站点分阶段串行回退。`sitePriority` 来源为注册表 `enabledSites`，当前顺序为 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju`。
+- **共享在途查询的取消**：L2 与 L3 共享的按季在途查询由独立内部取消令牌托管，不借用调用方 Scope。单个等待者取消或自身 Stage B 超时只解除该等待者且不再投递其结果，L2 返回非完整快照而不写成已确认无源；只有活跃等待者全部离开后，才取消共享查询令牌、中断站点执行（含 Pinned HTTP、DNS 与 TLS 握手）、移除单飞条目并阻止后续重试。
 - **播放故障转移默认顺序**：播放层另有独立默认优先级 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju`，与当前生产启用站点顺序一致；跨站阶段按该顺序切换，不再设置单独的站点兜底。
 - **失败隔离**：一个提供者失败只影响该提供者为作品产生的候选，其他提供者与作品的其他剧集仍可使用；提供者停用后不进入注册表，也不参与后续反查。
 
@@ -203,7 +205,7 @@ episodeId = e-1.<Base64URL(source)>.<Base64URL(group)>.<Base64URL(规范化集�
 | 目标来源详情 JSON/字段契约非法或响应体超限 | `PARSE_ERROR` | `parse_error` / `contract_mismatch` / `body_too_large` |
 | HTTPS 或路径 `.m3u8` 校验不通过 | `UNSUPPORTED_SOURCE` | `not_direct_hls` |
 
-诊断只记录错误分类、状态码与来源代码，不记录 API URL、完整媒体 URL、查询串或响应正文；`lxyy` 站点 key、作品键、来源键与集键在诊断中按现有密钥脱敏规则处理。
+控制面请求的 TLS 握手超时归入超时错误（目录阶段，reason 为 `tls_handshake`），仍受总预算与取消约束并按瞬态超时策略重试；证书校验、协议或地址安全拒绝归入 `TlsOrSafetyReject`，不重试。网络诊断的站点字段优先取得请求策略中的显式 `siteKey`，缺省时回退宿主归类；归类覆盖 `xifanys`、`jisuzhuiju` 与 `lxyy` 主机。诊断只记录错误分类、状态码与来源代码，不记录 API URL、完整媒体 URL、查询串或响应正文；`lxyy` 站点 key、作品键、来源键与集键在诊断中按现有密钥脱敏规则处理。
 
 ### 7.5 门禁与验收
 

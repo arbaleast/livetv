@@ -60,7 +60,7 @@ params:
 ## 6. 播放观测与质量回写
 
 - **TTFF 与 TTFB 分离**：TTFF 记录点击起播到首帧渲染的时间；TTFB 仅在接入底层传输观测后记录，不能用加载耗时替代。当前缺失的观测保持未知，不估算填充。
-- **点播独立缓冲与非阻塞切集**：点播播放页在创建 `PlayerManager` 时注入独立 `DefaultLoadControl`（`minBufferMs = 50_000`、`maxBufferMs = 50_000`、`bufferForPlaybackMs = 1_000`、`bufferForPlaybackAfterRebufferMs = 2_500`），直播路径保持 Media3 默认配置不变。点播后台反查与会话解析使用受控有界弹性线程池（`VodWorkCandidateResolver` 支持并发 9 槽位并自动回收空闲线程，避免 L2 慢站点饿死 L3），并在新集发起时主动取消旧任务句柄、配合世代号丢弃过期回调。Stage B（含 `resolve()` 与 `resolveProgressive()`）具备独立有界超时上限（默认 20 秒），超时时清理对应共享单飞条目防毒化重试：已起播后其余站点超时静默收尾不覆盖播放，零候选且存在站点失败/超时展示检索失败与重试，仅全站成功且零候选才报无匹配。
+- **点播独立缓冲与非阻塞切集**：点播播放页在创建 `PlayerManager` 时注入独立 `DefaultLoadControl`（`minBufferMs = 50_000`、`maxBufferMs = 50_000`、`bufferForPlaybackMs = 1_000`、`bufferForPlaybackAfterRebufferMs = 2_500`），直播路径保持 Media3 默认配置不变。点播后台反查与会话解析使用受控有界弹性线程池（`VodWorkCandidateResolver` 支持并发 9 槽位并自动回收空闲线程，避免 L2 慢站点饿死 L3），并在新集发起时主动取消旧任务句柄、配合世代号丢弃过期回调。Stage B（含 `resolve()` 与 `resolveProgressive()`）具备独立有界超时上限（默认 20 秒），超时时清理对应共享单飞条目防毒化重试：已起播后其余站点超时静默收尾不覆盖播放，零候选且存在站点失败/超时展示检索失败与重试，仅全站成功且零候选才报无匹配。L2/L3 共享在途查询由独立内部取消令牌托管，单个等待者取消或自身超时只移除该等待者；最后一个活跃等待者离开后才取消共享查询令牌、中断站点执行并移除单飞条目，避免一个等待者取消拖垮其他等待者。
 - **HLS 细分观测**：通过现有 `AnalyticsListener` 按同一播放请求代次向 `LTV.Vod` 输出脱敏细分耗时（播放列表加载完成、首个媒体分片加载完成、视频解码器初始化完成、首帧渲染完成），不记录 URL、Token 或域名。
 - **起播诊断事件流**：通过强类型白名单事件（`VodStartupEvent`）与 4 行滚动缓冲（`VodStartupDiagnosticBuffer`）向播放页加载遮罩输出真实起播进度，结构上禁止传入 URL、Token、Cookie 或请求头，严禁使用定时器伪造进度：
   - **双缓存语义区分**：`CandidateFound` 标注候选缓存命中（`· 候选缓存`），`MediaResolveCompleted` 标注解析缓存命中（`· 解析缓存命中`），两者独立不混淆；
