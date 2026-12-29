@@ -4,12 +4,15 @@ import com.livetv.android.domain.vod.VodHttpMethod
 import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodRequestPolicy
 import com.livetv.android.domain.vod.VodRequestStage
+import com.livetv.android.domain.vod.VodPreparationToken
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodSiteEndpointConfig
 import com.livetv.android.domain.vod.VodTraceRecorder
 import com.livetv.android.domain.vod.VodTraceContext
+import com.livetv.android.domain.vod.VodTraceStage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.SocketTimeoutException
@@ -609,7 +612,7 @@ class PinnedHttp1ControlClientTest {
         try {
             val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
             val server = FakePinnedServer()
-            repeat(5) { server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8))) }
+            repeat(10) { server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8))) }
             val client = PinnedHttp1ControlClient(server, clockMs = { 0L })
             val endpoint = VodSiteEndpointConfig(baseUrl = "https://tv.lxyy.club")
 
@@ -642,16 +645,163 @@ class PinnedHttp1ControlClientTest {
                     endpoint = endpoint,
                 )
                 assertTrue(mixedCase is ControlHttpResult.Success)
+                client.get(
+                    url = "https://new.playerla.com/api/hub/resolve",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                client.get(
+                    url = "https://playerla.com/api/hub/resolve",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                client.get(
+                    url = "https://back.playerla.com/api/hub/resolve",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                client.get(
+                    url = "https://evil-playerla.com/api/hub/resolve",
+                    policy = policy(siteHeaders = emptyMap()),
+                    endpoint = endpoint,
+                )
+                client.get(
+                    url = "https://new.playerla.com/api/hub/resolve",
+                    policy = policy(siteHeaders = emptyMap(), siteKey = "explicit"),
+                    endpoint = endpoint,
+                )
                 VodTraceRecorder.snapshot().single().events
             }
             assertEquals(
-                listOf("xifang", "jisuzhuiju", "lxyy", "xifang", "xifang"),
+                listOf(
+                    "xifang", "jisuzhuiju", "lxyy", "xifang", "xifang",
+                    "xingfan", "xingfan", "xingfan", "other", "explicit",
+                ),
                 events.map { it.siteKey },
             )
             assertEquals(
-                listOf("xifang", "jisuzhuiju", "lxyy", "xifang", "xifang"),
+                listOf(
+                    "xifang", "jisuzhuiju", "lxyy", "xifang", "xifang",
+                    "xingfan", "xingfan", "xingfan", "other", "xingfan",
+                ),
                 events.map { it.hostClass },
             )
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun resolvePolicyRecordsTraceStageC() {
+        VodTraceRecorder.clear()
+        try {
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+            val server = FakePinnedServer()
+            server.enqueueRaw(httpBytes(body = "ok".toByteArray(StandardCharsets.UTF_8)))
+            val client = PinnedHttp1ControlClient(server, clockMs = { 0L })
+
+            val result = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(trace = VodTraceContext(sessionId, 1)),
+            ) {
+                client.get(
+                    url = "https://new.playerla.com/api/hub/resolve",
+                    policy = policy(
+                        stage = VodRequestStage.RESOLVE,
+                        siteHeaders = emptyMap(),
+                    ),
+                    endpoint = XingfanSiteProfile.ENDPOINT,
+                )
+            }
+
+            assertTrue(result is ControlHttpResult.Success)
+            val event = VodTraceRecorder.snapshot().single().events.single()
+            assertEquals(VodTraceStage.C, event.stage)
+            assertEquals("xingfan", event.hostClass)
+        } finally {
+            VodTraceRecorder.clear()
+        }
+    }
+
+    @Test
+    fun cancelledControlRequestIsReportedSeparately() {
+        VodTraceRecorder.clear()
+        try {
+            val sessionId = VodTraceRecorder.beginSession(generation = 1, startedAtMs = 0L)
+            val token = VodPreparationToken()
+            var opens = 0
+            val opener = PinnedControlConnectionOpener { _, _, _ ->
+                opens += 1
+                PinnedControlConnectResult.Opened(
+                    PinnedControlConnection(
+                        input = object : InputStream() {
+                            override fun read(): Int {
+                                token.cancel()
+                                throw IOException("cancelled")
+                            }
+                        },
+                        output = ByteArrayOutputStream(),
+                    ),
+                )
+            }
+            val client = PinnedHttp1ControlClient(opener = opener, maxTransientRetries = 1)
+            val result = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(
+                    token = token,
+                    trace = VodTraceContext(sessionId, 1),
+                ),
+            ) {
+                client.get(
+                    url = "https://www2.ikanbot.com/cancel",
+                    policy = policy(),
+                    endpoint = IkanbotSiteProfile.ENDPOINT,
+                )
+            }
+
+            assertTrue(result is ControlHttpResult.Failure)
+            assertEquals(1, opens)
+            val cancelledEvent = VodTraceRecorder.snapshot().single().events.single()
+            assertEquals("cancelled", cancelledEvent.errorClass)
+            assertTrue(VodTraceRecorder.formatSanitizedReport().contains("error=cancelled"))
+
+            val preCancelledToken = VodPreparationToken().apply { cancel() }
+            val preCancelClient = PinnedHttp1ControlClient(
+                opener = PinnedControlConnectionOpener { _, _, _ ->
+                    error("pre-cancelled request must not open a connection")
+                },
+            )
+            val preCancelled = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(
+                    token = preCancelledToken,
+                    trace = VodTraceContext(sessionId, 1),
+                ),
+            ) {
+                preCancelClient.get(
+                    url = "https://www2.ikanbot.com/pre-cancel",
+                    policy = policy(),
+                    endpoint = IkanbotSiteProfile.ENDPOINT,
+                )
+            }
+            assertTrue(preCancelled is ControlHttpResult.Failure)
+            assertEquals(1, VodTraceRecorder.snapshot().single().events.size)
+
+            val networkClient = PinnedHttp1ControlClient(
+                opener = PinnedControlConnectionOpener { _, _, _ ->
+                    PinnedControlConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                },
+            )
+            val network = VodControlCancellation.withScope(
+                VodControlCancellation.Scope(trace = VodTraceContext(sessionId, 1)),
+            ) {
+                networkClient.get(
+                    url = "https://www2.ikanbot.com/network",
+                    policy = policy(),
+                    endpoint = IkanbotSiteProfile.ENDPOINT,
+                )
+            }
+            assertTrue(network is ControlHttpResult.Failure)
+            val events = VodTraceRecorder.snapshot().single().events
+            assertEquals(2, events.size)
+            assertEquals("network", events.last().errorClass)
         } finally {
             VodTraceRecorder.clear()
         }

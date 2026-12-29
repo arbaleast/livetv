@@ -61,7 +61,7 @@ class LxyyCatalogLoaderTest {
         logs: RecordingLogSink = RecordingLogSink(),
         handler: (String) -> LxyyHttpResult,
     ): LxyyCatalogLoader = LxyyCatalogLoader(
-        fetcher = LxyyHttpFetcher { handler(it) },
+        fetcher = LxyyHttpFetcher { url, _ -> handler(url) },
         logSink = logs,
         clockMs = { 1_000L },
     )
@@ -300,7 +300,7 @@ class LxyyCatalogLoaderTest {
         var detailCalls = 0
         val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
         val l = LxyyCatalogLoader(
-            fetcher = LxyyHttpFetcher { url ->
+            fetcher = LxyyHttpFetcher { url, _ ->
                 if (url.contains("action=search")) {
                     searchCalls += 1
                     LxyyHttpResult(200, search, emptyMap())
@@ -339,7 +339,7 @@ class LxyyCatalogLoaderTest {
         var detailCalls = 0
         val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
         val stoppedLoader = LxyyCatalogLoader(
-            fetcher = LxyyHttpFetcher { url ->
+            fetcher = LxyyHttpFetcher { url, _ ->
                 if (url.contains("action=search")) {
                     LxyyHttpResult(200, search, emptyMap())
                 } else {
@@ -359,7 +359,7 @@ class LxyyCatalogLoaderTest {
         val timeoutNow = AtomicLong(1_000L)
         var timeoutDetailCalls = 0
         val timeoutLoader = LxyyCatalogLoader(
-            fetcher = LxyyHttpFetcher { url ->
+            fetcher = LxyyHttpFetcher { url, _ ->
                 if (url.contains("action=search")) {
                     LxyyHttpResult(200, search, emptyMap())
                 } else {
@@ -387,7 +387,7 @@ class LxyyCatalogLoaderTest {
         val caller = Executors.newSingleThreadExecutor()
         val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
         val l = LxyyCatalogLoader(
-            fetcher = LxyyHttpFetcher { url ->
+            fetcher = LxyyHttpFetcher { url, _ ->
                 if (url.contains("action=search")) {
                     LxyyHttpResult(200, search, emptyMap())
                 } else {
@@ -429,7 +429,7 @@ class LxyyCatalogLoaderTest {
         val blockDetails = AtomicBoolean(true)
         val search = searchBody(row("mj"), row("360zy"), row("ik"), row("md"))
         val l = LxyyCatalogLoader(
-            fetcher = LxyyHttpFetcher { url ->
+            fetcher = LxyyHttpFetcher { url, _ ->
                 calls.incrementAndGet()
                 if (url.contains("action=search")) {
                     LxyyHttpResult(200, search, emptyMap())
@@ -474,13 +474,73 @@ class LxyyCatalogLoaderTest {
     @Test
     fun `fetcher clamps timeout to remaining budget and preserves site key`() {
         val fetcher = LxyyPinnedHttpFetcher()
-        val clamped = fetcher.effectivePolicy("https://www.lxyy.club/api", 2_500L)!!
+        val clamped = fetcher.effectivePolicy(
+            "https://www.lxyy.club/api",
+            VodRequestStage.CATALOG,
+            2_500L,
+        )!!
         assertEquals(2_250, clamped.timeoutMs)
         assertEquals(LxyySiteProfile.SITE_KEY, clamped.siteKey)
-        assertEquals(8_000, fetcher.effectivePolicy("https://www.lxyy.club/api", null)!!.timeoutMs)
-        assertNull(fetcher.effectivePolicy("https://www.lxyy.club/api", 1_000L))
-        assertNull(fetcher.effectivePolicy("https://www.lxyy.club/api", 999L))
-        assertEquals(999, fetcher.effectivePolicy("https://www.lxyy.club/api", 1_249L)!!.timeoutMs)
+        assertEquals(
+            8_000,
+            fetcher.effectivePolicy("https://www.lxyy.club/api", VodRequestStage.CATALOG, null)!!
+                .timeoutMs,
+        )
+        assertNull(
+            fetcher.effectivePolicy("https://www.lxyy.club/api", VodRequestStage.CATALOG, 1_000L),
+        )
+        assertNull(
+            fetcher.effectivePolicy("https://www.lxyy.club/api", VodRequestStage.CATALOG, 999L),
+        )
+        assertEquals(
+            999,
+            fetcher.effectivePolicy("https://www.lxyy.club/api", VodRequestStage.CATALOG, 1_249L)!!
+                .timeoutMs,
+        )
+        val resolve = fetcher.effectivePolicy(
+            "https://www.lxyy.club/api",
+            VodRequestStage.RESOLVE,
+            null,
+        )!!
+        assertEquals(VodRequestStage.RESOLVE, resolve.stage)
+        assertEquals(LxyySiteProfile.SITE_KEY, resolve.siteKey)
+        assertEquals(8_000, resolve.timeoutMs)
+    }
+
+    @Test
+    fun `search and detail requests carry explicit stages and remaining budget`() {
+        val stages = mutableListOf<VodRequestStage>()
+        val detailBudgets = mutableListOf<Long?>()
+        val fetcher = object : LxyyHttpFetcher {
+            override fun get(url: String, stage: VodRequestStage): LxyyHttpResult =
+                get(url, stage, null)
+
+            override fun get(
+                url: String,
+                stage: VodRequestStage,
+                remainingBudgetMs: Long?,
+            ): LxyyHttpResult {
+                stages += stage
+                if (stage == VodRequestStage.DETAIL) detailBudgets += remainingBudgetMs
+                return if (url.contains("action=search")) {
+                    LxyyHttpResult(200, searchBody(row("mj")), emptyMap())
+                } else {
+                    LxyyHttpResult(200, detailBody("mj"), emptyMap())
+                }
+            }
+        }
+
+        val detailLoader = LxyyCatalogLoader(fetcher = fetcher, clockMs = { 1_000L })
+        assertTrue(detailLoader.loadDetail(workId(), "") is VodDetailResult.Success)
+        assertEquals(VodRequestStage.CATALOG, stages.first())
+        assertEquals(1, stages.count { it == VodRequestStage.CATALOG })
+        assertEquals(1, stages.count { it == VodRequestStage.DETAIL })
+        assertTrue((detailBudgets.single() ?: 0L) > 0L)
+
+        stages.clear()
+        val searchLoader = LxyyCatalogLoader(fetcher = fetcher, clockMs = { 1_000L })
+        assertTrue(searchLoader.searchPage("三体", 1) is VodSearchPageResult.Success)
+        assertEquals(listOf(VodRequestStage.CATALOG), stages)
     }
 
     @Test
@@ -488,7 +548,7 @@ class LxyyCatalogLoaderTest {
         val now = AtomicLong(1_000L)
         var detailCalls = 0
         val l = LxyyCatalogLoader(
-            fetcher = LxyyHttpFetcher { url ->
+            fetcher = LxyyHttpFetcher { url, _ ->
                 if (url.contains("action=search")) {
                     now.set(12_000L)
                     LxyyHttpResult(200, searchBody(row("mj")), emptyMap())
@@ -532,7 +592,7 @@ class LxyyCatalogLoaderTest {
         var cancelled = false
         try {
             VodControlCancellation.withScope(VodControlCancellation.Scope(token = token)) {
-                fetcher.get("https://www.xifanys.com/api")
+                fetcher.get("https://www.xifanys.com/api", VodRequestStage.RESOLVE)
             }
         } catch (_: LxyyRequestCancelledException) {
             cancelled = true

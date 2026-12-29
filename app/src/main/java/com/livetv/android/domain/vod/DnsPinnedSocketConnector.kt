@@ -270,6 +270,9 @@ class DnsPinnedSocketConnector(
                 cancelScope?.token?.registerClose { connectedSocket?.let { closeQuietly(it) } }
                 rawSocketFactory(address, port, perAttemptTimeoutMs)
             } catch (_: SocketTimeoutException) {
+                if (cancelScope?.isCancelled == true) {
+                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                }
                 cooldownStore.markBad(normalizedHost, port, canonicalIp)
                 lastError = VodSiteError.Timeout(
                     stage = VodRequestStage.CATALOG,
@@ -277,6 +280,9 @@ class DnsPinnedSocketConnector(
                 )
                 continue
             } catch (_: Exception) {
+                if (cancelScope?.isCancelled == true) {
+                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                }
                 cooldownStore.markBad(normalizedHost, port, canonicalIp)
                 lastError = VodSiteError.NetworkUnavailable
                 continue
@@ -288,6 +294,9 @@ class DnsPinnedSocketConnector(
                 tlsWrapper(connected, normalizedHost, port)
             } catch (_: Exception) {
                 closeQuietly(connected)
+                if (cancelScope?.isCancelled == true) {
+                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                }
                 cooldownStore.markBad(normalizedHost, port, canonicalIp)
                 lastError = VodSiteError.TlsOrSafetyReject("tls socket creation failed")
                 continue
@@ -303,6 +312,9 @@ class DnsPinnedSocketConnector(
             } catch (_: SocketTimeoutException) {
                 closeQuietly(ssl)
                 closeQuietly(connected)
+                if (cancelScope?.isCancelled == true) {
+                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                }
                 cooldownStore.markBad(normalizedHost, port, canonicalIp)
                 lastError = VodSiteError.Timeout(
                     stage = VodRequestStage.CATALOG,
@@ -312,6 +324,9 @@ class DnsPinnedSocketConnector(
             } catch (_: Exception) {
                 closeQuietly(ssl)
                 closeQuietly(connected)
+                if (cancelScope?.isCancelled == true) {
+                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                }
                 cooldownStore.markBad(normalizedHost, port, canonicalIp)
                 lastError = VodSiteError.TlsOrSafetyReject("tls handshake failed")
                 continue

@@ -20,9 +20,10 @@ data class LxyyHttpResult(
 )
 
 fun interface LxyyHttpFetcher {
-    fun get(url: String): LxyyHttpResult
+    fun get(url: String, stage: VodRequestStage): LxyyHttpResult
 
-    fun get(url: String, remainingBudgetMs: Long?): LxyyHttpResult = get(url)
+    fun get(url: String, stage: VodRequestStage, remainingBudgetMs: Long?): LxyyHttpResult =
+        get(url, stage)
 }
 
 class LxyyBodyTooLargeException : Exception("response body exceeds limit")
@@ -42,11 +43,12 @@ class LxyyPinnedHttpFetcher(
     private val timeoutOverrideMs: Int? = null,
 ) : LxyyHttpFetcher {
 
-    override fun get(url: String): LxyyHttpResult = get(url, remainingBudgetMs = null)
+    override fun get(url: String, stage: VodRequestStage): LxyyHttpResult =
+        get(url, stage, remainingBudgetMs = null)
 
-    override fun get(url: String, remainingBudgetMs: Long?): LxyyHttpResult {
+    override fun get(url: String, stage: VodRequestStage, remainingBudgetMs: Long?): LxyyHttpResult {
         if (cancellationRequested()) throw LxyyRequestCancelledException()
-        val policy = effectivePolicy(url, remainingBudgetMs)
+        val policy = effectivePolicy(url, stage, remainingBudgetMs)
             ?: throw SocketTimeoutException("lxyy control budget exhausted")
         val result = try {
             client.execute(url, policy, LxyySiteProfile.ENDPOINT)
@@ -92,8 +94,12 @@ class LxyyPinnedHttpFetcher(
         }
     }
 
-    internal fun effectivePolicy(url: String, remainingBudgetMs: Long?): VodRequestPolicy? {
-        val base = policies.policyFor(VodRequestStage.CATALOG)
+    internal fun effectivePolicy(
+        url: String,
+        stage: VodRequestStage,
+        remainingBudgetMs: Long?,
+    ): VodRequestPolicy? {
+        val base = policies.policyFor(stage)
         val configured = timeoutOverrideMs?.let { minOf(base.timeoutMs, it) } ?: base.timeoutMs
         if (remainingBudgetMs == null) {
             return if (configured > 0) base.copy(timeoutMs = configured) else null

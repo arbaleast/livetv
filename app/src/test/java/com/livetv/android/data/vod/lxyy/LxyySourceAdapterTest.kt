@@ -8,6 +8,7 @@ import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodPreparationToken
+import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodResolveResult
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -78,7 +79,7 @@ class LxyySourceAdapterTest {
         logs: RecordingLogSink = RecordingLogSink(),
         fetcher: (String) -> LxyyHttpResult = { LxyyHttpResult(status, body, headers) },
     ): LxyySourceAdapter = LxyySourceAdapter(
-        fetcher = LxyyHttpFetcher { fetcher(it) },
+        fetcher = LxyyHttpFetcher { url, _ -> fetcher(url) },
         logSink = logs,
         clockMs = { 1_234L },
     )
@@ -266,7 +267,7 @@ class LxyySourceAdapterTest {
     fun `adapter fetches fresh detail instead of reading loader cache`() {
         val search = """{"success":true,"results":[{"source":"mj","id":"up-1","name":"三体","year":"2023","type":"国产剧","area":"大陆","source_name":"线路mj"}]}"""
         var calls = 0
-        val fetcher = LxyyHttpFetcher { url ->
+        val fetcher = LxyyHttpFetcher { url, _ ->
             calls += 1
             if (url.contains("action=search")) {
                 LxyyHttpResult(200, search, emptyMap())
@@ -283,6 +284,21 @@ class LxyySourceAdapterTest {
 
         assertTrue(resolved is VodResolveResult.Success)
         assertEquals(afterLoader + 1, calls)
+    }
+
+    @Test
+    fun `resolve request carries explicit RESOLVE stage`() {
+        val stages = mutableListOf<VodRequestStage>()
+        val adapter = LxyySourceAdapter(
+            fetcher = LxyyHttpFetcher { _, stage ->
+                stages += stage
+                LxyyHttpResult(200, detailBody(), emptyMap())
+            },
+            clockMs = { 1_234L },
+        )
+
+        assertTrue(adapter.resolve(ref()) is VodResolveResult.Success)
+        assertEquals(listOf(VodRequestStage.RESOLVE), stages)
     }
 
     @Test

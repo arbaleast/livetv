@@ -203,6 +203,8 @@ class PinnedHttp1ControlClient(
             },
             cancelScope = cancelScope,
         )
+        val firstCancelled = result is ControlHttpResult.Failure &&
+            (cancelScope?.isCancelled == true || Thread.currentThread().isInterrupted)
         emitNetDiag(
             initialUrl = url,
             stage = policy.stage,
@@ -217,6 +219,7 @@ class PinnedHttp1ControlClient(
             sessionId = cancelScope?.trace?.sessionId,
             generation = cancelScope?.trace?.generation,
             siteKey = policy.siteKey,
+            cancelled = firstCancelled,
         )
 
         if (Thread.currentThread().isInterrupted) {
@@ -257,6 +260,8 @@ class PinnedHttp1ControlClient(
                     },
                     cancelScope = cancelScope,
                 )
+                val retryCancelled = result is ControlHttpResult.Failure &&
+                    (cancelScope?.isCancelled == true || Thread.currentThread().isInterrupted)
                 emitNetDiag(
                     initialUrl = url,
                     stage = policy.stage,
@@ -271,6 +276,7 @@ class PinnedHttp1ControlClient(
                     sessionId = cancelScope?.trace?.sessionId,
                     generation = cancelScope?.trace?.generation,
                     siteKey = policy.siteKey,
+                    cancelled = retryCancelled,
                 )
             }
         }
@@ -304,6 +310,7 @@ class PinnedHttp1ControlClient(
         sessionId: String? = null,
         generation: Int? = null,
         siteKey: String? = null,
+        cancelled: Boolean = false,
     ) {
         val origHost = runCatching { URI(initialUrl).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
         val hostClass = classifyHost(origHost)
@@ -329,12 +336,16 @@ class PinnedHttp1ControlClient(
             is ControlHttpResult.Failure -> {
                 val err = result.error
                 httpCode = if (err is VodSiteError.HttpStatus) err.code.toString() else "0"
-                errorClass = when (err) {
-                    is VodSiteError.TlsOrSafetyReject -> "TlsOrSafetyReject(${err.reason})"
-                    is VodSiteError.Timeout -> "Timeout"
-                    is VodSiteError.HttpStatus -> "HttpStatus"
-                    is VodSiteError.ContractMismatch -> "ContractMismatch(${err.missingField})"
-                    else -> err::class.simpleName ?: "Unknown"
+                errorClass = if (cancelled) {
+                    "cancelled"
+                } else {
+                    when (err) {
+                        is VodSiteError.TlsOrSafetyReject -> "TlsOrSafetyReject(${err.reason})"
+                        is VodSiteError.Timeout -> "Timeout"
+                        is VodSiteError.HttpStatus -> "HttpStatus"
+                        is VodSiteError.ContractMismatch -> "ContractMismatch(${err.missingField})"
+                        else -> err::class.simpleName ?: "Unknown"
+                    }
                 }
                 redirect = "none"
             }
@@ -351,13 +362,17 @@ class PinnedHttp1ControlClient(
         }
         val traceError = when (result) {
             is ControlHttpResult.Success -> "ok"
-            is ControlHttpResult.Failure -> when (val err = result.error) {
-                is VodSiteError.Timeout -> "timeout"
-                VodSiteError.NetworkUnavailable -> "network"
-                is VodSiteError.HttpStatus -> "http"
-                is VodSiteError.ContractMismatch -> "contract"
-                is VodSiteError.TlsOrSafetyReject -> "blocked"
-                else -> "blocked"
+            is ControlHttpResult.Failure -> if (cancelled) {
+                "cancelled"
+            } else {
+                when (val err = result.error) {
+                    is VodSiteError.Timeout -> "timeout"
+                    VodSiteError.NetworkUnavailable -> "network"
+                    is VodSiteError.HttpStatus -> "http"
+                    is VodSiteError.ContractMismatch -> "contract"
+                    is VodSiteError.TlsOrSafetyReject -> "blocked"
+                    else -> "blocked"
+                }
             }
         }
         VodTraceRecorder.recordControl(
@@ -382,6 +397,7 @@ class PinnedHttp1ControlClient(
         host.contains("ikanbot") -> "ikanbot"
         host.contains("ncat22") -> "ncat22"
         host.contains("xingfan") -> "xingfan"
+        isHostOrSubdomain(host, "playerla.com") -> "xingfan"
         host.contains("xifanys") -> "xifang"
         host.contains("jisuzhuiju") -> "jisuzhuiju"
         host.contains("lxyy") -> "lxyy"
@@ -390,6 +406,9 @@ class PinnedHttp1ControlClient(
         host.isBlank() -> "unknown"
         else -> "other"
     }
+
+    private fun isHostOrSubdomain(host: String, root: String): Boolean =
+        host == root || host.endsWith(".$root")
 
     private fun executeInternal(
         url: String,

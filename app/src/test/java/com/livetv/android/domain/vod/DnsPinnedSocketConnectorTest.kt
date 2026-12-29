@@ -388,6 +388,49 @@ class DnsPinnedSocketConnectorTest {
     }
 
     @Test
+    fun `cancelled connect does not cool address but ordinary timeout still does`() {
+        val token = VodPreparationToken()
+        val cancelledStore = VodEndpointCooldownStore(clockMs = { 1_000L })
+        val cancelledConnector = DnsPinnedSocketConnector(
+            hostSafetyCheck = { true },
+            addressSafetyCheck = { true },
+            resolver = { listOf(InetAddress.getByName("93.184.216.34")) },
+            rawSocketFactory = { _, _, _ ->
+                token.cancel()
+                throw SocketTimeoutException("cancelled")
+            },
+            cooldownStore = cancelledStore,
+        )
+
+        val cancelled = VodControlCancellation.withScope(
+            VodControlCancellation.Scope(token = token),
+        ) {
+            cancelledConnector.connect("cancelled.example.test", 443)
+        }
+
+        assertTrue(cancelled is VodPinnedConnectResult.Rejected)
+        assertFalse(
+            cancelledStore.isCooled("cancelled.example.test", 443, "93.184.216.34"),
+        )
+
+        val timeoutStore = VodEndpointCooldownStore(clockMs = { 1_000L })
+        val timeoutConnector = DnsPinnedSocketConnector(
+            hostSafetyCheck = { true },
+            addressSafetyCheck = { true },
+            resolver = { listOf(InetAddress.getByName("93.184.216.34")) },
+            rawSocketFactory = { _, _, _ -> throw SocketTimeoutException("timeout") },
+            cooldownStore = timeoutStore,
+        )
+
+        val timedOut = timeoutConnector.connect("timeout.example.test", 443)
+
+        assertTrue(timedOut is VodPinnedConnectResult.Rejected)
+        assertTrue(
+            timeoutStore.isCooled("timeout.example.test", 443, "93.184.216.34"),
+        )
+    }
+
+    @Test
     fun `cooldown expires after ttl, clears on markGood, and isolates by host`() {
         var now = 1_000L
         val store = VodEndpointCooldownStore(ttlMs = 90_000L, clockMs = { now })

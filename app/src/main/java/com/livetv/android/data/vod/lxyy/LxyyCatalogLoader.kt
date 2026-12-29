@@ -20,6 +20,7 @@ import com.livetv.android.domain.vod.VodSourceGroup
 import com.livetv.android.domain.vod.VodWorkDetail
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.VodPreparationToken
+import com.livetv.android.domain.vod.VodRequestStage
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.Callable
@@ -72,7 +73,7 @@ class LxyyCatalogLoader(
         if (cachedGroups != null) {
             allGroups = cachedGroups
         } else {
-            val searchOutcome = fetchWithRetry(searchUrl, budget)
+            val searchOutcome = fetchWithRetry(searchUrl, budget, VodRequestStage.CATALOG)
             if (searchOutcome is FetchOutcome.Failure) {
                 val failure = searchOutcome.failure
                 if (!failure.cancelled) logFailure("search", failure)
@@ -145,7 +146,7 @@ class LxyyCatalogLoader(
                 searchResult(page, it)
             }
         }
-        val outcome = fetchOnce(url)
+        val outcome = fetchOnce(url, VodRequestStage.CATALOG)
         if (outcome is FetchOutcome.Failure) {
             if (!outcome.failure.cancelled) logFailure("search", outcome.failure)
             return VodSearchPageResult.PageError(
@@ -432,7 +433,7 @@ class LxyyCatalogLoader(
                         val fetched = if (cancellationRequested()) {
                             FetchOutcome.Failure(cancelledFailure())
                         } else {
-                            fetchWithRetry(url, budget)
+                            fetchWithRetry(url, budget, VodRequestStage.DETAIL)
                         }
                         when (fetched) {
                             is FetchOutcome.Failure -> DetailOutcome.Failure(fetched.failure)
@@ -683,7 +684,11 @@ class LxyyCatalogLoader(
         }
     }
 
-    private fun fetchWithRetry(url: String, budget: Budget): FetchOutcome {
+    private fun fetchWithRetry(
+        url: String,
+        budget: Budget,
+        stage: VodRequestStage,
+    ): FetchOutcome {
         var attempt = 0
         var last: FetchFailure? = null
         while (true) {
@@ -709,7 +714,7 @@ class LxyyCatalogLoader(
                     ),
                 )
             }
-            val outcome = executeOnce(url, remaining)
+            val outcome = executeOnce(url, remaining, stage)
             if (outcome is FetchOutcome.Response) return outcome
             val failure = (outcome as FetchOutcome.Failure).failure
             if (failure.cancelled) return outcome
@@ -721,16 +726,17 @@ class LxyyCatalogLoader(
         }
     }
 
-    private fun fetchOnce(url: String): FetchOutcome = executeOnce(url, null)
+    private fun fetchOnce(url: String, stage: VodRequestStage): FetchOutcome =
+        executeOnce(url, null, stage)
 
-    private fun executeOnce(url: String, remainingBudgetMs: Long?): FetchOutcome {
+    private fun executeOnce(
+        url: String,
+        remainingBudgetMs: Long?,
+        stage: VodRequestStage,
+    ): FetchOutcome {
         if (cancellationRequested()) return FetchOutcome.Failure(cancelledFailure())
         return try {
-            val response = if (remainingBudgetMs == null) {
-                fetcher.get(url)
-            } else {
-                fetcher.get(url, remainingBudgetMs)
-            }
+            val response = fetcher.get(url, stage, remainingBudgetMs)
             if (cancellationRequested()) return FetchOutcome.Failure(cancelledFailure())
             when {
                 response.status !in 200..299 -> FetchOutcome.Failure(

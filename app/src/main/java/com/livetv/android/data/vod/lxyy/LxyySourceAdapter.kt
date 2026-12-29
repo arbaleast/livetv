@@ -8,6 +8,7 @@ import com.livetv.android.domain.vod.UrlSafetyState
 import com.livetv.android.domain.vod.VodControlCancellation
 import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodLineCandidate
+import com.livetv.android.domain.vod.VodRequestStage
 import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodResolvedSession
 import com.livetv.android.domain.vod.VodSourceAdapter
@@ -200,7 +201,7 @@ class LxyySourceAdapter(
     private fun safeGet(url: String): FetchResult {
         if (cancellationRequested()) return FetchResult.Failure(cancelledFailure())
         return try {
-            val response = fetcher.get(url)
+            val response = fetcher.get(url, VodRequestStage.RESOLVE)
             if (cancellationRequested()) {
                 FetchResult.Failure(cancelledFailure())
             } else {
