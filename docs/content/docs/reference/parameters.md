@@ -371,9 +371,11 @@ aliases: ["/docs/develop/parameters"]
 | 豆瓣直连传输超时 | Suggest `3000 ms`；Rexxar `3000 ms`；HTML 详情 `4000 ms`；HTML 响应体上限 `512 KB` | `DirectDoubanTransport`、`UrlConnectionDoubanHttpExecutor` | 直连禁止自动重定向，逐响应透出 `Location` 并按状态码识别反爬；风控/限流/瞬时失败不降级抓 HTML |
 | 直连全局节流 | `BASE_INTERVAL_MS = 2000 ms`，抖动因子夹在 `0.8..1.2`（实际槽位 `1600..2400 ms`） | `DirectRequestPacer` | 锁内只推进 `nextAllowedAtMs`、锁外睡眠；进程内单例，与代理共用客户端并发闸门 `Semaphore(2)` 与同一 `DoubanCircuitBreaker` |
 | 豆瓣并发闸门 | `Semaphore(permits = 2)` | `DoubanMetadataClient` | 限制进程内同时进行的豆瓣网络请求数；同键请求走单飞 |
-| 元数据缓存分池配额 | 目录池 `64` 条；TMDB 详情池 `128` 条；豆瓣详情池 `384` 条；旧键兼容池 `maxEntries = 128` | `VodMetadataDiskCache` | 文件头 `VODMETA2`，兼容读取 `VODMETA1` 与旧 `meta_*.cache`；每池独立 LRU；禁止落盘 `metadata:merged` |
+| 元数据缓存分池配额 | 目录池 `64` 条；TMDB 详情池 `128` 条；豆瓣详情池 `384` 条；旧键兼容池 `maxEntries = 128` | `VodMetadataDiskCache` | 文件头 `VODMETA2`，兼容读取 `VODMETA1` 与旧 `meta_*.cache`；每池独立锁与 LRU，禁止跨池嵌套加锁；禁止落盘 `metadata:merged` |
+| 元数据缓存 LRU 刷新阈值 | `DEFAULT_LRU_TOUCH_THRESHOLD_MS = 24 小时` | `VodMetadataDiskCache` | 读命中仅在距上次修改达到阈值时刷新 `lastModified`；`0` 表示每次读取都刷新；`put` 触发的 trim 仅扫描当前池 |
 | 豆瓣详情外部 maxAge | 钳位 `[1 小时, 30 天]` | `VodMetadataDiskCache` | 由 `DoubanGatewayResult.Success.cacheMaxAgeSec` 传入并按条目保存 |
 | 豆瓣映射索引 | `vod_douban_links.json`，`2000` 条 LRU，`schemaVersion = 1` | `DoubanLinkIndex` | 独立于 `filesDir/vod_metadata/`；缓存清理不删除；记录 `DoubanLinkStatus`、`tmdbFingerprint` 与 `matcherVersion` |
+| 豆瓣映射索引合并写 | 常规写入 `600 ms` 防抖合并；`clear()` 与手动覆盖立即同步；`flush()` 同步落盘 | `DoubanLinkIndex` | `stateLock` 与 `ioLock` 分离且不嵌套；`version` / `lastWrittenVersion` 防止旧快照覆盖新快照；`lookup` 淘汰仅调度异步写 |
 | 设置配置备份白名单 | `schemaVersion = 1`；15 项（8 项 `playerUi` + 7 项 `vodMetadata`） | `SettingsBackupCodec` | `vodMetadata` 含 `tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`、`douban_proxy_base_url`、`douban_proxy_enabled`、`douban_proxy_token`、`douban_transport_mode`；两个 Token 同策略处理，只进入用户确认的备份；`douban_direct_cookie` 永不导出/导入/进入预览 |
 | 豆瓣离线映射文件 | `LVDM` v1；16 字节头 + 每条 8 字节记录（`key = (typeBit << 30) \| (tmdbId & 0x3FFFFFFF)`，`value = uint32 doubanId`） | `DoubanOfflineIdMap`、`scripts/build_douban_offline_map.py` | 位于 `filesDir/vod_metadata/douban_tmdb_map.bin`；按 key 严格升序二分查找，零 SQLite、零 `MappedByteBuffer`；缺失/损坏静默返回 `null` |
 | 离线映射更新校验 | manifest HTTPS；重定向最多 `3` 跳且仅 `https -> https`；`.bin.gz` 上限 `5 MB`；解压 raw 上限 `16 MB`；`gzip_sha256` 与 `raw_sha256` 双 SHA-256 | `DoubanOfflineMapUpdater` | 仅设置页手动触发，启动/后台不自动下载；`AlreadyUpToDate`（`builtAtSec <=` 本地且条数相同）短路不下载；任意失败清理临时文件并保留本地既有有效 `.bin` |
@@ -381,7 +383,7 @@ aliases: ["/docs/develop/parameters"]
 | 负缓存写入禁令 | 超时、断网、`401`、`403`、`429`、`5xx`、解析错误、熔断短路与取消均不写 | `DoubanMetadataClient` | 只允许在匹配器明确给出 `NOT_FOUND` / `AMBIGUOUS` 时写入负缓存 |
 | 豆瓣熔断退避 | `OPEN_TRANSIENT` 30 秒 → 2 分钟 → 5 分钟；`OPEN_RATE_LIMITED` 2 分钟 → 10 分钟 → 30 分钟 → 60 分钟；`OPEN_BLOCKED` 15 分钟 → 60 分钟 → 4 小时 → 12 小时 | `DoubanCircuitBreaker` | 阶梯叠加 `0.85..1.15` 抖动；429 与 `Retry-After` 取较大值；`OPEN_RATE_LIMITED` 与 `OPEN_BLOCKED` 持久化 |
 | 熔断触发阈值 | 2 分钟内超时或 `5xx` 达 3 次；单次 `429`；单次 `Blocked`；连续 3 次解析失败 | `DoubanCircuitBreaker` | `NotFound` 与 `InvalidRequest` 不熔断；`AuthError` 锁配置鉴权失败；配置变更立即重置；`HALF_OPEN` 所有路径共用 `AtomicBoolean` 单探针 |
-| L1 本地缓存叠加 | 只读 `DoubanLinkIndex` 与豆瓣详情池；Fresh / Stale 均展示；零网络请求 | `VodCatalogDoubanCacheOverlay` | 仅叠加豆瓣中文标题与独立评分，保留 TMDB 海报、背景图与 TMDB 评分 |
+| L1 本地缓存叠加 | 内存 LRU `384` 条、本地缓存 TTL `5 分钟`；只读 `DoubanLinkIndex` 与豆瓣详情池；Fresh / Stale 均展示；零网络请求 | `VodCatalogDoubanCacheOverlay` | 仅叠加豆瓣中文标题与独立评分，保留 TMDB 海报、背景图与 TMDB 评分；豆瓣详情池写入、删除、trim、clear 时于锁外回调精确失效或全清 LRU |
 | L2 性能门槛 | 本地缓存命中 `detail_text_ms` P95 不超过 `150 ms`；携带 L1 摘要进入 L2 不超过 `200 ms` | `VodDetailActivity`、`VodNavPerf` | 阶段二与阶段三回包不得用全屏加载遮挡已展示字段 |
 {#vod-metadata-dual-source-param-table .wide}
 

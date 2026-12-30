@@ -44,7 +44,7 @@ flowchart TD
 - **收藏与个人入口**：保留本地收藏与历史入口，数据边界遵循项目既有的零账号本地存储约束，不保存媒体地址、签名参数或请求头。
 - **状态区分**：首屏加载中保留分类栏可聚焦；首屏失败显示全页错误与重试；首屏成功但无作品显示空态说明，不显示错误重试；已有列表刷新失败时保留旧列表并显示非阻断提示；后续分页失败在列表尾部提供局部重试。
 - **搜索**：搜索页使用独立搜索输入与本地搜索历史，查询元数据提供者；结果区复用 3 列或 5 列海报网格。搜索历史只用于输入建议，不进入网络请求日志，也不与直播数据混用。搜索页的顶栏、历史管理、键盘联动与返回状态机见第 2.2 节。
-- **分类与返回**：切换分类 Tab、从详情返回发现时，保持当前分类 Tab、列表滚动位置与 D-Pad 焦点恢复；手机端从点播分页按返回键优先切回直播页。
+- **分类与返回**：切换分类 Tab、从详情返回发现时，保持当前分类 Tab、列表滚动位置与 D-Pad 焦点恢复；手机端从点播分页按返回键优先切回直播页。L1 磁盘快照回填后立即 `renderPage` 恢复列表；返回 L1 时 `onResume` 重新叠加当前列表的本地豆瓣缓存，TV 宿主在 `onStart` 恢复可见海报加载，不触发整页重刷。
 
 ### 2.2 搜索页（VodSearchActivity）交互与状态契约
 
@@ -117,14 +117,14 @@ flowchart TD
 ## 3. L2 影视详情与统一剧集
 
 - **元数据展示**：顶部使用氛围背景与“左侧 2:3 海报、右侧信息列”的分栏，展示背景图、海报、中文名与原名、TMDB 与豆瓣独立评分（不混算）、年份/地区/类型、简介、演职员表与季选择器。界面不展示提供者名称、提供者健康状态或站点标识，也不展示未经验证的 `4K UHD` 等静态画质标签；单源声明的画质不作为作品静态元数据。
-- **加载与失败**：打开作品时先使用发现页的元数据摘要占位，避免白屏；完整元数据返回后整体刷新。同作品刷新失败保留当前有效视图并给出非阻断提示；切换到另一作品时清除旧视图并递增作品世代，旧世代迟到结果丢弃。
-- **统一剧集与按季来源提示**：剧集列表按季号与集号排序，只展示元数据返回的真实剧集，不补造缺失集数，也不用其他提供者的剧集填充，不展示站点名或来源数量。详情页在展示元数据与剧集的同时，允许在后台并行按季检查播放来源（复用按作品反查，严禁逐集独立发网）：
+- **加载与失败**：打开作品时先使用发现页的元数据摘要占位，避免白屏；`VodNavigationHolder.peekDetail` 在配置变更重建时复用摘要，`releaseDetail` 只在真正退出时释放 token。摘要与缓存进入阶段一后立即渲染；TMDB 或豆瓣远端回包按阶段二/阶段三增量更新槽位，完整元数据返回后不全量重建视图。详情到达即按当前选中季并行启动 `loadSeason`，不等待页面重建。未变更文本跳过赋值，季列表关闭 change 动画；同作品刷新失败保留当前有效视图并给出非阻断提示；切换到另一作品时清除旧视图并递增作品世代，旧世代迟到结果丢弃。
+- **统一剧集与按季来源提示**：剧集列表按季号与集号排序；电影在无真实季结构时保留单条“正片”兜底，电视剧只展示元数据返回的真实剧集，不补造缺失集数，也不用其他提供者的剧集填充，不展示站点名或来源数量。TMDB 详情尚未返回或未给出真实季列表时，电视剧返回空季列表，由 L2 的 `refreshing` 态安静加载，不生成包含“正片”1 集的伪 `fallbackSeason`。详情页在展示元数据与剧集的同时，允许在后台并行按季检查播放来源（复用按作品反查，严禁逐集独立发网）：
   - **极简可见语义**：L2 仅展示已确认的播放入口提示，不负责证明媒体流可播。用户可见状态仅展示 `有源`（任一适用源精确匹配入口）与 `暂无源`（全部适用源成功完成检查且集数映射可靠、均无匹配）；其余内部状态（检查中、网络失败 / 超时、映射不确定）**不显示状态**；
   - **状态隔离与乐观可点**：来源检查状态与 TMDB 剧集资料加载态分离；选集区保留轻量固定提示（未标记的剧集仍可直接播放，系统会自动查找播放来源）与手动重试入口，全部剧集与“立即播放”随时可点击直接进入 L3；
   - **L2 / L3 共享在途查询**：L2 与 L3 共享按 `(workId, seasonNumber, siteGateVersion)` 的在途查询与缓存；点击剧集进入 L3 时仅解绑 L2 UI 回调而不取消共享查询，L3 直接复用在途结果，负责最终播放解析、首帧验证与故障转移。
 - **主操作**：点击剧集或“立即播放”进入 L3 后，后台按目标集按需解析并自动选源；若全部候选均不可用或无匹配源，在 L3 展示明确错误提示与“重试”入口。允许复用有效期内的本地缓存状态优化体验，但禁止依据过期缓存永久禁用剧集；作品存在元数据但没有任何可播候选时，保持完整资料与重试入口，不把作品当作不存在。
 - **隐藏来源**：详情页不展示按提供者切换的标签、提供者卡片或 `siteKey`、`providerId`、`sourceId`。重试只请求元数据与按集映射的按需刷新，不在后台定时轮询。
-- **选集网格**：竖屏 4 列、宽屏 6 列，触控高度不低于 `44 dp`；选集区不显示来源名称栏。
+- **选集网格**：竖屏 4 列、宽屏 6 列，触控高度不低于 `44 dp`；选集区不显示来源名称栏。选集点击 `setSelected` 对相同引用短路，只刷新前后两项；季集列表关闭 `supportsChangeAnimations`，来源状态变化继续走 payload 局部刷新。
 
 ## 4. L3 播放页与只读来源信息
 
@@ -144,7 +144,7 @@ flowchart TD
 - **入口与懒加载**：`MobileMainActivity` 响应式适配双端方向：
   - **手机竖屏（`portrait` 且 `smallestScreenWidthDp < 600`）**：完全隐藏旧顶栏（`layout_top_header` 置 `GONE`，`statusBars` / `displayCutout` 顶部安全区仅消费一次，直播 Hero 区域上提至 `topSafeInset + 16dp` 且暗红氛围背景全出血至顶边）；影视页顶栏采用极简文字分类 Tab：不使用胶囊底与描边，Tab 行顶部与状态栏安全区之间保留固定呼吸间距，选中态为纯白半粗字重、未选中态为柔和灰常规字重，字号统一；相邻 Tab 通过对称水平内边距保持触控热区与视觉间距，首个 Tab 左缘与海报网格首列左缘对齐；选中 Tab 文字正下方居中绘制短圆角白色指示条，切换分类时平滑位移，系统关闭动画或指示条不可见时直接落位。分类分页容器全出血铺满至屏幕顶端，顶部叠加不拦截触摸与焦点的渐隐遮罩（由深黑渐隐至透明，下沿延伸至 Tab 行下方）；海报列表顶部内边距按顶栏顶部偏移、Tab 行高、继续观看可见高度与固定间距计算，静止时第一排海报完整露出，上滑时海报滑入遮罩下方渐隐。Tab 字号、触控高度、间距、指示条尺寸与遮罩高度见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。底部关闭系统导航栏对比度黑幕（`isNavigationBarContrastEnforced = false`），在 `navigationBars` 手势白条上方留 `12dp` 悬浮「分体双浮岛」Dock（高 `54dp`，哑光深炭灰 + `1dp` 淡描边，不铺全宽底部黑幕）：左岛为 `直播 | 影视` 双段滑块（直播与影视竖屏共用，双向对称），右岛为动作胶囊，影视态呈现搜索与设置两枚圆形按钮，直播态仅呈现设置圆形按钮；左岛固定锚定 `start`，右岛固定锚定 `end` 并以右边缘为锚向左展开或收起，点击动作按钮不改变左岛选中态。海报网格与频道列表底边全出血至父容器底部（`clipToPadding="false"`）并按 `dockHeight + dockMargin + navBarInset + 16dp` 动态留白；列表滚动时 Dock 保持固定悬浮。锚定、展开动效与触摸透传见本节「手机竖屏底部 Dock」。
   - **手机横屏与平板**：单行顶栏保留 `直播 | 影视` 双段滑块、淡竖线与分类胶囊（横屏合并分类槽位沿用胶囊；平板竖屏的影视分类栏与手机竖屏同为极简文字 Tab）；右侧动作区按当前激活页呈现，直播态为刷新与设置两枚圆形按钮，影视态为搜索、刷新与设置三枚圆形按钮，横竖屏旋转时正确切换显隐并保持当前分类与滚动位置。
-  - 海报卡片标题固定单行省略以对齐同行年份基线，网络海报首次解码淡入、内存缓存命中不闪烁；点播页首次被选中时才挂载视图并触发加载，刷新按当前激活页分发，搜索仅影视页提供并跳转独立搜索页。
+  - 海报卡片标题固定单行省略以对齐同行年份基线，网络海报首次解码淡入、内存缓存命中不闪烁；ViewPager2 保持 `offscreenPageLimit = 1`，相邻页仅在 `onBindViewHolder` 中按已有内存快照静默 `renderPage`，不启用海报加载、不抢当前页 loading 态、也不触发自动补页网络，激活页才按当前激活页分发加载与刷新。非激活页海报在返回激活后才恢复；搜索仅影视页提供并跳转独立搜索页。
 - **共享播放壳**：点播播放页通过 `<include>` 使用共享播放壳布局，以点播模式驱动控制器，不依赖 `domain/vod/`，不改变直播模式的默认行为。
 - **手势与自动隐藏**：通用播放手势（单击显隐控栏、双击播停、左亮度 / 右音量、横向滑屏寻址、长按 `2.0x` 倍速、独立反馈层 HUD、冲突裁决与触觉反馈）统一遵循[双端界面、按键拦截与画中画]({{< relref "/docs/develop/ui/routing-and-input" >}})第 5 节契约，本页不重复维护。点播页仅追加业务特有边界：选集浮层或播完操作区展开时屏蔽底层播放手势并暂停自动隐藏，切集或退出时递增世代以丢弃旧延迟回调。
 - **选集与返回**：播放页右侧保留选集浮层，不保留按提供者切换的浮层；返回键按锁屏、选集浮层、播放控制栏、播放页、详情页、发现页的顺序逐层退栈。
@@ -154,9 +154,9 @@ flowchart TD
 #### 手机影视继续观看与观看历史
 
 - **继续观看横幅**：手机竖屏影视页在分类栏上方展示「继续观看」Hero 横幅，汇总电影、电视剧、动漫的观看记录；按作品去重后最多展示 8 部。标题行左侧为弱对比「继续观看」，右侧为「全部 ›」入口，点击进入独立「观看历史」二级页。0 条记录时容器 `GONE`、`appBarLayout.setExpanded(true, false)` 且列表顶部间距归零，分类芯片直接回到首屏顶部；1 条记录时由 `HeroCarouselStrategy` 自动铺满全宽。
-- **Carousel 与视觉**：`vodContinueRecycler` 使用 Material `1.12.0` 的 `CarouselLayoutManager(HeroCarouselStrategy(), ALIGNMENT_START)`、`CarouselSnapHelper` 与 `MaskableFrameLayout`；卡片由 `VodContinueHeroAdapter`（`ListAdapter` + `DiffUtil` + payload）与 `item_vod_continue_hero_card.xml` 承载，关闭 `supportsChangeAnimations` 消除刷新闪烁。Material 版本与全局 `Theme.LiveTv.Mobile` 主题保持不变，卡片圆角由独立 `ShapeAppearanceModel` 显式指定。尺寸、Logo 上限、胶囊与进度条资源见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
+- **Carousel 与视觉**：`vodContinueRecycler` 使用 Material `1.12.0` 的 `CarouselLayoutManager(HeroCarouselStrategy(), ALIGNMENT_START)`、`CarouselSnapHelper` 与 `MaskableFrameLayout`；卡片由 `VodContinueHeroAdapter`（`ListAdapter` + `DiffUtil` + payload）与 `item_vod_continue_hero_card.xml` 承载，关闭 `supportsChangeAnimations` 消除刷新闪烁。Material 版本与全局 `Theme.LiveTv.Mobile` 主题保持不变，卡片圆角由独立 `ShapeAppearanceModel` 显式指定，圆角描边资源 `bg_vod_continue_hero_border` 使用同一半径 token。初始绑定按当前 `maskRect` 同步遮罩，图片异步回包以 `workKey` 与 artwork generation 校验，避免旧图回填或动画重叠。尺寸、Logo 上限、胶囊与进度条资源见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 - **底图与前景**：优先加载横版 `backdropUrl`；缺失、加载失败或非 TMDB 来源时使用 `posterUrl` 模糊压暗作底，并在右侧显示清晰的 2:3 圆角小竖海报。`titleLogoUrl` 可用时显示标题 Logo，失败则回退粗体白字片名；胶囊展示季 / 集与剩余时间摘要，无有效时长时隐藏进度条轨道。横版底图模式释放内容右侧宽度，仅兜底小竖海报可见时避让海报区，避免胶囊提前截断。
-- **遮罩与点击分流**：`MaskableFrameLayout.setOnMaskChangedListener` 按 `visibleRatio = maskRect.width() / width` 在 `VodContinueHeroPolicy` 的淡出区间 `[0.55f, 0.82f]` 线性更新前景、暗角与兜底海报的 alpha，并同步 `contentOverlay.translationX = maskRect.left`；右侧被挤压的卡片只露画面不切文字。主展开卡（`visibleRatio >= 0.75f`）点击沿用 `resumeFromHistory` 直达续播，解析失败回退详情；右侧窄卡（`visibleRatio < 0.75f`）点击先 `smoothScrollToPosition` 展开；长按调用 `showContinueActions`。
+- **遮罩与点击分流**：`MaskableFrameLayout.setOnMaskChangedListener` 按 `visibleRatio = maskRect.width() / width` 在 `VodContinueHeroPolicy` 的淡出区间 `[0.55f, 0.82f]` 线性更新前景、暗角与兜底海报的 alpha，并同步 `contentOverlay.translationX = maskRect.left`；初次布局即按可见区域同步遮罩，不等待下一次滑动。右侧被挤压的卡片只露画面不切文字。主展开卡（`visibleRatio >= 0.75f`）点击沿用 `resumeFromHistory` 直达续播，解析失败回退详情；右侧窄卡（`visibleRatio < 0.75f`）点击先 `smoothScrollToPosition` 展开；长按调用 `showContinueActions`。
 - **纵向手势与 AppBar 锁步**：通过 `AppBarLayout.Behavior.DragCallback` 让 `canDrag` 始终返回 false，禁止 `vodAppBar` 脱离海报 `RecyclerView` 单独拖拽。`ContinueWatchingRecyclerView` 识别纵向拖动后，以当前海报 `RecyclerView` 的嵌套滚动驱动位移：向上推先 `dispatchNestedPreScroll` 让 AppBar 收拢，向下拉先滚海报列表、回顶后的剩余位移再展开 AppBar；手势结束停止嵌套滚动。纵向拖动拦截并取消子卡片触摸，横向拖动仍由 Carousel 处理，不与 `vodCategoryPager` 的横滑冲突。
 - **折叠与吸顶**：手机竖屏影视页使用独立 `CoordinatorLayout` + `AppBarLayout` 承载继续观看区，极简文字 Tab 栏固定悬浮在列表之上并带顶部渐隐遮罩；向上滚动海报列表时继续观看区随 AppBar 折叠滚出视口，海报穿入顶部遮罩下方渐隐；外层顶栏执行回缩时整页上提使 Tab 栏贴近状态栏下方，竖屏 Dock 模式下外层顶栏整体隐藏，不触发外层收起联动。切换分类只切换下方 `ViewPager2` 页面，继续观看区保持原实例。
 - **历史页与空态**：`VodWatchHistoryActivity` 不显示底部 Dock，按状态栏与手势导航安全区留白；顶栏为返回、标题「观看历史」与右侧「清空」。列表按「今天 / 昨天 / 更早」分组，行内展示海报、进度条、作品名、断点摘要、精确时长与纵向三点按钮；剧集摘要含季号（季号大于 0 时显示「第 X 季 第 Y 集」），有时长显示剩余分钟与 `MM:SS / MM:SS`，无总时长隐藏进度条并显示已看时间或「已看完」。分组删空后同步移除组头，列表为空时在页面中央显示「暂无观看记录」。

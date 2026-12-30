@@ -27,9 +27,9 @@ params:
 | `DoubanOfflineMapUpdater` | 手动更新离线映射：HTTPS、双 SHA-256、防 zip 炸弹、失败保旧。 |
 | `DoubanMatcher` | 无状态 P1–P4 严格匹配、标题归一化、首季过滤与短词黑名单。 |
 | `DoubanCircuitBreaker` | 独立于 TMDB 的熔断状态机与持久化退避。 |
-| `VodMetadataDiskCache` | 目录、TMDB 详情与豆瓣详情三池磁盘缓存。 |
+| `VodMetadataDiskCache` | 目录、TMDB 详情、豆瓣详情与旧键兼容四池磁盘缓存，按池加锁并采用阈值 LRU。 |
 | `DoubanLinkIndex` | `vod_douban_links.json` 独立映射与负缓存索引。 |
-| `VodCatalogDoubanCacheOverlay` | L1 本地豆瓣缓存只读叠加。 |
+| `VodCatalogDoubanCacheOverlay` | L1 本地豆瓣缓存只读叠加（内存 LRU、磁盘失效联动）。 |
 | `VodMetadataConfigStore` | TMDB 配置、豆瓣三态模式与代理/直连 Cookie 配置、变更监听。 |
 
 实现约束：
@@ -77,7 +77,7 @@ flowchart TB
   end
 
   subgraph CACHE["缓存与配置"]
-    DISK["VodMetadataDiskCache<br/>三池 LRU"]
+    DISK["VodMetadataDiskCache<br/>分池锁 + 阈值 LRU"]
     CFG["VodMetadataConfigStore<br/>vod_metadata_config_prefs"]
     BREAKER_STORE["SharedPrefsDoubanBreakerStore<br/>vod_douban_breaker_prefs"]
   end
@@ -180,10 +180,11 @@ fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult
 
 ### 3.3 热路径、冷路径与负缓存
 
-- **热路径**：`DoubanLinkIndex` 命中有效 `LINKED` 或 `MANUAL` 且 `doubanId` 非空时，TMDB 详情与豆瓣详情并行发出；任意一方先返回即先渲染。若双方缓存均为 Fresh 且无需强制刷新，阶段一直接完成。
-- **P0.5 离线映射热路径**：仅当无有效 P0 且未命中有效负缓存时，按 `request.mediaType` 与纯数字 `workId` 解析 `(DoubanMediaType, tmdbId)` 查询 `DoubanOfflineIdMap.lookup`；命中 `doubanId` 时先读本地豆瓣详情池进阶段一，再与 TMDB 并行调用 `fetchByDoubanId(doubanId, mediaType)`，不等待 TMDB 锚点返回。
-- **P0.5 晋升与 404 自愈**：离线详情 `Success` 写豆瓣详情池并在共享飞行线程域内把 `DoubanLinkIndex` 晋升为 `LINKED`（`matchLevel = P0_5_OFFLINE`，指纹取本地已有锚点或随后到达的 TMDB 详情）；`SubjectRemoved`（404）清空旧豆瓣槽位后，复用本轮 TMDB 锚点只执行一次 `matchAndFetch(anchor)` 冷路径自愈（不回查离线映射），冷路径成功写 P1/P2/P3 的 `LINKED`，`NotFound` / `Ambiguous` 落负缓存以后续跳过离线表。`Blocked` / `RateLimited` / `TransientFailure` / `Disabled` 保留 TMDB 展示，绝不写负缓存、绝不补发冷路径搜索。
+- **热路径**：`DoubanLinkIndex` 命中有效 `LINKED` 或 `MANUAL` 且 `doubanId` 非空时，按 `needsTmdbRefresh` 与 `needsDoubanRefresh` 分别决定是否发出 TMDB 详情与豆瓣详情；需要刷新的源并行发出，任意一方先返回即先渲染。若双方缓存均为 Fresh 且无需强制刷新，两路都跳过，阶段一直接完成。
+- **P0.5 离线映射热路径**：仅当无有效 P0 且未命中有效负缓存时，按 `request.mediaType` 与纯数字 `workId` 解析 `(DoubanMediaType, tmdbId)` 查询 `DoubanOfflineIdMap.lookup`；命中 `doubanId` 时先读本地豆瓣详情池进阶段一，再按 `needsTmdbRefresh` / `needsOfflineDoubanRefresh` 条件与 TMDB 并行调用 `fetchByDoubanId(doubanId, mediaType)`，不等待 TMDB 锚点返回。
+- **P0.5 晋升与 404 自愈**：离线详情 `Success` 写豆瓣详情池并在共享飞行线程域内把 `DoubanLinkIndex` 晋升为 `LINKED`（`matchLevel = P0_5_OFFLINE`，指纹取本地已有锚点或随后到达的 TMDB 详情）；即使两源本地缓存均 Fresh、无需发网，离线热路径仍执行 `startOfflinePromotion` 完成晋升。`SubjectRemoved`（404）清空旧豆瓣槽位后，复用本轮 TMDB 锚点只执行一次 `matchAndFetch(anchor)` 冷路径自愈（不回查离线映射），冷路径成功写 P1/P2/P3 的 `LINKED`，`NotFound` / `Ambiguous` 落负缓存以后续跳过离线表。`Blocked` / `RateLimited` / `TransientFailure` / `Disabled` 保留 TMDB 展示，绝不写负缓存、绝不补发冷路径搜索。
 - **P0 绝对优先**：有效 `LINKED` / `MANUAL` 永远优先于离线映射；有效负缓存（`NOT_FOUND` / `AMBIGUOUS`）命中时直接跳过豆瓣，不查询离线映射；待负缓存过期或指纹变化后，离线映射才重新参与。
+- **季结构兜底与安静加载**：电影在无真实季结构时保留单条“正片” `fallbackSeason`；电视剧在没有真实季列表时不生成包含“正片”1 集的伪 `fallbackSeason`，`buildDetail` 返回空季列表，由 L2 的 `refreshing` 态安静加载。TMDB 返回真实季时按真实季展示，不替换为兜底季。
 - **冷路径**：无 P0 且未命中有效负缓存时，先等待 TMDB 详情（或复用本地 Fresh/Stale 锚点），计算 `tmdbFingerprint`，再调用 `DoubanMetadataClient.matchAndFetch`。
 - **负缓存路径**：有效 `NOT_FOUND` / `AMBIGUOUS` 命中时跳过豆瓣网关，零调用；`tmdbFingerprint` 变化或 `matcherVersion` 递增后自动穿透。
 - **404**：热路径详情返回 404 映射为 `SubjectRemoved`，只失效对应 `LINKED` 映射，不写负缓存。
@@ -233,14 +234,16 @@ data class DetailSourceSlots(
 
 - 键分类：`tmdb:discover:*`、`tmdb:search:*`、`tmdb:catalog:*`、`tmdb_hot_zh_tv`、`tmdb_hot_trending` 进目录池；`tmdb:detail:*`、`tmdb:season:*` 进 TMDB 详情池；`douban:detail:*` 进豆瓣详情池；未知键进入兼容池。
 - 文件格式使用 `VODMETA2` 头（写入时间、条目级 `maxAgeMs`、payload），仍兼容读取旧版 `VODMETA1` 与 `meta_<sha256前32位>.cache` 扁平文件；损坏或截断文件删除并返回未命中。
-- 写入采用临时文件加 `renameTo`；读取刷新文件 `lastModified`，每池按该时间做 LRU 淘汰。
+- 写入采用临时文件加 `renameTo`；读取命中仅在距文件上次修改达到 `lruTouchThresholdMs`（默认 `24 小时`）时刷新 `lastModified`，避免把高频读放大为高频写 IO，同时保留每池按 mtime 的 LRU 淘汰。
+- 四个池使用独立锁 `poolLocks` 与 `lockFor`，禁止跨池嵌套加锁；`put` 触发的 `trimPoolLocked` 只扫描当前池，`clear()` 逐池分别加锁处理。
+- `DOUBAN_DETAIL` 池在写入、删除、裁剪驱逐或清空后于池锁外回调 `onDoubanDetailInvalidated`：能对应到 `doubanId` 时精确失效 overlay 单条，`clear()` 或无法从哈希文件名反查 id 的跨进程 trim 传 `null`，由 overlay 全清；回调不得在磁盘池锁内执行。
 - 豆瓣详情写入的 `maxAgeSec` 被钳位在 `[1 小时, 30 天]`。
 - 豆瓣详情缓存 JSON 持久化 `ratingCount` 与 `doubanId` 并在反序列化时完整还原；缺少这两个字段的旧缓存条目仍可读取，缺省为 null。
 - 写入前拒绝 `Authorization`、`Bearer`、`Cookie`、TMDB Token 与签名 URL 查询参数；`clear()` 清理全部池与旧文件。
 
 ### 5.2 `DoubanLinkIndex`
 
-独立落盘于 `filesDir/vod_douban_links.json`，不随 `VodMetadataDiskCache.clear()` 清理。`DoubanLinkIndex` 使用 `LinkedHashMap(accessOrder = true)` 保存最多 2000 条，按最近访问时间 LRU 淘汰；写入采用临时文件加原子重命名。
+独立落盘于 `filesDir/vod_douban_links.json`，不随 `VodMetadataDiskCache.clear()` 清理。`DoubanLinkIndex` 使用 `LinkedHashMap(accessOrder = true)` 保存最多 2000 条，按最近访问时间 LRU 淘汰。内存状态由 `stateLock` 保护、文件读写由 `ioLock` 串行化，两锁不嵌套持有；`ensureLoaded` 在 `ioLock` 内读盘后释放，再在 `stateLock` 内应用。修改递增 `version` 并置 `dirty`，常规写入在 `debounceMs`（默认 `600 ms`）窗口内合并后交给单线程 daemon `persistExecutor` 异步落盘；写盘前在 `ioLock` 内比较快照版本与 `lastWrittenVersion`，旧快照不会覆盖新快照。`lookup` 仅因过期或指纹不匹配淘汰内存记录时也标记脏并调度异步合并写，不阻塞查询；`clear()` 与手动覆盖立即同步落盘，`flush()` 提供确定性同步写盘接口。写入仍采用临时文件加原子重命名。
 
 索引文件顶层字段为 `schemaVersion` 与 `entries` 数组；条目字段与 `DoubanLinkEntry` 一致：
 
@@ -316,10 +319,10 @@ stateDiagram-v2
 `DoubanTransportMode` 定义 `OFF("off")`、`DIRECT("direct")`、`PROXY("proxy")`。`VodMetadataConfigStore.getDoubanTransportMode()` 在 `douban_transport_mode` 未写入时按旧 `douban_proxy_enabled` 与合法代理地址无损迁移；`setDoubanTransportMode` 同步写入旧 `douban_proxy_enabled`（仅 `PROXY` 为 true）并在值实际变化时通知监听器。
 
 - `OFF`：`DoubanMetadataClient` 直接返回 `Disabled`，零网络调用；正常链路不会触达传输层。
-- `DIRECT`：无需配置代理地址即可启用；`RoutingDoubanTransport` 委托 `DirectDoubanTransport`，`supportsImdbQuerySearch = true`，`prefersDetailWithoutHtmlImdb = true`。
+- `DIRECT`：无需配置代理地址即可启用；`RoutingDoubanTransport` 委托 `DirectDoubanTransport`，`supportsImdbQuerySearch = false`，`prefersDetailWithoutHtmlImdb = true`。
 - `PROXY`：仅在 `doubanProxyBaseUrl` 合法非空时启用；路由委托 `ProxyDoubanTransport`，`supportsImdbQuerySearch = false`，`prefersDetailWithoutHtmlImdb = false`。
 
-`RoutingDoubanTransport(modeProvider, directTransport, proxyTransport)` 每次调用实时读取当前模式，不缓存模式；`search` 与 `subject`（含 `requireImdbId` 三参重载）按模式委托，并动态透出 `supportsImdbQuerySearch` 与 `prefersDetailWithoutHtmlImdb`（`DIRECT` 均为 `true`，`PROXY` 与 `OFF` 均为 `false`）。若绕过客户端直接调用且模式为 `OFF`，返回 `InvalidRequest`。`DoubanTransport` 的 `subject(doubanId, mediaType, requireImdbId = false)` 默认方法忽略 `requireImdbId` 回落两参版本，保持既有代理与测试实现兼容。
+`RoutingDoubanTransport(modeProvider, directTransport, proxyTransport)` 每次调用实时读取当前模式，不缓存模式；`search` 与 `subject`（含 `requireImdbId` 三参重载）按模式委托，并动态透出 `supportsImdbQuerySearch` 与 `prefersDetailWithoutHtmlImdb`（`DIRECT` 的 `supportsImdbQuerySearch = false`、`prefersDetailWithoutHtmlImdb = true`；`PROXY` 与 `OFF` 均为 `false`）。若绕过客户端直接调用且模式为 `OFF`，返回 `InvalidRequest`。`DoubanTransport` 的 `subject(doubanId, mediaType, requireImdbId = false)` 默认方法忽略 `requireImdbId` 回落两参版本，保持既有代理与测试实现兼容。
 
 ### 8.2 `DirectDoubanTransport`
 
@@ -327,7 +330,7 @@ stateDiagram-v2
 
 | 路径 | 请求 | 超时 | 说明 |
 |---|---|---|---|
-| 搜索 | `GET https://movie.douban.com/j/subject_suggest?q={urlEncoded}` | 3000 ms | 桌面 UA、`Accept: application/json`、`Referer: https://movie.douban.com/`、可选 Cookie |
+| 搜索 | `GET https://movie.douban.com/j/subject_suggest?q={urlEncoded}` | 3000 ms | 只按标题或原名查询，不发送 IMDb ID 查询；桌面 UA、`Accept: application/json`、`Referer: https://movie.douban.com/`、可选 Cookie |
 | Rexxar 详情 | `GET https://m.douban.com/rexxar/api/v2/{movie 或 tv}/{id}?ck=&for_mobile=1` | 3000 ms | 移动端 UA、`Referer: https://m.douban.com/movie/subject/{id}/`、`Origin: https://m.douban.com`、`Accept: application/json, text/plain, */*`、可选 Cookie |
 | HTML IMDb 校验 | `GET https://movie.douban.com/subject/{id}/` | 4000 ms | 桌面 UA、响应体上限 512 KB；仅 `requireImdbId = true` 走此路径 |
 
@@ -335,7 +338,7 @@ stateDiagram-v2
 - **媒体类型纠偏**：`episode` 为正整数字符串或数字优先判 `TV`；否则 `type = "tv"` 判 `TV`；否则标题含 `第[0-9一二三四五六七八九十]+季` 或 `Season\s*\d+` 判 `TV`；否则 `type = "movie"` 判 `MOVIE`；其余 `UNKNOWN`。
 - **Rexxar 详情**：解析 `id`、`type`、`title`、`original_title`、`aka`、`year`、`intro`（去末尾 `©豆瓣` 与多余空白）、`rating.value`（`(0.0, 10.0]`）、`rating.count`（正整数）、`genres`、`countries`、`directors[].name`、`actors[].name` 与 `episodes_count`；`pic` / `cover` 不读取。`UNKNOWN` 先查 `movie`，仅当明确返回 `404` 后再经节流器试探一次 `tv`。
 - **风控红线**：Rexxar 返回 `Blocked`（403/418/验证码重定向）、`RateLimited`（429）或 `TransientError`（超时/5xx/IO）时立即返回该错误交给熔断器，**绝不降级补拉 HTML**；仅 `ParseError` 直接返回 `ParseError`。
-- **`requireImdbId` 与 IMDb 直搜**：`DoubanMetadataClient` 在 `supportsImdbQuerySearch` 为真且锚点有 IMDb ID 时优先以 `q = imdbId` 搜索一次；返回空列表或未命中时回退既有标题搜索，直搜或后续补查返回 `Blocked` / `RateLimited` / `TransientError` / `AuthError` / `ParseError` 时立即中止并透传失败，绝不补发第二次标题搜索。
+- **`requireImdbId` 与搜索路径**：`DirectDoubanTransport.supportsImdbQuerySearch = false`；`subject_suggest` 不返回可用 `imdbId` 字段，也不接受 `tt` 查询，因此 DIRECT 冷路径跳过 `q = tt...` 搜索与对应 `cold_imdb` 阶段，直接按标题或原名进入 P2/P3 与 Rexxar 详情。仅当传输层显式暴露 `supportsImdbQuerySearch = true` 时客户端才执行 `q = imdbId` 搜索；当前 DIRECT 与 PROXY 均为 false，代理模式行为保持不变。`requireImdbId = true` 仍可由显式调用触发直连桌面 HTML 详情校验；自动冷匹配唯一命中后固定传 `requireImdbId = false` 走 Rexxar JSON。
 - **详情路径选择**：直连模式 `prefersDetailWithoutHtmlImdb = true`，`handleSearchSuccess` 的 P1 补查回调直接返回 `NotFound`，跳过桌面 HTML Top-2 校验；候选自带 `imdb_id` 时本地完成 P1，否则按 P2/P3 匹配，唯一命中后详情以 `requireImdbId = false` 走 Rexxar JSON。代理模式 `prefersDetailWithoutHtmlImdb = false`，保留 Top-2 P1 补查；`ProxyDoubanTransport.subject` 忽略 `requireImdbId` 并维持原代理详情行为。显式调用 `requireImdbId = true` 时仅直连走一次桌面 HTML 详情。
 
 ### 8.3 `DirectRequestPacer` 与 HTML 解析
@@ -353,7 +356,7 @@ stateDiagram-v2
 | 日志前缀 | 字段 | 说明 |
 |---|---|---|
 | `douban.direct` | `op`、`id`、`waitMs`、`http`、`durMs`、`loc`、`outcome`、`reason`、`bodyBytes` | 直连单次请求；`op` 为 `suggest` / `html` / `rexxar_movie` / `rexxar_tv`，搜索只输出 `id=qlen:<长度>`，详情只输出合法数字 ID |
-| `douban.client` | `path`、`target`、`result`、`match` | 网关出口；`path` 为 `hot` / `cold_imdb` / `cold_title`，`target` 为 `movie` / `tv` / `other` 或合法豆瓣 ID，`result` 使用 `ok` / `not_found` / `ambiguous` / `subject_removed` / `blocked` / `rate_limited` / `transient` / `disabled` / `circuit_open` |
+| `douban.client` | `path`、`target`、`result`、`match` | 网关出口；`path` 为 `hot` / `cold_imdb` / `cold_title`，其中 `cold_imdb` 仅由显式支持 IMDb 查询的传输触发，当前 DIRECT 与 PROXY 均不进入；`target` 为 `movie` / `tv` / `other` 或合法豆瓣 ID，`result` 使用 `ok` / `not_found` / `ambiguous` / `subject_removed` / `blocked` / `rate_limited` / `transient` / `disabled` / `circuit_open` |
 | `douban.breaker` | `from`、`to`、`level`、`cooldownMs`、`cause` | 熔断状态转换；`from == to` 不输出 |
 
 - **敏感信息禁令**：任何日志行都不得出现 Cookie、代理 Token、查询词原文、`Location` 的 query 或 fragment；`loc` 只保留 `host + path` 并截断到 120 字符，无主机名的相对地址只保留 `path`。
@@ -451,11 +454,13 @@ stateDiagram-v2
 `VodCatalogDoubanCacheOverlay` 只读取 `DoubanLinkIndex` 与 `VodMetadataDiskCache`：
 
 - 按 `workKey` 查询有效 `LINKED` / `MANUAL`，取得 `doubanId` 后读取 `douban:detail:{doubanId}`；Fresh 与 Stale 均允许展示，不触发后台刷新。
+- overlay 以 `doubanId` 为键维护纯 JDK access-order `LinkedHashMap` 内存 LRU，容量对齐豆瓣详情池 `384` 条；只缓存解码成功后的标题与评分增强结果，本地过期时间取 `min(savedAtMs + DOUBAN_DETAIL_FRESH_TTL_MS, now + LOCAL_CACHE_TTL_MS)`（`LOCAL_CACHE_TTL_MS = 5 分钟`）。LRU 命中仍先经过 `DoubanLinkIndex` 有效性判断，但不重复读取磁盘缓存与解析 JSON。
 - 命中时只叠加豆瓣中文标题与独立豆瓣评分；保留 TMDB 海报、背景图、TMDB 评分、`workId` 与 `siteKey`。
 - 无记录、`NOT_FOUND`、`AMBIGUOUS`、详情被 LRU 淘汰或缓存损坏时原样返回 TMDB 卡片。
 - `VodCatalogPaneController` 在网络结果、磁盘兜底快照与后台刷新结果进入 UI 前于 IO 线程调用叠加；不在 `onBindViewHolder` 或主线程读取磁盘。
 - 从 L2 返回 L1 时，`resumeVisibleCategoryIfNeeded` 通过 `refreshVisibleCategoryLocalOverlay` 在 IO 线程重新叠加当前列表，再通过 `VodCatalogCoordinator.applyLocalWorkOverlay` 原地替换同作品摘要，保持页序、分页边界与焦点。
 - 保存磁盘快照时写入未叠加的 TMDB 作品，避免把一次本地豆瓣增强固化为 TMDB 元数据。
+- `VodMetadataDiskCache` 在 `DOUBAN_DETAIL` 池写入、删除、裁剪驱逐或清空后于池锁外回调 `onDoubanDetailInvalidated`；overlay 按 `doubanId` 精确移除对应 LRU 项，收到 `null` 时清空整个 LRU。`VodHostWiring` 负责把缓存回调接到当前 overlay 实例。
 
 ## 11. 离线映射（LVDM）与手动更新
 

@@ -36,9 +36,9 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 ## 点播元数据读取机制
 
-`VodMetadataDiskCache` 以持久化 stale-while-revalidate（SWR）读取元数据，fresh / stale / expired 三态、后台合并刷新与 30 天保留期等细节见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，归属与清理规则见[存储边界总表](#storage-boundary-table)。三池默认容量为目录池 `64` 条、TMDB 详情与分季池 `128` 条、豆瓣原始详情池 `384` 条，旧键兼容池沿用 `maxEntries = 128`。
+`VodMetadataDiskCache` 以持久化 stale-while-revalidate（SWR）读取元数据，fresh / stale / expired 三态、后台合并刷新与 30 天保留期等细节见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，归属与清理规则见[存储边界总表](#storage-boundary-table)。四个命名池默认容量为目录池 `64` 条、TMDB 详情与分季池 `128` 条、豆瓣原始详情池 `384` 条，旧键兼容池沿用 `maxEntries = 128`；各池使用独立锁，读命中仅在距上次文件修改达到 `24 小时` 时刷新 mtime。
 
-双源元数据（TMDB + 豆瓣）与 L2 渐进式加载的当前实现规格见[双源元数据与 L2 渐进式加载]({{< relref "/docs/develop/data/vod-metadata-dual-source" >}})。该页涵盖协调层、槽位合并、三池缓存、`vod_douban_links.json` 映射索引、`LVDM` 离线映射、`OFF` / `DIRECT` / `PROXY` 三态传输、客户端直连、豆瓣匹配与独立熔断。
+双源元数据（TMDB + 豆瓣）与 L2 渐进式加载的当前实现规格见[双源元数据与 L2 渐进式加载]({{< relref "/docs/develop/data/vod-metadata-dual-source" >}})。该页涵盖协调层、槽位合并、分池阈值 LRU、`vod_douban_links.json` 映射索引合并写、`LVDM` 离线映射、`OFF` / `DIRECT` / `PROXY` 三态传输、客户端直连、豆瓣匹配与独立熔断。
 
 ## 弹幕关联与缓存数据
 
