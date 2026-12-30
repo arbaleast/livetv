@@ -1,0 +1,250 @@
+name: Douban Offline Map
+
+on:
+  schedule:
+    - cron: '0 4 1 * *'
+  workflow_dispatch:
+    inputs:
+      min_records:
+        description: '允许发布的最小记录数（record_count 低于此值即失败）'
+        required: false
+        type: number
+        default: 10000
+      publish:
+        description: '是否发布到 douban-offline-map Release（仅 refs/heads/main 生效）'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: douban-offline-map
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build, validate and publish offline map
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run offline map builder unit tests
+        run: python3 -m unittest scripts/test_build_douban_offline_map.py -v
+
+      - name: Build offline map
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist/offline-map
+          mkdir -p dist/offline-map
+          python3 scripts/build_douban_offline_map.py --output-dir dist/offline-map
+
+      - name: Validate offline map artifacts
+        shell: bash
+        env:
+          MIN_RECORDS_INPUT: ${{ github.event.inputs.min_records }}
+        run: |
+          set -euo pipefail
+          MIN_RECORDS="${MIN_RECORDS_INPUT:-10000}"
+          export MIN_RECORDS
+          python3 <<'PY'
+          import gzip
+          import hashlib
+          import json
+          import os
+          import re
+          import struct
+          from pathlib import Path
+
+          HEADER_BYTES = 16
+          RECORD_BYTES = 8
+          MAX_GZIP_BYTES = 5 * 1024 * 1024
+          MAX_RAW_BYTES = 16 * 1024 * 1024
+          MAX_MANIFEST_BYTES = 256 * 1024
+
+          root = Path("dist/offline-map")
+          raw_path = root / "douban_tmdb_map.bin"
+          gzip_path = root / "douban_tmdb_map.bin.gz"
+          manifest_path = root / "manifest.json"
+
+
+          def fail(message: str) -> None:
+              print(f"::error::{message}")
+              raise SystemExit(1)
+
+
+          def require_int(manifest: dict, key: str, minimum: int) -> int:
+              value = manifest.get(key)
+              if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                  fail(f"manifest.{key} must be an integer >= {minimum}, got {value!r}")
+              return value
+
+
+          for path in (raw_path, gzip_path, manifest_path):
+              if not path.is_file():
+                  fail(f"missing build output: {path}")
+
+          try:
+              min_records = int(os.environ.get("MIN_RECORDS", "10000"))
+          except ValueError:
+              fail(f"MIN_RECORDS must be an integer, got {os.environ.get('MIN_RECORDS')!r}")
+          if min_records <= 0:
+              fail(f"MIN_RECORDS must be positive, got {min_records}")
+
+          if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+              fail(f"manifest too large: {manifest_path.stat().st_size} bytes")
+
+          try:
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          except Exception as exc:
+              fail(f"invalid manifest.json: {exc}")
+          if not isinstance(manifest, dict):
+              fail("manifest.json must be a JSON object")
+
+          if manifest.get("schema_version") != 1:
+              fail(f"manifest.schema_version must be 1, got {manifest.get('schema_version')!r}")
+          if manifest.get("format") != "LVDM":
+              fail(f"manifest.format must be LVDM, got {manifest.get('format')!r}")
+
+          record_count = require_int(manifest, "record_count", min_records)
+          built_at_sec = require_int(manifest, "built_at_sec", 1)
+          raw_size_bytes = require_int(manifest, "raw_size_bytes", 1)
+          gzip_size_bytes = require_int(manifest, "gzip_size_bytes", 1)
+
+          raw = raw_path.read_bytes()
+          gzip_bytes = gzip_path.read_bytes()
+
+          if len(raw) < HEADER_BYTES:
+              fail(f"raw map is shorter than the 16-byte LVDM header: {len(raw)} bytes")
+          magic, version, _flags, header_record_count, header_built_at_sec = struct.unpack(
+              ">4sHHII", raw[:HEADER_BYTES]
+          )
+          if magic != b"LVDM":
+              fail(f"raw map magic must be LVDM, got {magic!r}")
+          if version != 1:
+              fail(f"raw map version must be 1, got {version}")
+          if len(raw) != HEADER_BYTES + header_record_count * RECORD_BYTES:
+              fail(
+                  "raw map length mismatch: "
+                  f"{len(raw)} != {HEADER_BYTES} + {header_record_count} * {RECORD_BYTES}"
+              )
+          if header_record_count != record_count:
+              fail(
+                  "manifest.record_count mismatch: "
+                  f"{record_count} != header {header_record_count}"
+              )
+          if header_built_at_sec != built_at_sec:
+              fail(
+                  "manifest.built_at_sec mismatch: "
+                  f"{built_at_sec} != header {header_built_at_sec}"
+              )
+
+          if raw_size_bytes != len(raw):
+              fail(f"manifest.raw_size_bytes mismatch: {raw_size_bytes} != {len(raw)}")
+          if gzip_size_bytes != len(gzip_bytes):
+              fail(f"manifest.gzip_size_bytes mismatch: {gzip_size_bytes} != {len(gzip_bytes)}")
+          if raw_size_bytes != HEADER_BYTES + record_count * RECORD_BYTES:
+              fail(
+                  "manifest raw size does not match record_count: "
+                  f"{raw_size_bytes} != {HEADER_BYTES} + {record_count} * {RECORD_BYTES}"
+              )
+          if gzip_size_bytes > MAX_GZIP_BYTES:
+              fail(f"gzip_size_bytes exceeds {MAX_GZIP_BYTES}: {gzip_size_bytes}")
+          if raw_size_bytes > MAX_RAW_BYTES:
+              fail(f"raw_size_bytes exceeds {MAX_RAW_BYTES}: {raw_size_bytes}")
+
+          for key in ("raw_sha256", "gzip_sha256"):
+              value = manifest.get(key)
+              if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+                  fail(f"manifest.{key} must be a 64-character lowercase hex SHA-256")
+
+          actual_raw_sha256 = hashlib.sha256(raw).hexdigest()
+          actual_gzip_sha256 = hashlib.sha256(gzip_bytes).hexdigest()
+          if actual_raw_sha256 != manifest["raw_sha256"]:
+              fail(
+                  "raw_sha256 mismatch: "
+                  f"manifest={manifest['raw_sha256']} actual={actual_raw_sha256}"
+              )
+          if actual_gzip_sha256 != manifest["gzip_sha256"]:
+              fail(
+                  "gzip_sha256 mismatch: "
+                  f"manifest={manifest['gzip_sha256']} actual={actual_gzip_sha256}"
+              )
+
+          try:
+              decompressed = gzip.decompress(gzip_bytes)
+          except Exception as exc:
+              fail(f"gzip payload cannot be decompressed: {exc}")
+          if decompressed != raw:
+              fail("gzip payload does not match the raw LVDM map")
+
+          print(
+              "offline map gate passed: "
+              f"record_count={record_count} built_at_sec={built_at_sec} "
+              f"raw_size_bytes={raw_size_bytes} gzip_size_bytes={gzip_size_bytes} "
+              f"min_records={min_records} raw_sha256={actual_raw_sha256} "
+              f"gzip_sha256={actual_gzip_sha256}"
+          )
+          PY
+
+      - name: Resolve publish mode
+        id: publish
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUBLISH_INPUT: ${{ github.event.inputs.publish }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          should_publish=false
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            should_publish=true
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$PUBLISH_INPUT" = "true" ] && [ "$REF_NAME" = "refs/heads/main" ]; then
+            should_publish=true
+          fi
+          echo "should_publish=$should_publish" >> "$GITHUB_OUTPUT"
+          echo "Publish enabled: $should_publish (event=$EVENT_NAME ref=$REF_NAME publish_input=$PUBLISH_INPUT)"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: douban-offline-map
+          path: |
+            dist/offline-map/douban_tmdb_map.bin.gz
+            dist/offline-map/manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish release assets
+        if: steps.publish.outputs.should_publish == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: douban-offline-map
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              dist/offline-map/douban_tmdb_map.bin.gz \
+              dist/offline-map/manifest.json \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              dist/offline-map/douban_tmdb_map.bin.gz \
+              dist/offline-map/manifest.json \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Douban offline map (LVDM v1)" \
+              --notes "LVDM v1 Douban/TMDB offline map generated by GitHub Actions."
+          fi
