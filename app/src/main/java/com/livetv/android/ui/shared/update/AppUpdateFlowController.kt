@@ -2,10 +2,19 @@ package com.livetv.android.ui.shared.update
 
 import com.livetv.android.data.update.AppUpdateCoordinator
 import com.livetv.android.data.update.AppUpdateManifest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import java.io.File
 
 /** 安装动作结果：屏蔽系统 Intent 与权限页细节。 */
-enum class AppUpdateInstallResult { LAUNCHED_INSTALLER, REQUESTED_PERMISSION, FAILED }
+enum class AppUpdateInstallResult {
+    LAUNCHED_INSTALLER,
+    REQUESTED_PERMISSION,
+    SIGNATURE_MISMATCH,
+    FAILED,
+}
 
 /** 宿主提供的安装能力网关（校验目录、权限判定、拉起安装器与授权页）。 */
 interface AppUpdateInstallGateway {
@@ -39,7 +48,10 @@ sealed interface AppUpdateToast {
 sealed interface AppUpdateUiEffect {
     data object None : AppUpdateUiEffect
     data class Toast(val toast: AppUpdateToast) : AppUpdateUiEffect
-    data class ShowDialog(val manifest: AppUpdateManifest) : AppUpdateUiEffect
+    data class ShowDialog(
+        val manifest: AppUpdateManifest,
+        val cachedApkFile: File? = null,
+    ) : AppUpdateUiEffect
 }
 
 /**
@@ -53,7 +65,8 @@ object AppUpdateFlowPolicy {
         manual: Boolean,
         currentVersionName: String,
     ): AppUpdateUiEffect = when {
-        state is AppUpdateCoordinator.State.Available -> AppUpdateUiEffect.ShowDialog(state.manifest)
+        state is AppUpdateCoordinator.State.Available ->
+            AppUpdateUiEffect.ShowDialog(state.manifest, state.cachedApkFile)
         !manual -> AppUpdateUiEffect.None
         state is AppUpdateCoordinator.State.Checking ->
             AppUpdateUiEffect.Toast(AppUpdateToast.Checking)
@@ -70,6 +83,7 @@ object AppUpdateFlowPolicy {
 /**
  * 跨宿主（手机首页、手机设置页、TV 首页）共用的应用更新 UI 编排器：
  * 统一状态分流、弹窗回调、安装授权回流与待安装 APK 状态，不持有任何具体弹窗类。
+ * 进程级状态流用于把后台下载进度接回当前宿主，宿主生命周期只影响窗口与订阅。
  */
 class AppUpdateFlowController(
     private val coordinator: AppUpdateCoordinator,
@@ -86,11 +100,60 @@ class AppUpdateFlowController(
     private val showToast: (AppUpdateToast) -> Unit,
     /** 宿主是否仍可安全回调 UI（Activity 未 finishing/destroyed，Fragment 已附着等）。 */
     private val isHostAlive: () -> Boolean = { true },
+    /** 将协调器状态渲染到当前已打开的更新弹窗；无弹窗时由宿主安全忽略。 */
+    private val renderDialogState: (AppUpdateCoordinator.State) -> Unit = {},
+    /** 签名冲突时稳定展示在当前更新弹窗内，而非退化为普通安装失败 Toast。 */
+    private val showSignatureMismatch: (File) -> Unit = {},
 ) {
 
     private var pendingInstallApk: File? = null
     private var awaitingPermissionResult = false
     private var destroyed = false
+    private var stateCollectionJob: Job? = null
+
+    /** 绑定宿主的生命周期作用域，持续渲染协调器状态；重复挂载时保持单订阅。 */
+    fun attach(scope: CoroutineScope) {
+        if (destroyed) return
+        if (stateCollectionJob?.isActive == true) return
+        stateCollectionJob = scope.launch {
+            coordinator.state.collect { state ->
+                if (destroyed || !isAlive()) return@collect
+                renderDialogState(state)
+            }
+        }
+    }
+
+    /** 解除状态流订阅；应用内下载任务留在协调器中继续运行。 */
+    fun detach() {
+        stateCollectionJob?.cancel()
+        stateCollectionJob = null
+    }
+
+    fun currentState(): AppUpdateCoordinator.State = coordinator.state.value
+
+    /** 当前是否存在可重连的下载中、整包就绪或本地缓存就绪状态。 */
+    fun hasReconnectableUpdate(): Boolean = reconnectableState(coordinator.state.value) != null
+
+    /**
+     * 外部入口（设置页 / 首页）重连当前更新：重新打开弹窗并立即渲染当前下载或就绪状态。
+     */
+    fun reconnectIfActive(): Boolean {
+        if (!isAlive()) return false
+        val state = reconnectableState(coordinator.state.value) ?: return false
+        val manifest = when (state) {
+            is AppUpdateCoordinator.State.Available -> state.manifest
+            is AppUpdateCoordinator.State.Downloading -> state.manifest
+            is AppUpdateCoordinator.State.ReadyToInstall -> state.manifest
+            else -> return false
+        }
+        showDialog(manifest, { apk -> onReadyToInstall(apk) }, {})
+        renderDialogState(if (state is AppUpdateCoordinator.State.ReadyToInstall) {
+            AppUpdateCoordinator.State.Available(state.manifest, state.apkFile)
+        } else {
+            state
+        })
+        return true
+    }
 
     /** 从保存的状态恢复待安装 APK 路径。 */
     fun restorePendingInstall(path: String?) {
@@ -134,14 +197,12 @@ class AppUpdateFlowController(
             showToast(AppUpdateToast.InstallPermissionRequired)
             return
         }
-        if (!installGateway.installApk(valid)) {
-            showToast(AppUpdateToast.InstallFailed)
-        }
-        pendingInstallApk = null
+        onReadyToInstall(valid)
     }
 
-    /** 宿主销毁时清理回调与弹窗，避免泄漏宿主引用。 */
+    /** 宿主销毁时清理回调与订阅，不中断协调器内的后台下载。 */
     fun onHostDestroyed() {
+        detach()
         destroyed = true
         awaitingPermissionResult = false
         pendingInstallApk = null
@@ -153,11 +214,14 @@ class AppUpdateFlowController(
         when (val effect = AppUpdateFlowPolicy.route(state, manual, currentVersionName)) {
             AppUpdateUiEffect.None -> Unit
             is AppUpdateUiEffect.Toast -> showToast(effect.toast)
-            is AppUpdateUiEffect.ShowDialog -> showDialog(
-                effect.manifest,
-                { apk -> onReadyToInstall(apk) },
-                {},
-            )
+            is AppUpdateUiEffect.ShowDialog -> {
+                showDialog(
+                    effect.manifest,
+                    { apk -> onReadyToInstall(apk) },
+                    {},
+                )
+                renderDialogState(state)
+            }
         }
     }
 
@@ -165,16 +229,35 @@ class AppUpdateFlowController(
         if (!isAlive()) return
         pendingInstallApk = apkFile
         when (installGateway.installOrRequestPermission(apkFile)) {
-            AppUpdateInstallResult.LAUNCHED_INSTALLER -> pendingInstallApk = null
+            AppUpdateInstallResult.LAUNCHED_INSTALLER -> {
+                pendingInstallApk = null
+                dismissDialog()
+            }
             AppUpdateInstallResult.REQUESTED_PERMISSION -> {
                 awaitingPermissionResult = true
                 showToast(AppUpdateToast.InstallPermissionRequired)
             }
+            AppUpdateInstallResult.SIGNATURE_MISMATCH -> {
+                awaitingPermissionResult = false
+                showSignatureMismatch(apkFile)
+            }
             AppUpdateInstallResult.FAILED -> {
+                awaitingPermissionResult = false
                 pendingInstallApk = null
+                dismissDialog()
                 showToast(AppUpdateToast.InstallFailed)
             }
         }
+    }
+
+    private fun reconnectableState(
+        state: AppUpdateCoordinator.State,
+    ): AppUpdateCoordinator.State? = when (state) {
+        is AppUpdateCoordinator.State.Available ->
+            state.takeIf { it.cachedApkFile != null }
+        is AppUpdateCoordinator.State.Downloading -> state
+        is AppUpdateCoordinator.State.ReadyToInstall -> state
+        else -> null
     }
 
     private fun isAlive(): Boolean = !destroyed && isHostAlive()

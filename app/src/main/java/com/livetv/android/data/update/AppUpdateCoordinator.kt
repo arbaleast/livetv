@@ -3,9 +3,13 @@ package com.livetv.android.data.update
 import com.livetv.android.domain.logging.LogSink
 import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.logging.NoOpLogSink
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,12 +33,71 @@ class AppUpdateCoordinator(
     private val callbackExecutor: Executor = Executor { it.run() },
     private val logSink: LogSink = NoOpLogSink,
     private val isDebugBuild: Boolean = false,
+    private val elapsedRealtimeMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
+
+    enum class FailureKind {
+        NETWORK_OR_MIRROR,
+        PACKAGE_INTEGRITY,
+        STORAGE,
+        UNKNOWN;
+
+        companion object {
+            fun classify(reason: String): FailureKind {
+                val text = reason.lowercase(Locale.US)
+                return when {
+                    text.contains("no space") ||
+                        text.contains("enospc") ||
+                        text.contains("not enough space") ||
+                        text.contains("disk full") ||
+                        text.contains("storage") ||
+                        text.contains("cannot create updates dir") ||
+                        text.contains("rename failed") ||
+                        text.contains("空间不足") -> STORAGE
+
+                    text.contains("sha256") ||
+                        text.contains("incomplete") ||
+                        text.contains("content-length") ||
+                        text.contains("exceed expected size") ||
+                        text.contains("invalid apk magic") ||
+                        text.contains("invalid expected size") -> PACKAGE_INTEGRITY
+
+                    text.contains("http ") ||
+                        text.contains("timeout") ||
+                        text.contains("timed out") ||
+                        text.contains("connect") ||
+                        text.contains("network") ||
+                        text.contains("socket") ||
+                        text.contains("dns") ||
+                        text.contains("unknown host") ||
+                        text.contains("unreachable") ||
+                        text.contains("refused") ||
+                        text.contains("reset") ||
+                        text.contains("html") ||
+                        text.contains("redirect") ||
+                        text.contains("cancel") ||
+                        text.contains("tls") ||
+                        text.contains("ssl") ||
+                        text.contains("disallowed url") ||
+                        text.contains("manifest") ||
+                        text.contains("download failed") ||
+                        text.contains("更新检查失败") ||
+                        text.contains("清单") -> NETWORK_OR_MIRROR
+
+                    else -> UNKNOWN
+                }
+            }
+        }
+    }
 
     sealed interface State {
         data object Idle : State
         data object Checking : State
-        data class Available(val manifest: AppUpdateManifest) : State
+        data class Available(
+            val manifest: AppUpdateManifest,
+            val cachedApkFile: File? = null,
+        ) : State
+
         data class Downloading(
             val manifest: AppUpdateManifest,
             val progressPercent: Int,
@@ -42,12 +105,21 @@ class AppUpdateCoordinator(
             val totalBytes: Long,
             val mirrorIndex: Int,
             val mirrorCount: Int,
+            val speedBytesPerSec: Long = 0L,
         ) : State
+
         data class ReadyToInstall(val manifest: AppUpdateManifest, val apkFile: File) : State
         data object UpToDate : State
         data object NotConfigured : State
-        data class Failed(val reason: String, val manual: Boolean) : State
+        data class Failed(
+            val reason: String,
+            val manual: Boolean,
+            val kind: FailureKind = FailureKind.UNKNOWN,
+        ) : State
     }
+
+    private val _state = MutableStateFlow<State>(State.Idle)
+    val state: StateFlow<State> = _state.asStateFlow()
 
     private val checkInFlight = AtomicBoolean(false)
     private val downloadInFlight = AtomicBoolean(false)
@@ -135,7 +207,13 @@ class AppUpdateCoordinator(
                             )
                             when (decision) {
                                 is AppUpdatePolicy.Decision.Available -> {
-                                    postState(onState, State.Available(decision.manifest))
+                                    postState(
+                                        onState,
+                                        State.Available(
+                                            manifest = decision.manifest,
+                                            cachedApkFile = probeCachedApk(decision.manifest),
+                                        ),
+                                    )
                                 }
                                 AppUpdatePolicy.Decision.UpToDate,
                                 AppUpdatePolicy.Decision.SdkTooLow,
@@ -155,7 +233,14 @@ class AppUpdateCoordinator(
                         }
                     }
                 }
-                postState(onState, State.Failed(reason = lastFailure, manual = manual))
+                postState(
+                    onState,
+                    State.Failed(
+                        reason = lastFailure,
+                        manual = manual,
+                        kind = FailureKind.classify(lastFailure),
+                    ),
+                )
             } finally {
                 checkInFlight.set(false)
             }
@@ -176,6 +261,7 @@ class AppUpdateCoordinator(
         executor.execute {
             val targetApk = apkFileFor(manifest.versionCode)
             val tmpApk = File(updatesDir, "update-${manifest.versionCode}.apk.tmp")
+            val speedEstimator = AppUpdateSpeedEstimator()
             activeTmpFileName = tmpApk.name
 
             try {
@@ -196,6 +282,7 @@ class AppUpdateCoordinator(
                         postState(onState, State.Idle)
                         return@execute
                     }
+                    speedEstimator.reset()
                     postState(
                         onState,
                         State.Downloading(
@@ -205,6 +292,7 @@ class AppUpdateCoordinator(
                             totalBytes = manifest.sizeBytes,
                             mirrorIndex = index,
                             mirrorCount = urls.size,
+                            speedBytesPerSec = 0L,
                         ),
                     )
                     val dlResult = httpClient.downloadApk(
@@ -224,6 +312,10 @@ class AppUpdateCoordinator(
                                 totalBytes = total,
                                 mirrorIndex = index,
                                 mirrorCount = urls.size,
+                                speedBytesPerSec = speedEstimator.onProgress(
+                                    downloadedBytes = downloaded,
+                                    elapsedMs = elapsedRealtimeMs(),
+                                ),
                             ),
                         )
                     }
@@ -254,7 +346,14 @@ class AppUpdateCoordinator(
                     }
                 }
 
-                postState(onState, State.Failed(reason = lastFailure, manual = true))
+                postState(
+                    onState,
+                    State.Failed(
+                        reason = lastFailure,
+                        manual = true,
+                        kind = FailureKind.classify(lastFailure),
+                    ),
+                )
             } finally {
                 activeTmpFileName = null
                 activeCancelSignal = null
@@ -265,6 +364,7 @@ class AppUpdateCoordinator(
 
     fun cancelDownload() {
         activeCancelSignal?.set(true)
+        httpClient.cancelActiveDownload()
     }
 
     fun ignoreVersion(versionCode: Int) {
@@ -274,6 +374,11 @@ class AppUpdateCoordinator(
     fun findPendingApk(versionCode: Int): File? {
         val file = apkFileFor(versionCode)
         return file.takeIf { it.isFile && it.length() > 0L }
+    }
+
+    private fun probeCachedApk(manifest: AppUpdateManifest): File? {
+        val pending = findPendingApk(manifest.versionCode) ?: return null
+        return pending.takeIf { isApkValid(it, manifest.sizeBytes, manifest.sha256) }
     }
 
     fun cleanupOldFiles() {
@@ -330,6 +435,7 @@ class AppUpdateCoordinator(
     }
 
     private fun postState(onState: (State) -> Unit, state: State) {
+        _state.value = state
         callbackExecutor.execute { onState(state) }
     }
 

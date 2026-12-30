@@ -3,6 +3,7 @@ package com.livetv.android.ui.mobile
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
@@ -23,6 +24,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.util.UnstableApi
 import com.livetv.android.R
 import com.livetv.android.BuildConfig
@@ -39,7 +43,9 @@ import com.livetv.android.ui.shared.playerloading.LoadingCharacterStyle
 import com.livetv.android.ui.shared.update.AppUpdateFlowController
 import com.livetv.android.ui.shared.update.AppUpdateInstallGateway
 import com.livetv.android.ui.shared.update.AppUpdateInstallResult
+import com.livetv.android.ui.shared.update.AppUpdateSettingsSummary
 import com.livetv.android.ui.shared.update.AppUpdateToast
+import com.livetv.android.ui.shared.update.AppUpdateUiPolicy
 import com.livetv.android.ui.vod.VodHostWiring
 import com.livetv.android.ui.vod.VodPlaybackDiagnosticsDialog
 import com.livetv.android.util.VideoEnhanceMode
@@ -48,6 +54,10 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -69,11 +79,23 @@ class MobileSettingsActivity : AppCompatActivity() {
     @Volatile
     private var vodCacheBytes: Long = 0L
     private var updateDialog: MobileUpdateDialog? = null
+    private var updateRowSubtitle: TextView? = null
+    private var pendingExportApk: File? = null
 
     private val installPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         updateFlow.onHostResumed()
+    }
+
+    private val exportApkLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(ApkInstaller.APK_MIME_TYPE),
+    ) { uri ->
+        val apk = pendingExportApk
+        pendingExportApk = null
+        if (uri != null && apk != null) {
+            exportUpdateApkToUri(apk, uri)
+        }
     }
 
     private val updateFlow: AppUpdateFlowController by lazy {
@@ -100,6 +122,8 @@ class MobileSettingsActivity : AppCompatActivity() {
                             AppUpdateInstallResult.LAUNCHED_INSTALLER
                         ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
                             AppUpdateInstallResult.REQUESTED_PERMISSION
+                        ApkInstaller.InstallActionResult.SIGNATURE_MISMATCH ->
+                            AppUpdateInstallResult.SIGNATURE_MISMATCH
                         ApkInstaller.InstallActionResult.FAILED ->
                             AppUpdateInstallResult.FAILED
                     }
@@ -113,6 +137,8 @@ class MobileSettingsActivity : AppCompatActivity() {
             },
             showToast = { event -> showUpdateToast(event) },
             isHostAlive = { !isFinishing && !isDestroyed },
+            renderDialogState = { state -> updateDialog?.renderState(state) },
+            showSignatureMismatch = { apk -> updateDialog?.renderSignatureMismatch(apk) },
         )
     }
 
@@ -120,13 +146,24 @@ class MobileSettingsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         binding = ActivityMobileSettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        pendingExportApk = ApkInstaller.resolvePendingApkInUpdatesDir(
+            this,
+            savedInstanceState?.getString(KEY_PENDING_EXPORT_APK_PATH),
+        )
         backupController = MobileSettingsBackupController(this) { tmdbChanged ->
             summaryRefreshers.forEach { it() }
             if (tmdbChanged) notifyTmdbConfigChanged()
         }
         applyEdgeToEdgeInsets()
         binding.btnSettingsBack.setOnClickListener { finish() }
+        updateFlow.attach(lifecycleScope)
         buildSettings()
+        observeUpdateSummary()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_PENDING_EXPORT_APK_PATH, pendingExportApk?.absolutePath)
     }
 
     override fun onResume() {
@@ -277,14 +314,16 @@ class MobileSettingsActivity : AppCompatActivity() {
         }
 
         addGroup(R.string.mobile_settings_group_app_update) { card ->
-            addValueRow(
+            updateRowSubtitle = addValueRow(
                 card = card,
                 iconRes = R.drawable.ic_player_refresh,
                 titleRes = R.string.mobile_settings_check_update_title,
-                subtitle = {
-                    getString(R.string.mobile_settings_check_update_version, BuildConfig.VERSION_NAME)
+                subtitle = { updateRowSummary() },
+                onClick = {
+                    if (!updateFlow.reconnectIfActive()) {
+                        updateFlow.checkManual()
+                    }
                 },
-                onClick = { updateFlow.checkManual() },
             )
             addSwitchRow(
                 card = card,
@@ -296,6 +335,29 @@ class MobileSettingsActivity : AppCompatActivity() {
                     PlayerUiPreferences.setAutoCheckUpdateEnabled(this, enabled)
                 },
             )
+        }
+    }
+
+    private fun observeUpdateSummary() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                (application as LiveTvApplication).appUpdateCoordinator.state.collect {
+                    updateRowSubtitle?.text = updateRowSummary()
+                }
+            }
+        }
+    }
+
+    private fun updateRowSummary(): String {
+        val state = (application as LiveTvApplication).appUpdateCoordinator.state.value
+        return when (val summary = AppUpdateUiPolicy.settingsSummary(state)) {
+            is AppUpdateSettingsSummary.Downloading -> getString(
+                R.string.update_settings_downloading_summary,
+                summary.percent,
+                AppUpdateUiPolicy.formatSpeed(summary.speedBytesPerSec),
+            )
+            AppUpdateSettingsSummary.Ready -> getString(R.string.update_settings_ready_summary)
+            null -> getString(R.string.mobile_settings_check_update_version, BuildConfig.VERSION_NAME)
         }
     }
 
@@ -325,6 +387,7 @@ class MobileSettingsActivity : AppCompatActivity() {
         dlg = MobileUpdateDialog(
             context = this,
             manifest = manifest,
+            currentVersionName = BuildConfig.VERSION_NAME,
             onStartDownload = {
                 app.appUpdateCoordinator.startDownload(manifest) { state ->
                     if (!isFinishing && !isDestroyed) dlg.renderState(state)
@@ -334,9 +397,43 @@ class MobileSettingsActivity : AppCompatActivity() {
             onIgnoreVersion = { versionCode -> app.appUpdateCoordinator.ignoreVersion(versionCode) },
             onReadyToInstall = onInstallReady,
             onExitApp = { finishAffinity() },
+            onShareApk = { apk -> shareUpdateApk(apk, manifest) },
+            onExportApk = { apk -> requestExportUpdateApk(apk, manifest) },
+            onBackgroundDownload = {
+                toast(getString(R.string.update_background_download_hint))
+            },
         )
         updateDialog = dlg
         dlg.show()
+    }
+
+    private fun shareUpdateApk(apkFile: File, manifest: AppUpdateManifest) {
+        val displayName = AppUpdateUiPolicy.exportFileName(manifest.versionName)
+        val intent = ApkInstaller.createShareIntent(this, apkFile, displayName)
+        if (intent == null) {
+            toast(getString(R.string.update_share_unavailable), long = true)
+            return
+        }
+        startActivity(Intent.createChooser(intent, getString(R.string.update_action_share_package)))
+    }
+
+    private fun requestExportUpdateApk(apkFile: File, manifest: AppUpdateManifest) {
+        pendingExportApk = apkFile
+        exportApkLauncher.launch(AppUpdateUiPolicy.exportFileName(manifest.versionName))
+    }
+
+    private fun exportUpdateApkToUri(apkFile: File, targetUri: Uri) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ApkInstaller.exportApkToUri(this@MobileSettingsActivity, apkFile, targetUri)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val success = result == ApkInstaller.ExportResult.SUCCESS
+            toast(
+                getString(if (success) R.string.update_export_success else R.string.update_export_failed),
+                long = !success,
+            )
+        }
     }
 
     private fun addGroup(titleRes: Int, configure: (LinearLayout) -> Unit) {
@@ -598,6 +695,7 @@ class MobileSettingsActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_TMDB_CONFIG_CHANGED = "extra_tmdb_config_changed"
+        private const val KEY_PENDING_EXPORT_APK_PATH = "pending_export_apk_path"
 
         fun createIntent(context: Context): Intent = Intent(context, MobileSettingsActivity::class.java)
     }

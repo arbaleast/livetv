@@ -128,7 +128,12 @@ class MobileSettingsActivityTest {
         assertTrue(activity.contains("addGroup(R.string.mobile_settings_group_app_update)"))
         assertTrue(activity.contains("R.string.mobile_settings_check_update_version"))
         assertTrue(activity.contains("BuildConfig.VERSION_NAME"))
-        assertTrue(activity.contains("onClick = { updateFlow.checkManual() }"))
+        assertTrue(activity.contains("if (!updateFlow.reconnectIfActive())"))
+        assertTrue(activity.contains("updateFlow.checkManual()"))
+        assertTrue(activity.contains("AppUpdateUiPolicy.settingsSummary"))
+        assertTrue(activity.contains("updateRowSummary()"))
+        assertTrue(activity.contains("repeatOnLifecycle(Lifecycle.State.STARTED)"))
+        assertTrue(activity.contains("updateFlow.attach(lifecycleScope)"))
         assertTrue(activity.contains("PlayerUiPreferences.isAutoCheckUpdateEnabled(this)"))
         assertTrue(activity.contains("PlayerUiPreferences.setAutoCheckUpdateEnabled(this, enabled)"))
         assertTrue(
@@ -137,6 +142,8 @@ class MobileSettingsActivityTest {
         )
         assertTrue(activity.contains("AppUpdateFlowController"))
         assertTrue(activity.contains("MobileUpdateDialog"))
+        assertTrue(activity.contains("ActivityResultContracts.CreateDocument(ApkInstaller.APK_MIME_TYPE)"))
+        assertTrue(activity.contains("ApkInstaller.exportApkToUri"))
     }
 
     @Test

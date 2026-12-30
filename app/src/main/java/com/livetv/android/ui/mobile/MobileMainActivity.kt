@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Rect
 import android.os.Build
@@ -44,8 +45,10 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -89,6 +92,7 @@ import com.livetv.android.ui.shared.update.AppUpdateFlowController
 import com.livetv.android.ui.shared.update.AppUpdateInstallGateway
 import com.livetv.android.ui.shared.update.AppUpdateInstallResult
 import com.livetv.android.ui.shared.update.AppUpdateToast
+import com.livetv.android.ui.shared.update.AppUpdateUiPolicy
 import com.livetv.android.util.ApkInstaller
 import com.livetv.android.webplayer.CctvWebChannel
 import com.livetv.android.webplayer.CctvWebPlayerActivity
@@ -119,6 +123,7 @@ class MobileMainActivity : AppCompatActivity() {
         private const val STATE_SCROLL_POSITION = "scroll_position"
         private const val STATE_SCROLL_OFFSET = "scroll_offset"
         private const val KEY_PENDING_INSTALL_APK_PATH = "pending_install_apk_path"
+        private const val KEY_PENDING_EXPORT_APK_PATH = "pending_export_apk_path"
 
         /** 滚动多少像素后才收起顶栏（防抖）。 */
         private const val HEADER_HIDE_THRESHOLD_PX = 24
@@ -163,11 +168,22 @@ class MobileMainActivity : AppCompatActivity() {
     private var favoriteIds: Set<String> = emptySet()
 
     private var updateDialog: MobileUpdateDialog? = null
+    private var pendingExportApk: File? = null
 
     private val installPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         updateFlow.onHostResumed()
+    }
+
+    private val exportApkLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument(ApkInstaller.APK_MIME_TYPE),
+    ) { uri ->
+        val apk = pendingExportApk
+        pendingExportApk = null
+        if (uri != null && apk != null) {
+            exportUpdateApkToUri(apk, uri)
+        }
     }
 
     private val updateFlow: AppUpdateFlowController by lazy {
@@ -194,6 +210,8 @@ class MobileMainActivity : AppCompatActivity() {
                             AppUpdateInstallResult.LAUNCHED_INSTALLER
                         ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
                             AppUpdateInstallResult.REQUESTED_PERMISSION
+                        ApkInstaller.InstallActionResult.SIGNATURE_MISMATCH ->
+                            AppUpdateInstallResult.SIGNATURE_MISMATCH
                         ApkInstaller.InstallActionResult.FAILED ->
                             AppUpdateInstallResult.FAILED
                     }
@@ -207,6 +225,8 @@ class MobileMainActivity : AppCompatActivity() {
             },
             showToast = { event -> showUpdateToast(event) },
             isHostAlive = { !isFinishing && !isDestroyed },
+            renderDialogState = { state -> updateDialog?.renderState(state) },
+            showSignatureMismatch = { apk -> updateDialog?.renderSignatureMismatch(apk) },
         )
     }
 
@@ -311,6 +331,11 @@ class MobileMainActivity : AppCompatActivity() {
             ?: RecyclerView.NO_POSITION
         pendingScrollOffset = savedInstanceState?.getInt(STATE_SCROLL_OFFSET, 0) ?: 0
         updateFlow.restorePendingInstall(savedInstanceState?.getString(KEY_PENDING_INSTALL_APK_PATH))
+        pendingExportApk = ApkInstaller.resolvePendingApkInUpdatesDir(
+            this,
+            savedInstanceState?.getString(KEY_PENDING_EXPORT_APK_PATH),
+        )
+        updateFlow.attach(lifecycleScope)
 
         setupList()
         ambientBackdrop = HomeAmbientBackdrop(
@@ -529,6 +554,7 @@ class MobileMainActivity : AppCompatActivity() {
         outState.putString(STATE_VOD_CATEGORY_ID, vodPaneController?.selectedCategoryId ?: savedVodCategoryId)
         outState.putString(STATE_LAST_PLAYED_ID, lastPlayedChannelId)
         outState.putString(KEY_PENDING_INSTALL_APK_PATH, updateFlow.pendingInstallApkPath())
+        outState.putString(KEY_PENDING_EXPORT_APK_PATH, pendingExportApk?.absolutePath)
 
         val layoutManager = binding.rvChannels.layoutManager as? LinearLayoutManager
         val firstVisible = layoutManager?.findFirstVisibleItemPosition() ?: RecyclerView.NO_POSITION
@@ -779,6 +805,7 @@ class MobileMainActivity : AppCompatActivity() {
         dlg = MobileUpdateDialog(
             context = this,
             manifest = manifest,
+            currentVersionName = BuildConfig.VERSION_NAME,
             onStartDownload = {
                 app.appUpdateCoordinator.startDownload(manifest) { state ->
                     if (!isFinishing && !isDestroyed) {
@@ -790,9 +817,43 @@ class MobileMainActivity : AppCompatActivity() {
             onIgnoreVersion = { ver -> app.appUpdateCoordinator.ignoreVersion(ver) },
             onReadyToInstall = onInstallReady,
             onExitApp = { finishAffinity() },
+            onShareApk = { apk -> shareUpdateApk(apk, manifest) },
+            onExportApk = { apk -> requestExportUpdateApk(apk, manifest) },
+            onBackgroundDownload = {
+                toast(getString(R.string.update_background_download_hint))
+            },
         )
         updateDialog = dlg
         dlg.show()
+    }
+
+    private fun shareUpdateApk(apkFile: File, manifest: AppUpdateManifest) {
+        val displayName = AppUpdateUiPolicy.exportFileName(manifest.versionName)
+        val intent = ApkInstaller.createShareIntent(this, apkFile, displayName)
+        if (intent == null) {
+            toast(getString(R.string.update_share_unavailable), longDuration = true)
+            return
+        }
+        startActivity(Intent.createChooser(intent, getString(R.string.update_action_share_package)))
+    }
+
+    private fun requestExportUpdateApk(apkFile: File, manifest: AppUpdateManifest) {
+        pendingExportApk = apkFile
+        exportApkLauncher.launch(AppUpdateUiPolicy.exportFileName(manifest.versionName))
+    }
+
+    private fun exportUpdateApkToUri(apkFile: File, targetUri: Uri) {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ApkInstaller.exportApkToUri(this@MobileMainActivity, apkFile, targetUri)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val success = result == ApkInstaller.ExportResult.SUCCESS
+            toast(
+                getString(if (success) R.string.update_export_success else R.string.update_export_failed),
+                longDuration = !success,
+            )
+        }
     }
 
     private fun setupHeaderActions() {

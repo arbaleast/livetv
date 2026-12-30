@@ -4,6 +4,7 @@ import com.livetv.android.util.TvUpdateButton.IGNORE
 import com.livetv.android.util.TvUpdateButton.LATER
 import com.livetv.android.util.TvUpdateButton.PRIMARY
 import com.livetv.android.util.TvUpdateFocusPolicy.Neighbors
+import com.livetv.android.util.TvUpdateFocusPolicy.VerticalNeighbors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,5 +52,65 @@ class TvUpdateFocusPolicyTest {
     @Test
     fun `empty order has no neighbors`() {
         assertTrue(TvUpdateFocusPolicy.horizontalNeighbors(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun `vertical chain walks ignore later primary and locks both boundaries`() {
+        val order = TvUpdateFocusPolicy.focusOrder(ignoreFocusable = true, primaryFocusable = true)
+        val links = TvUpdateFocusPolicy.verticalNeighbors(order)
+        assertEquals(VerticalNeighbors(IGNORE, LATER), links[IGNORE])
+        assertEquals(VerticalNeighbors(IGNORE, PRIMARY), links[LATER])
+        assertEquals(VerticalNeighbors(LATER, PRIMARY), links[PRIMARY])
+        assertEquals(PRIMARY, TvUpdateFocusPolicy.preferredEntry(order))
+    }
+
+    @Test
+    fun `force update keeps later and primary reachable and hides ignore`() {
+        val order = TvUpdateFocusPolicy.focusOrder(ignoreFocusable = false, primaryFocusable = true)
+        val links = TvUpdateFocusPolicy.verticalNeighbors(order)
+        assertEquals(VerticalNeighbors(LATER, PRIMARY), links[LATER])
+        assertEquals(VerticalNeighbors(LATER, PRIMARY), links[PRIMARY])
+        assertEquals(PRIMARY, TvUpdateFocusPolicy.preferredEntry(order))
+    }
+
+    @Test
+    fun `downloading and signature states fall back to the only visible later action`() {
+        val order = TvUpdateFocusPolicy.focusOrder(
+            ignoreFocusable = false,
+            primaryFocusable = false,
+            laterFocusable = true,
+        )
+        assertEquals(listOf(LATER), order)
+        val links = TvUpdateFocusPolicy.verticalNeighbors(order)
+        assertEquals(VerticalNeighbors(LATER, LATER), links[LATER])
+        assertEquals(LATER, TvUpdateFocusPolicy.preferredEntry(order))
+    }
+
+    @Test
+    fun `cached ready failure and signature states always leave a preferred left entry`() {
+        val cachedReady = TvUpdateFocusPolicy.focusOrder(
+            ignoreFocusable = true,
+            primaryFocusable = true,
+            laterFocusable = true,
+        )
+        val failure = TvUpdateFocusPolicy.focusOrder(
+            ignoreFocusable = false,
+            primaryFocusable = true,
+            laterFocusable = true,
+        )
+        val signature = TvUpdateFocusPolicy.focusOrder(
+            ignoreFocusable = false,
+            primaryFocusable = false,
+            laterFocusable = true,
+        )
+        assertEquals(PRIMARY, TvUpdateFocusPolicy.preferredEntry(cachedReady))
+        assertEquals(PRIMARY, TvUpdateFocusPolicy.preferredEntry(failure))
+        assertEquals(LATER, TvUpdateFocusPolicy.preferredEntry(signature))
+    }
+
+    @Test
+    fun `right column return target is absent only when no left action is focusable`() {
+        assertTrue(TvUpdateFocusPolicy.preferredEntry(emptyList()) == null)
+        assertEquals(LATER, TvUpdateFocusPolicy.preferredEntry(listOf(LATER)))
     }
 }

@@ -1,7 +1,12 @@
 package com.livetv.android.data.update
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -14,7 +19,9 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -675,6 +682,310 @@ class AppUpdateCoordinatorTest {
         assertEquals(1, requestedUrls.size)
         assertEquals("https://mirror.example.com/livetv.apk", requestedUrls.first())
         assertTrue(states.last() is AppUpdateCoordinator.State.Idle)
+    }
+
+    @Test
+    fun `state flow retains the current download state for late subscribers`() {
+        val executor = Executors.newSingleThreadExecutor()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val idleSeen = CountDownLatch(1)
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult = ManifestFetchResult.Failed("unused")
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult {
+                onProgress(1024L, expectedSizeBytes)
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                return ApkDownloadResult.Cancelled
+            }
+        }
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "stateflow"),
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "" },
+            executor = executor,
+        )
+        val manifest = AppUpdateManifest(
+            schemaVersion = 1,
+            versionCode = 9,
+            versionName = "1.9.0",
+            minSdk = 28,
+            forceUpdate = false,
+            changelog = "",
+            apkUrl = "https://github.com/arbaleast/livetv/releases/download/v1/livetv.apk",
+            mirrors = emptyList(),
+            sizeBytes = 4096L,
+            sha256 = "e".repeat(64),
+        )
+        val earlyStates = CopyOnWriteArrayList<AppUpdateCoordinator.State>()
+        val scope = CoroutineScope(Dispatchers.Unconfined)
+        val earlyJob = scope.launch {
+            coordinator.state.collect { earlyStates.add(it) }
+        }
+        try {
+            coordinator.startDownload(manifest) { state ->
+                if (state is AppUpdateCoordinator.State.Idle) idleSeen.countDown()
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(coordinator.state.value is AppUpdateCoordinator.State.Downloading)
+            assertTrue(earlyStates.any { it is AppUpdateCoordinator.State.Downloading })
+
+            val lateStates = mutableListOf<AppUpdateCoordinator.State>()
+            val lateJob = scope.launch {
+                coordinator.state.collect { lateStates.add(it) }
+            }
+            assertEquals(1, lateStates.size)
+            val replayed = lateStates.single()
+            assertTrue(replayed is AppUpdateCoordinator.State.Downloading)
+            assertEquals(1024L, (replayed as AppUpdateCoordinator.State.Downloading).downloadedBytes)
+            lateJob.cancel()
+
+            release.countDown()
+            assertTrue(idleSeen.await(2, TimeUnit.SECONDS))
+            assertTrue(coordinator.state.value is AppUpdateCoordinator.State.Idle)
+        } finally {
+            release.countDown()
+            earlyJob.cancel()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `available state probes a verified cached apk and rejects a corrupt package`() {
+        val payload = apkPayload(4096) { 5 }
+        val sha = sha256Hex(payload)
+        val manifestJson = """
+            {"schemaVersion":1,"versionCode":9,"versionName":"1.9.0","minSdk":28,
+             "apkUrl":"https://cdn.example.com/a.apk","sizeBytes":${payload.size},"sha256":"$sha"}
+        """.trimIndent()
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult =
+                ManifestFetchResult.Success(manifestJson)
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult = ApkDownloadResult.Failed("unused")
+        }
+        val updatesDir = File(tempFolder.root, "cache_probe").apply { mkdirs() }
+        val cached = File(updatesDir, "update-9.apk").apply { writeBytes(payload) }
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = updatesDir,
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "https://example.com/update.json" },
+            executor = directExecutor,
+        )
+
+        val hitStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = true) { hitStates.add(it) }
+        val hit = hitStates.last() as AppUpdateCoordinator.State.Available
+        assertEquals(cached.absolutePath, hit.cachedApkFile?.absolutePath)
+
+        cached.writeBytes(ByteArray(16) { 1 })
+        val missStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.checkForUpdates(manual = true) { missStates.add(it) }
+        val miss = missStates.last() as AppUpdateCoordinator.State.Available
+        assertNull(miss.cachedApkFile)
+    }
+
+    @Test
+    fun `downloading state carries smoothed speed from progress samples`() {
+        var clockMs = 0L
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult = ManifestFetchResult.Failed("unused")
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult {
+                onProgress(100_000L, expectedSizeBytes)
+                clockMs = 500L
+                onProgress(600_000L, expectedSizeBytes)
+                clockMs = 1_000L
+                onProgress(1_000_000L, expectedSizeBytes)
+                return ApkDownloadResult.Cancelled
+            }
+        }
+        val manifest = AppUpdateManifest(
+            schemaVersion = 1,
+            versionCode = 10,
+            versionName = "1.10.0",
+            minSdk = 28,
+            forceUpdate = false,
+            changelog = "",
+            apkUrl = "https://github.com/arbaleast/livetv/releases/download/v1/livetv.apk",
+            mirrors = emptyList(),
+            sizeBytes = 1_000_000L,
+            sha256 = "f".repeat(64),
+        )
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "speed"),
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "" },
+            executor = directExecutor,
+            elapsedRealtimeMs = { clockMs },
+        )
+
+        val states = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.startDownload(manifest) { states.add(it) }
+        val downloading = states.filterIsInstance<AppUpdateCoordinator.State.Downloading>()
+        assertEquals(
+            1_000_000L,
+            downloading.first { it.downloadedBytes == 600_000L }.speedBytesPerSec,
+        )
+        assertEquals(
+            900_000L,
+            downloading.first { it.downloadedBytes == 1_000_000L }.speedBytesPerSec,
+        )
+    }
+
+    @Test
+    fun `cancelDownload invokes the active connection interrupt hook`() {
+        val executor = Executors.newSingleThreadExecutor()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val idleSeen = CountDownLatch(1)
+        val cancelCalls = AtomicInteger(0)
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult = ManifestFetchResult.Failed("unused")
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult {
+                entered.countDown()
+                release.await(2, TimeUnit.SECONDS)
+                return if (cancelSignal.get()) {
+                    ApkDownloadResult.Cancelled
+                } else {
+                    ApkDownloadResult.Failed("timeout")
+                }
+            }
+
+            override fun cancelActiveDownload() {
+                cancelCalls.incrementAndGet()
+                release.countDown()
+            }
+        }
+        val updatesDir = File(tempFolder.root, "cancel_hook")
+        val manifest = AppUpdateManifest(
+            schemaVersion = 1,
+            versionCode = 11,
+            versionName = "1.11.0",
+            minSdk = 28,
+            forceUpdate = false,
+            changelog = "",
+            apkUrl = "https://github.com/arbaleast/livetv/releases/download/v1/livetv.apk",
+            mirrors = emptyList(),
+            sizeBytes = 4096L,
+            sha256 = "a".repeat(64),
+        )
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = updatesDir,
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "" },
+            executor = executor,
+        )
+        try {
+            coordinator.startDownload(manifest) { state ->
+                if (state is AppUpdateCoordinator.State.Idle) idleSeen.countDown()
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            coordinator.cancelDownload()
+            assertEquals(1, cancelCalls.get())
+            assertTrue(idleSeen.await(2, TimeUnit.SECONDS))
+            assertFalse(File(updatesDir, "update-11.apk.tmp").exists())
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `failed states carry structured failure kinds`() {
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult = ManifestFetchResult.Failed("unused")
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult = ApkDownloadResult.Failed("sha256 mismatch")
+        }
+        val manifest = AppUpdateManifest(
+            schemaVersion = 1,
+            versionCode = 12,
+            versionName = "1.12.0",
+            minSdk = 28,
+            forceUpdate = false,
+            changelog = "",
+            apkUrl = "https://github.com/arbaleast/livetv/releases/download/v1/livetv.apk",
+            mirrors = emptyList(),
+            sizeBytes = 4096L,
+            sha256 = "b".repeat(64),
+        )
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = File(tempFolder.root, "failure_kind"),
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "" },
+            executor = directExecutor,
+        )
+
+        val states = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.startDownload(manifest) { states.add(it) }
+        val failed = states.last() as AppUpdateCoordinator.State.Failed
+        assertEquals(AppUpdateCoordinator.FailureKind.PACKAGE_INTEGRITY, failed.kind)
+        assertTrue(failed.manual)
+        assertEquals(
+            AppUpdateCoordinator.FailureKind.STORAGE,
+            AppUpdateCoordinator.FailureKind.classify("cannot create updates dir"),
+        )
+        assertEquals(
+            AppUpdateCoordinator.FailureKind.NETWORK_OR_MIRROR,
+            AppUpdateCoordinator.FailureKind.classify("http 503"),
+        )
+        assertEquals(
+            AppUpdateCoordinator.FailureKind.UNKNOWN,
+            AppUpdateCoordinator.FailureKind.classify("unexpected"),
+        )
     }
 
     private fun sha256Hex(bytes: ByteArray): String =

@@ -9,6 +9,7 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 sealed interface ManifestFetchResult {
     data class Success(val body: String) : ManifestFetchResult
@@ -35,6 +36,9 @@ interface AppUpdateHttpClient {
         cancelSignal: AtomicBoolean,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): ApkDownloadResult
+
+    /** 取消当前 APK 下载连接；无活动连接时为空操作。 */
+    fun cancelActiveDownload() {}
 }
 
 /**
@@ -51,6 +55,8 @@ class HttpUrlConnectionAppUpdateClient(
     private val apkReadTimeoutMs: Int = APK_READ_TIMEOUT_MS,
     private val maxRedirects: Int = MAX_REDIRECTS,
 ) : AppUpdateHttpClient {
+
+    private val activeApkConnection = AtomicReference<HttpURLConnection?>(null)
 
     override fun fetchManifest(url: String): ManifestFetchResult {
         return executeWithRedirects(
@@ -101,6 +107,7 @@ class HttpUrlConnectionAppUpdateClient(
             cancelSignal = cancelSignal,
             onFailure = { ApkDownloadResult.Failed(it) },
             onCancelled = { ApkDownloadResult.Cancelled },
+            activeConnection = activeApkConnection,
         ) { connection ->
             if (ReleaseResponsePolicy.isHtmlContentType(connection.contentType)) {
                 return@executeWithRedirects ApkDownloadResult.Failed("html apk response")
@@ -115,6 +122,7 @@ class HttpUrlConnectionAppUpdateClient(
             val buffer = ByteArray(16 * 1024)
             var lastReportedPercent = -1
             var apkMagicChecked = false
+            var lastReportAtMs = System.nanoTime() / 1_000_000L
 
             connection.inputStream.use { input ->
                 FileOutputStream(destTmpFile).use { fos ->
@@ -138,8 +146,13 @@ class HttpUrlConnectionAppUpdateClient(
                         fos.write(buffer, 0, read)
 
                         val percent = ((totalRead * 100L) / expectedSizeBytes).toInt().coerceIn(0, 100)
-                        if (percent != lastReportedPercent || totalRead == expectedSizeBytes) {
+                        val nowMs = System.nanoTime() / 1_000_000L
+                        if (percent != lastReportedPercent ||
+                            nowMs - lastReportAtMs >= PROGRESS_REPORT_INTERVAL_MS ||
+                            totalRead == expectedSizeBytes
+                        ) {
                             lastReportedPercent = percent
+                            lastReportAtMs = nowMs
                             onProgress(totalRead, expectedSizeBytes)
                         }
                     }
@@ -167,6 +180,11 @@ class HttpUrlConnectionAppUpdateClient(
         return result
     }
 
+    override fun cancelActiveDownload() {
+        val connection = activeApkConnection.getAndSet(null) ?: return
+        runCatching { connection.disconnect() }
+    }
+
     private inline fun <T> executeWithRedirects(
         initialUrl: String,
         connectTimeoutMs: Int,
@@ -174,6 +192,7 @@ class HttpUrlConnectionAppUpdateClient(
         cancelSignal: AtomicBoolean?,
         onFailure: (String) -> T,
         onCancelled: () -> T,
+        activeConnection: AtomicReference<HttpURLConnection?>? = null,
         onSuccessResponse: (HttpURLConnection) -> T,
     ): T {
         var currentUrl = parseAllowedUrl(initialUrl, previousProtocol = null)
@@ -192,6 +211,7 @@ class HttpUrlConnectionAppUpdateClient(
                     readTimeout = readTimeoutMs
                     instanceFollowRedirects = false
                 }
+                activeConnection?.set(connection)
                 val status = connection.responseCode
                 if (status in REDIRECT_CODES) {
                     if (redirects >= maxRedirects) {
@@ -217,7 +237,9 @@ class HttpUrlConnectionAppUpdateClient(
                 }
                 return onFailure(e.message ?: e.javaClass.simpleName)
             } finally {
-                runCatching { connection?.disconnect() }
+                val currentConnection = connection
+                activeConnection?.compareAndSet(currentConnection, null)
+                runCatching { currentConnection?.disconnect() }
             }
         }
     }
@@ -258,6 +280,7 @@ class HttpUrlConnectionAppUpdateClient(
         const val APK_READ_TIMEOUT_MS = 15_000
         const val MAX_MANIFEST_BYTES = 64 * 1024
         const val MAX_REDIRECTS = 3
+        const val PROGRESS_REPORT_INTERVAL_MS = 500L
         private const val HTML_BODY_PREFIX_CHARS = 256
 
         private val REDIRECT_CODES = setOf(301, 302, 307, 308)

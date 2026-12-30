@@ -22,6 +22,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.leanback.app.BrowseSupportFragment
+import androidx.lifecycle.lifecycleScope
 import androidx.leanback.widget.ArrayObjectAdapter
 import androidx.leanback.widget.FocusHighlight
 import androidx.leanback.widget.HeaderItem
@@ -112,6 +113,8 @@ class MainBrowseFragment : BrowseSupportFragment() {
                             AppUpdateInstallResult.LAUNCHED_INSTALLER
                         ApkInstaller.InstallActionResult.REQUESTED_PERMISSION ->
                             AppUpdateInstallResult.REQUESTED_PERMISSION
+                        ApkInstaller.InstallActionResult.SIGNATURE_MISMATCH ->
+                            AppUpdateInstallResult.SIGNATURE_MISMATCH
                         ApkInstaller.InstallActionResult.FAILED ->
                             AppUpdateInstallResult.FAILED
                     }
@@ -126,12 +129,15 @@ class MainBrowseFragment : BrowseSupportFragment() {
             },
             showToast = { event -> showUpdateToast(event) },
             isHostAlive = { isAdded && view != null },
+            renderDialogState = { state -> tvUpdateDialog?.renderState(state) },
+            showSignatureMismatch = { tvUpdateDialog?.renderSignatureMismatch() },
         )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updateFlow.restorePendingInstall(savedInstanceState?.getString(KEY_PENDING_INSTALL_APK_PATH))
+        updateFlow.attach(lifecycleScope)
         setupUi()
         loadRows(preserveFocus = false)
         setupEventListeners()
@@ -522,6 +528,7 @@ class MainBrowseFragment : BrowseSupportFragment() {
         dlg = TvUpdateDialog(
             context = ctx,
             manifest = manifest,
+            currentVersionName = BuildConfig.VERSION_NAME,
             onStartDownload = {
                 app.appUpdateCoordinator.startDownload(manifest) { state ->
                     if (isAdded && view != null) {

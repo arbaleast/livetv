@@ -1,26 +1,42 @@
 package com.livetv.android.util
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * 应用内 APK 安装轻外壳：
  * - 封装 `REQUEST_INSTALL_PACKAGES` 权限检查与授权跳转；
+ * - 拉起系统安装器前比对当前应用与待装 APK 的签名证书；
  * - 兼容无「未知来源应用」设置页的电视/盒子 ROM（捕获 [ActivityNotFoundException] 后直接回退拉起安装器）；
- * - 通过 `FileProvider` 授予临时只读权限拉起系统安装器。
+ * - 通过 `FileProvider` 授予临时只读权限拉起系统安装器，并提供分享与 SAF 导出辅助。
  */
 object ApkInstaller {
 
     enum class InstallActionResult {
         LAUNCHED_INSTALLER,
         REQUESTED_PERMISSION,
+        SIGNATURE_MISMATCH,
         FAILED,
     }
+
+    enum class ExportResult {
+        SUCCESS,
+        INVALID_SOURCE,
+        WRITE_FAILED,
+    }
+
+    const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
     fun canRequestPackageInstalls(context: Context): Boolean =
         runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
@@ -47,22 +63,26 @@ object ApkInstaller {
             Uri.parse("package:${context.packageName}"),
         )
 
+    /**
+     * 校验待安装 APK 与当前已安装应用的签名证书是否兼容。
+     * 任一侧读取失败、签名缺失或摘要无法解析时按 fail-closed 返回 false。
+     */
+    fun isSignatureCompatible(context: Context, apkFile: File): Boolean {
+        if (!apkFile.isFile) return false
+        val installed = runCatching {
+            installedPackageInfo(context)?.toSigningCertificates()
+        }.getOrNull()
+        val candidate = runCatching {
+            archivePackageInfo(context, apkFile)?.toSigningCertificates()
+        }.getOrNull()
+        if (installed == null || candidate == null) return false
+        return ApkSignaturePolicy.isCompatible(installed, candidate)
+    }
+
     fun installApk(context: Context, apkFile: File): Boolean {
         if (!apkFile.isFile) return false
-        return runCatching {
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile,
-            )
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+        if (!isSignatureCompatible(context, apkFile)) return false
+        return launchInstaller(context, apkFile)
     }
 
     fun installOrRequestPermission(
@@ -71,8 +91,11 @@ object ApkInstaller {
         launchPermissionSettings: (Intent) -> Unit,
     ): InstallActionResult {
         if (!apkFile.isFile) return InstallActionResult.FAILED
+        if (!isSignatureCompatible(context, apkFile)) {
+            return InstallActionResult.SIGNATURE_MISMATCH
+        }
         if (canRequestPackageInstalls(context)) {
-            return if (installApk(context, apkFile)) {
+            return if (launchInstaller(context, apkFile)) {
                 InstallActionResult.LAUNCHED_INSTALLER
             } else {
                 InstallActionResult.FAILED
@@ -82,17 +105,151 @@ object ApkInstaller {
             launchPermissionSettings(createUnknownSourcesIntent(context))
             InstallActionResult.REQUESTED_PERMISSION
         } catch (_: ActivityNotFoundException) {
-            if (installApk(context, apkFile)) {
+            if (launchInstaller(context, apkFile)) {
                 InstallActionResult.LAUNCHED_INSTALLER
             } else {
                 InstallActionResult.FAILED
             }
         } catch (_: Throwable) {
-            if (installApk(context, apkFile)) {
+            if (launchInstaller(context, apkFile)) {
                 InstallActionResult.LAUNCHED_INSTALLER
             } else {
                 InstallActionResult.FAILED
             }
         }
+    }
+
+    fun createShareIntent(
+        context: Context,
+        apkFile: File,
+        displayName: String = apkFile.name,
+    ): Intent? {
+        if (!apkFile.isFile) return null
+        val resolvedName = displayName.trim().ifEmpty { apkFile.name }
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile,
+            )
+            Intent(Intent.ACTION_SEND).apply {
+                type = APK_MIME_TYPE
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TITLE, resolvedName)
+                clipData = ClipData.newRawUri(resolvedName, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }.getOrNull()
+    }
+
+    fun createExportDocumentIntent(
+        apkFile: File,
+        displayName: String = apkFile.name,
+    ): Intent =
+        Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = APK_MIME_TYPE
+            putExtra(Intent.EXTRA_TITLE, displayName.trim().ifEmpty { apkFile.name })
+        }
+
+    /**
+     * 将 `cacheDir/updates/` 内已校验的 APK 流式写入 SAF 返回的目标 Uri。
+     * 调用方需在 IO 线程执行；源路径非法返回 [ExportResult.INVALID_SOURCE]，写入失败返回 [ExportResult.WRITE_FAILED]。
+     */
+    fun exportApkToUri(
+        context: Context,
+        apkFile: File,
+        targetUri: Uri,
+    ): ExportResult {
+        val source = resolvePendingApkInUpdatesDir(context, apkFile.absolutePath)
+            ?: return ExportResult.INVALID_SOURCE
+        val output = runCatching { context.contentResolver.openOutputStream(targetUri) }.getOrNull()
+            ?: return ExportResult.WRITE_FAILED
+        return runCatching {
+            output.use { out ->
+                source.inputStream().use { input ->
+                    input.copyTo(out)
+                }
+            }
+        }.fold(
+            onSuccess = { ExportResult.SUCCESS },
+            onFailure = { ExportResult.WRITE_FAILED },
+        )
+    }
+
+    private fun launchInstaller(context: Context, apkFile: File): Boolean {
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile,
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, APK_MIME_TYPE)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedPackageInfo(context: Context): PackageInfo? {
+        val packageManager = context.packageManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+            )
+        } else {
+            packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun archivePackageInfo(context: Context, apkFile: File): PackageInfo? {
+        val packageManager = context.packageManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+            )
+        } else {
+            packageManager.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.GET_SIGNING_CERTIFICATES,
+            )
+        }
+    }
+
+    private fun PackageInfo.toSigningCertificates(): ApkSignaturePolicy.SigningCertificates? {
+        val info = signingInfo ?: return null
+        val currentSigners = info.apkContentsSigners ?: return null
+        val currentDigests = currentSigners.toSha256Digests() ?: return null
+        if (currentDigests.isEmpty()) return null
+        val multipleSigners = info.hasMultipleSigners()
+        val rawHistory = if (multipleSigners) null else info.signingCertificateHistory
+        val historyDigests = if (rawHistory == null) {
+            emptySet()
+        } else {
+            rawHistory.toSha256Digests() ?: return null
+        }
+        return ApkSignaturePolicy.SigningCertificates(
+            currentSigners = currentDigests,
+            signingCertificateHistory = historyDigests,
+            hasMultipleSigners = multipleSigners,
+        )
+    }
+
+    private fun Array<out Signature>.toSha256Digests(): Set<String>? {
+        val digests = HashSet<String>(size)
+        for (signature in this) {
+            val digest = runCatching {
+                MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+            }.getOrNull() ?: return null
+            digests.add(digest.joinToString("") { "%02x".format(it) })
+        }
+        return digests
     }
 }

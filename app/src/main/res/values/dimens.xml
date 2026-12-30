@@ -95,6 +95,7 @@
     <dimen name="tv_osd_margin">44dp</dimen>
     <dimen name="tv_action_button_min_width">132dp</dimen>
     <dimen name="tv_action_button_height">48dp</dimen>
+    <dimen name="tv_update_progress_height">6dp</dimen>
 
     <!--
       Cinematic Broadcast 增量尺寸：只新增索引，不改写上方既有尺寸与比例。
@@ -197,6 +198,13 @@
     <dimen name="mobile_home_hero_left_scrim_width">160dp</dimen>
     <dimen name="mobile_settings_max_width">600dp</dimen>
     <dimen name="mobile_settings_bottom_padding">24dp</dimen>
+    <dimen name="mobile_update_sheet_padding">18dp</dimen>
+    <dimen name="mobile_update_section_gap">12dp</dimen>
+    <dimen name="mobile_update_button_gap">8dp</dimen>
+    <dimen name="mobile_update_progress_height">6dp</dimen>
+    <dimen name="mobile_update_fade_height">30dp</dimen>
+    <dimen name="mobile_update_scroll_bottom_padding">44dp</dimen>
+    <dimen name="mobile_update_expand_min_height">32dp</dimen>
 
     <!-- 手机影视极简文字顶栏：17sp 统一字号避免切 Tab 宽度抖动；44dp 触控高、11dp 两侧内边距形成 22dp 视觉间距 -->
     <dimen name="mobile_vod_top_tab_text_size">17sp</dimen>

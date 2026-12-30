@@ -71,6 +71,25 @@ class Phase4BGuardTest {
         assertTrue("进度条必须使用中性 progressDrawable", layout.contains("@drawable/bg_mobile_update_progress"))
         assertTrue("主按钮必须使用中性反色背景", layout.contains("@drawable/bg_mobile_update_primary_button"))
         assertTrue("次按钮必须使用中性深炭背景", layout.contains("@drawable/bg_mobile_update_secondary_button"))
+        assertTrue("BottomSheet 必须保留高容积三段结构", layout.contains("@+id/mobile_update_header")
+            && layout.contains("@+id/mobile_update_changelog_scroll")
+            && layout.contains("@+id/mobile_update_changelog_container")
+            && layout.contains("@+id/mobile_update_actions"))
+        assertTrue("BottomSheet 必须包含展开按钮与日志暗角", layout.contains("@+id/mobile_update_expand")
+            && layout.contains("@+id/mobile_update_changelog_fade"))
+        assertTrue("BottomSheet 必须包含版本演进、就绪标签与进度详情",
+            layout.contains("@+id/mobile_update_version_pill")
+                && layout.contains("@+id/mobile_update_ready_tag")
+                && layout.contains("@+id/mobile_update_progress_detail")
+                && layout.contains("@+id/mobile_update_progress_speed"))
+        assertTrue("BottomSheet 必须使用同源暗炭背景", layout.contains("@drawable/bg_mobile_update_dialog"))
+        assertTrue("升级弹窗必须使用 BottomSheetDialog", kotlin.contains("BottomSheetDialog"))
+        assertTrue("升级弹窗必须渲染结构化更新日志", kotlin.contains("AppUpdateChangelogParser.parse"))
+        assertTrue("升级弹窗必须禁止点击外部取消", kotlin.contains("setCanceledOnTouchOutside(false)"))
+        assertTrue("升级弹窗必须保留后台下载与签名冲突导出入口",
+            kotlin.contains("update_action_background_download")
+                && kotlin.contains("update_action_share_package")
+                && kotlin.contains("update_action_export_package"))
 
         (UPDATE_RESOURCES + listOf("src/main/res/layout/dialog_mobile_update.xml")).forEach { path ->
             val text = source(path)
@@ -113,6 +132,8 @@ class Phase4BGuardTest {
             "src/main/res/drawable/bg_mobile_update_primary_button.xml",
             "src/main/res/drawable/bg_mobile_update_progress.xml",
             "src/main/res/drawable/bg_mobile_update_secondary_button.xml",
+            "src/main/res/drawable/bg_mobile_update_tag.xml",
+            "src/main/res/drawable/bg_mobile_update_scroll_fade.xml",
             "src/main/res/color/color_mobile_update_primary_text.xml",
             "src/main/res/color/color_mobile_update_secondary_text.xml",
         )

@@ -126,6 +126,33 @@ class TvThemeGuardTest {
     }
 
     @Test
+    fun `tv update dialog uses asymmetric split columns and a focusable log panel`() {
+        val dialog = source("src/main/res/layout/dialog_tv_update.xml")
+        assertTrue(dialog.contains("@+id/tv_update_card"))
+        assertTrue(dialog.contains("@+id/tv_update_left_column"))
+        assertTrue(dialog.contains("@+id/tv_update_right_column"))
+        assertTrue(dialog.contains("android:layout_weight=\"37\""))
+        assertTrue(dialog.contains("android:layout_weight=\"63\""))
+        assertTrue(dialog.contains("@+id/tv_update_log_scroll"))
+        assertTrue(dialog.contains("@drawable/bg_tv_update_log_panel"))
+        assertTrue(dialog.contains("android:descendantFocusability=\"blocksDescendants\""))
+        assertTrue(dialog.contains("android:scrollbars=\"vertical\""))
+        assertTrue(dialog.contains("@+id/tv_update_progress_detail"))
+        assertTrue(dialog.contains("@+id/tv_update_progress_speed"))
+        assertTrue(dialog.contains("@+id/tv_update_version_pill"))
+        assertTrue(dialog.contains("@+id/tv_update_ready_tag"))
+
+        val code = source("src/main/java/com/livetv/android/ui/tv/TvUpdateDialog.kt")
+        assertTrue(code.contains("TvUpdateFocusPolicy.verticalNeighbors"))
+        assertTrue(code.contains("TvUpdateFocusPolicy.preferredEntry"))
+        assertTrue(code.contains("nextFocusRightId = R.id.tv_update_log_scroll"))
+        assertTrue(code.contains("nextFocusLeftId"))
+        assertTrue(code.contains("KeyEvent.KEYCODE_DPAD_DOWN"))
+        assertTrue(code.contains("smoothScrollBy"))
+        assertTrue(code.contains("AppUpdateChangelogParser.parse"))
+    }
+
+    @Test
     fun `ac1 category header has neutral three state capsule`() {
         val browse = source("src/main/java/com/livetv/android/ui/MainBrowseFragment.kt")
         val headerClass = browse.substring(browse.indexOf("private class TvCategoryHeaderPresenter"))
@@ -495,6 +522,8 @@ class TvThemeGuardTest {
         val TV_OVERLAY_RESOURCES = listOf(
             "src/main/res/drawable/bg_tv_action_button.xml",
             "src/main/res/drawable/bg_tv_update_progress.xml",
+            "src/main/res/drawable/bg_tv_update_log_panel.xml",
+            "src/main/res/drawable/bg_tv_update_tag.xml",
             "src/main/res/drawable/bg_tv_card_normal.xml",
             "src/main/res/drawable/bg_tv_card_focused.xml",
             "src/main/res/drawable/bg_tv_card_playing.xml",
