@@ -7,9 +7,12 @@ import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -216,6 +219,13 @@ class MobileSettingsActivity : AppCompatActivity() {
                 titleRes = R.string.mobile_settings_tmdb_title,
                 subtitle = { tmdbSummaryText(metadataStore) },
                 onClick = { showTmdbEditor(metadataStore) },
+            )
+            addValueRow(
+                card = card,
+                iconRes = R.drawable.ic_vod_entry,
+                titleRes = R.string.mobile_settings_douban_title,
+                subtitle = { doubanProxySummaryText(metadataStore) },
+                onClick = { showDoubanProxyEditor(metadataStore) },
             )
         }
 
@@ -551,6 +561,17 @@ class MobileSettingsActivity : AppCompatActivity() {
         return getString(R.string.mobile_settings_tmdb_summary, proxy, token)
     }
 
+    private fun doubanProxySummaryText(store: VodMetadataConfigStore): String {
+        val base = store.getDoubanProxyBaseUrl()
+        if (base.isEmpty() || !store.getDoubanProxyEnabled()) {
+            return getString(R.string.vod_settings_douban_unconfigured)
+        }
+        val host = runCatching { java.net.URI(base).host }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: base
+        return getString(R.string.vod_settings_douban_configured, host)
+    }
+
     private fun enhanceSummary(mode: VideoEnhanceMode, descRes: Int): String =
         getString(VideoEnhanceUiText.modeLabelRes(mode)) + " · " + getString(descRes)
 
@@ -664,6 +685,153 @@ class MobileSettingsActivity : AppCompatActivity() {
             true
         }
     }
+
+    private fun showDoubanProxyEditor(store: VodMetadataConfigStore) {
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val enabledCheckBox = CheckBox(this).apply {
+            text = getString(R.string.vod_settings_douban_enabled)
+            isChecked = store.getDoubanProxyEnabled()
+            setPadding(0, dp(6), 0, 0)
+        }
+        val baseInput = MobileAppDialogs.createRoundedInput(
+            context = this,
+            hint = getString(R.string.vod_settings_douban_hint),
+            initialText = store.getDoubanProxyBaseUrl(),
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+        )
+        val tokenInput = MobileAppDialogs.createRoundedInput(
+            context = this,
+            hint = getString(R.string.vod_settings_douban_token_hint),
+            initialText = store.getDoubanProxyToken(),
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        ).apply {
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
+        val status = TextView(this).apply {
+            text = doubanProxySummaryText(store)
+            setTextColor(ContextCompat.getColor(this@MobileSettingsActivity, R.color.mobile_text_secondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.stage_text_caption))
+            setPadding(0, dp(6), 0, 0)
+        }
+        val buttonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val testButton = Button(this).apply {
+            setText(R.string.vod_settings_douban_test)
+            isAllCaps = false
+            background = ContextCompat.getDrawable(this@MobileSettingsActivity, R.drawable.bg_vod_diag_button)
+            setTextColor(ContextCompat.getColorStateList(this@MobileSettingsActivity, R.color.vod_diag_button_text))
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.stage_text_body))
+            minHeight = resources.getDimensionPixelSize(R.dimen.vod_diag_button_min_height)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val clearButton = Button(this).apply {
+            setText(R.string.vod_settings_clear)
+            isAllCaps = false
+            background = ContextCompat.getDrawable(this@MobileSettingsActivity, R.drawable.bg_vod_diag_button)
+            setTextColor(ContextCompat.getColorStateList(this@MobileSettingsActivity, R.color.vod_diag_button_text))
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.stage_text_body))
+            minHeight = resources.getDimensionPixelSize(R.dimen.vod_diag_button_min_height)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8)
+            }
+        }
+        buttonRow.addView(testButton)
+        buttonRow.addView(clearButton)
+        form.addView(enabledCheckBox)
+        form.addView(formLabel(R.string.vod_settings_douban_label))
+        form.addView(baseInput)
+        form.addView(formLabel(R.string.vod_settings_douban_token_label))
+        form.addView(tokenInput)
+        form.addView(buttonRow)
+        form.addView(status)
+
+        testButton.setOnClickListener {
+            val rawBase = baseInput.text?.toString()?.trim().orEmpty()
+            val rawToken = tokenInput.text?.toString()?.trim().orEmpty()
+            if (rawBase.isNotEmpty() &&
+                VodMetadataConfigStore.sanitizeDoubanProxyBaseUrl(rawBase) == null
+            ) {
+                val err = getString(R.string.vod_settings_douban_invalid_url)
+                baseInput.error = err
+                status.text = err
+                return@setOnClickListener
+            }
+            testButton.isEnabled = false
+            status.text = getString(R.string.vod_settings_douban_testing)
+            cacheIoExecutor.execute {
+                val result = VodHostWiring.checkDoubanProxyHealth(
+                    context = applicationContext,
+                    baseUrl = rawBase.ifEmpty { null },
+                    token = rawToken.ifEmpty { null },
+                )
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    testButton.isEnabled = true
+                    status.text = doubanHealthText(result)
+                }
+            }
+        }
+        clearButton.setOnClickListener {
+            baseInput.setText("")
+            tokenInput.setText("")
+            enabledCheckBox.isChecked = false
+            status.text = getString(R.string.vod_settings_douban_cleared_pending)
+        }
+
+        MobileAppDialogs.showForm(
+            context = this,
+            title = getString(R.string.mobile_settings_douban_edit_title),
+            contentView = form,
+            positiveLabel = getString(R.string.vod_settings_save),
+            negativeLabel = getString(R.string.vod_settings_cancel),
+        ) {
+            val rawBase = baseInput.text?.toString()?.trim().orEmpty()
+            if (rawBase.isNotEmpty() &&
+                VodMetadataConfigStore.sanitizeDoubanProxyBaseUrl(rawBase) == null
+            ) {
+                val err = getString(R.string.vod_settings_douban_invalid_url)
+                baseInput.error = err
+                Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+                return@showForm false
+            }
+            store.setDoubanProxyBaseUrl(rawBase.ifEmpty { null })
+            store.setDoubanProxyToken(
+                tokenInput.text?.toString()?.trim().orEmpty().ifEmpty { null },
+            )
+            store.setDoubanProxyEnabled(enabledCheckBox.isChecked && rawBase.isNotEmpty())
+            Toast.makeText(this, R.string.vod_settings_saved, Toast.LENGTH_SHORT).show()
+            notifyTmdbConfigChanged()
+            true
+        }
+    }
+
+    private fun doubanHealthText(result: com.livetv.android.data.vod.DoubanHealthCheckResult): String =
+        when (result) {
+            is com.livetv.android.data.vod.DoubanHealthCheckResult.Healthy ->
+                getString(R.string.vod_settings_douban_health_ok, result.elapsedMs)
+            is com.livetv.android.data.vod.DoubanHealthCheckResult.AuthFailed ->
+                getString(
+                    R.string.vod_settings_douban_health_auth,
+                    result.httpCode,
+                    result.elapsedMs,
+                )
+            is com.livetv.android.data.vod.DoubanHealthCheckResult.Unreachable ->
+                when {
+                    result.httpCode != null -> getString(
+                        R.string.vod_settings_douban_health_unreachable_code,
+                        result.httpCode,
+                    )
+                    result.elapsedMs != null -> getString(
+                        R.string.vod_settings_douban_health_unreachable_elapsed,
+                        result.elapsedMs,
+                    )
+                    else -> getString(R.string.vod_settings_douban_health_unreachable)
+                }
+            com.livetv.android.data.vod.DoubanHealthCheckResult.InvalidUrl ->
+                getString(R.string.vod_settings_douban_invalid_url)
+        }
 
     private fun notifyTmdbConfigChanged() {
         setResult(RESULT_OK, Intent().putExtra(EXTRA_TMDB_CONFIG_CHANGED, true))

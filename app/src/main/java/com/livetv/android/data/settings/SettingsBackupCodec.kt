@@ -69,6 +69,12 @@ data class SettingsBackupPreview(
     val customApiBaseUrl: String? = null,
     val hasCustomImageBaseUrl: Boolean = false,
     val customImageBaseUrl: String? = null,
+    val hasDoubanProxyBaseUrl: Boolean = false,
+    val doubanProxyBaseUrl: String? = null,
+    val hasDoubanProxyEnabled: Boolean = false,
+    val doubanProxyEnabled: Boolean? = null,
+    val hasDoubanProxyToken: Boolean = false,
+    val doubanProxyToken: String? = null,
     val skippedCount: Int = 0,
 ) {
     val applicableCount: Int
@@ -84,13 +90,22 @@ data class SettingsBackupPreview(
         ).size +
             (if (hasTmdbToken) 1 else 0) +
             (if (hasCustomApiBaseUrl) 1 else 0) +
-            (if (hasCustomImageBaseUrl) 1 else 0)
+            (if (hasCustomImageBaseUrl) 1 else 0) +
+            (if (hasDoubanProxyBaseUrl) 1 else 0) +
+            (if (hasDoubanProxyEnabled) 1 else 0) +
+            (if (hasDoubanProxyToken) 1 else 0)
 
     val includesTmdbConfig: Boolean
         get() = hasTmdbToken || hasCustomApiBaseUrl || hasCustomImageBaseUrl
 
     val includesTmdbSecret: Boolean
         get() = hasTmdbToken && !tmdbToken.isNullOrBlank()
+
+    val includesDoubanConfig: Boolean
+        get() = hasDoubanProxyBaseUrl || hasDoubanProxyEnabled || hasDoubanProxyToken
+
+    val includesDoubanSecret: Boolean
+        get() = hasDoubanProxyToken && !doubanProxyToken.isNullOrBlank()
 }
 
 sealed interface SettingsBackupParseResult {
@@ -113,7 +128,7 @@ data class SettingsBackupApplyResult(
 /**
  * 纯 Kotlin 设置配置编解码与校验器（零 Android 依赖，仅使用 `org.json`）。
  *
- * 白名单仅覆盖 11 项纯用户设置（8 项 `playerUi` + 3 项 `vodMetadata`）；
+ * 白名单仅覆盖 14 项纯用户设置（8 项 `playerUi` + 6 项 `vodMetadata`）；
  * 用户资产、运行态、调试态与设备标识严格排除。
  */
 internal object SettingsBackupCodec {
@@ -130,6 +145,9 @@ internal object SettingsBackupCodec {
     private const val KEY_TMDB_TOKEN = "tmdb_read_access_token"
     private const val KEY_CUSTOM_API_BASE_URL = "tmdb_custom_api_base_url"
     private const val KEY_CUSTOM_IMAGE_BASE_URL = "tmdb_custom_image_base_url"
+    private const val KEY_DOUBAN_PROXY_BASE_URL = "douban_proxy_base_url"
+    private const val KEY_DOUBAN_PROXY_ENABLED = "douban_proxy_enabled"
+    private const val KEY_DOUBAN_PROXY_TOKEN = "douban_proxy_token"
 
     private val VALID_ENHANCE_VALUES: Set<String> = VideoEnhanceMode.entries.map { it.storageValue }.toSet()
     private val VALID_LOADING_STYLES: Set<String> = PlayerUiBackupStore.VALID_LOADING_CHARACTER_STYLES
@@ -154,6 +172,15 @@ internal object SettingsBackupCodec {
             put(KEY_TMDB_TOKEN, metadataStore.getTmdbReadAccessToken() ?: JSONObject.NULL)
             put(KEY_CUSTOM_API_BASE_URL, metadataStore.getCustomApiBaseUrl() ?: JSONObject.NULL)
             put(KEY_CUSTOM_IMAGE_BASE_URL, metadataStore.getCustomImageBaseUrl() ?: JSONObject.NULL)
+            put(
+                KEY_DOUBAN_PROXY_BASE_URL,
+                metadataStore.getDoubanProxyBaseUrl().takeIf { it.isNotEmpty() } ?: JSONObject.NULL,
+            )
+            put(KEY_DOUBAN_PROXY_ENABLED, metadataStore.getDoubanProxyEnabled())
+            put(
+                KEY_DOUBAN_PROXY_TOKEN,
+                metadataStore.getDoubanProxyToken().takeIf { it.isNotEmpty() } ?: JSONObject.NULL,
+            )
         }
         val root = JSONObject().apply {
             put(FIELD_SCHEMA_VERSION, SCHEMA_VERSION)
@@ -220,6 +247,12 @@ internal object SettingsBackupCodec {
         var customApiBaseUrl: String? = null
         var hasCustomImageBaseUrl = false
         var customImageBaseUrl: String? = null
+        var hasDoubanProxyBaseUrl = false
+        var doubanProxyBaseUrl: String? = null
+        var hasDoubanProxyEnabled = false
+        var doubanProxyEnabled: Boolean? = null
+        var hasDoubanProxyToken = false
+        var doubanProxyToken: String? = null
 
         // 顶层未知或黑名单键计入 skipped
         val topKeys = root.keys()
@@ -377,6 +410,50 @@ internal object SettingsBackupCodec {
                             }
                         }
 
+                        KEY_DOUBAN_PROXY_BASE_URL -> {
+                            if (raw == null || raw === JSONObject.NULL) {
+                                hasDoubanProxyBaseUrl = true
+                                doubanProxyBaseUrl = null
+                            } else if (raw is String) {
+                                val trimmed = raw.trim()
+                                if (trimmed.isEmpty()) {
+                                    hasDoubanProxyBaseUrl = true
+                                    doubanProxyBaseUrl = null
+                                } else {
+                                    val safe = VodMetadataConfigStore.sanitizeDoubanProxyBaseUrl(trimmed)
+                                    if (safe != null) {
+                                        hasDoubanProxyBaseUrl = true
+                                        doubanProxyBaseUrl = safe
+                                    } else {
+                                        skipped += 1
+                                    }
+                                }
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        KEY_DOUBAN_PROXY_ENABLED -> {
+                            if (raw is Boolean) {
+                                hasDoubanProxyEnabled = true
+                                doubanProxyEnabled = raw
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
+                        KEY_DOUBAN_PROXY_TOKEN -> {
+                            if (raw == null || raw === JSONObject.NULL) {
+                                hasDoubanProxyToken = true
+                                doubanProxyToken = null
+                            } else if (raw is String) {
+                                hasDoubanProxyToken = true
+                                doubanProxyToken = raw.trim().takeIf { it.isNotEmpty() }
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
                         else -> skipped += 1
                     }
                 }
@@ -401,6 +478,12 @@ internal object SettingsBackupCodec {
             customApiBaseUrl = customApiBaseUrl,
             hasCustomImageBaseUrl = hasCustomImageBaseUrl,
             customImageBaseUrl = customImageBaseUrl,
+            hasDoubanProxyBaseUrl = hasDoubanProxyBaseUrl,
+            doubanProxyBaseUrl = doubanProxyBaseUrl,
+            hasDoubanProxyEnabled = hasDoubanProxyEnabled,
+            doubanProxyEnabled = doubanProxyEnabled,
+            hasDoubanProxyToken = hasDoubanProxyToken,
+            doubanProxyToken = doubanProxyToken,
             skippedCount = skipped,
         )
         if (preview.applicableCount == 0 && skipped == 0) {
@@ -465,6 +548,24 @@ internal object SettingsBackupCodec {
             val before = metadataStore.getCustomImageBaseUrl()
             metadataStore.setCustomImageBaseUrl(preview.customImageBaseUrl)
             if (before != metadataStore.getCustomImageBaseUrl()) tmdbChanged = true
+            applied += 1
+        }
+        if (preview.hasDoubanProxyBaseUrl) {
+            val before = metadataStore.getDoubanProxyBaseUrl()
+            metadataStore.setDoubanProxyBaseUrl(preview.doubanProxyBaseUrl)
+            if (before != metadataStore.getDoubanProxyBaseUrl()) tmdbChanged = true
+            applied += 1
+        }
+        if (preview.hasDoubanProxyEnabled) {
+            val before = metadataStore.getDoubanProxyEnabled()
+            metadataStore.setDoubanProxyEnabled(preview.doubanProxyEnabled ?: false)
+            if (before != metadataStore.getDoubanProxyEnabled()) tmdbChanged = true
+            applied += 1
+        }
+        if (preview.hasDoubanProxyToken) {
+            val before = metadataStore.getDoubanProxyToken()
+            metadataStore.setDoubanProxyToken(preview.doubanProxyToken)
+            if (before != metadataStore.getDoubanProxyToken()) tmdbChanged = true
             applied += 1
         }
         return SettingsBackupApplyResult(appliedCount = applied, tmdbConfigChanged = tmdbChanged)

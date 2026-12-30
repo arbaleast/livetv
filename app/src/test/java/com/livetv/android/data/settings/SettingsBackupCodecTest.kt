@@ -36,7 +36,7 @@ class SettingsBackupCodecTest {
     }
 
     @Test
-    fun `export then import round-trip preserves all 11 whitelisted settings`() {
+    fun `export then import round-trip preserves all 14 whitelisted settings`() {
         val srcUi = PlayerUiPreferenceStore(FakeUiBackend()).apply {
             setVideoEnhanceModeStorageValue("strong")
             setVodVideoEnhanceModeStorageValue("standard")
@@ -58,6 +58,8 @@ class SettingsBackupCodecTest {
             setTmdbReadAccessToken("secret-token-123")
             setCustomApiBaseUrl("https://tmdb-proxy.example.com")
             setCustomImageBaseUrl("https://img-proxy.example.com")
+            setDoubanProxyBaseUrl("https://douban-proxy.example.com")
+            setDoubanProxyToken("douban-secret-token-456")
         }
 
         val exported = SettingsBackupCodec.exportJson(srcUi, srcMeta, appVersionName = "1.2.3", nowMs = 1700000000000L)
@@ -71,19 +73,52 @@ class SettingsBackupCodecTest {
         val parsed = SettingsBackupCodec.parseImport(exported)
         assertTrue(parsed is SettingsBackupParseResult.Success)
         val preview = (parsed as SettingsBackupParseResult.Success).preview
-        assertEquals(11, preview.applicableCount)
+        assertEquals(14, preview.applicableCount)
         assertEquals(0, preview.skippedCount)
         assertTrue(preview.includesTmdbSecret)
+        assertTrue(preview.includesDoubanConfig)
+        assertTrue(preview.includesDoubanSecret)
 
         val dstUi = PlayerUiPreferenceStore(FakeUiBackend())
         val dstMeta = VodMetadataConfigStore(FakeMetaBackend())
         val applied = SettingsBackupCodec.applyImport(preview, dstUi, dstMeta)
-        assertEquals(11, applied.appliedCount)
+        assertEquals(14, applied.appliedCount)
         assertFalse(dstUi.isAutoCheckUpdateEnabled())
         assertTrue(applied.tmdbConfigChanged)
+        assertEquals("https://douban-proxy.example.com", dstMeta.getDoubanProxyBaseUrl())
+        assertEquals("douban-secret-token-456", dstMeta.getDoubanProxyToken())
+        assertTrue(dstMeta.getDoubanProxyEnabled())
 
         val reExported = SettingsBackupCodec.exportJson(dstUi, dstMeta, appVersionName = "1.2.3", nowMs = 1700000000000L)
         assertEquals(exported, reExported)
+    }
+
+    @Test
+    fun `douban proxy enable flag round-trips and invalid douban fields are skipped`() {
+        val ui = PlayerUiPreferenceStore(FakeUiBackend())
+        val src = VodMetadataConfigStore(FakeMetaBackend()).apply {
+            setDoubanProxyBaseUrl("https://douban-proxy.example.com")
+            setDoubanProxyEnabled(false)
+        }
+        val exported = SettingsBackupCodec.exportJson(ui, src, appVersionName = "1.2.3")
+        val preview = (SettingsBackupCodec.parseImport(exported) as SettingsBackupParseResult.Success).preview
+        assertFalse(preview.doubanProxyEnabled ?: true)
+        val dst = VodMetadataConfigStore(FakeMetaBackend())
+        SettingsBackupCodec.applyImport(preview, ui, dst)
+        assertEquals("https://douban-proxy.example.com", dst.getDoubanProxyBaseUrl())
+        assertFalse(dst.getDoubanProxyEnabled())
+
+        val invalid = JSONObject().apply {
+            put("schemaVersion", 1)
+            put("vodMetadata", JSONObject().apply {
+                put("douban_proxy_base_url", "ftp://bad.example.com")
+                put("douban_proxy_enabled", "true")
+                put("douban_proxy_token", 123)
+            })
+        }.toString()
+        val invalidPreview = (SettingsBackupCodec.parseImport(invalid) as SettingsBackupParseResult.Success).preview
+        assertEquals(0, invalidPreview.applicableCount)
+        assertEquals(3, invalidPreview.skippedCount)
     }
 
     @Test

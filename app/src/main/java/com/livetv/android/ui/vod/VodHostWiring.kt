@@ -6,6 +6,7 @@ import android.util.Log
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.data.vod.IkanbotSiteProfile
 import com.livetv.android.data.vod.DoubanCircuitBreaker
+import com.livetv.android.data.vod.DoubanHealthCheckResult
 import com.livetv.android.data.vod.DoubanMetadataClient
 import com.livetv.android.data.vod.DoubanMetadataGateway
 import com.livetv.android.data.vod.DoubanLinkIndex
@@ -267,6 +268,13 @@ object VodHostWiring {
                 ).also { doubanTransportInstance = it }
             }
         }
+
+    /** 设置页 `/healthz` 连通性探针：独立于熔断器，不写缓存也不计入失败计数。 */
+    fun checkDoubanProxyHealth(
+        context: Context,
+        baseUrl: String?,
+        token: String?,
+    ): DoubanHealthCheckResult = doubanTransport(context).checkHealthz(baseUrl, token)
 
     @Volatile
     private var doubanMetadataGatewayInstance: DoubanMetadataGateway? = null
