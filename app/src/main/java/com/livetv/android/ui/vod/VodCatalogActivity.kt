@@ -66,6 +66,12 @@ class VodCatalogActivity : AppCompatActivity() {
         applyImmersiveSystemBars()
     }
 
+    override fun onStart() {
+        super.onStart()
+        // 对齐 MobileMainActivity：从 L2 返回后补齐点击进详情时被取消的可见海报。
+        paneController?.resumeVisiblePosterLoads()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyImmersiveSystemBars()

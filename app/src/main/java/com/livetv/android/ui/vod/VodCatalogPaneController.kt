@@ -108,6 +108,7 @@ class VodCatalogPaneController(
         var posterScrollPhase: VodCatalogScrollPhase = VodCatalogScrollPhase.IDLE,
         var lastViewState: VodCatalogViewState = VodCatalogViewState.FIRST_LOADING,
         var focusRestorePending: Boolean = false,
+        var userScrolledSinceReload: Boolean = false,
     )
 
     /** 顶部挖孔在窗口坐标系中的水平占用范围，用于分类栏上提到屏幕顶端时横向避让。 */
@@ -618,6 +619,7 @@ class VodCatalogPaneController(
 
             override fun onBindViewHolder(holder: CategoryPageViewHolder, position: Int) {
                 val pageHolder = getOrCreateHolder(categories[position])
+
                 val root = pageHolder.binding.root
                 if (root.parent !== holder.container) {
                     (root.parent as? ViewGroup)?.removeView(root)
@@ -629,6 +631,7 @@ class VodCatalogPaneController(
                         ),
                     )
                 }
+
             }
 
             override fun onViewRecycled(holder: CategoryPageViewHolder) {
@@ -702,6 +705,9 @@ class VodCatalogPaneController(
         )
         pageBinding.vodWorkRecycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    holder.userScrolledSinceReload = true
+                }
                 if (category.categoryId != currentCategory.categoryId) return
                 val previousPhase = holder.posterScrollPhase
                 val phase = when (newState) {
@@ -1051,6 +1057,7 @@ class VodCatalogPaneController(
         val categoryId = holder.category.categoryId
         val requestToken = holder.requestState.tryStart() ?: return
         cancelJobs(holder)
+        holder.userScrolledSinceReload = false
         val snapshotGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
         holder.activeGeneration = snapshotGeneration
         if (!VodHostWiring.catalogCoordinator.beginPageLoad(
@@ -1076,12 +1083,35 @@ class VodCatalogPaneController(
                     }.getOrNull()
                 }
                 if (snapshotGeneration != holder.activeGeneration) return@launch
+                var snapshotRendered = false
                 if (snap != null) {
-                    VodHostWiring.catalogCoordinator.applyPageResult(
+                    val applied = VodHostWiring.catalogCoordinator.applyPageResult(
                         siteKey, categoryId,
                         VodPageResult.Success(snap.page, snap.works, snap.hasMore),
                         snapshotGeneration,
                     )
+                    if (!shouldRenderAppliedSnapshot(
+                            applied = applied != null,
+                            currentCatalogGeneration = VodHostWiring.catalogCoordinator
+                                .currentCatalogGeneration(siteKey, categoryId),
+                            snapshotGeneration = snapshotGeneration,
+                            activeGeneration = holder.activeGeneration,
+                        )
+                    ) {
+                        // 快照世代已过期：让更新的请求继续持有该页，不渲染也不启动网络。
+                        return@launch
+                    }
+                    renderPage(categoryId)
+                    if (!holder.userScrolledSinceReload) {
+                        restoreScrollState(holder)
+                        if (holder.focusRestorePending) {
+                            holder.focusRestorePending = false
+                            restoreFocusIfNeeded()
+                        }
+                    } else {
+                        holder.focusRestorePending = false
+                    }
+                    snapshotRendered = true
                     holder.activeGeneration = VodCatalogGenerationPolicy.beginReload(generationOps, siteKey, categoryId)
                 }
                 runNetworkLoad(
@@ -1089,6 +1119,7 @@ class VodCatalogPaneController(
                     page = 1,
                     generation = holder.activeGeneration,
                     forceRefresh = false,
+                    restoreScrollOnPageOne = !snapshotRendered,
                 )
             } finally {
                 releaseRequest(holder, 1, requestToken)
@@ -1133,6 +1164,7 @@ class VodCatalogPaneController(
         page: Int,
         generation: Long,
         forceRefresh: Boolean,
+        restoreScrollOnPageOne: Boolean = true,
     ) {
         val categoryId = holder.category.categoryId
         val (discovery, baseWorks, result) = withContext(Dispatchers.IO) {
@@ -1174,7 +1206,7 @@ class VodCatalogPaneController(
         if (discovery is VodDiscoveryResult.Success && discovery.refreshFailed) {
             showHint(holder, "刷新失败，显示上次内容")
         }
-        if (page == 1) restoreScrollState(holder)
+        if (page == 1 && restoreScrollOnPageOne) restoreScrollState(holder)
         if (applied != null && page == 1 && result is VodPageResult.Success) {
             withContext(Dispatchers.IO) {
                 runCatching {
@@ -1768,3 +1800,16 @@ class VodCatalogPaneController(
         )
     }
 }
+
+/**
+ * 快照应用后的渲染门禁：只有快照确实落入协调器、且目录世代与持有页世代均未被更新请求超越时，
+ * 才允许先渲染快照并继续后续网络刷新，避免旧快照覆盖更新的网络结果。
+ */
+internal fun shouldRenderAppliedSnapshot(
+    applied: Boolean,
+    currentCatalogGeneration: Long,
+    snapshotGeneration: Long,
+    activeGeneration: Long,
+): Boolean = applied &&
+    currentCatalogGeneration == snapshotGeneration &&
+    activeGeneration == snapshotGeneration

@@ -28,22 +28,31 @@ data class VodPlayerNavContext(
     val seasonTitle: String? = null,
 )
 
-object VodNavigationHolder {
+/** L2 作品详情导航载荷：配置变更重建期间可重复读取。 */
+data class VodDetailPayload(val work: VodWorkSummary)
 
-    private data class DetailContext(val work: VodWorkSummary)
+object VodNavigationHolder {
 
     private const val MAX_PLAYER_ENTRIES: Int = 16
     private val seq = AtomicLong(0L)
-    private val details = ConcurrentHashMap<Long, DetailContext>()
+    private val details = ConcurrentHashMap<Long, VodDetailPayload>()
     private val players = ConcurrentHashMap<Long, VodPlayerNavContext>()
 
     fun storeDetail(work: VodWorkSummary): Long {
         val token = seq.incrementAndGet()
-        details[token] = DetailContext(work)
+        details[token] = VodDetailPayload(work)
         return token
     }
 
     fun takeDetail(token: Long): VodWorkSummary? = details.remove(token)?.work
+
+    /** 存活期读取详情载荷（不移除），供配置变更重建时复用。 */
+    fun peekDetail(token: Long): VodDetailPayload? = details[token]
+
+    /** 仅在 Activity 真正退出（非配置变更重建）时释放，防内存 Map 泄漏。 */
+    fun releaseDetail(token: Long) {
+        details.remove(token)
+    }
 
     fun storePlayer(
         work: VodWorkSummary,

@@ -8,12 +8,14 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.Window
+
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryResult
@@ -59,6 +61,7 @@ class VodDetailActivity : AppCompatActivity() {
     private var state: VodDetailUiState = VodDetailUiReducer.initial()
     private var loadJob: Job? = null
     private var seasonJob: Job? = null
+    private var navToken: Long = -1L
     private var availabilityJob: Job? = null
     private val availabilityCoordinator = VodSeasonAvailabilityCoordinator()
     private var lastCheckedSeasonKey: String? = null
@@ -78,9 +81,11 @@ class VodDetailActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         window.requestFeature(Window.FEATURE_ACTIVITY_TRANSITIONS)
         super.onCreate(savedInstanceState)
-        work = VodNavigationHolder.takeDetail(
-            intent.getLongExtra(EXTRA_NAV_TOKEN, -1L),
-        ) ?: run {
+        navToken = savedInstanceState
+            ?.getLong(STATE_NAV_TOKEN, -1L)
+            ?.takeIf { it > 0L }
+            ?: intent.getLongExtra(EXTRA_NAV_TOKEN, -1L)
+        work = VodNavigationHolder.peekDetail(navToken)?.work ?: run {
             finish()
             return
         }
@@ -98,6 +103,7 @@ class VodDetailActivity : AppCompatActivity() {
         val spanCount = resolveEpisodeSpanCount()
         binding.vodEpisodeRecycler.layoutManager = GridLayoutManager(this, spanCount)
         binding.vodEpisodeRecycler.adapter = episodeAdapter
+
         binding.vodEpisodeRecycler.addItemDecoration(
             VodGridSpacingDecoration(
                 spanCount = spanCount,
@@ -170,6 +176,10 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun loadDetail(generation: Long, forceRefresh: Boolean = false) {
         loadJob?.cancel()
+        seasonJob?.cancel()
+        seasonJob = null
+        loadingSeasonNumber = null
+        failedSeasonNumber = null
         val mediaType = resolveMediaType(work.categoryId)
         val memoryDetail = VodHostWiring.catalogCoordinator.detailOf(work.siteKey, work.workId)
         val request = VodMetadataCoordinator.Request(
@@ -212,6 +222,7 @@ class VodDetailActivity : AppCompatActivity() {
                                     ),
                                 )
                             }
+                            if (detail != null) maybeEnsureSeasonEpisodesLoaded()
                             render()
                             maybeLogDetailText()
                             if (event.networkAttempted) logDetailRemoteOnce()
@@ -231,16 +242,20 @@ class VodDetailActivity : AppCompatActivity() {
                         }
                     }
                 }
-            state.activeSeasonNumber?.let { seasonNumber ->
-                ensureSeasonEpisodesLoaded(seasonNumber)
-            }
         }
     }
 
     /**
      * 按需拉取当前选中季的剧集列表（优先复用内存/磁盘缓存，绝不触发三站探测）。
      */
-    private fun ensureSeasonEpisodesLoaded(seasonNumber: Int) {
+    private fun maybeEnsureSeasonEpisodesLoaded() {
+        val detail = state.detail ?: return
+        if (detail.seasons.isEmpty()) return
+        val seasonNumber = state.activeSeasonNumber ?: return
+        ensureSeasonEpisodesLoaded(seasonNumber)
+    }
+
+    private fun ensureSeasonEpisodesLoaded(seasonNumber: Int, forceRetry: Boolean = false) {
         val detail = state.detail ?: return
         val existing = detail.seasons.firstOrNull { it.seasonNumber == seasonNumber } ?: return
         if (existing.episodes.isNotEmpty()) {
@@ -257,6 +272,16 @@ class VodDetailActivity : AppCompatActivity() {
                 VodDetailEvent.SeasonLoaded(work.workId, state.detailGeneration, cached),
             )
             render()
+            return
+        }
+        if (!shouldStartSeasonLoad(
+                seasonNumber = seasonNumber,
+                loadingSeasonNumber = loadingSeasonNumber,
+                seasonJobActive = seasonJob?.isActive == true,
+                failedSeasonNumber = failedSeasonNumber,
+                forceRetry = forceRetry,
+            )
+        ) {
             return
         }
         val generation = state.detailGeneration
@@ -365,9 +390,22 @@ class VodDetailActivity : AppCompatActivity() {
                     showHint(null, loading = true)
                 failedSeasonNumber != null && failedSeasonNumber == state.activeSeasonNumber ->
                     showHint("分季剧集加载失败，请重试", retry = {
-                        failedSeasonNumber?.let(::ensureSeasonEpisodesLoaded)
+                        failedSeasonNumber?.let { ensureSeasonEpisodesLoaded(it, forceRetry = true) }
                     })
-                else -> showHint(sourcesView.message)
+                else -> when (
+                    resolveEpisodeEmptyHint(
+                        view = state.view,
+                        episodesEmpty = episodes.isEmpty(),
+                        refreshing = state.refreshing,
+                        loadingSeasonNumber = loadingSeasonNumber,
+                        hasConfirmedSeasons = detail?.seasons?.isNotEmpty() == true,
+                    )
+                ) {
+                    VodEpisodeEmptyHint.HOLD_LOADING ->
+                        showHint(null, loading = loadingSeasonNumber != null)
+                    VodEpisodeEmptyHint.SHOW_EMPTY,
+                    VodEpisodeEmptyHint.NONE -> showHint(sourcesView.message)
+                }
             }
             VodDetailViewState.REFRESH_FAILED -> showHint(
                 if (detail != null) "刷新失败，显示上次内容" else null,
@@ -380,6 +418,7 @@ class VodDetailActivity : AppCompatActivity() {
             })
         }
     }
+
 
     private fun buildDisplayMetaTags(
         detail: VodWorkDetail?,
@@ -649,7 +688,15 @@ class VodDetailActivity : AppCompatActivity() {
     private fun resolveMediaType(categoryId: String): String =
         if (categoryId.equals("movie", ignoreCase = true)) "movie" else "tv"
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (navToken > 0L) outState.putLong(STATE_NAV_TOKEN, navToken)
+    }
+
     override fun onDestroy() {
+        if (shouldReleaseDetailToken(isFinishing, isChangingConfigurations, navToken)) {
+            VodNavigationHolder.releaseDetail(navToken)
+        }
         loadJob?.cancel()
         seasonJob?.cancel()
         cancelSeasonAvailabilityCheck()
@@ -659,6 +706,7 @@ class VodDetailActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "VodDetailActivity"
+        private const val STATE_NAV_TOKEN = "state_nav_token"
         const val EXTRA_NAV_TOKEN = "com.livetv.android.ui.vod.NAV_TOKEN"
         const val EXTRA_SHARED_POSTER_NAME = "com.livetv.android.ui.vod.SHARED_POSTER_NAME"
         const val EXTRA_CLICK_AT_MS = "com.livetv.android.ui.vod.CLICK_AT_MS"
@@ -673,3 +721,51 @@ class VodDetailActivity : AppCompatActivity() {
         }
     }
 }
+
+/**
+ * 调用方已确认当前季没有已加载/已缓存剧集后，只有不存在同季在途请求、且不是失败后的
+ * 自动重复触发时，才允许发起新的 loadSeason 请求；显式重试通过 forceRetry 绕过失败冷却。
+ */
+internal fun shouldStartSeasonLoad(
+    seasonNumber: Int,
+    loadingSeasonNumber: Int?,
+    seasonJobActive: Boolean,
+    failedSeasonNumber: Int?,
+    forceRetry: Boolean,
+): Boolean {
+    if (loadingSeasonNumber == seasonNumber && seasonJobActive) return false
+    if (!forceRetry && failedSeasonNumber == seasonNumber) return false
+    return true
+}
+
+/** L2 空剧集提示区的三态：加载中保持安静/转圈、确认无剧集才显示“暂无剧集信息”。 */
+internal enum class VodEpisodeEmptyHint {
+    NONE,
+    HOLD_LOADING,
+    SHOW_EMPTY,
+}
+
+internal fun resolveEpisodeEmptyHint(
+    view: VodDetailViewState,
+    episodesEmpty: Boolean,
+    refreshing: Boolean,
+    loadingSeasonNumber: Int?,
+    hasConfirmedSeasons: Boolean,
+): VodEpisodeEmptyHint {
+    if (view != VodDetailViewState.CONTENT || !episodesEmpty) return VodEpisodeEmptyHint.NONE
+    if (loadingSeasonNumber != null || refreshing) return VodEpisodeEmptyHint.HOLD_LOADING
+    return if (hasConfirmedSeasons) {
+        VodEpisodeEmptyHint.SHOW_EMPTY
+    } else {
+        // 尚无真实 seasons 时 sourcesView.message 可能来自其它来源态（如歧义/无匹配），
+        // 不把这类提示吞掉，只确保不会凭空的“暂无剧集信息”抢占画面。
+        VodEpisodeEmptyHint.NONE
+    }
+}
+
+/** 配置重建期间不得释放详情 token；只有真正退出且 token 有效时才清理。 */
+internal fun shouldReleaseDetailToken(
+    isFinishing: Boolean,
+    isChangingConfigurations: Boolean,
+    token: Long,
+): Boolean = isFinishing && !isChangingConfigurations && token > 0L
