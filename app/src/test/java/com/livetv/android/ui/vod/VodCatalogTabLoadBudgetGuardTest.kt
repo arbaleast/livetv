@@ -1,5 +1,8 @@
 package com.livetv.android.ui.vod
 
+import com.livetv.android.domain.vod.ui.VodCatalogPosterLoadPolicy
+import com.livetv.android.domain.vod.ui.VodCatalogScrollPhase
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -7,6 +10,11 @@ import java.io.File
 
 /** L1 单分类首屏加载预算与切页暂停/恢复接线守卫。 */
 class VodCatalogTabLoadBudgetGuardTest {
+
+    // 与 RecyclerView.SCROLL_STATE_{IDLE,DRAGGING,SETTLING} 的稳定常量值一致，保持纯 JVM 单测不加载 Android 类。
+    private val scrollStateIdle = 0
+    private val scrollStateDragging = 1
+    private val scrollStateSettling = 2
 
     private fun read(path: String): String {
         val file = File(path)
@@ -130,5 +138,75 @@ class VodCatalogTabLoadBudgetGuardTest {
             activity.contains("vodPaneController?.pausePosterLoads(keepUrl = null)"),
         )
         assertTrue(activity.contains("vodPaneController?.resumeVisiblePosterLoads()"))
+    }
+
+    @Test
+    fun `settling keeps poster loads memory only when resuming or activating a category`() {
+        assertEquals(
+            VodCatalogScrollPhase.SETTLING,
+            resolveScrollPhase(scrollStateSettling, VodCatalogScrollPhase.IDLE),
+        )
+        assertTrue(resolvePosterMemoryOnly(VodCatalogScrollPhase.SETTLING))
+    }
+
+    @Test
+    fun `real idle scroll state overrides stale settling fallback`() {
+        val resolved = resolveScrollPhase(
+            scrollState = scrollStateIdle,
+            fallbackPhase = VodCatalogScrollPhase.SETTLING,
+        )
+        assertEquals(VodCatalogScrollPhase.IDLE, resolved)
+        assertFalse(resolvePosterMemoryOnly(resolved))
+    }
+
+    @Test
+    fun `dragging and unknown scroll states keep the existing policy contract`() {
+        val resolved = resolveScrollPhase(
+            scrollState = scrollStateDragging,
+            fallbackPhase = VodCatalogScrollPhase.SETTLING,
+        )
+        assertEquals(VodCatalogScrollPhase.DRAGGING, resolved)
+        assertEquals(
+            VodCatalogPosterLoadPolicy.allowsUncachedPosterLoad(VodCatalogScrollPhase.DRAGGING),
+            !resolvePosterMemoryOnly(VodCatalogScrollPhase.DRAGGING),
+        )
+        assertFalse(resolvePosterMemoryOnly(VodCatalogScrollPhase.DRAGGING))
+        assertEquals(
+            VodCatalogScrollPhase.SETTLING,
+            resolveScrollPhase(scrollState = null, fallbackPhase = VodCatalogScrollPhase.SETTLING),
+        )
+    }
+
+    @Test
+    fun `activation and resume never unconditionally clear memory only poster loads`() {
+        val controller = read(controllerPath)
+
+        val updateStart = controller.indexOf("private fun updatePosterLoadingForHolders(")
+        val updateEnd = controller.indexOf("private fun cancelBoundPosterLoads(", updateStart)
+        assertTrue("缺少 updatePosterLoadingForHolders", updateStart >= 0)
+        assertTrue("缺少 cancelBoundPosterLoads", updateEnd > updateStart)
+        val updateBody = controller.substring(updateStart, updateEnd)
+        assertFalse(
+            "激活分类不得无条件关闭 memoryOnlyPosterLoads",
+            updateBody.contains("memoryOnlyPosterLoads = false"),
+        )
+        assertTrue(updateBody.contains("scrollState"))
+        assertTrue(updateBody.contains("resolvePosterMemoryOnly(phase)"))
+        assertTrue(updateBody.contains("holder.posterScrollPhase = phase"))
+        assertTrue(updateBody.contains("holder.adapter.postersEnabled = shouldLoad"))
+        assertTrue(updateBody.contains("cancelBoundPosterLoads(holder)"))
+
+        val resumeStart = controller.indexOf("fun resumeVisiblePosterLoads()")
+        val resumeEnd = controller.indexOf("private fun openDetail(", resumeStart)
+        assertTrue("缺少 resumeVisiblePosterLoads", resumeStart >= 0)
+        assertTrue("缺少 openDetail", resumeEnd > resumeStart)
+        val resumeBody = controller.substring(resumeStart, resumeEnd)
+        assertFalse(
+            "恢复海报加载不得无条件关闭 memoryOnlyPosterLoads",
+            resumeBody.contains("memoryOnlyPosterLoads = false"),
+        )
+        assertTrue(resumeBody.contains("scrollState"))
+        assertTrue(resumeBody.contains("resolvePosterMemoryOnly(phase)"))
+        assertTrue(resumeBody.contains("holder.posterScrollPhase = phase"))
     }
 }

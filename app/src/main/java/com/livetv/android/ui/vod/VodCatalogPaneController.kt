@@ -712,13 +712,9 @@ class VodCatalogPaneController(
                 }
                 if (category.categoryId != currentCategory.categoryId) return
                 val previousPhase = holder.posterScrollPhase
-                val phase = when (newState) {
-                    RecyclerView.SCROLL_STATE_DRAGGING -> VodCatalogScrollPhase.DRAGGING
-                    RecyclerView.SCROLL_STATE_SETTLING -> VodCatalogScrollPhase.SETTLING
-                    else -> VodCatalogScrollPhase.IDLE
-                }
+                val phase = resolveScrollPhase(newState, holder.posterScrollPhase)
                 holder.posterScrollPhase = phase
-                holder.adapter.memoryOnlyPosterLoads = !VodCatalogPosterLoadPolicy.allowsUncachedPosterLoad(phase)
+                holder.adapter.memoryOnlyPosterLoads = resolvePosterMemoryOnly(phase)
                 if (VodCatalogPosterLoadPolicy.shouldRefillVisible(phase, previousPhase)) {
                     refreshVisiblePosters(holder, reason = "idle_after_settling")
                 }
@@ -984,7 +980,12 @@ class VodCatalogPaneController(
             if (holder.adapter.postersEnabled == shouldLoad) return@forEach
             holder.adapter.postersEnabled = shouldLoad
             if (shouldLoad) {
-                holder.adapter.memoryOnlyPosterLoads = false
+                val phase = resolveScrollPhase(
+                    holder.binding.vodWorkRecycler.takeIf { it.isAttachedToWindow }?.scrollState,
+                    holder.posterScrollPhase,
+                )
+                holder.posterScrollPhase = phase
+                holder.adapter.memoryOnlyPosterLoads = resolvePosterMemoryOnly(phase)
                 refreshVisiblePosters(holder, reason = "category_active")
             } else {
                 cancelBoundPosterLoads(holder)
@@ -1486,7 +1487,12 @@ class VodCatalogPaneController(
     /** 恢复当前可见栏目的可见卡片未命中海报，保留缓存与滚动位置。 */
     fun resumeVisiblePosterLoads() {
         val holder = pageHolders[currentCategory.categoryId] ?: return
-        holder.adapter.memoryOnlyPosterLoads = false
+        val phase = resolveScrollPhase(
+            holder.binding.vodWorkRecycler.takeIf { it.isAttachedToWindow }?.scrollState,
+            holder.posterScrollPhase,
+        )
+        holder.posterScrollPhase = phase
+        holder.adapter.memoryOnlyPosterLoads = resolvePosterMemoryOnly(phase)
         refreshVisiblePosters(holder, reason = "resume_visible")
     }
 
@@ -1824,3 +1830,23 @@ internal fun shouldRenderAppliedSnapshot(
 ): Boolean = applied &&
     currentCatalogGeneration == snapshotGeneration &&
     activeGeneration == snapshotGeneration
+
+/**
+ * 将 RecyclerView 的滚动状态映射为 L1 海报滚动阶段；滚动状态不可用（null）或未知时回退到
+ * holder 记录的阶段。纯 Kotlin 实现，便于 JVM 单测直接校验恢复/激活策略。
+ *
+ * 常量值与 RecyclerView.SCROLL_STATE_{IDLE,DRAGGING,SETTLING} 的稳定取值保持一致。
+ */
+internal fun resolveScrollPhase(
+    scrollState: Int?,
+    fallbackPhase: VodCatalogScrollPhase,
+): VodCatalogScrollPhase = when (scrollState) {
+    0 -> VodCatalogScrollPhase.IDLE
+    1 -> VodCatalogScrollPhase.DRAGGING
+    2 -> VodCatalogScrollPhase.SETTLING
+    else -> fallbackPhase
+}
+
+/** 按当前海报滚动阶段计算适配器是否只能命中内存缓存。 */
+internal fun resolvePosterMemoryOnly(phase: VodCatalogScrollPhase): Boolean =
+    !VodCatalogPosterLoadPolicy.allowsUncachedPosterLoad(phase)
