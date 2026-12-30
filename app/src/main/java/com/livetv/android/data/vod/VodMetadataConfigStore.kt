@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** L1 发现页元数据入口三态（未配置隐藏 / 联网就绪 / 断网读缓存 / 无缓存可重试）。 */
 enum class VodDiscoveryEntryState {
@@ -40,6 +41,8 @@ internal class SharedPrefsKeyValueBackend(
 class VodMetadataConfigStore(
     private val backend: VodKeyValueBackend,
 ) {
+    private val doubanConfigListeners = CopyOnWriteArrayList<() -> Unit>()
+
     constructor(context: Context) : this(
         SharedPrefsKeyValueBackend(
             context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
@@ -84,6 +87,66 @@ class VodMetadataConfigStore(
         return true
     }
 
+    /** 豆瓣代理基址：默认空串；读取时规范化，非法值按空串处理。 */
+    fun getDoubanProxyBaseUrl(): String =
+        sanitizeDoubanProxyBaseUrl(backend.getString(KEY_DOUBAN_PROXY_BASE_URL)).orEmpty()
+
+    /** 保存豆瓣代理基址；非法地址拒绝保存并返回 false，值变化时通知熔断重置。 */
+    fun setDoubanProxyBaseUrl(rawUrl: String?): Boolean {
+        val old = getDoubanProxyBaseUrl()
+        if (rawUrl.isNullOrBlank()) {
+            if (old.isNotEmpty()) {
+                backend.putString(KEY_DOUBAN_PROXY_BASE_URL, null)
+                notifyDoubanConfigChanged()
+            }
+            return true
+        }
+        val safe = sanitizeDoubanProxyBaseUrl(rawUrl) ?: return false
+        if (safe != old) {
+            backend.putString(KEY_DOUBAN_PROXY_BASE_URL, safe)
+            notifyDoubanConfigChanged()
+        }
+        return true
+    }
+
+    /** 可选豆瓣代理 Bearer Token；默认空串，绝不在日志中输出。 */
+    fun getDoubanProxyToken(): String =
+        backend.getString(KEY_DOUBAN_PROXY_TOKEN)?.trim().orEmpty()
+
+    fun setDoubanProxyToken(token: String?): Boolean {
+        val old = getDoubanProxyToken()
+        val cleaned = token?.trim().orEmpty()
+        if (cleaned != old) {
+            backend.putString(KEY_DOUBAN_PROXY_TOKEN, cleaned.takeIf { it.isNotEmpty() })
+            notifyDoubanConfigChanged()
+        }
+        return true
+    }
+
+    /** 可选豆瓣代理开关；默认开启，但基址为空时整体仍为未配置。 */
+    fun getDoubanProxyEnabled(): Boolean =
+        backend.getString(KEY_DOUBAN_PROXY_ENABLED)?.trim()?.lowercase() != "false"
+
+    fun setDoubanProxyEnabled(enabled: Boolean): Boolean {
+        val old = getDoubanProxyEnabled()
+        if (old != enabled) {
+            backend.putString(KEY_DOUBAN_PROXY_ENABLED, if (enabled) null else "false")
+            notifyDoubanConfigChanged()
+        }
+        return true
+    }
+
+    fun isDoubanProxyConfigured(): Boolean =
+        getDoubanProxyEnabled() && getDoubanProxyBaseUrl().isNotEmpty()
+
+    fun addDoubanConfigChangedListener(listener: () -> Unit) {
+        doubanConfigListeners += listener
+    }
+
+    fun removeDoubanConfigChangedListener(listener: () -> Unit) {
+        doubanConfigListeners -= listener
+    }
+
     /** 当前有效 API 基址：已配置安全反代时优先反代（自动补齐 `/3`，无双斜杠），否则返回 TMDB 官方基址。 */
     fun effectiveApiBaseUrl(): String {
         val custom = getCustomApiBaseUrl() ?: return DEFAULT_TMDB_API_BASE_URL
@@ -118,9 +181,22 @@ class VodMetadataConfigStore(
     }
 
     fun clear() {
+        val hadDoubanConfig = backend.getString(KEY_DOUBAN_PROXY_BASE_URL) != null ||
+            backend.getString(KEY_DOUBAN_PROXY_TOKEN) != null ||
+            backend.getString(KEY_DOUBAN_PROXY_ENABLED) != null
         backend.putString(KEY_TMDB_TOKEN, null)
         backend.putString(KEY_CUSTOM_API_BASE_URL, null)
         backend.putString(KEY_CUSTOM_IMAGE_BASE_URL, null)
+        backend.putString(KEY_DOUBAN_PROXY_BASE_URL, null)
+        backend.putString(KEY_DOUBAN_PROXY_TOKEN, null)
+        backend.putString(KEY_DOUBAN_PROXY_ENABLED, null)
+        if (hadDoubanConfig) notifyDoubanConfigChanged()
+    }
+
+    private fun notifyDoubanConfigChanged() {
+        doubanConfigListeners.forEach { listener ->
+            runCatching { listener() }
+        }
     }
 
     companion object {
@@ -131,6 +207,9 @@ class VodMetadataConfigStore(
         private const val KEY_TMDB_TOKEN = "tmdb_read_access_token"
         private const val KEY_CUSTOM_API_BASE_URL = "tmdb_custom_api_base_url"
         private const val KEY_CUSTOM_IMAGE_BASE_URL = "tmdb_custom_image_base_url"
+        private const val KEY_DOUBAN_PROXY_BASE_URL = "douban_proxy_base_url"
+        private const val KEY_DOUBAN_PROXY_TOKEN = "douban_proxy_token"
+        private const val KEY_DOUBAN_PROXY_ENABLED = "douban_proxy_enabled"
 
         /** 校验反代基址：必须为 HTTPS，无 userinfo/query/fragment，且通过 [VodUrlSafetyPolicy]。 */
         fun sanitizeBaseUrl(raw: String?): String? {
@@ -141,5 +220,53 @@ class VodMetadataConfigStore(
             if (!VodUrlSafetyPolicy.isAllowed(trimmed)) return null
             return trimmed
         }
+
+        /** 豆瓣代理基址允许 http / https；拒绝 userinfo、query 与 fragment。 */
+        fun sanitizeDoubanProxyBaseUrl(raw: String?): String? {
+            val trimmed = raw?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return null
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+            if (uri.host.isNullOrBlank()) return null
+            return trimmed
+        }
+    }
+}
+
+/** 豆瓣熔断状态轻量持久化：独立 `vod_douban_breaker_prefs`，不进入缓存清理范围。 */
+class SharedPrefsDoubanBreakerStore(context: Context) : DoubanCircuitBreakerStore {
+    private val prefs: SharedPreferences = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    override fun readState(): String? = prefs.getString(KEY_STATE, null)
+
+    override fun readOpenUntilMs(): Long? =
+        if (prefs.contains(KEY_OPEN_UNTIL_MS)) prefs.getLong(KEY_OPEN_UNTIL_MS, 0L) else null
+
+    override fun readBackoffLevel(): Int? =
+        if (prefs.contains(KEY_BACKOFF_LEVEL)) prefs.getInt(KEY_BACKOFF_LEVEL, 0) else null
+
+    override fun write(state: String?, openUntilMs: Long, backoffLevel: Int) {
+        prefs.edit().apply {
+            if (state == null) remove(KEY_STATE) else putString(KEY_STATE, state)
+            putLong(KEY_OPEN_UNTIL_MS, openUntilMs)
+            putInt(KEY_BACKOFF_LEVEL, backoffLevel)
+        }.apply()
+    }
+
+    override fun clear() {
+        prefs.edit()
+            .remove(KEY_STATE)
+            .remove(KEY_OPEN_UNTIL_MS)
+            .remove(KEY_BACKOFF_LEVEL)
+            .apply()
+    }
+
+    companion object {
+        const val PREFS_NAME: String = "vod_douban_breaker_prefs"
+        private const val KEY_STATE = "douban_breaker_state"
+        private const val KEY_OPEN_UNTIL_MS = "douban_breaker_open_until_ms"
+        private const val KEY_BACKOFF_LEVEL = "douban_breaker_backoff_level"
     }
 }

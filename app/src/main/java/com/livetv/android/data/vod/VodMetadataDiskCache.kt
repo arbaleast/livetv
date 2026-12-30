@@ -17,14 +17,21 @@ data class VodMetadataCacheEntry(
     val freshness: VodMetadataCacheFreshness,
 )
 
+/** 元数据磁盘缓存命名空间池；池间独立容量与 LRU。 */
+enum class VodMetadataCachePool {
+    CATALOG,
+    TMDB_DETAIL,
+    DOUBAN_DETAIL,
+    LEGACY,
+}
+
 /**
  * 元数据持久化磁盘缓存（`filesDir/vod_metadata/`，纯 JVM 可测）。
  *
+ * - 按命名空间分池：目录、TMDB 详情与分季、豆瓣原始详情各自独立容量与 LRU；
  * - 采用临时文件 + `renameTo` 原子写入防损坏；
- * - 条目数超过 [maxEntries] 时按最近访问时间淘汰最旧条目；
- * - 支持 fresh / stale / expired 三态（SWR）：未过 fresh 窗口返回 [VodMetadataCacheFreshness.FRESH]，
- *   超过 fresh 窗口但仍在保留窗口内返回 [VodMetadataCacheFreshness.STALE] 且保留原文件不删除，
- *   超过最大保留期或损坏时清理并返回 null；
+ * - 支持 fresh / stale / expired 三态（SWR）；
+ * - 兼容旧版扁平 `meta_*.cache` 文件读取，旧文件损坏时安全清理；
  * - 写入前强制校验禁止落盘 Token、Cookie、Authorization 头或签名流 URL 查询参数。
  */
 class VodMetadataDiskCache(
@@ -33,28 +40,38 @@ class VodMetadataDiskCache(
     private val maxRetentionMs: Long = DEFAULT_MAX_RETENTION_MS,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val clockMs: () -> Long = System::currentTimeMillis,
+    private val catalogMaxEntries: Int = CATALOG_MAX_ENTRIES,
+    private val tmdbDetailMaxEntries: Int = TMDB_DETAIL_MAX_ENTRIES,
+    private val doubanDetailMaxEntries: Int = DOUBAN_DETAIL_MAX_ENTRIES,
 ) {
     init {
         require(ttlMs > 0L) { "ttlMs must be positive" }
         require(maxRetentionMs >= ttlMs) { "maxRetentionMs must be >= ttlMs" }
         require(maxEntries > 0) { "maxEntries must be positive" }
+        require(catalogMaxEntries > 0) { "catalogMaxEntries must be positive" }
+        require(tmdbDetailMaxEntries > 0) { "tmdbDetailMaxEntries must be positive" }
+        require(doubanDetailMaxEntries > 0) { "doubanDetailMaxEntries must be positive" }
     }
 
     private val lock = Any()
 
-    fun put(cacheKey: String, payload: String): Boolean = synchronized(lock) {
+    fun put(cacheKey: String, payload: String, maxAgeSec: Long? = null): Boolean = synchronized(lock) {
         if (cacheKey.isBlank() || payload.isBlank()) return false
         if (containsForbiddenSecret(cacheKey) || containsForbiddenSecret(payload)) return false
         if (!dir.isDirectory && !dir.mkdirs()) return false
-        val target = fileFor(cacheKey)
+        val pool = poolOf(cacheKey)
+        val target = fileFor(pool, cacheKey)
         val tmp = File(dir, "${target.name}.tmp${System.nanoTime()}")
-        val content = "$HEADER_V1\n${clockMs()}\n$payload"
+        val now = clockMs()
+        val maxAgeMs = resolveMaxAgeMs(maxAgeSec)
+        val content = "$HEADER_V2\n$now\n$maxAgeMs\n$payload"
         return try {
             tmp.writeText(content, Charsets.UTF_8)
-            tmp.setLastModified(clockMs())
+            tmp.setLastModified(now)
             if (tmp.renameTo(target)) {
-                target.setLastModified(clockMs())
-                trimLocked()
+                target.setLastModified(now)
+                legacyFileFor(cacheKey).takeIf { it.isFile }?.delete()
+                trimLocked(pool)
                 true
             } else {
                 tmp.delete()
@@ -67,65 +84,41 @@ class VodMetadataDiskCache(
     }
 
     /**
-     * SWR 读取：返回 fresh 或 stale 条目；仅在文件缺失、损坏、时钟倒拨或超过 [maxRetentionMs] 时返回 null 并清理。
+     * SWR 读取：返回 fresh 或 stale 条目；仅在文件缺失、损坏、时钟倒拨或超过保留期时返回 null 并清理。
      */
     fun getEntry(
         cacheKey: String,
-        freshTtlMs: Long = ttlMs,
+        freshTtlMs: Long? = null,
     ): VodMetadataCacheEntry? = synchronized(lock) {
         if (cacheKey.isBlank()) return null
-        val target = fileFor(cacheKey)
-        if (!target.isFile) return null
-        val raw = try {
-            target.readText(Charsets.UTF_8)
-        } catch (_: IOException) {
-            target.delete()
-            return null
-        }
-        val firstNl = raw.indexOf('\n')
-        val secondNl = if (firstNl >= 0) raw.indexOf('\n', firstNl + 1) else -1
-        if (firstNl < 0 || secondNl < 0) {
-            target.delete()
-            return null
-        }
-        val header = raw.substring(0, firstNl)
-        val savedAt = raw.substring(firstNl + 1, secondNl).toLongOrNull()
+        val pool = poolOf(cacheKey)
         val now = clockMs()
-        if (header != HEADER_V1 || savedAt == null || savedAt > now) {
-            target.delete()
+        val effectiveFreshTtl = freshTtlMs ?: defaultFreshTtlFor(pool)
+        val target = fileFor(pool, cacheKey)
+        val fromTarget = target.isFile
+        val file = if (fromTarget) target else legacyFileFor(cacheKey)
+        if (!file.isFile) return null
+        val entry = readEntry(file, now, effectiveFreshTtl)
+        if (entry == null) {
+            file.delete()
             return null
         }
-        val ageMs = now - savedAt
-        if (ageMs >= maxRetentionMs) {
-            target.delete()
-            return null
-        }
-        val payload = raw.substring(secondNl + 1)
-        if (payload.isBlank() || containsForbiddenSecret(payload)) {
-            target.delete()
-            return null
-        }
-        target.setLastModified(now)
-        val freshness = if (ageMs < freshTtlMs) {
-            VodMetadataCacheFreshness.FRESH
-        } else {
-            VodMetadataCacheFreshness.STALE
-        }
-        return VodMetadataCacheEntry(payload = payload, savedAtMs = savedAt, freshness = freshness)
+        file.setLastModified(now)
+        entry
     }
 
     /** 兼容严格 TTL 读取：仅返回未过 [ttlMs] 的 fresh 载荷；过期条目同步清理。 */
     fun get(cacheKey: String): String? = synchronized(lock) {
         val entry = getEntry(cacheKey, freshTtlMs = ttlMs) ?: return null
         if (entry.freshness != VodMetadataCacheFreshness.FRESH) {
-            fileFor(cacheKey).delete()
+            remove(cacheKey)
             return null
         }
-        return entry.payload
+        entry.payload
     }
 
     fun hasFresh(cacheKey: String): Boolean =
-        getEntry(cacheKey, freshTtlMs = ttlMs)?.freshness == VodMetadataCacheFreshness.FRESH
+        getEntry(cacheKey)?.freshness == VodMetadataCacheFreshness.FRESH
 
     fun hasAnyCache(): Boolean = synchronized(lock) {
         dir.listFiles()?.any { it.isFile && it.name.endsWith(".cache") } == true
@@ -134,12 +127,14 @@ class VodMetadataDiskCache(
     fun remove(cacheKey: String) {
         synchronized(lock) {
             if (cacheKey.isBlank()) return
-            fileFor(cacheKey).delete()
+            val pool = poolOf(cacheKey)
+            fileFor(pool, cacheKey).delete()
+            legacyFileFor(cacheKey).takeIf { it.isFile }?.delete()
         }
     }
 
     fun clear() = synchronized(lock) {
-        dir.listFiles()?.forEach { it.delete() }
+        dir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
     /** 静默清理旧 `cacheDir/vod_metadata/` 迁移残留目录。 */
@@ -148,42 +143,152 @@ class VodMetadataDiskCache(
         runCatching { legacyDir.deleteRecursively() }
     }
 
+    /** 暴露池归属，便于测试与诊断；不改变缓存淘汰状态。 */
+    fun poolOf(cacheKey: String): VodMetadataCachePool = when {
+        cacheKey.startsWith("douban:detail:") -> VodMetadataCachePool.DOUBAN_DETAIL
+        cacheKey.startsWith("tmdb:detail:") || cacheKey.startsWith("tmdb:season:") ->
+            VodMetadataCachePool.TMDB_DETAIL
+        cacheKey.startsWith("tmdb:discover:") ||
+            cacheKey.startsWith("tmdb:search:") ||
+            cacheKey.startsWith("tmdb:catalog:") ||
+            cacheKey == "tmdb_hot_zh_tv" ||
+            cacheKey == "tmdb_hot_trending" -> VodMetadataCachePool.CATALOG
+        else -> VodMetadataCachePool.LEGACY
+    }
+
+    private fun readEntry(
+        file: File,
+        now: Long,
+        freshTtlMs: Long,
+    ): VodMetadataCacheEntry? {
+        val raw = try {
+            file.readText(Charsets.UTF_8)
+        } catch (_: IOException) {
+            return null
+        }
+        val firstNl = raw.indexOf('\n')
+        if (firstNl < 0) return null
+        val header = raw.substring(0, firstNl)
+        val secondNl = raw.indexOf('\n', firstNl + 1)
+        if (secondNl < 0) return null
+        val savedAt = raw.substring(firstNl + 1, secondNl).toLongOrNull() ?: return null
+        val entryMaxAgeMs: Long
+        val payload: String
+        when (header) {
+            HEADER_V1 -> {
+                entryMaxAgeMs = maxRetentionMs
+                payload = raw.substring(secondNl + 1)
+            }
+            HEADER_V2 -> {
+                val thirdNl = raw.indexOf('\n', secondNl + 1)
+                if (thirdNl < 0) return null
+                val rawMaxAge = raw.substring(secondNl + 1, thirdNl).toLongOrNull() ?: return null
+                entryMaxAgeMs = rawMaxAge.coerceAtLeast(1L)
+                payload = raw.substring(thirdNl + 1)
+            }
+            else -> return null
+        }
+        if (savedAt > now) return null
+        val ageMs = now - savedAt
+        val effectiveRetentionMs = minOf(entryMaxAgeMs, maxRetentionMs)
+        if (ageMs >= effectiveRetentionMs) return null
+        if (payload.isBlank() || containsForbiddenSecret(payload)) return null
+        val freshness = if (ageMs < freshTtlMs) {
+            VodMetadataCacheFreshness.FRESH
+        } else {
+            VodMetadataCacheFreshness.STALE
+        }
+        return VodMetadataCacheEntry(payload = payload, savedAtMs = savedAt, freshness = freshness)
+    }
+
+    private fun resolveMaxAgeMs(maxAgeSec: Long?): Long {
+        if (maxAgeSec == null) return maxRetentionMs
+        val maxAllowedMs = minOf(DOUBAN_CACHE_MAX_MAX_AGE_MS, maxRetentionMs)
+        val minAllowedMs = minOf(DOUBAN_CACHE_MIN_MAX_AGE_MS, maxAllowedMs)
+        return (maxAgeSec * 1_000L).coerceIn(minAllowedMs, maxAllowedMs)
+    }
+
+    private fun defaultFreshTtlFor(pool: VodMetadataCachePool): Long = when (pool) {
+        VodMetadataCachePool.CATALOG -> CATALOG_FRESH_TTL_MS
+        VodMetadataCachePool.TMDB_DETAIL -> DETAIL_FRESH_TTL_MS
+        VodMetadataCachePool.DOUBAN_DETAIL -> DOUBAN_DETAIL_FRESH_TTL_MS
+        VodMetadataCachePool.LEGACY -> ttlMs
+    }
+
     private fun containsForbiddenSecret(text: String): Boolean =
         FORBIDDEN_SECRET_PATTERNS.any { it.containsMatchIn(text) }
 
-    private fun fileFor(cacheKey: String): File {
-        val digest = MessageDigest.getInstance("SHA-256")
+    private fun fileFor(pool: VodMetadataCachePool, cacheKey: String): File {
+        val prefix = when (pool) {
+            VodMetadataCachePool.CATALOG -> "catalog"
+            VodMetadataCachePool.TMDB_DETAIL -> "tmdb_detail"
+            VodMetadataCachePool.DOUBAN_DETAIL -> "douban_detail"
+            VodMetadataCachePool.LEGACY -> "legacy"
+        }
+        return File(dir, "${prefix}_${digest(cacheKey)}.cache")
+    }
+
+    private fun legacyFileFor(cacheKey: String): File =
+        File(dir, "meta_${digest(cacheKey)}.cache")
+
+    private fun digest(cacheKey: String): String =
+        MessageDigest.getInstance("SHA-256")
             .digest(cacheKey.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
             .take(32)
-        return File(dir, "meta_$digest.cache")
-    }
 
-    private fun trimLocked() {
-        val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".cache") } ?: return
-        if (files.size <= maxEntries) return
-        files.sortedBy { it.lastModified() }
-            .take(files.size - maxEntries)
+    private fun trimLocked(pool: VodMetadataCachePool) {
+        val prefix = when (pool) {
+            VodMetadataCachePool.CATALOG -> "catalog_"
+            VodMetadataCachePool.TMDB_DETAIL -> "tmdb_detail_"
+            VodMetadataCachePool.DOUBAN_DETAIL -> "douban_detail_"
+            VodMetadataCachePool.LEGACY -> "legacy_"
+        }
+        val cap = when (pool) {
+            VodMetadataCachePool.CATALOG -> catalogMaxEntries
+            VodMetadataCachePool.TMDB_DETAIL -> tmdbDetailMaxEntries
+            VodMetadataCachePool.DOUBAN_DETAIL -> doubanDetailMaxEntries
+            VodMetadataCachePool.LEGACY -> maxEntries
+        }
+        val files = dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".cache") }
+            ?: return
+        if (files.size <= cap) return
+        files.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
+            .take(files.size - cap)
             .forEach { it.delete() }
     }
 
     companion object {
         const val CACHE_DIR_NAME: String = "vod_metadata"
 
-        /** 发现页分类列表 fresh 窗口：6 小时（6–12 小时契约内）。 */
+        /** 发现页分类列表 fresh 窗口：6 小时。 */
         const val CATALOG_FRESH_TTL_MS: Long = 6L * 60L * 60L * 1000L
 
         /** 作品详情与分季剧集 fresh 窗口：7 天。 */
         const val DETAIL_FRESH_TTL_MS: Long = 7L * 24L * 60L * 60L * 1000L
 
+        /** 豆瓣原始详情 fresh 窗口：7 天。 */
+        const val DOUBAN_DETAIL_FRESH_TTL_MS: Long = 7L * 24L * 60L * 60L * 1000L
+
         /** stale 最大保留窗口：30 天（超限按 expired 清理）。 */
         const val DEFAULT_MAX_RETENTION_MS: Long = 30L * 24L * 60L * 60L * 1000L
 
-        /** 元数据磁盘缓存条目数上限，超出时按最近访问时间淘汰最旧条目。 */
+        /** 旧版扁平原语键池上限；保留原构造参数兼容既有调用方。 */
         const val DEFAULT_MAX_ENTRIES: Int = 128
+
+        const val CATALOG_MAX_ENTRIES: Int = 64
+        const val TMDB_DETAIL_MAX_ENTRIES: Int = 128
+        const val DOUBAN_DETAIL_MAX_ENTRIES: Int = 128
+
+        const val DOUBAN_CACHE_MIN_MAX_AGE_MS: Long = 60L * 60L * 1000L
+        const val DOUBAN_CACHE_MAX_MAX_AGE_MS: Long = 30L * 24L * 60L * 60L * 1000L
+        const val DOUBAN_CACHE_MIN_MAX_AGE_SEC: Long = 3_600L
+        const val DOUBAN_CACHE_MAX_MAX_AGE_SEC: Long = 2_592_000L
 
         const val DEFAULT_TTL_MS: Long = CATALOG_FRESH_TTL_MS
         private const val HEADER_V1: String = "VODMETA1"
+        private const val HEADER_V2: String = "VODMETA2"
 
         private val FORBIDDEN_SECRET_PATTERNS = listOf(
             Regex("""(?i)\bAuthorization\s*:"""),

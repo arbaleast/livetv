@@ -1,0 +1,249 @@
+package com.livetv.android.data.vod
+
+import com.livetv.android.domain.vod.VodMetadataSource
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
+
+/**
+ * 豆瓣元数据网关实现：代理传输 + 并发闸门 + Single-flight + 熔断 + P1–P4 匹配。
+ *
+ * 本类不直接保存映射索引；映射与负缓存仍由协调层负责。仅当匹配器明确给出
+ * `NotFound` / `Ambiguous`（且期间没有超时、429、403/封控、5xx 或熔断）时才向协调层返回负结果。
+ */
+class DoubanMetadataClient(
+    private val configStore: VodMetadataConfigStore,
+    private val transport: DoubanTransport,
+    private val circuitBreaker: DoubanCircuitBreaker = DoubanCircuitBreaker(),
+) : DoubanMetadataGateway {
+
+    private val semaphore = Semaphore(MAX_CONCURRENT_REQUESTS, true)
+    private val inFlight = ConcurrentHashMap<String, CompletableFuture<DoubanGatewayResult>>()
+
+    init {
+        configStore.addDoubanConfigChangedListener {
+            circuitBreaker.reset()
+            inFlight.clear()
+        }
+    }
+
+    /**
+     * 热路径 P0 详情请求：允许作为 HALF_OPEN 探针。
+     * 404 映射为 [DoubanGatewayResult.SubjectRemoved]，不写负缓存。
+     */
+    override fun fetchByDoubanId(
+        doubanId: String,
+        mediaType: DoubanMediaType,
+    ): DoubanGatewayResult {
+        if (!configStore.isDoubanProxyConfigured()) return DoubanGatewayResult.Disabled
+        if (!IS_DOUBAN_ID.matches(doubanId)) return DoubanGatewayResult.TransientFailure
+        return singleFlight("subject:$doubanId") {
+            when (val result = executeWithCircuit(allowProbe = true) {
+                transport.subject(doubanId, mediaType)
+            }) {
+                is DoubanTransportResult.SubjectSuccess -> DoubanGatewayResult.Success(
+                    source = toMetadataSource(result.subject),
+                    doubanId = result.subject.doubanId,
+                    matchLevel = "P0",
+                    cacheMaxAgeSec = result.maxAgeSeconds,
+                )
+                DoubanTransportResult.NotFound -> DoubanGatewayResult.SubjectRemoved
+                is DoubanTransportResult.RateLimited -> DoubanGatewayResult.RateLimited
+                is DoubanTransportResult.Blocked -> DoubanGatewayResult.Blocked
+                is DoubanTransportResult.AuthError -> DoubanGatewayResult.Disabled
+                DoubanTransportResult.InvalidRequest,
+                DoubanTransportResult.ParseError,
+                is DoubanTransportResult.TransientError,
+                is DoubanTransportResult.SearchSuccess -> DoubanGatewayResult.TransientFailure
+            }
+        }
+    }
+
+    /**
+     * 冷路径：先搜索，再由 [DoubanMatcher] 执行 P1–P4。冷搜索不可充当 HALF_OPEN 探针。
+     */
+    override fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult {
+        if (!configStore.isDoubanProxyConfigured()) return DoubanGatewayResult.Disabled
+        val mediaType = when (anchor.mediaType.trim().lowercase()) {
+            "movie" -> DoubanMediaType.MOVIE
+            "tv" -> DoubanMediaType.TV
+            else -> return DoubanGatewayResult.Disabled
+        }
+        val query = buildQuery(anchor) ?: return DoubanGatewayResult.Disabled
+        return singleFlight("match:${anchor.workKey}:${anchor.tmdbFingerprint}") {
+            val searchResult = executeWithCircuit(allowProbe = false) {
+                transport.search(query, mediaType, anchor.year)
+            }
+            when (searchResult) {
+                is DoubanTransportResult.SearchSuccess ->
+                    handleSearchSuccess(anchor, mediaType, searchResult.items)
+                else -> mapTransportFailureToGateway(searchResult)
+            }
+        }
+    }
+
+    private fun handleSearchSuccess(
+        anchor: DoubanMatchAnchor,
+        mediaType: DoubanMediaType,
+        candidates: List<DoubanSearchCandidate>,
+    ): DoubanGatewayResult {
+        val match = DoubanMatcher.match(anchor, candidates) { candidateId ->
+            executeWithCircuit(allowProbe = false) {
+                transport.subject(candidateId, mediaType)
+            }
+        }
+        return when (match) {
+            is DoubanMatchResult.Matched -> {
+                var fetchedMaxAge: Long? = null
+                val subject = match.subject ?: run {
+                    when (
+                        val detail = executeWithCircuit(allowProbe = false) {
+                            transport.subject(match.candidate.doubanId, mediaType)
+                        }
+                    ) {
+                        is DoubanTransportResult.SubjectSuccess -> {
+                            fetchedMaxAge = detail.maxAgeSeconds
+                            detail.subject
+                        }
+                        DoubanTransportResult.NotFound -> return DoubanGatewayResult.SubjectRemoved
+                        DoubanTransportResult.InvalidRequest -> return DoubanGatewayResult.TransientFailure
+                        is DoubanTransportResult.AuthError -> return DoubanGatewayResult.Disabled
+                        is DoubanTransportResult.RateLimited -> return DoubanGatewayResult.RateLimited
+                        is DoubanTransportResult.Blocked -> return DoubanGatewayResult.Blocked
+                        DoubanTransportResult.ParseError,
+                        is DoubanTransportResult.TransientError,
+                        is DoubanTransportResult.SearchSuccess -> return DoubanGatewayResult.TransientFailure
+                    }
+                }
+                DoubanGatewayResult.Success(
+                    source = toMetadataSource(subject),
+                    doubanId = subject.doubanId,
+                    matchLevel = match.matchLevel,
+                    cacheMaxAgeSec = match.cacheMaxAgeSec ?: fetchedMaxAge,
+                )
+            }
+            is DoubanMatchResult.Ambiguous -> DoubanGatewayResult.Ambiguous
+            is DoubanMatchResult.Failed -> mapTransportFailureToGateway(match.result)
+            DoubanMatchResult.NotFound -> DoubanGatewayResult.NotFound
+        }
+    }
+
+    private fun mapTransportFailureToGateway(result: DoubanTransportResult): DoubanGatewayResult =
+        when (result) {
+            is DoubanTransportResult.RateLimited -> DoubanGatewayResult.RateLimited
+            is DoubanTransportResult.Blocked -> DoubanGatewayResult.Blocked
+            is DoubanTransportResult.AuthError -> DoubanGatewayResult.Disabled
+            DoubanTransportResult.ParseError,
+            DoubanTransportResult.InvalidRequest,
+            DoubanTransportResult.NotFound,
+            is DoubanTransportResult.TransientError,
+            is DoubanTransportResult.SearchSuccess,
+            is DoubanTransportResult.SubjectSuccess -> DoubanGatewayResult.TransientFailure
+        }
+
+    private fun executeWithCircuit(
+        allowProbe: Boolean,
+        block: () -> DoubanTransportResult,
+    ): DoubanTransportResult {
+        val permit = circuitBreaker.tryAcquire(allowProbe)
+        if (permit == DoubanCircuitPermit.Rejected) {
+            return rejectionAsTransportResult()
+        }
+        val acquired = try {
+            semaphore.acquire()
+            true
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!acquired) {
+            val result = DoubanTransportResult.TransientError(
+                DoubanProxyErrorCode.UPSTREAM_UNAVAILABLE,
+            )
+            circuitBreaker.record(result, permit)
+            return result
+        }
+        val result = try {
+            runCatching { block() }.getOrElse {
+                DoubanTransportResult.TransientError(DoubanProxyErrorCode.UPSTREAM_UNAVAILABLE)
+            }
+        } finally {
+            semaphore.release()
+        }
+        circuitBreaker.record(result, permit)
+        return result
+    }
+
+    private fun rejectionAsTransportResult(): DoubanTransportResult = when {
+        circuitBreaker.isAuthLocked() -> DoubanTransportResult.AuthError()
+        circuitBreaker.currentState() == DoubanCircuitState.OPEN_RATE_LIMITED ->
+            DoubanTransportResult.RateLimited()
+        circuitBreaker.currentState() == DoubanCircuitState.OPEN_BLOCKED ->
+            DoubanTransportResult.Blocked()
+        else -> DoubanTransportResult.TransientError(
+            DoubanProxyErrorCode.UPSTREAM_UNAVAILABLE,
+        )
+    }
+
+    private fun singleFlight(
+        key: String,
+        block: () -> DoubanGatewayResult,
+    ): DoubanGatewayResult {
+        val future = CompletableFuture<DoubanGatewayResult>()
+        val existing = inFlight.putIfAbsent(key, future)
+        if (existing != null) {
+            return try {
+                existing.get()
+            } catch (_: Exception) {
+                DoubanGatewayResult.TransientFailure
+            }
+        }
+        return try {
+            val result = block()
+            future.complete(result)
+            result
+        } catch (_: Throwable) {
+            future.completeExceptionally(IllegalStateException("douban gateway failure"))
+            DoubanGatewayResult.TransientFailure
+        } finally {
+            inFlight.remove(key, future)
+        }
+    }
+
+    private fun buildQuery(anchor: DoubanMatchAnchor): String? =
+        (listOfNotNull(
+            anchor.titleZh,
+            anchor.zhTitles.firstOrNull(),
+            anchor.originalTitle,
+        ) + anchor.zhTitles)
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() }
+
+    private fun toMetadataSource(subject: DoubanRawSubject): VodMetadataSource = VodMetadataSource(
+        titleZh = subject.title.takeIf { it.isNotBlank() },
+        originalTitle = subject.originalTitle?.takeIf { it.isNotBlank() },
+        posterUrl = null,
+        backdropUrl = null,
+        releaseDate = subject.releaseDate?.takeIf { it.isNotBlank() }
+            ?: subject.year?.toString(),
+        region = subject.countries
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("/")
+            .takeIf { it.isNotEmpty() },
+        castAndCrew = (subject.directors + subject.actors)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct(),
+        synopsis = subject.summary?.takeIf { it.isNotBlank() },
+        rating = subject.rating,
+        titleLogoUrl = null,
+        ratingCount = subject.ratingCount,
+        doubanId = subject.doubanId,
+    )
+
+    companion object {
+        const val MAX_CONCURRENT_REQUESTS: Int = 2
+        private val IS_DOUBAN_ID = Regex("^\\d{4,12}$")
+    }
+}

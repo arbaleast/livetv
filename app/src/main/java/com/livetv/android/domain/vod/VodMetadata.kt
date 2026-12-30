@@ -12,6 +12,10 @@ data class VodMetadataSource(
     val synopsis: String? = null,
     val rating: Double? = null,
     val titleLogoUrl: String? = null,
+    /** 豆瓣评分人数；TMDB 来源保持 null。 */
+    val ratingCount: Int? = null,
+    /** 豆瓣条目 ID；TMDB 来源保持 null。 */
+    val doubanId: String? = null,
 )
 
 /**
@@ -31,6 +35,19 @@ data class VodMetadata(
     val tmdbRating: Double?,
     val doubanRating: Double?,
     val titleLogoUrl: String? = null,
+)
+
+/**
+ * L2 详情双源槽位（纯 Kotlin）。
+ *
+ * 每个槽位独立保存单一来源的原始字段；展示模型始终由
+ * [VodMetadataMerger.merge] 从全部槽位全量重算，禁止在回调里做局部字段 patch。
+ */
+data class DetailSourceSlots(
+    val workId: String,
+    val seed: VodWorkSummary? = null,
+    val tmdb: VodMetadataSource? = null,
+    val douban: VodMetadataSource? = null,
 )
 
 /**
