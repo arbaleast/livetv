@@ -16,18 +16,15 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.livetv.android.R
-import com.livetv.android.data.vod.VodDiscoveryDetail
 import com.livetv.android.data.vod.VodDiscoveryResult
+import com.livetv.android.data.vod.VodMetadataCoordinator
 import com.livetv.android.data.vod.VodSeasonAvailabilityRequest
 import com.livetv.android.databinding.ActivityVodDetailBinding
 import com.livetv.android.databinding.ItemVodChipBinding
 import com.livetv.android.databinding.ItemVodMetaChipBinding
 import com.livetv.android.domain.vod.VodDetailResult
 import com.livetv.android.domain.vod.VodEpisode
-import com.livetv.android.domain.vod.VodEpisodeRef
-import com.livetv.android.domain.vod.VodLoadError
 import com.livetv.android.domain.vod.VodSeason
-import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodWorkDetail
 import com.livetv.android.domain.vod.VodWorkSummary
 import com.livetv.android.domain.vod.ui.VodDetailEvent
@@ -71,7 +68,11 @@ class VodDetailActivity : AppCompatActivity() {
     private var renderedPosterUrl: String? = null
     private var navClickAtMs: Long = 0L
     private var detailTextLogged: Boolean = false
+    private var detailTextPostPending: Boolean = false
     private var detailPosterLogged: Boolean = false
+    private var detailRemoteLogged: Boolean = false
+    private var lastRenderedMetaTags: List<String>? = null
+    private var lastRenderedSeasonTabsKey: String? = null
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,10 +108,14 @@ class VodDetailActivity : AppCompatActivity() {
         binding.vodDetailBack.setOnClickListener { finish() }
 
         val generation = VodHostWiring.catalogCoordinator.nextDetailGeneration(work.siteKey, work.workId)
-        state = VodDetailUiReducer.reduce(state, VodDetailEvent.SwitchWork(work.workId, generation))
+        state = VodDetailUiReducer.reduce(
+            state,
+            VodDetailEvent.SwitchWork(work.workId, generation, work),
+        )
         binding.vodDetailTitle.text = work.title
         bindPoster(work.siteKey, work.posterUrl)
         render()
+        maybeLogDetailText()
         loadDetail(generation)
     }
 
@@ -163,95 +168,73 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()
 
-    private fun loadDetail(generation: Long) {
+    private fun loadDetail(generation: Long, forceRefresh: Boolean = false) {
         loadJob?.cancel()
+        val mediaType = resolveMediaType(work.categoryId)
+        val memoryDetail = VodHostWiring.catalogCoordinator.detailOf(work.siteKey, work.workId)
+        val request = VodMetadataCoordinator.Request(
+            siteKey = work.siteKey,
+            workId = work.workId,
+            mediaType = mediaType,
+            generation = generation,
+            seed = work,
+            memoryDetail = memoryDetail,
+            forceRefresh = forceRefresh,
+        )
         loadJob = lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val mediaType = resolveMediaType(work.categoryId)
-                when (val discovery = VodHostWiring.discoveryProvider(this@VodDetailActivity)
-                    .loadDetail(
-                        mediaType = mediaType,
-                        tmdbId = work.workId,
-                        onBackgroundRefresh = { bgResult ->
-                            runOnUiThread {
-                                if (generation != state.detailGeneration) return@runOnUiThread
-                                if (bgResult is VodDiscoveryResult.Success && !bgResult.refreshFailed) {
-                                    state = VodDetailUiReducer.reduce(
-                                        state,
-                                        VodDetailEvent.DetailResult(
-                                            work.workId,
-                                            generation,
-                                            VodDetailResult.Success(toWorkDetail(bgResult.data)),
-                                        ),
-                                    )
-                                    render()
-                                }
+            VodHostWiring.vodMetadataCoordinator(this@VodDetailActivity)
+                .observe(request)
+                .collect { event ->
+                    if (event.workId != work.workId || event.generation != state.detailGeneration) {
+                        return@collect
+                    }
+                    when (event) {
+                        is VodMetadataCoordinator.Event.Snapshot -> {
+                            val detail = event.detail
+                            state = if (detail != null) {
+                                VodDetailUiReducer.reduce(
+                                    state,
+                                    VodDetailEvent.DetailResult(
+                                        workId = work.workId,
+                                        generation = generation,
+                                        result = VodDetailResult.Success(detail),
+                                        refreshing = event.refreshing,
+                                    ),
+                                )
+                            } else {
+                                VodDetailUiReducer.reduce(
+                                    state,
+                                    VodDetailEvent.SummaryReady(
+                                        workId = work.workId,
+                                        generation = generation,
+                                        summary = event.summary,
+                                        refreshing = event.refreshing,
+                                    ),
+                                )
                             }
-                        },
-                    )
-                ) {
-                    is VodDiscoveryResult.Success -> VodDetailResult.Success(toWorkDetail(discovery.data))
-                    is VodDiscoveryResult.Failure -> VodDetailResult.Failure(mapError(discovery.error))
+                            render()
+                            maybeLogDetailText()
+                            if (event.networkAttempted) logDetailRemoteOnce()
+                        }
+                        is VodMetadataCoordinator.Event.Failure -> {
+                            state = VodDetailUiReducer.reduce(
+                                state,
+                                VodDetailEvent.DetailResult(
+                                    workId = work.workId,
+                                    generation = generation,
+                                    result = VodDetailResult.Failure(event.error),
+                                ),
+                            )
+                            render()
+                            maybeLogDetailText()
+                            if (event.networkAttempted) logDetailRemoteOnce()
+                        }
+                    }
                 }
-            }
-            val isFallbackDegraded = result is VodDetailResult.Failure && state.detail == null
-            val effectiveResult = if (isFallbackDegraded) {
-                VodDetailResult.Success(buildFallbackDetail(work))
-            } else {
-                result
-            }
-            state = VodDetailUiReducer.reduce(
-                state,
-                VodDetailEvent.DetailResult(work.workId, generation, effectiveResult),
-            )
-            if (!detailTextLogged) {
-                detailTextLogged = true
-                val textMs = (SystemClock.elapsedRealtime() - navClickAtMs).coerceAtLeast(0L)
-                android.util.Log.i("VodNavPerf", "detail_text_ms=$textMs")
-            }
-            render()
-            if (isFallbackDegraded) {
-                showHint("详情暂未获取 · 点击重试", retry = {
-                    val gen = VodHostWiring.catalogCoordinator.nextDetailGeneration(work.siteKey, work.workId)
-                    state = VodDetailUiReducer.reduce(state, VodDetailEvent.SwitchWork(work.workId, gen))
-                    render()
-                    loadDetail(gen)
-                })
-            }
             state.activeSeasonNumber?.let { seasonNumber ->
                 ensureSeasonEpisodesLoaded(seasonNumber)
             }
         }
-    }
-
-    private fun buildFallbackDetail(summary: VodWorkSummary): VodWorkDetail {
-        val isMovie = resolveMediaType(summary.categoryId) == "movie"
-        val defaultEpisode = VodEpisode(
-            title = if (isMovie) "正片" else "第 1 集",
-            ref = VodEpisodeRef(
-                siteKey = summary.siteKey,
-                workId = summary.workId,
-                sourceId = "s1",
-                episodeId = "s1e1",
-                playPageUrl = null,
-                providerId = summary.siteKey,
-            ),
-        )
-        val fallbackSeason = VodSeason(
-            seasonNumber = 1,
-            title = if (isMovie) "正片" else "第 1 季",
-            episodes = listOf(defaultEpisode),
-        )
-        return VodWorkDetail(
-            siteKey = summary.siteKey,
-            workId = summary.workId,
-            title = summary.title,
-            posterUrl = summary.posterUrl,
-            backdropUrl = summary.backdropUrl,
-            synopsis = summary.subtitle.orEmpty(),
-            year = summary.year,
-            seasons = listOf(fallbackSeason),
-        )
     }
 
     /**
@@ -322,67 +305,29 @@ class VodDetailActivity : AppCompatActivity() {
         }
     }
 
-    private fun toWorkDetail(data: VodDiscoveryDetail): VodWorkDetail {
-        val meta = data.metadata
-        val year = meta.releaseDate?.take(4)?.toIntOrNull()
-        val tags = buildList {
-            year?.let { add(it.toString()) }
-            meta.region?.takeIf { it.isNotBlank() }?.let { add(it) }
-            meta.tmdbRating?.takeIf { it > 0.0 }?.let { add("TMDB %.1f".format(it)) }
-            meta.doubanRating?.takeIf { it > 0.0 }?.let { add("豆瓣 %.1f".format(it)) }
-        }
-        val seasons = if (data.seasons.isNotEmpty()) {
-            data.seasons
-        } else {
-            listOf(
-                VodSeason(
-                    seasonNumber = 1,
-                    title = "正片",
-                    episodes = listOf(
-                        VodEpisode(
-                            title = "正片",
-                            ref = VodEpisodeRef(
-                                siteKey = work.siteKey,
-                                workId = work.workId,
-                                sourceId = "s1",
-                                episodeId = "s1e1",
-                                playPageUrl = null,
-                                providerId = work.siteKey,
-                            ),
-                        ),
-                    ),
-                ),
-            )
-        }
-        return VodWorkDetail(
-            siteKey = work.siteKey,
-            workId = work.workId,
-            title = meta.titleZh.ifBlank { meta.originalTitle.orEmpty().ifBlank { work.title } },
-            posterUrl = meta.posterUrl.orEmpty().ifBlank { work.posterUrl },
-            synopsis = meta.synopsis.orEmpty(),
-            seasons = seasons,
-            metaTags = tags,
-            year = year,
-            area = meta.region,
-            tmdbRating = meta.tmdbRating,
-            doubanRating = meta.doubanRating,
-            titleLogoUrl = meta.titleLogoUrl,
-            backdropUrl = meta.backdropUrl,
-            verifiedAliases = data.verifiedAliases,
-        )
-    }
-
     private fun render() {
         val detail = state.detail
+        val summary = state.summary
         if (detail != null) {
-            val canonicalTitle = detail.title.ifBlank { work.title }
+            val canonicalTitle = detail.title
+                .ifBlank { summary?.title.orEmpty() }
+                .ifBlank { work.title }
             binding.vodDetailTitle.text = canonicalTitle
-            val canonicalPoster = detail.posterUrl.ifBlank { work.posterUrl }
+            val canonicalPoster = detail.posterUrl
+                .ifBlank { summary?.posterUrl.orEmpty() }
+                .ifBlank { work.posterUrl }
             bindPoster(work.siteKey, canonicalPoster)
             VodHostWiring.catalogCoordinator.overrideWorkPoster(work.siteKey, work.workId, detail.posterUrl)
-            renderMetaTags(buildDisplayMetaTags(detail))
         } else {
-            renderMetaTags(emptyList())
+            val canonicalTitle = summary?.title?.ifBlank { work.title } ?: work.title
+            binding.vodDetailTitle.text = canonicalTitle
+            val canonicalPoster = summary?.posterUrl?.ifBlank { work.posterUrl } ?: work.posterUrl
+            bindPoster(work.siteKey, canonicalPoster)
+        }
+        val metaTags = buildDisplayMetaTags(detail, summary)
+        if (metaTags != lastRenderedMetaTags) {
+            lastRenderedMetaTags = metaTags
+            renderMetaTags(metaTags)
         }
 
         val synopsis = detail?.synopsis.orEmpty()
@@ -414,6 +359,7 @@ class VodDetailActivity : AppCompatActivity() {
 
         when (state.view) {
             VodDetailViewState.LOADING -> showHint(sourcesView.message, loading = true)
+            VodDetailViewState.PROGRESSIVE_LOADING -> showHint(null, loading = false)
             VodDetailViewState.CONTENT -> when {
                 loadingSeasonNumber != null && loadingSeasonNumber == state.activeSeasonNumber ->
                     showHint(null, loading = true)
@@ -423,22 +369,56 @@ class VodDetailActivity : AppCompatActivity() {
                     })
                 else -> showHint(sourcesView.message)
             }
-            VodDetailViewState.REFRESH_FAILED -> showHint("刷新失败，显示上次内容")
+            VodDetailViewState.REFRESH_FAILED -> showHint(
+                if (detail != null) "刷新失败，显示上次内容" else null,
+            )
             VodDetailViewState.FAILURE -> showHint("详情加载失败，请重试", retry = {
                 val gen = VodHostWiring.catalogCoordinator.nextDetailGeneration(work.siteKey, work.workId)
-                state = VodDetailUiReducer.reduce(state, VodDetailEvent.SwitchWork(work.workId, gen))
+                state = VodDetailUiReducer.reduce(state, VodDetailEvent.SwitchWork(work.workId, gen, work))
                 render()
-                loadDetail(gen)
+                loadDetail(gen, forceRefresh = true)
             })
         }
     }
 
-    private fun buildDisplayMetaTags(detail: VodWorkDetail): List<String> {
+    private fun buildDisplayMetaTags(
+        detail: VodWorkDetail?,
+        summary: VodWorkSummary?,
+    ): List<String> {
         val tags = LinkedHashSet<String>()
-        tags.addAll(detail.metaTags)
-        detail.tmdbRating?.takeIf { it > 0.0 }?.let { tags.add("TMDB %.1f".format(it)) }
-        detail.doubanRating?.takeIf { it > 0.0 }?.let { tags.add("豆瓣 %.1f".format(it)) }
+        if (detail != null) {
+            tags.addAll(detail.metaTags)
+            detail.tmdbRating?.takeIf { it > 0.0 }?.let { tags.add("TMDB %.1f".format(it)) }
+            detail.doubanRating?.takeIf { it > 0.0 }?.let { tags.add("豆瓣 %.1f".format(it)) }
+        } else if (summary != null) {
+            summary.year?.let { tags.add(it.toString()) }
+            summary.area?.takeIf { it.isNotBlank() }?.let { tags.add(it) }
+            summary.tmdbRating?.takeIf { it > 0.0 }?.let { tags.add("TMDB %.1f".format(it)) }
+            summary.doubanRating?.takeIf { it > 0.0 }?.let { tags.add("豆瓣 %.1f".format(it)) }
+        }
         return tags.toList()
+    }
+
+    private fun maybeLogDetailText() {
+        if (detailTextLogged || detailTextPostPending) return
+        val hasContent = state.detail != null ||
+            state.summary?.let { it.title.isNotBlank() || it.posterUrl.isNotBlank() } == true
+        if (!hasContent) return
+        detailTextPostPending = true
+        binding.vodDetailContent.post {
+            detailTextPostPending = false
+            if (detailTextLogged || isFinishing || isDestroyed) return@post
+            detailTextLogged = true
+            val textMs = (SystemClock.elapsedRealtime() - navClickAtMs).coerceAtLeast(0L)
+            Log.i("VodNavPerf", "detail_text_ms=$textMs")
+        }
+    }
+
+    private fun logDetailRemoteOnce() {
+        if (detailRemoteLogged) return
+        detailRemoteLogged = true
+        val remoteMs = (SystemClock.elapsedRealtime() - navClickAtMs).coerceAtLeast(0L)
+        Log.i("VodNavPerf", "detail_remote_ms=$remoteMs")
     }
 
     private fun resolvePrimaryEpisode(episodes: List<VodEpisode>): VodEpisode? {
@@ -506,24 +486,35 @@ class VodDetailActivity : AppCompatActivity() {
     }
 
     private fun renderSeasonsAndSummary(seasons: List<VodSeason>, visibleEpisodeCount: Int) {
-        binding.vodSeasonTabs.removeAllViews()
-        if (seasons.size <= 1) {
-            binding.vodSeasonSection.visibility = View.GONE
-        } else {
-            binding.vodSeasonSection.visibility = View.VISIBLE
-            val inflater = LayoutInflater.from(this)
+        val seasonTabsKey = buildString {
+            append(state.activeSeasonNumber)
             seasons.forEach { season ->
-                val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodSeasonTabs, false)
-                chipBinding.vodChipText.text = season.title
-                chipBinding.vodChipRoot.isSelected = season.seasonNumber == state.activeSeasonNumber
-                chipBinding.vodChipRoot.setOnClickListener {
-                    cancelSeasonAvailabilityCheck()
-                    lastCheckedSeasonKey = null
-                    state = VodDetailUiReducer.reduce(state, VodDetailEvent.SelectSeason(season.seasonNumber))
-                    render()
-                    ensureSeasonEpisodesLoaded(season.seasonNumber)
+                append('|').append(season.seasonNumber)
+                    .append(':').append(season.title)
+                    .append(':').append(season.episodes.size)
+            }
+        }
+        if (seasonTabsKey != lastRenderedSeasonTabsKey) {
+            lastRenderedSeasonTabsKey = seasonTabsKey
+            binding.vodSeasonTabs.removeAllViews()
+            if (seasons.size <= 1) {
+                binding.vodSeasonSection.visibility = View.GONE
+            } else {
+                binding.vodSeasonSection.visibility = View.VISIBLE
+                val inflater = LayoutInflater.from(this)
+                seasons.forEach { season ->
+                    val chipBinding = ItemVodChipBinding.inflate(inflater, binding.vodSeasonTabs, false)
+                    chipBinding.vodChipText.text = season.title
+                    chipBinding.vodChipRoot.isSelected = season.seasonNumber == state.activeSeasonNumber
+                    chipBinding.vodChipRoot.setOnClickListener {
+                        cancelSeasonAvailabilityCheck()
+                        lastCheckedSeasonKey = null
+                        state = VodDetailUiReducer.reduce(state, VodDetailEvent.SelectSeason(season.seasonNumber))
+                        render()
+                        ensureSeasonEpisodesLoaded(season.seasonNumber)
+                    }
+                    binding.vodSeasonTabs.addView(chipBinding.root)
                 }
-                binding.vodSeasonTabs.addView(chipBinding.root)
             }
         }
         val summary = if (visibleEpisodeCount <= 0) {
@@ -657,13 +648,6 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun resolveMediaType(categoryId: String): String =
         if (categoryId.equals("movie", ignoreCase = true)) "movie" else "tv"
-
-    private fun mapError(error: VodSiteError): VodLoadError = when (error) {
-        VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
-        is VodSiteError.Timeout -> VodLoadError.TIMEOUT
-        is VodSiteError.ContractMismatch -> VodLoadError.PARSE
-        else -> VodLoadError.UPSTREAM
-    }
 
     override fun onDestroy() {
         loadJob?.cancel()

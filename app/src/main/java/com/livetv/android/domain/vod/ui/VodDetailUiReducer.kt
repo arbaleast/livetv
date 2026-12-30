@@ -7,6 +7,7 @@ import com.livetv.android.domain.vod.VodEpisodeRef
 import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSourceAvailability
 import com.livetv.android.domain.vod.VodWorkDetail
+import com.livetv.android.domain.vod.VodWorkSummary
 
 /**
  * L2 作品详情与分季选集页归约器（纯 Kotlin，零 Android 依赖）。
@@ -19,6 +20,9 @@ import com.livetv.android.domain.vod.VodWorkDetail
 enum class VodDetailViewState {
     /** 详情加载中。 */
     LOADING,
+
+    /** 已有摘要或本地缓存，远端详情仍在补全；不得用全屏加载遮挡已有内容。 */
+    PROGRESSIVE_LOADING,
 
     /** 详情内容已就绪。 */
     CONTENT,
@@ -38,18 +42,33 @@ data class VodDetailUiState(
     val detailGeneration: Long,
     val activeSeasonNumber: Int?,
     val selectedRef: VodEpisodeRef?,
+    val summary: VodWorkSummary? = null,
+    val refreshing: Boolean = false,
 )
 
 /** L2 事件。 */
 sealed interface VodDetailEvent {
     /** 切换到另一作品：立即切身份、清旧视图。 */
-    data class SwitchWork(val workId: String, val generation: Long) : VodDetailEvent
+    data class SwitchWork(
+        val workId: String,
+        val generation: Long,
+        val summary: VodWorkSummary? = null,
+    ) : VodDetailEvent
+
+    /** 阶段一摘要到达：已有可渲染内容的渐进加载态。 */
+    data class SummaryReady(
+        val workId: String,
+        val generation: Long,
+        val summary: VodWorkSummary,
+        val refreshing: Boolean = true,
+    ) : VodDetailEvent
 
     /** 详情请求回包，带作品身份与活跃详情世代。 */
     data class DetailResult(
         val workId: String,
         val generation: Long,
         val result: VodDetailResult,
+        val refreshing: Boolean = false,
     ) : VodDetailEvent
 
     /** 切换分季：只切换剧集列表的分季维度，不清空有效详情。 */
@@ -82,6 +101,8 @@ object VodDetailUiReducer {
         detailGeneration = Long.MIN_VALUE,
         activeSeasonNumber = null,
         selectedRef = null,
+        summary = null,
+        refreshing = false,
     )
 
     /** 归约 L2 事件。 */
@@ -89,11 +110,40 @@ object VodDetailUiReducer {
         is VodDetailEvent.SwitchWork -> state.copy(
             workId = event.workId,
             detail = null,
-            view = VodDetailViewState.LOADING,
+            view = if (hasUsableSummary(event.summary)) {
+                VodDetailViewState.PROGRESSIVE_LOADING
+            } else {
+                VodDetailViewState.LOADING
+            },
             detailGeneration = event.generation,
             activeSeasonNumber = null,
             selectedRef = null,
+            summary = event.summary,
+            refreshing = hasUsableSummary(event.summary),
         )
+
+        is VodDetailEvent.SummaryReady -> {
+            if (event.workId != state.workId || event.generation != state.detailGeneration) {
+                state
+            } else {
+                val hasContent = state.detail != null || hasUsableSummary(event.summary)
+                val view = when {
+                    state.detail != null -> if (event.refreshing) {
+                        VodDetailViewState.PROGRESSIVE_LOADING
+                    } else {
+                        VodDetailViewState.CONTENT
+                    }
+                    !hasContent -> VodDetailViewState.LOADING
+                    event.refreshing -> VodDetailViewState.PROGRESSIVE_LOADING
+                    else -> VodDetailViewState.CONTENT
+                }
+                state.copy(
+                    summary = event.summary,
+                    view = view,
+                    refreshing = event.refreshing,
+                )
+            }
+        }
 
         is VodDetailEvent.DetailResult -> {
             if (event.workId != state.workId || event.generation != state.detailGeneration) {
@@ -102,17 +152,23 @@ object VodDetailUiReducer {
                 when (val result = event.result) {
                     is VodDetailResult.Success -> state.copy(
                         detail = result.detail,
-                        view = VodDetailViewState.CONTENT,
+                        view = if (event.refreshing) {
+                            VodDetailViewState.PROGRESSIVE_LOADING
+                        } else {
+                            VodDetailViewState.CONTENT
+                        },
                         activeSeasonNumber = state.activeSeasonNumber
                             ?: result.detail.seasons.firstOrNull { !it.isSpecial }?.seasonNumber
                             ?: result.detail.seasons.firstOrNull()?.seasonNumber,
+                        refreshing = event.refreshing,
                     )
                     is VodDetailResult.Failure -> state.copy(
-                        view = if (state.detail != null) {
+                        view = if (state.detail != null || hasUsableSummary(state.summary)) {
                             VodDetailViewState.REFRESH_FAILED
                         } else {
                             VodDetailViewState.FAILURE
                         },
+                        refreshing = false,
                     )
                 }
             }
@@ -137,6 +193,9 @@ object VodDetailUiReducer {
 
         is VodDetailEvent.SelectEpisode -> state.copy(selectedRef = event.ref)
     }
+
+    private fun hasUsableSummary(summary: VodWorkSummary?): Boolean =
+        summary != null && (summary.title.isNotBlank() || summary.posterUrl.isNotBlank())
 
     /** 按当前选中分季返回统一剧集列表（无分季时兼容消费已加载 sourcesState）。 */
     fun visibleEpisodes(state: VodDetailUiState): List<VodEpisode> {

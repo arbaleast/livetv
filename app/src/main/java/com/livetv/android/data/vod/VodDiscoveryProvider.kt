@@ -42,6 +42,7 @@ data class VodDiscoveryDetail(
     val doubanId: String? = null,
     val imdbId: String? = null,
     val verifiedAliases: List<String> = emptyList(),
+    val directors: List<String> = emptyList(),
 )
 
 sealed interface VodDiscoveryResult<out T> {
@@ -98,6 +99,17 @@ interface VodDiscoveryProvider {
         forceRefresh: Boolean = false,
         onBackgroundRefresh: ((VodDiscoveryResult<VodSeason>) -> Unit)? = null,
     ): VodDiscoveryResult<VodSeason>
+
+    /**
+     * 只读本地详情缓存窥探：不触发网络，也不启动 SWR 后台刷新。
+     *
+     * 返回 null 表示没有可解析缓存；命中 fresh / stale 时返回 `fromCache = true`，
+     * 并通过 `isStale` 标记新鲜度，供 L2 阶段一立即展示使用。
+     */
+    fun peekDetailCache(
+        mediaType: String,
+        tmdbId: String,
+    ): VodDiscoveryResult<VodDiscoveryDetail>? = null
 }
 
 /**
@@ -278,6 +290,32 @@ class TmdbMetadataClient(
         ) { json ->
             parseSeason(json, id, seasonNumber)
         }
+    }
+
+    override fun peekDetailCache(
+        mediaType: String,
+        tmdbId: String,
+    ): VodDiscoveryResult<VodDiscoveryDetail>? {
+        val type = normalizeMediaType(mediaType) ?: return null
+        val id = normalizeNumericTmdbId(tmdbId) ?: return null
+        val cache = diskCache ?: return null
+        val cacheKey = "tmdb:detail:v2:$type:$id"
+        val entry = cache.getEntry(
+            cacheKey,
+            freshTtlMs = VodMetadataDiskCache.DETAIL_FRESH_TTL_MS,
+        ) ?: return null
+        val parsed = runCatching {
+            parseDetail(JSONObject(entry.payload), type, id)
+        }.getOrNull()
+        if (parsed == null) {
+            cache.remove(cacheKey)
+            return null
+        }
+        return VodDiscoveryResult.Success(
+            data = parsed,
+            fromCache = true,
+            isStale = entry.freshness == VodMetadataCacheFreshness.STALE,
+        )
     }
 
     private fun <T> fetchJsonSwr(
@@ -624,6 +662,7 @@ class TmdbMetadataClient(
         val imdbId = obj.optJSONObject("external_ids")
             ?.let { optCleanString(it, "imdb_id") }
         val verifiedAliases = extractVerifiedChineseAliases(obj, mediaType, merged.titleZh)
+        val directors = extractDirectors(obj)
         return VodDiscoveryDetail(
             canonicalId = "tmdb:$mediaType:$tmdbId",
             mediaType = mediaType,
@@ -632,7 +671,31 @@ class TmdbMetadataClient(
             tmdbId = tmdbId,
             imdbId = imdbId,
             verifiedAliases = verifiedAliases,
+            directors = directors,
         )
+    }
+
+    internal fun extractDirectors(obj: JSONObject): List<String> {
+        val result = LinkedHashSet<String>()
+        val crewArr = obj.optJSONObject("credits")?.optJSONArray("crew")
+        if (crewArr != null) {
+            for (i in 0 until crewArr.length()) {
+                val crew = crewArr.optJSONObject(i) ?: continue
+                val job = optCleanString(crew, "job")?.lowercase(java.util.Locale.US)
+                if (job != "director") continue
+                val name = optCleanString(crew, "name") ?: continue
+                result += name
+            }
+        }
+        val createdBy = obj.optJSONArray("created_by")
+        if (createdBy != null) {
+            for (i in 0 until createdBy.length()) {
+                val item = createdBy.optJSONObject(i) ?: continue
+                val name = optCleanString(item, "name") ?: continue
+                result += name
+            }
+        }
+        return result.toList()
     }
 
     internal fun extractVerifiedChineseAliases(

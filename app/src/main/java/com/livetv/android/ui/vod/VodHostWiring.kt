@@ -5,8 +5,14 @@ import android.os.SystemClock
 import android.util.Log
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.data.vod.IkanbotSiteProfile
+import com.livetv.android.data.vod.DoubanCircuitBreaker
+import com.livetv.android.data.vod.DoubanMetadataClient
+import com.livetv.android.data.vod.DoubanMetadataGateway
+import com.livetv.android.data.vod.DoubanLinkIndex
 import com.livetv.android.data.vod.Ncat22SiteProfile
 import com.livetv.android.data.vod.PinnedManifestPrefetchClient
+import com.livetv.android.data.vod.ProxyDoubanTransport
+import com.livetv.android.data.vod.SharedPrefsDoubanBreakerStore
 import com.livetv.android.data.vod.TmdbMetadataClient
 import com.livetv.android.data.vod.VodBuiltinSitePlugins
 import com.livetv.android.data.vod.VodCandidatePreparationCoordinator
@@ -18,6 +24,7 @@ import com.livetv.android.data.vod.VodDiscoveryEntryState
 import com.livetv.android.data.vod.VodDiscoveryProvider
 import com.livetv.android.data.vod.VodLocalLibraryStore
 import com.livetv.android.data.vod.VodMetadataConfigStore
+import com.livetv.android.data.vod.VodMetadataCoordinator
 import com.livetv.android.data.vod.VodMetadataDiskCache
 import com.livetv.android.data.vod.VodPreparationCancellable
 import com.livetv.android.data.vod.VodPreparationOutcome
@@ -40,6 +47,7 @@ import com.livetv.android.domain.vod.VodSourceAdapter
 import com.livetv.android.domain.vod.httpCodeOrNull
 import com.livetv.android.domain.vod.traceErrorClass
 import com.livetv.android.domain.logging.NoOpLogSink
+import com.livetv.android.domain.logging.LogTag
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.FileVodSourceQualityStore
 import com.livetv.android.domain.vod.InMemoryVodSourceQualityStore
@@ -169,7 +177,12 @@ object VodHostWiring {
     fun metadataConfigStore(context: Context): VodMetadataConfigStore =
         metadataConfigStoreInstance ?: synchronized(this) {
             metadataConfigStoreInstance ?: VodMetadataConfigStore(context.applicationContext)
-                .also { metadataConfigStoreInstance = it }
+                .also { store ->
+                    metadataConfigStoreInstance = store
+                    store.addDoubanConfigChangedListener {
+                        doubanCircuitBreaker(context).reset()
+                    }
+                }
         }
 
     @Volatile
@@ -200,6 +213,82 @@ object VodHostWiring {
                 diskCache = metadataDiskCache(context),
                 logSink = (context.applicationContext as? LiveTvApplication)?.logSink ?: NoOpLogSink,
             ).also { discoveryProviderInstance = it }
+        }
+
+    @Volatile
+    private var vodMetadataCoordinatorInstance: VodMetadataCoordinator? = null
+
+    @Volatile
+    private var doubanLinkIndexInstance: DoubanLinkIndex? = null
+
+    /** 独立豆瓣映射与负缓存索引（`filesDir/vod_douban_links.json`，不随元数据缓存清理）。 */
+    fun doubanLinkIndex(context: Context): DoubanLinkIndex =
+        doubanLinkIndexInstance ?: synchronized(this) {
+            doubanLinkIndexInstance ?: DoubanLinkIndex(
+                file = File(
+                    context.applicationContext.filesDir,
+                    DoubanLinkIndex.FILE_NAME,
+                ),
+            ).also { doubanLinkIndexInstance = it }
+        }
+
+    @Volatile
+    private var doubanCircuitBreakerInstance: DoubanCircuitBreaker? = null
+
+    /** 豆瓣独立熔断器（独立偏好持久化，配置变更时由配置监听器重置）。 */
+    fun doubanCircuitBreaker(context: Context): DoubanCircuitBreaker =
+        doubanCircuitBreakerInstance ?: synchronized(this) {
+            doubanCircuitBreakerInstance ?: DoubanCircuitBreaker(
+                store = SharedPrefsDoubanBreakerStore(context),
+            ).also { breaker ->
+                doubanCircuitBreakerInstance = breaker
+                metadataConfigStore(context).addDoubanConfigChangedListener {
+                    breaker.reset()
+                }
+            }
+        }
+
+    @Volatile
+    private var doubanTransportInstance: ProxyDoubanTransport? = null
+
+    private fun doubanTransport(context: Context): ProxyDoubanTransport =
+        doubanTransportInstance ?: synchronized(this) {
+            doubanTransportInstance ?: run {
+                val store = metadataConfigStore(context)
+                ProxyDoubanTransport(
+                    baseUrlProvider = { store.getDoubanProxyBaseUrl() },
+                    tokenProvider = { store.getDoubanProxyToken() },
+                    requestLogger = { message ->
+                        val logSink = (context.applicationContext as? LiveTvApplication)?.logSink
+                            ?: NoOpLogSink
+                        logSink.d(LogTag.VOD) { message }
+                    },
+                ).also { doubanTransportInstance = it }
+            }
+        }
+
+    @Volatile
+    private var doubanMetadataGatewayInstance: DoubanMetadataGateway? = null
+
+    /** 豆瓣网关：未配置有效代理地址时客户端直接返回 Disabled，零传输调用。 */
+    fun doubanMetadataGateway(context: Context): DoubanMetadataGateway =
+        doubanMetadataGatewayInstance ?: synchronized(this) {
+            doubanMetadataGatewayInstance ?: DoubanMetadataClient(
+                configStore = metadataConfigStore(context),
+                transport = doubanTransport(context),
+                circuitBreaker = doubanCircuitBreaker(context),
+            ).also { doubanMetadataGatewayInstance = it }
+        }
+
+    /** L2 元数据协调层（阶段一摘要、阶段二异步刷新与同键 single-flight）。 */
+    fun vodMetadataCoordinator(context: Context): VodMetadataCoordinator =
+        vodMetadataCoordinatorInstance ?: synchronized(this) {
+            vodMetadataCoordinatorInstance ?: VodMetadataCoordinator(
+                discoveryProvider = discoveryProvider(context),
+                linkIndex = doubanLinkIndex(context),
+                doubanGateway = doubanMetadataGateway(context),
+                diskCache = metadataDiskCache(context),
+            ).also { vodMetadataCoordinatorInstance = it }
         }
 
     @Volatile
