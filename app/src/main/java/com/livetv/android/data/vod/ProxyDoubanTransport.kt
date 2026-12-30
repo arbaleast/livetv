@@ -21,6 +21,8 @@ data class DoubanHttpRequest(
     val url: String,
     val headers: Map<String, String>,
     val timeoutMs: Int,
+    /** 本次调用的响应体读取上限；null 时沿用执行器默认上限。 */
+    val maxResponseBytes: Int? = null,
 )
 
 data class DoubanHttpResponse(
@@ -31,6 +33,9 @@ data class DoubanHttpResponse(
 ) {
     fun header(name: String): String? =
         headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    /** 重定向响应头；直连传输据此识别 `sec.douban.com` 等反爬跳转。 */
+    fun location(): String? = header("Location")
 }
 
 fun interface DoubanHttpExecutor {
@@ -115,6 +120,13 @@ class ProxyDoubanTransport(
         }
         return execute(url, isSearch = false, timeoutMs = SUBJECT_TIMEOUT_MS)
     }
+
+    /** 代理模式忽略 [requireImdbId]，保持既有行为不变。 */
+    override fun subject(
+        doubanId: String,
+        mediaType: DoubanMediaType,
+        requireImdbId: Boolean,
+    ): DoubanTransportResult = subject(doubanId, mediaType)
 
     /** 手工 `/healthz` 连通性探测：独立超时 3 秒，不进入熔断器，不写缓存。 */
     fun checkHealthz(baseUrl: String?, token: String?): DoubanHealthCheckResult {
@@ -298,9 +310,20 @@ class UrlConnectionDoubanHttpExecutor(
             } else {
                 conn.errorStream
             }
-            val body = stream?.use { readCapped(it) }
+            val effectiveCap = request.maxResponseBytes
+                ?.takeIf { it > 0 }
+                ?: maxResponseBytes
+            val body = stream?.use { readCapped(it, effectiveCap) }
             if (body == null) {
-                DoubanHttpResponse(failure = DoubanHttpFailure.TOO_LARGE)
+                // 保留状态码与响应头（含 Location），供直连模式识别反爬重定向；
+                // 代理模式的既有映射仍按 failure 优先处理，行为不变。
+                DoubanHttpResponse(
+                    status = status,
+                    headers = conn.headerFields.entries
+                        .filter { it.key != null }
+                        .associate { it.key!! to it.value.joinToString(", ") },
+                    failure = DoubanHttpFailure.TOO_LARGE,
+                )
             } else {
                 DoubanHttpResponse(
                     status = status,
@@ -321,7 +344,10 @@ class UrlConnectionDoubanHttpExecutor(
         }
     }
 
-    private fun readCapped(input: InputStream): String? {
+    private fun readCapped(
+        input: InputStream,
+        cap: Int = maxResponseBytes,
+    ): String? {
         val buffer = ByteArrayOutputStream()
         val chunk = ByteArray(8 * 1024)
         var total = 0
@@ -329,7 +355,7 @@ class UrlConnectionDoubanHttpExecutor(
             val read = input.read(chunk)
             if (read <= 0) break
             total += read
-            if (total > maxResponseBytes) return null
+            if (total > cap) return null
             buffer.write(chunk, 0, read)
         }
         return String(buffer.toByteArray(), StandardCharsets.UTF_8)

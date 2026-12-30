@@ -1,5 +1,6 @@
 package com.livetv.android.data.vod
 
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -25,6 +26,15 @@ class DoubanMetadataClientTest {
     private class FakeTransport : DoubanTransport {
         val searchCalls = AtomicInteger(0)
         val subjectCalls = AtomicInteger(0)
+        val searchQueries: MutableList<String> = Collections.synchronizedList(ArrayList())
+        val subjectRequireImdbFlags: MutableList<Boolean> =
+            Collections.synchronizedList(ArrayList())
+
+        @Volatile
+        var supportsImdbSearch: Boolean = false
+
+        override val supportsImdbQuerySearch: Boolean
+            get() = supportsImdbSearch
 
         @Volatile
         var onSearch: (
@@ -46,6 +56,7 @@ class DoubanMetadataClientTest {
             limit: Int,
         ): DoubanTransportResult {
             searchCalls.incrementAndGet()
+            searchQueries += query
             return onSearch(query, mediaType, year)
         }
 
@@ -53,7 +64,24 @@ class DoubanMetadataClientTest {
             doubanId: String,
             mediaType: DoubanMediaType,
         ): DoubanTransportResult {
+            return recordSubject(doubanId, mediaType, requireImdbId = false)
+        }
+
+        override fun subject(
+            doubanId: String,
+            mediaType: DoubanMediaType,
+            requireImdbId: Boolean,
+        ): DoubanTransportResult {
+            return recordSubject(doubanId, mediaType, requireImdbId)
+        }
+
+        private fun recordSubject(
+            doubanId: String,
+            mediaType: DoubanMediaType,
+            requireImdbId: Boolean,
+        ): DoubanTransportResult {
             subjectCalls.incrementAndGet()
+            subjectRequireImdbFlags += requireImdbId
             return onSubject(doubanId, mediaType)
         }
     }
@@ -102,12 +130,18 @@ class DoubanMetadataClientTest {
         casts = emptyList(),
     )
 
-    private fun candidate(id: String) = DoubanSearchCandidate(
+    private fun candidate(
+        id: String,
+        title: String = "别的片名",
+        year: Int? = 1994,
+        imdbId: String? = null,
+    ) = DoubanSearchCandidate(
         doubanId = id,
         mediaType = DoubanMediaType.MOVIE,
-        title = "别的片名",
+        title = title,
         originalTitle = "Other",
-        year = 1994,
+        year = year,
+        imdbId = imdbId,
     )
 
     @Test
@@ -298,4 +332,154 @@ class DoubanMetadataClientTest {
             requests.last().url,
         )
     }
+
+    @Test
+    fun `imdb direct search is tried first and p1 detail check requires imdb id`() {
+        val transport = FakeTransport().apply { supportsImdbSearch = true }
+        transport.onSearch = { query, _, _ ->
+            if (query == "tt0111161") {
+                DoubanTransportResult.SearchSuccess(
+                    listOf(candidate("1000001", title = "无关片名", year = 1990)),
+                )
+            } else {
+                DoubanTransportResult.SearchSuccess(emptyList())
+            }
+        }
+        transport.onSubject = { id, _ ->
+            DoubanTransportResult.SubjectSuccess(subject(id, imdbId = "tt0111161"))
+        }
+        val client = DoubanMetadataClient(
+            configuredStore(),
+            transport,
+            DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 }),
+        )
+
+        val result = client.matchAndFetch(anchor(imdbId = "tt0111161"))
+        assertTrue(result is DoubanGatewayResult.Success)
+        val success = result as DoubanGatewayResult.Success
+        assertEquals("P1", success.matchLevel)
+        assertEquals("IMDb 命中后不得再发标题搜索", listOf("tt0111161"), transport.searchQueries.toList())
+        assertEquals(1, transport.subjectCalls.get())
+        assertEquals(
+            "P1 补查必须透传 requireImdbId = true",
+            listOf(true),
+            transport.subjectRequireImdbFlags.toList(),
+        )
+    }
+
+    @Test
+    fun `imdb search empty result falls back to title search and completes p2`() {
+        val transport = FakeTransport().apply { supportsImdbSearch = true }
+        transport.onSearch = { query, _, _ ->
+            if (query == "tt0111161") {
+                DoubanTransportResult.SearchSuccess(emptyList())
+            } else {
+                DoubanTransportResult.SearchSuccess(
+                    listOf(
+                        candidate(
+                            id = "2000002",
+                            title = "肖申克的救赎",
+                            year = 1994,
+                            imdbId = "tt9999999",
+                        ),
+                    ),
+                )
+            }
+        }
+        transport.onSubject = { id, _ ->
+            DoubanTransportResult.SubjectSuccess(subject(id, imdbId = null))
+        }
+        val client = DoubanMetadataClient(
+            configuredStore(),
+            transport,
+            DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 }),
+        )
+
+        val result = client.matchAndFetch(anchor(imdbId = "tt0111161"))
+        assertTrue(result is DoubanGatewayResult.Success)
+        val success = result as DoubanGatewayResult.Success
+        assertEquals("P2", success.matchLevel)
+        assertEquals("2000002", success.doubanId)
+        assertEquals(
+            listOf("tt0111161", "肖申克的救赎"),
+            transport.searchQueries.toList(),
+        )
+        assertEquals(
+            "P2 最终详情仍走默认路径（requireImdbId = false）",
+            listOf(false),
+            transport.subjectRequireImdbFlags.toList(),
+        )
+    }
+
+    @Test
+    fun `imdb search failure aborts without second title search and never not found`() {
+        val cases: List<Pair<DoubanTransportResult, DoubanGatewayResult>> = listOf(
+            DoubanTransportResult.RateLimited(retryAfterSec = 30L) to DoubanGatewayResult.RateLimited,
+            DoubanTransportResult.Blocked() to DoubanGatewayResult.Blocked,
+            DoubanTransportResult.TransientError(DoubanProxyErrorCode.UPSTREAM_TIMEOUT) to
+                DoubanGatewayResult.TransientFailure,
+            DoubanTransportResult.ParseError to DoubanGatewayResult.TransientFailure,
+            DoubanTransportResult.AuthError() to DoubanGatewayResult.Disabled,
+        )
+        cases.forEach { (failure, expected) ->
+            val transport = FakeTransport().apply { supportsImdbSearch = true }
+            transport.onSearch = { _, _, _ -> failure }
+            transport.onSubject = { _, _ ->
+                throw AssertionError("风控/失败后绝不允许继续访问详情")
+            }
+            val client = DoubanMetadataClient(
+                configuredStore(),
+                transport,
+                DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 }),
+            )
+
+            val result = client.matchAndFetch(anchor(imdbId = "tt0111161"))
+            assertTrue("失败场景 $failure 期望 $expected，实际 $result", result == expected)
+            assertFalse(result == DoubanGatewayResult.NotFound)
+            assertEquals("不得发起第二次标题搜索", 1, transport.searchCalls.get())
+            assertEquals(listOf("tt0111161"), transport.searchQueries.toList())
+            assertEquals(0, transport.subjectCalls.get())
+        }
+    }
+
+    @Test
+    fun `proxy mode never uses imdb query search and keeps phase3 flow`() {
+        val transport = FakeTransport()
+        assertFalse(transport.supportsImdbQuerySearch)
+        transport.onSearch = { _, _, _ ->
+            DoubanTransportResult.SearchSuccess(
+                listOf(
+                    candidate(
+                        id = "3000003",
+                        title = "肖申克的救赎",
+                        year = 1994,
+                        imdbId = "tt0111161",
+                    ),
+                ),
+            )
+        }
+        transport.onSubject = { id, _ ->
+            DoubanTransportResult.SubjectSuccess(subject(id))
+        }
+        val client = DoubanMetadataClient(
+            configuredStore(),
+            transport,
+            DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 }),
+        )
+
+        val result = client.matchAndFetch(anchor(imdbId = "tt0111161"))
+        assertTrue(result is DoubanGatewayResult.Success)
+        assertEquals("P1", (result as DoubanGatewayResult.Success).matchLevel)
+        assertEquals(
+            "代理模式仍只发中文标题搜索",
+            listOf("肖申克的救赎"),
+            transport.searchQueries.toList(),
+        )
+        assertEquals(
+            "代理模式不请求 IMDb 校验详情路径",
+            listOf(false),
+            transport.subjectRequireImdbFlags.toList(),
+        )
+    }
+
 }

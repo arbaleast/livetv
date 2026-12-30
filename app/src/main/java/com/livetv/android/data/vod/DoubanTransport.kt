@@ -135,6 +135,21 @@ interface DoubanTransport {
         mediaType: DoubanMediaType = DoubanMediaType.UNKNOWN,
     ): DoubanTransportResult
 
+    /**
+     * 详情获取的可选 IMDb 校验路径（冷路径 P1 补查 Top 2 专用）。
+     *
+     * 默认实现忽略 [requireImdbId] 并回落至两参版本，保持既有代理传输与测试实现兼容；
+     * 直连实现可覆盖本方法，在 [requireImdbId] 为 true 时改走能返回 IMDb ID 的详情端点。
+     */
+    fun subject(
+        doubanId: String,
+        mediaType: DoubanMediaType,
+        requireImdbId: Boolean = false,
+    ): DoubanTransportResult = subject(doubanId, mediaType)
+
+    /** 是否支持以 IMDb ID 直接发起搜索；仅直连模式开启，代理与旧实现默认关闭。 */
+    val supportsImdbQuerySearch: Boolean get() = false
+
     companion object {
         const val DEFAULT_SEARCH_LIMIT: Int = 8
     }

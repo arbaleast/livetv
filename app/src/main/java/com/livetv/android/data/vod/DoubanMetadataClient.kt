@@ -64,13 +64,44 @@ class DoubanMetadataClient(
      */
     override fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult {
         if (!configStore.isDoubanProxyConfigured()) return DoubanGatewayResult.Disabled
-        val mediaType = when (anchor.mediaType.trim().lowercase()) {
+        val rawMediaType = anchor.mediaType.trim().lowercase()
+        val mediaType = when (rawMediaType) {
             "movie" -> DoubanMediaType.MOVIE
             "tv" -> DoubanMediaType.TV
             else -> return DoubanGatewayResult.Disabled
         }
-        val query = buildQuery(anchor) ?: return DoubanGatewayResult.Disabled
+        val query = buildQuery(anchor)
+        val imdbQuery = anchor.imdbId?.trim()?.takeIf { it.isNotEmpty() }
+        val tryImdbFirst = transport.supportsImdbQuerySearch && imdbQuery != null
+        if (!tryImdbFirst && query == null) return DoubanGatewayResult.Disabled
         return singleFlight("match:${anchor.workKey}:${anchor.tmdbFingerprint}") {
+            if (tryImdbFirst && imdbQuery != null) {
+                val imdbResult = executeWithCircuit(allowProbe = false) {
+                    transport.search(imdbQuery, mediaType, year = null)
+                }
+                when (imdbResult) {
+                    is DoubanTransportResult.SearchSuccess -> {
+                        if (imdbResult.items.isNotEmpty()) {
+                            when (val matched = handleSearchSuccess(
+                                anchor = anchor,
+                                mediaType = mediaType,
+                                candidates = imdbResult.items,
+                            )) {
+                                is DoubanGatewayResult.NotFound,
+                                is DoubanGatewayResult.Ambiguous,
+                                is DoubanGatewayResult.SubjectRemoved -> Unit
+                                // 命中或风控/瞬时/鉴权失败：立即收敛，绝不补发标题搜索。
+                                else -> return@singleFlight matched
+                            }
+                        }
+                        // Success(emptyList()) 或未命中 → 回退既有中文标题/原名搜索。
+                    }
+                    // Blocked / RateLimited / TransientError / AuthError / ParseError 等：
+                    // 立即中止并透传失败态，绝不继续发起第二次标题搜索。
+                    else -> return@singleFlight mapTransportFailureToGateway(imdbResult)
+                }
+            }
+            if (query == null) return@singleFlight DoubanGatewayResult.Disabled
             val searchResult = executeWithCircuit(allowProbe = false) {
                 transport.search(query, mediaType, anchor.year)
             }
@@ -89,7 +120,8 @@ class DoubanMetadataClient(
     ): DoubanGatewayResult {
         val match = DoubanMatcher.match(anchor, candidates) { candidateId ->
             executeWithCircuit(allowProbe = false) {
-                transport.subject(candidateId, mediaType)
+                // P1 补查 Top 2 候选详情校验 imdb_id：代理模式保持既有 HTML/代理路径。
+                transport.subject(candidateId, mediaType, requireImdbId = true)
             }
         }
         return when (match) {
@@ -98,7 +130,11 @@ class DoubanMetadataClient(
                 val subject = match.subject ?: run {
                     when (
                         val detail = executeWithCircuit(allowProbe = false) {
-                            transport.subject(match.candidate.doubanId, mediaType)
+                            transport.subject(
+                                match.candidate.doubanId,
+                                mediaType,
+                                requireImdbId = false,
+                            )
                         }
                     ) {
                         is DoubanTransportResult.SubjectSuccess -> {
