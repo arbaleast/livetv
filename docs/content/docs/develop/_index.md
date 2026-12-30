@@ -33,6 +33,7 @@ section_index: cards
 | 数据与领域 | [数据架构：结构、处理与存储]({{< relref "/docs/develop/data" >}}) | 六类数据的模型、抓取解析与存储边界总表 |
 | 数据与领域 | [MGTV 签名选源与会话刷新]({{< relref "/docs/develop/data/mgtv-source" >}}) | MGTV 本地签名、四条件过滤、黄金向量守卫与会话缓存刷新 |
 | 数据与领域 | [点播数据架构]({{< relref "/docs/develop/data/vod" >}}) | 点播数据模型、多站接入、请求安全、跨站匹配与缓存边界 |
+| 数据与领域 | [双源元数据与 L2 渐进加载]({{< relref "/docs/develop/data/vod-metadata-dual-source" >}}) | TMDB 与豆瓣双源协调、严格匹配、独立熔断、缓存分池与 L2 渐进加载 |
 | 数据与领域 | [点播源接入与解析]({{< relref "/docs/develop/data/vod-sources" >}}) | 站点能力、来源顺序、站点请求头与失效源治理 |
 | 数据与领域 | [央视鉴权与直连]({{< relref "/docs/develop/data/cctv-auth" >}}) | CCTV DN 鉴权协议与直连结论 |
 | 数据与领域 | [央视节目单数据链路]({{< relref "/docs/develop/data/cctv-epg" >}}) | EPG 接口契约与抓取、解析、时区、缓存四层链路 |

@@ -38,6 +38,8 @@ aliases: ["/docs/develop/catalog", "/docs/catalog"]
 
 `VodMetadataDiskCache` 以持久化 stale-while-revalidate（SWR）读取元数据，fresh / stale / expired 三态、后台合并刷新与 30 天保留期等细节见[点播数据架构]({{< relref "/docs/develop/data/vod" >}})，归属与清理规则见[存储边界总表](#storage-boundary-table)。
 
+双源元数据（TMDB + 豆瓣）与 L2 渐进式加载的当前实现规格见[双源元数据与 L2 渐进式加载]({{< relref "/docs/develop/data/vod-metadata-dual-source" >}})。该页涵盖协调层、槽位合并、三池缓存、`vod_douban_links.json` 映射索引、豆瓣匹配与独立熔断。
+
 ## 弹幕关联与缓存数据
 
 弹幕是点播的附属数据，全部条款规划中未实现，设计基线见[点播弹幕系统设计]({{< relref "/docs/develop/ui/danmaku" >}})。配置、绑定历史与轨道缓存独立落在私有偏好与私有目录，不进入现有元数据缓存目录；归属与清理规则见[存储边界总表](#storage-boundary-table)，严禁落盘播放 URL、签名参数、播放会话 Token、Cookie、AppSecret 与完整原始 API 响应。默认阈值与缓存参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
@@ -183,6 +185,7 @@ flowchart TD
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
 | 日志与标识 | 无状态输出 | 匿名设备标识、收藏频道 ID、超分档位、UI 开关 | `LogSink` / `PlayerUiPreferences` / `MgtvDeviceId` | 长期保留 | 随应用卸载清除，不含用户身份 |
 | 点播内容 | 会话控制、候选准备、会话缓存（`VodSessionCacheResolver`）、一次性预读清单（`VodOneShotManifestHandoff`）、短期负缓存（`VodLineNegativeCache`）与海报内存缓存 | 私有持久化目录 `filesDir/vod_metadata/`（`VodMetadataDiskCache`，SWR）、私有缓存 `cacheDir/vod_posters/`（`VodPosterDiskCache`）、独立偏好 `vod_metadata_config_prefs`（`VodMetadataConfigStore`）与 `vod_local_library_prefs`（`VodLocalLibraryStore` 收藏、`VodWatchHistoryRepository` 的 `vod_watch_history_v2` 观看历史并兼容迁移 `vod_watch_history_v1`）、搜索历史（`VodSearchHistoryStore`）与私有文件 `filesDir/vod_source_quality_v1.txt`（`FileVodSourceQualityStore`）；严禁落盘播放流地址、签名参数、播放会话 Token、Cookie 与原始 HTML；[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})占用独立 `cacheDir/vod_media_cache/`，仅允许落盘经 `CacheDataSource` 成功提交的传输层媒体字节区间，严禁落盘签名 URL、播放会话、AES-128 Key、`exo_redir` 重定向元数据及直播流 | `VodMetadataDiskCache` / `VodMetadataConfigStore` / `VodLocalLibraryStore` / `VodWatchHistoryRepository` / `VodPosterDiskCache` / `VodSearchHistoryStore` / `FileVodSourceQualityStore` / `VodSessionController` / `VodSessionCacheResolver` / `VodCandidatePreparationCoordinator` / `VodOneShotManifestHandoff` / `VodLineNegativeCache` / `VodMediaCache` | 元数据缓存、配置、本地收藏与观看历史、海报字节、搜索历史与质量统计保留；会话缓存、一次性清单与负缓存不保留；媒体字节区间经提交且未被 LRU 淘汰或系统回收时可跨次复用 | 内存态按单调时钟 TTL、单次消费或容量上限淘汰；元数据缓存按 fresh / stale / expired 三态 SWR 刷新、30 天保留期与有界 LRU 容量淘汰，本地收藏与观看历史按用户清理，观看历史按 100 部／每作品 200 集上限淘汰并支持 v1 一次性迁移，海报按写入时间 FIFO 与 TTL 淘汰，质量统计按 schema 清理；媒体缓存按 5 MiB `CacheSpan` LRU 淘汰并逐 key `removeResource(key)` 清理，跳过活跃播放 key |
+| 豆瓣映射与熔断 | `DoubanLinkIndex` 内存 LRU 条目、`DoubanCircuitBreaker` 状态机与单探针标志 | 独立私有文件 `filesDir/vod_douban_links.json`（2000 条 LRU，临时文件原子替换）、独立偏好 `vod_douban_breaker_prefs`（状态、冷却到期与退避级别） | `DoubanLinkIndex` / `DoubanCircuitBreaker` / `SharedPrefsDoubanBreakerStore` | 映射索引与持久化冷却保留；`OPEN_TRANSIENT` 与 `HALF_OPEN` 不持久化 | 映射索引被 LRU 淘汰或自身 `clear()` 清理，元数据缓存清理与系统清缓存不删除 `MANUAL` 映射；配置变更重置熔断并清理持久化冷却；`OPEN_RATE_LIMITED` / `OPEN_BLOCKED` 跨进程保留 |
 | 弹幕关联与缓存（规划中） | `InFlightRequests` 在途请求去重表；正在播放、下载与写入轨道的保护标记；渲染离屏 `Bitmap` 缓存 | 独立偏好 `danmaku_prefs` 保存全局开关、`contentId` 级 `enabledOverride`、按播放源 / 视频版本保存的 `timeOffsetMs`、绑定版本状态 / 确认来源 / 匹配过程状态、远端检查结果与本地缓存状态、完整历史绑定版本与最小证据快照；私有目录 `filesDir/danmaku/` 按 `dandanplay:{episodeId}:v{parserVersion}` 归属弹幕轨道缓存 | `DanmakuSettingsStore` / `DanmakuAssociationStore` / `DanmakuTrackCache` / `InFlightRequests` | 设置、完整绑定版本历史与最小证据快照、轨道缓存保留；在途去重、保护标记与渲染内存态不保留 | 历史绑定版本完整保留，`USER` 确认来源不被失败与过期清除，远端身份失效只标记 `INVALID`；缓存按获取时间 TTL、解析格式版本 `parserVersion`、LRU、容量上限与原子替换清理，正在播放、下载与写入中的轨道不可清理，临时文件写入完成前不可读，解除绑定后下载完成仍允许安全写入 |
 {#storage-boundary-table .wide}
 
@@ -194,7 +197,7 @@ flowchart TD
 |---|---|---|
 | 点播媒体缓存 | `cacheDir/vod_media_cache/` | `VodMediaCache.clearUnusedResources()` / `clearUnusedResourcesBySource(siteKey)` 逐 key 清理并跳过活跃播放 key，严禁 `deleteRecursively`；详情见[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}}) |
 | 海报与首帧 | `cacheDir/vod_posters/`、`cacheDir/hero_frames/` | `VodPosterCaches.clearAll()` 清磁盘并同步清空内存 LRU；`HeroFrameCache.clearAll()` 清磁盘时避开 `.tmp` 原子写入文件并同步清空 `memory` 与 `ambientMemory` 内存 LRU |
-| 目录与元数据 | `cacheDir/vod_snapshots/`、`filesDir/vod_metadata/` | 分别通过 `VodCatalogSnapshotStore.clearAll()` 与 `VodMetadataDiskCache.clearAll()` 按目录边界清理 |
+| 目录与元数据 | `cacheDir/vod_snapshots/`、`filesDir/vod_metadata/` | 由 `AppCacheManager.clearCatalogAndMetadata()` 按目录边界清理；`VodMetadataDiskCache.clear()` 删除 `filesDir/vod_metadata/` 下全部池与旧文件，但不删除 `filesDir/vod_douban_links.json`、`vod_douban_breaker_prefs` 或 `vod_metadata_config_prefs`，`MANUAL` 映射不会被清缓存破坏 |
 
 硬排除清单（严禁纳入统计或一键清理）：
 
@@ -209,9 +212,9 @@ flowchart TD
 
 手机设置页通过 `SettingsBackupCodec` 与 `MobileSettingsBackupController`（系统 SAF `CreateDocument` / `OpenDocument`，零存储权限）提供纯设置配置 JSON 导入导出：
 
-- **JSON 信封与白名单**：顶层包含 `schemaVersion`（当前 `1`）、`exportedAtMs`、`appVersionName`、`playerUi`（`video_enhance_mode`、`vod_video_enhance_mode`、`ad_auto_mute_enabled`、`loading_character_style`、`vod_media_cache_max_bytes`、`video_info_visible`、`cctv_web_controls_visible`、`auto_check_update_enabled`）与 `vodMetadata`（`tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`）。
+- **JSON 信封与白名单**：顶层包含 `schemaVersion`（当前 `1`）、`exportedAtMs`、`appVersionName`、`playerUi`（`video_enhance_mode`、`vod_video_enhance_mode`、`ad_auto_mute_enabled`、`loading_character_style`、`vod_media_cache_max_bytes`、`video_info_visible`、`cctv_web_controls_visible`、`auto_check_update_enabled`）与 `vodMetadata`（`tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`、`douban_proxy_base_url`、`douban_proxy_enabled`、`douban_proxy_token`）。`douban_proxy_token` 与 `tmdb_read_access_token` 采用同一敏感字段策略：只进入用户显式确认的本地备份文件，不写入日志、摘要或诊断面板。
 - **严格黑名单**：用户资产（`favorite_channel_ids`、`VodLocalLibraryStore`、`VodSearchHistoryStore`）、运行态（`last_played_channel_id`、`cctv_channel_freq`、`cctv_channel_transitions`、`last_update_check_ms`、`ignored_update_version_code`）、调试态（`debug_loading_copy_override_url`、`debug_update_manifest_override_url`）与设备标识（`MgtvDeviceId`）绝不导出，导入时出现亦静默忽略并计入跳过。
-- **体积上限与两阶段校验**：导入流式读取上限 `256 KiB`（262,144 字节）；非法 JSON 或不支持的 `schemaVersion` 整体拒绝且零写入；单字段类型/枚举/URL 安全校验失败仅跳过该字段并计数；省略键保持原值不变，`vodMetadata` 显式 `null`/空串清空对应项；先生成预览摘要经 `MobileAppDialogs.showConfirm` 确认后才写入，严禁将 JSON 原文或 TMDB 密钥打印到日志或诊断面板。
+- **体积上限与两阶段校验**：导入流式读取上限 `256 KiB`（262,144 字节）；非法 JSON 或不支持的 `schemaVersion` 整体拒绝且零写入；单字段类型/枚举/URL 安全校验失败仅跳过该字段并计数；省略键保持原值不变，`vodMetadata` 显式 `null`/空串清空对应项；先生成预览摘要经 `MobileAppDialogs.showConfirm` 确认后才写入，严禁将 JSON 原文、TMDB Token 或豆瓣 Token 打印到日志或诊断面板。
 
 ## 改完跑哪些单测
 

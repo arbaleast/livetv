@@ -248,7 +248,7 @@ aliases: ["/docs/develop/parameters"]
 | **缓存独占目录** | `cacheDir/vod_media_cache/` | `media/VodMediaCache` | 聚合点播 HLS / Progressive 媒体字节私有缓存目录，不存清单、AES Key、直播流与 `exo_redir` |
 | **容量上限** | 手机默认 `384 MiB`（可选 `256 MiB` / `384 MiB` / `512 MiB` / `1 GiB`）；TV 固定只读 `192 MiB` | `media/VodMediaCache`、`util/PlayerUiPreferences` | 手机端四档上限持久化于 `PlayerUiPreferences`（非法值回落 `384 MiB`），调小上限时运行期按 LRU 逐 key 裁切非活跃项、不重建活跃 `SimpleCache` |
 | **应用级缓存管理边界** | 3 类 5 自有目录；总览占比条最小可见段宽 `4%`（`0.04f`） | `data/AppCacheManager`、`ui/mobile/CacheUsageBarView` | 仅统计与清理点播媒体缓存、海报与首帧、目录与元数据；严格排除 `cacheDir/updates/`、偏好设置、持久化配置/日志与 `app_webview/` |
-| **设置配置导入导出基线** | `SCHEMA_VERSION = 1`；导入体积上限 `256 KiB`（`262,144` 字节） | `data/settings/SettingsBackupCodec`、`ui/mobile/MobileSettingsBackupController` | 纯 `org.json` 编解码与 SAF 读写，白名单覆盖 11 项纯设置（8 项 `playerUi` + 3 项 `vodMetadata`），超限即中止防 OOM |
+| **设置配置导入导出基线** | `SCHEMA_VERSION = 1`；导入体积上限 `256 KiB`（`262,144` 字节） | `data/settings/SettingsBackupCodec`、`ui/mobile/MobileSettingsBackupController` | 纯 `org.json` 编解码与 SAF 读写，白名单覆盖 14 项纯设置（8 项 `playerUi` + 6 项 `vodMetadata`，含豆瓣代理 3 项），超限即中止防 OOM |
 | **分片淘汰粒度** | `5 MiB`（`5242880` 字节） | `CacheDataSink.DEFAULT_FRAGMENT_SIZE` | `CacheSpan` 最小淘汰粒度；用户清理采用逐 key `removeResource(key)` 并跳过活跃播放 key |
 | **Media3 缓存依赖** | `media3-database` / `media3-datasource`（版本同上表 **AndroidX Media3**） | `app/build.gradle.kts` | 使用 `StandaloneDatabaseProvider` 持久化 `CachedContentIndex` 索引，支持跨进程重启复用 |
 | **缓存区间投影节流** | `2000 ms`（可见性门控，PKG110 645 分片热刷中位数 `0 ms` / P95 `1 ms`） | `ui/vod/VodPlayerActivity`、`media/VodCachedRangeProjector` | 仅在完整控制栏或极简底轨可见时后台投影，隐藏即停；Manifest 引用复用零重复 SHA-256 |
@@ -359,6 +359,27 @@ aliases: ["/docs/develop/parameters"]
 | 会话结果摘要归因 | 无模糊态 | `domain/vod/VodTraceRecorder` | `quality_skip` 后成功出首帧判为 `ok`；阻断终态且无后续成功时输出真实终态错误类别 |
 {#vod-startup-watchdog-param-table .wide}
 
+### 双源元数据与 L2 渐进式加载
+
+> 本表为[双源元数据与 L2 渐进式加载]({{< relref "/docs/develop/data/vod-metadata-dual-source" >}})的当前实现参数；代码常量与阈值变更时同步更新本表。
+
+| 参数项 | 当前设定值 | 归属类 | 作用说明 |
+|---|---|---|---|
+| TMDB 元数据请求超时 | `15000 ms`；超时或网络不可用时额外重试 `1` 次 | `TmdbMetadataClient` | `append_to_response` 聚合查询保持不变；不进行后台定时轮询 |
+| 豆瓣代理传输超时 | 搜索 `2000 ms`；详情 `3000 ms`；`/healthz` `3000 ms`；单页零自动重试 | `ProxyDoubanTransport`、`DoubanMetadataClient` | `/healthz` 独立于熔断器，不写缓存、不计失败计数 |
+| 豆瓣并发闸门 | `Semaphore(permits = 2)` | `DoubanMetadataClient` | 限制进程内同时进行的豆瓣网络请求数；同键请求走单飞 |
+| 元数据缓存分池配额 | 目录池 `64` 条；TMDB 详情池 `128` 条；豆瓣详情池 `128` 条；旧键兼容池 `maxEntries = 128` | `VodMetadataDiskCache` | 文件头 `VODMETA2`，兼容读取 `VODMETA1` 与旧 `meta_*.cache`；每池独立 LRU；禁止落盘 `metadata:merged` |
+| 豆瓣详情外部 maxAge | 钳位 `[1 小时, 30 天]` | `VodMetadataDiskCache` | 由 `DoubanGatewayResult.Success.cacheMaxAgeSec` 传入并按条目保存 |
+| 豆瓣映射索引 | `vod_douban_links.json`，`2000` 条 LRU，`schemaVersion = 1` | `DoubanLinkIndex` | 独立于 `filesDir/vod_metadata/`；缓存清理不删除；记录 `DoubanLinkStatus`、`tmdbFingerprint` 与 `matcherVersion` |
+| 设置配置备份白名单 | `schemaVersion = 1`；14 项（8 项 `playerUi` + 6 项 `vodMetadata`） | `SettingsBackupCodec` | `vodMetadata` 含 `tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`、`douban_proxy_base_url`、`douban_proxy_enabled`、`douban_proxy_token`；两个 Token 同策略处理，只进入用户确认的备份 |
+| 映射 TTL | `MANUAL` 永久；`LINKED` Fresh 30 天 / Stale 90 天；`NOT_FOUND` 新片 48 小时 / 老片 14 天；`AMBIGUOUS` 14 天 | `DoubanLinkIndex` | 新片按上映 90 天内判定；`NOT_FOUND` 与 `AMBIGUOUS` 不保留 Stale |
+| 负缓存写入禁令 | 超时、断网、`401`、`403`、`429`、`5xx`、解析错误、熔断短路与取消均不写 | `DoubanMetadataClient` | 只允许在匹配器明确给出 `NOT_FOUND` / `AMBIGUOUS` 时写入负缓存 |
+| 豆瓣熔断退避 | `OPEN_TRANSIENT` 30 秒 → 2 分钟 → 5 分钟；`OPEN_RATE_LIMITED` 2 分钟 → 10 分钟 → 30 分钟 → 60 分钟；`OPEN_BLOCKED` 15 分钟 → 60 分钟 → 4 小时 → 12 小时 | `DoubanCircuitBreaker` | 阶梯叠加 `0.85..1.15` 抖动；429 与 `Retry-After` 取较大值；`OPEN_RATE_LIMITED` 与 `OPEN_BLOCKED` 持久化 |
+| 熔断触发阈值 | 2 分钟内超时或 `5xx` 达 3 次；单次 `429`；单次 `Blocked`；连续 3 次解析失败 | `DoubanCircuitBreaker` | `NotFound` 与 `InvalidRequest` 不熔断；`AuthError` 锁配置鉴权失败；配置变更立即重置；`HALF_OPEN` 单探针 |
+| L1 本地缓存叠加 | 只读 `DoubanLinkIndex` 与豆瓣详情池；Fresh / Stale 均展示；零网络请求 | `VodCatalogDoubanCacheOverlay` | 仅叠加豆瓣中文标题与独立评分，保留 TMDB 海报、背景图与 TMDB 评分 |
+| L2 性能门槛 | 本地缓存命中 `detail_text_ms` P95 不超过 `150 ms`；携带 L1 摘要进入 L2 不超过 `200 ms` | `VodDetailActivity`、`VodNavPerf` | 阶段二与阶段三回包不得用全屏加载遮挡已展示字段 |
+{#vod-metadata-dual-source-param-table .wide}
+
 ### 播放性能监测与 Debug 工具（仅 Debug 包）
 
 > 本表参数来自[播放性能监测与 Debug 工具设计]({{< relref "/docs/develop/player/playback-perf-debug" >}})的编码落地，仅 Debug 包生效；Release 包桥接恒为 `NONE`、无 HUD、无日志环形缓冲，零调试残留。
@@ -398,7 +419,7 @@ aliases: ["/docs/develop/parameters"]
 | 有效默认页 | 仅偏好为 `vod` 且 `vodEnabled == true` 时为 `vod`，其余为 `live` | `MobileHomePagePolicy` | TMDB 未配置导致 `vodEnabled == false` 时冷启动静默回退直播，不清空或覆盖底层已存偏好 |
 | 初始页优先级 | 显式起始页 Intent > `savedInstanceState` 恢复页 > 有效默认页 | `MobileHomePagePolicy` | 恢复页或显式页指向影视但门禁关闭时同样回退直播；修改设置返回首页不强行切离当前 Tab；旋转与进程恢复保持原 Tab |
 | 首页返回动作 | `SWITCH_TO_LIVE` / `SWITCH_TO_VOD` / `EXIT` | `MobileHomePagePolicy` | 非有效默认首页按返回切回有效默认首页，有效默认首页按返回放行退出应用 |
-| 设置备份白名单（规划中，待设置备份合入后补齐） | 12 项：`playerUi` 9 项 + `vodMetadata` 3 项；`schemaVersion = 1` | `SettingsBackupCodec` | 新增 `default_home_page`；导入缺该键的旧版 11 项备份不报错、不覆盖现有值，`applicableCount` 只统计实际命中的有效键；当前代码仍为 11 项 |
+| 设置备份白名单（默认首页键待补齐） | 当前 14 项：`playerUi` 8 项 + `vodMetadata` 6 项；`schemaVersion = 1` | `SettingsBackupCodec` | 默认首页键仍为待补项；导入缺少新键的旧备份不报错、不覆盖现有值，`applicableCount` 只统计实际命中的有效键；当前代码为 14 项 |
 | 设置页门禁态 | `VodMetadataConfigStore.isConfigured() == false` 时置灰不可点击，副标题「需先配置 TMDB 数据源」 | `MobileSettingsActivity` / `VodMetadataConfigStore` | 保留底层存储值不清空；数据源保存、清除与备份导入完成后由 `summaryRefreshers` 刷新摘要与可用态 |
 {#mobile-home-page-param-table .wide}
 
