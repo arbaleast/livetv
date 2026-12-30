@@ -81,13 +81,36 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 
 `MobileSettingsActivity` 以全屏页面承载手机端设置：根层 `FrameLayout` 提供 `mobile_background` 底色，内部 `NestedScrollView` 允许内容滚动；`MobileSettingsActivity` 在 `applyEdgeToEdgeInsets` 中处理系统栏、挖孔、输入法（IME）与横向边距，并在宽屏按 `mobile_settings_max_width` 限制内容列宽后居中。`mobile_settings_bottom_padding` 保证底部留白。
 
-页面内容由分组标题与 `bg_settings_card` 卡片组成。卡片使用 `mobile_card_background`、`mobile_card_stroke` 与圆角轮廓，`addCard` 开启 `clipToOutline`；行模板 `item_settings_value_row` 与 `item_settings_switch_row` 统一提供图标徽章、最小行高、标题与副标题字阶、内边距与右箭头或开关，具体数值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。入口分组为元数据服务配置，随后是“播放与增强”“外观与交互”“工具与诊断”“应用更新”；每一项复用既有偏好键与业务入口，不展示未实现的假开关。应用更新分组提供“检查更新”值行与“自动检查更新”开关行，后者复用 `auto_check_update_enabled` 键（默认开启），检查更新复用手机升级弹窗与安装回流。
+页面内容由分组标题与 `bg_settings_card` 卡片组成。卡片使用 `mobile_card_background`、`mobile_card_stroke` 与圆角轮廓，`addCard` 开启 `clipToOutline`；行模板 `item_settings_value_row` 与 `item_settings_switch_row` 统一提供图标徽章、最小行高、标题与副标题字阶、内边距与右箭头或开关，具体数值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。入口分组为元数据服务配置，随后是“播放与增强”“外观与交互”“工具与诊断”“应用更新”；每一项复用既有偏好键与业务入口，不展示未实现的假开关。应用更新分组提供“检查更新”值行与“自动检查更新”开关行，后者复用 `auto_check_update_enabled` 键（默认开启）。检查更新行订阅 `AppUpdateCoordinator.state`：后台下载中显示“下载中 XX% · X.X MB/s”，本地缓存或整包就绪时显示“安装包已就绪”；点击优先通过 `AppUpdateFlowController.reconnectIfActive()` 恢复当前升级 BottomSheet，无活跃任务后再发起手动检查。安装回流与弹窗状态见第 3.4 节。
 
 ### 3.4 双端升级弹窗
 
-电视升级弹窗由 `TvUpdateDialog` 加载 `dialog_tv_update.xml`：全屏半透明 Scrim 之上放置固定宽度内容卡，横向保留 Overscan 内边距，正文区可滚动，底部按钮按策略排列。按钮焦点、强更锁与失败复位见第 5 节。卡片、文字与进度条使用 `tv_*` 与 `stage_text_*` 语义资源。
+应用更新弹窗以更新日志内容为主体，标题、版本信息与操作区固定。双端共用 `AppUpdateCoordinator.State`、`AppUpdateChangelogParser` 与 `AppUpdateUiPolicy` 的状态和展示口径，各自持有本端资源与交互；日志分组与解析规则见 [Release Notes 编写与接入]({{< relref "/docs/develop/release-notes" >}})，精确阈值见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。
 
-手机升级弹窗由 `MobileUpdateDialog` 构建系统 `AlertDialog`，自定义视图为 `dialog_mobile_update.xml`。卡底与次按钮使用深炭语义，主文字为纯白，次级文字为浅灰，进度条填充纯白、轨道为暗透色，主按钮采用白底反色样式；宽度、圆角、内边距、滚动区高度与按钮尺寸取 `cb_*` 与 `dimen` token。两套弹窗都不在布局里写十六进制色值或裸 `sp` 字号，下载、安装与取消回调沿用既有业务入口。
+#### 手机端高容积 BottomSheet
+
+- **形态与 Token 隔离**：`MobileUpdateDialog` 使用 Material `BottomSheetDialog`，在透明窗口与透明 `design_bottom_sheet` 之上放置 `bg_mobile_update_dialog` 暗炭色顶部大圆角内容根；弹层形态与外观和 `MobileAppDialogs` 同源。布局沿用 `bg_mobile_update_dialog`、`bg_mobile_update_progress`、`bg_mobile_update_primary_button` 与 `bg_mobile_update_secondary_button` 资源命名，只消费 `cb_*` 与共享字阶，不引用 `tv_*` 或电视策略常量，不写硬编码十六进制色值与裸 `sp`；`Phase4BGuardTest` 约束手机更新布局与资源的 Token 化。
+- **自适应高度**：`AppUpdateUiPolicy.mobileSheetLayout()` 以可用视口高度、顶栏与吸底操作区加两条分隔线和根容器上下安全区组成的固定高度、日志自然高度为输入。常规视口下，默认高度在“固定高度 + 80 dp 日志视口”与“可用视口 74%”之间按内容贴合；当固定区加最小日志视口已高于 74% 时以最小内容高度为准，并钳制在可用高度内。展开高度取可用视口 91% 且不低于默认高度。可用视口为窗口高度减去状态栏或挖孔顶部安全区。`MobileUpdateDialog` 先测量顶栏、吸底区与日志容器，再设置根容器高度；`ScrollView` 仍为 `height=0dp`、`weight=1`，不依赖 `WRAP_CONTENT`。展开与收起使用 220 ms `ValueAnimator`。
+- **三段结构**：固定顶栏展示标题、版本演进胶囊（当前版本 → 新版本）、包体大小与可选的“已下载就绪”标签；中部是结构化更新日志滚动区，底部以轻柔暗角渐隐提示；吸底操作区固定，不随长日志滚动。
+- **溢出与暗角**：默认态日志内容高度超过默认日志视口时显示“展开阅读”，展开态显示“收起”，默认态未溢出时隐藏该按钮。日志内容超过当前视口时才在日志容器底部追加 44 dp 留白；底部渐隐暗角仅在 `canScrollVertically(1)` 为 true 时显示，未溢出或滚到底部时隐藏。
+- **单容器状态机**：吸底操作区在同一容器内原位切换。待下载态显示“立即更新”；本地同版本安装包已校验通过时显示“已下载就绪 / 立即安装”；下载中显示进度条、百分比、已下载与总字节、平滑速率与镜像序号；校验就绪时显示安装提示并拉起安装；失败态按 `FailureKind` 显示可读原因与重试；签名冲突态显示原因、分享、导出与关闭。强更态隐藏忽略版本，并将次按钮设为退出应用。
+- **关闭、返回与后台重连**：弹窗统一 `setCanceledOnTouchOutside(false)` 并关闭拖拽。非强更态下载中点击“后台下载”或按返回键只收起弹窗并给轻提示，不中断协调器内的下载；显式点击“取消下载”才中止。强更态锁定返回与关闭。手机设置页“检查更新”行的实时摘要与点击重连见第 3.3 节。
+- **签名冲突与导出**：签名不一致时在弹窗内原位展示原因；手机端提供经 `FileProvider` 的 `ACTION_SEND` 分享与经 `ACTION_CREATE_DOCUMENT` 的系统保存框导出，授权路径沿用 `res/xml/file_provider_paths.xml` 的 `cache-path="updates/"`，导出文件名由 `AppUpdateUiPolicy.exportFileName()` 归一为 `livetv-<versionName>-release.apk`。不改变 `cacheDir/updates/`，不新增存储权限，`AppCacheManager` 继续硬排除 `updates/`。
+
+#### 电视端 16:9 双栏分屏
+
+- **宿主与比例**：`TvUpdateDialog` 保持全屏半透明 Dialog 宿主、`tv_*` 与 `stage_text_*` 语义隔离和 `TvThemeGuardTest` 守卫。`dialog_tv_update.xml` 的暗卡按屏幕宽高减去 `tv_overscan_horizontal` / `tv_overscan_vertical` 后的可用区域动态计算 16:9 尺寸，内部分为 37% 左栏与 63% 右栏。
+- **左栏与右栏**：左栏承载标题、版本演进、包体积与就绪标签、下载状态与速率、失败或签名冲突说明，以及纵向排列的遥控器操作按钮；右栏为可聚焦滚动的结构化更新日志面板，带焦点描边、滚动条与滚动提示。TV 端不提供安装包分享或导出，签名冲突态只显示“需卸载当前版本后重新安装”。
+- **跨栏焦点**：初始焦点落在左栏主操作按钮。左栏任意可见按钮按右键进入右栏日志滚动区；右栏上下键通过 `smoothScrollBy` 按约 80% 视口高度平滑翻页，左键返回左栏当前可见主入口。`TvUpdateFocusPolicy.verticalNeighbors()` 维护左栏上下邻接，`preferredEntry()` 给出右栏返回目标；状态切换时由 `ensureValidFocus()` 仅在当前焦点失效时校正，避免下载进度刷新把焦点从日志阅读区抢走。
+- **返回与焦点归还**：返回键沿用既有电视契约，非强更态下载中按返回取消下载，强更态锁定返回；弹窗关闭后由 `FocusRestorePolicy` 在宿主存活、抽屉关闭且错误卡不可见时归还浏览页焦点。
+
+#### 状态流、安装前检查与非目标
+
+- **进程级状态流**：`AppUpdateCoordinator.state` 为进程级 `StateFlow`，宿主通过 `AppUpdateFlowController.attach()` / `detach()` 订阅与解绑，`reconnectIfActive()` 用于从设置页或首页重新打开当前下载或就绪弹窗；宿主重建时重新订阅当前状态即可接回；`onHostDestroyed()` 只解除宿主订阅，不取消协调器内的下载任务。
+- **缓存预检与下载状态**：`Available` 携带 `cachedApkFile`，探测复用 `findPendingApk` 与 `isApkValid`；命中的安装包可直接安装。`Downloading` 携带 `speedBytesPerSec`；速率使用 2 s 滑动窗口、500 ms 上报与更新节流和 500 ms 最小跨度。`Failed` 使用 `FailureKind` 区分网络或镜像不可达、包体完整性、存储空间不足与未知错误。
+- **秒停取消**：`cancelDownload()` 设置取消信号并调用 `AppUpdateHttpClient.cancelActiveDownload()`，由客户端活动连接引用执行 `HttpURLConnection.disconnect()`，无需等待读取超时。
+- **签名预检**：拉起系统安装器前，使用 minSdk 28+ 的 `PackageManager.GET_SIGNING_CERTIFICATES` 读取当前应用与待装 APK 的 `signingInfo`；`ApkSignaturePolicy` 对证书 SHA-256 摘要做单签名、多签名与轮换历史比对，任一侧缺失或无法解析时 fail-closed。不一致返回 `AppUpdateInstallResult.SIGNATURE_MISMATCH`，不拉起系统安装器。
+- **非目标**：不引入 WorkManager、前台 Service、通知权限或 Markdown/HTML 解析库，不做 HTTP Range 断点续传，不修改 `update.json` schema 或发版签名字段。
 
 ### 3.5 通用加载层与切台过渡
 
@@ -196,8 +219,10 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 ### 6.1 纯 JVM 单测与静态守卫
 
 - `ChannelCardPaletteTest` 覆盖频道、卫星频道与空分类下的双色渐变映射，断言不存在第二套逐频道色表；`ChannelTitlePolicyTest` 覆盖 `CCTV-2财经`、`CCTV - 13 新闻` 的连字符归一与台号拆分。
-- `TvThemeGuardTest` 断言电视布局不写死色值与字号、旧蓝色控件 token 不回流、主题与控件语义走中性 token、频道砖引用 `paletteFor` 与 `normalizeHyphen`、远程焦点不受引用的手机策略影响。
-- `TvUpdateFocusPolicyTest` 覆盖焦点顺序、强更左边界锁、单按钮自锁与失败复位；`FocusRestorePolicyTest` 覆盖弹窗关闭后的焦点归还条件。
+- `Phase4BGuardTest` 断言手机更新布局与更新资源不写死十六进制色值和裸 `sp`、不借用电视 Token，并约束 BottomSheet 结构、版本与就绪标签、进度详情、滚动暗角与导出分享入口；`TvThemeGuardTest` 断言电视布局不写死色值与字号、旧蓝色控件 token 不回流、主题与控件语义走中性 token、频道砖引用 `paletteFor` 与 `normalizeHyphen`、远程焦点不受引用的手机策略影响，并约束双栏更新布局与焦点链。
+- `TvUpdateFocusPolicyTest` 覆盖左栏纵向邻接、强更边界锁、单按钮自锁、右栏返回首选入口与各状态焦点兜底；`FocusRestorePolicyTest` 覆盖弹窗关闭后的焦点归还条件。
+- `AppUpdateChangelogParserTest` 覆盖整行分组标题、行首符号剥离、空分组丢弃与旧版无分组降级；`AppUpdateSpeedEstimatorTest` 覆盖 2 s 滑动窗口、500 ms 更新节流与最小跨度；`ApkSignaturePolicyTest` 覆盖单签名、多签名、密钥轮换历史与 fail-closed。
+- `AppUpdateUiPolicyTest` 覆盖默认按内容贴合、74% 上限、80 dp 最小日志视口、极窄视口钳制、展开态 91% 与展开按钮显隐；`AppUpdateCoordinatorTest` 覆盖进程级状态流、缓存预检、下载速率、取消连接钩子与失败分类；`AppUpdateFlowControllerTest` 覆盖后台重连、缓存直达安装、签名冲突透传与宿主销毁不断流。
 - `MobileHomeLayoutGuardTest` 覆盖列数、Hero 高度、分类轨切换与布局 token；`MobileSettingsActivityTest` 覆盖设置页注册、`adjustResize`、边到边内边距、卡片轮廓与设置行模板；`MobilePlayerChromePolicyTest` 覆盖抽屉宽度、安全区内边距与更多入口激活点；`MobileLoadingScenePolicyTest` 覆盖加载层场景与档位。
 - `HeroFrameCachePolicyTest` 覆盖安全文件名、LRU 条目与字节裁剪、孤立文件、近黑与单色帧拒收及频道匹配；`HeroFrameVisualPolicyTest` 与 `HeroAmbientBlurPolicyTest` 覆盖暗边裁剪、偏上锚点与氛围图；`HomeAmbientBackdropTest` 覆盖 `BOUNDS` 裁剪、交叉淡入与空帧清理。
 - `PerfReleaseIsolationGuardTest` 断言 debug 浮窗与生产源集隔离，`TvThemeGuardTest` 同时检查共享控制层没有引入手机专属依赖。
@@ -214,9 +239,10 @@ Cinematic Broadcast 把内容色与控件语义分开。首页、目录、播放
 8. 手机悬浮换台抽屉：圆角与微高光在视频上的灰角残留，挖孔与手势屏上的三边外边距、禁用态对比度与手感。
 9. 手机首页宽屏形态：手机频道砖、Hero 高度与标题在宽屏布局下的溢出和分栏层级，以及首页氛围背景在根层、状态栏与底部的裁剪和交叉淡入。
 10. 手机全屏设置页：窄屏、横屏、挖孔屏与 IME 弹出时的边到边内边距、滚动、内容列宽上限、卡片圆角与设置行点击反馈。
-11. 手机升级弹窗：小屏上的宽高、滚动区、按钮布局与可点击性；电视升级弹窗在 Overscan 与焦点移动下的布局。
+11. 手机更新 BottomSheet：短日志按内容贴合、默认上限 74%、展开 91%、80 dp 最小日志视口、展开与收起显隐、底部暗角随滚动、安全区与极窄横屏下的按钮可点击性；电视双栏更新弹窗的 16:9 尺寸、Overscan、37/63 布局与全状态焦点链。
 12. 加载层动态切换：手机设置页与电视设置弹窗切换 `MAID` 与 `HOODIE` 后立即生效、跨重启保留，以及加载中切换、低内存降级、PiP 小窗与 TV 焦点穿透。
 13. Hero 尾帧缓存与隐私：有效帧入缓存、无效近黑帧拒收、退出前后补抓、断网与清缓存后的回退，以及不跨频道借用尾帧。
+14. 手机更新重连与签名冲突：后台下载中切到设置页后点击检查更新行的状态摘要重连、本地缓存免重复下载、签名冲突时的分享与系统保存框导出、强更态锁定返回与关闭。
 
 ## 7. 设置页“缓存管理”双页信息架构与视觉 Token
 

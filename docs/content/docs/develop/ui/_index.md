@@ -37,7 +37,7 @@ LLMS 索引： [llms.txt](/livetv/llms.txt)
 | 选台抽屉 | `ChannelDrawerAdapter`（`NativePlayerHostActivity` 绑定） | `ChannelDrawerAdapter`（`MobilePlayerChromeController` 绑定） | 共用频道行适配逻辑，电视端宽 `280dp`；手机端换台抽屉用悬浮圆角暗玻璃面板与安全区钳制宽度 |
 | 加载 / 切台过渡遮罩 | `UniversalPlayerLoadingOverlay` 内含 `WhaleLoadingView`（共用宿主） | `MobilePlayerLoadingOverlay` 内含 `WhaleLoadingView` | 通用视图内置防抖、双角色风格与视觉渲染；手机过渡遮罩另含 `PixelCopy` + API 31+ `RenderEffect` 尾帧转场 |
 | 错误卡 | `activity_player.xml` 的 `tv_error_card` | `view_mobile_player_chrome.xml` 的 `chrome_error_card` | 双端各自布局与视觉实现，不共用同一布局节点 |
-| 升级弹窗 | `TvUpdateDialog` + `dialog_tv_update.xml` | `MobileUpdateDialog`（系统 `AlertDialog` + `dialog_mobile_update.xml` 自定义视图） | 双端各自实现，视觉资源不共用 |
+| 升级弹窗 | `TvUpdateDialog` + `dialog_tv_update.xml`（16:9 双栏） | `MobileUpdateDialog`（Material `BottomSheetDialog` + `dialog_mobile_update.xml`） | 双端各自实现，视觉资源不共用；更新状态流与日志解析共享 |
 | 设置入口 | `VodMetadataSettingsDialog`（共享轻量弹窗） | `MobileSettingsActivity` 全屏页与 `VodMetadataSettingsDialog` | 加载动图样式经 `PlayerUiPreferences` 双端共用并即时生效；手机全屏页含元数据入口及播放与增强、外观与交互、工具与诊断分组 |
 | 调试性能浮窗 | — | — | 仅 `app/src/debug/java/com/livetv/android/perfbridge/PerfDebugHud.kt`，位于 debug 源集，与生产资源隔离 |
 

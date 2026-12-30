@@ -66,6 +66,30 @@ aliases: ["/docs/develop/parameters"]
 | **发版清单产物** | `update.json` | `.github/workflows/release.yml` | 签名校验后按构建元数据与实际 APK 生成，随 APK 上传 Release |
 {#app-update-threshold-table .wide}
 
+### 应用更新界面与状态契约
+
+> 本表为[视觉基线、焦点体系与浮层共用边界]({{< relref "/docs/develop/ui/design-system" >}})第 3.4 节应用更新契约的当前数值；清单、下载与重试阈值沿用上表。
+
+| 参数 / 规则 | 当前设定值 | 归属类 / 资源 | 作用说明 |
+|---|---|---|---|
+| **手机更新面板默认高度** | 内容自适应；常规视口可用 `74%` 上限；默认日志视口下限 `80 dp` | `ui/shared/update/AppUpdateUiPolicy`、`ui/mobile/MobileUpdateDialog` | 默认高度取固定区（顶栏、吸底操作区、两条分隔线、根容器上下安全区）加日志视口，按内容贴合；固定区加 `80 dp` 已高于 74% 时以最小内容高度为准，极小视口优先保留固定区并钳制在可用高度内 |
+| **手机更新面板最小高度** | 无固定整体 dp 常量；固定区 + `80 dp` 日志视口，并受可用视口钳制 | `ui/shared/update/AppUpdateUiPolicy` | 最小高度由实际顶栏、吸底区与安全区派生，不写死固定整体数值 |
+| **手机更新面板展开高度** | 可用视口 `91%`，且不低于默认高度 | `ui/shared/update/AppUpdateUiPolicy` | 顶栏“展开阅读”切换后的近全屏阅读高度，上限为可用视口 |
+| **手机更新面板展开动画** | `220 ms` | `ui/mobile/MobileUpdateDialog` | `ValueAnimator` 在默认自适应高度与展开高度之间过渡；系统关闭动画时直接落位 |
+| **手机日志溢出留白与暗角** | 溢出时日志容器底部追加 `44 dp`；暗角仅 `canScrollVertically(1)` 为 true 时显示 | `ui/mobile/MobileUpdateDialog`、`res/values/dimens.xml` | 未溢出时留白为 `0 dp` 且展开按钮隐藏；滚到底部时暗角隐藏 |
+| **电视更新卡片与双栏** | 卡片 `16:9`；左栏 `37%`、右栏 `63%` | `ui/tv/TvUpdateDialog`、`res/layout/dialog_tv_update.xml` | 卡片宽高按显示区域扣除 `tv_overscan_horizontal` / `tv_overscan_vertical` 后的可用尺寸取最大 16:9，两栏合计 100% |
+| **电视更新日志翻页步长** | `ScrollView` 高度的 `80%`（`4 / 5`） | `ui/tv/TvUpdateDialog` | 右栏焦点态 DPAD_UP / DPAD_DOWN 调 `smoothScrollBy`，DPAD_LEFT 返回 `preferredEntry()` 选出的左栏按钮 |
+| **下载速率采样与平滑** | 滑动窗口 `2 s`；下载进度回调在百分比变化之外每 `500 ms` 至少上报一次；`speedBytesPerSec` 每 `500 ms` 最多更新一次；最小样本跨度 `500 ms` | `data/update/AppUpdateCoordinator`、`AppUpdateHttpClient`、`AppUpdateSpeedEstimator` | 窗口内新增字节除以对应时间跨度；窗口内无新增字节按 `0` 计；样本跨度不足时沿用上一次有效值 |
+| **取消下载立即中断** | `cancelDownload()` 触发活动 `HttpURLConnection.disconnect()` | `data/update/AppUpdateCoordinator`、`AppUpdateHttpClient` | 通过 `cancelActiveDownload()` 断开当前 APK 连接，不等待 APK 读取超时 |
+| **安装前签名证书比对** | minSdk 28+；`PackageManager.GET_SIGNING_CERTIFICATES`；`getPackageArchiveInfo` 读取待装 APK 的 `signingInfo`；单签名支持密钥轮换历史，多签名要求当前签名集合完全一致，任一侧缺失或摘要非法时不兼容 | `util/ApkInstaller`、`util/ApkSignaturePolicy` | 不一致返回 `AppUpdateInstallResult.SIGNATURE_MISMATCH`，不拉起系统安装器 |
+| **就绪缓存预检** | `Available` 态携带 `cachedApkFile`；命中条件沿用 `isApkValid` 与 `findPendingApk` | `data/update/AppUpdateCoordinator` | 命中直接呈现“已下载就绪 / 立即安装”，无需下载 |
+| **下载失败分类** | `FailureKind`：`NETWORK_OR_MIRROR`、`PACKAGE_INTEGRITY`、`STORAGE`、`UNKNOWN` | `data/update/AppUpdateCoordinator` | 网络或镜像不可达、包体完整性校验失败、存储空间不足、其他 |
+| **后台重连状态源** | 进程级可观察状态流 `StateFlow<State>`，进程内单实例；`AppUpdateFlowController.reconnectIfActive()` 读取当前状态重开弹窗 | `data/update/AppUpdateCoordinator`、`ui/shared/update/AppUpdateFlowController` | 宿主重建或再次进入时订阅当前状态；`onHostDestroyed()` 只解除订阅，不取消下载 |
+| **手机端导出与分享** | `FileProvider` + `ACTION_SEND` 分享、`ACTION_CREATE_DOCUMENT` 保存；`exportFileName()` 生成 `livetv-<versionName>-release.apk`（非法字符替换为 `_`，去除首尾 `.`，空值回落 `unknown`） | `util/ApkInstaller`、`ui/shared/update/AppUpdateUiPolicy`、`ui/mobile/MobileUpdateDialog`、`res/xml/file_provider_paths.xml` | 不改变 `cacheDir/updates/`，不新增存储权限，`AppCacheManager` 继续硬排除 `updates/` |
+| **更新日志分组解析** | 整行 `【...】` 为分组标题，推荐 `【新增】`、`【优化】`、`【修复】`；条目行首 `-`、`•`、`*` 防御性剥离；同名分组按首次出现顺序合并，空分组丢弃；无分组时降级为单一圆点列表 | 纯 Kotlin `AppUpdateChangelogParser` | 零依赖，不引入 Markdown 或 HTML 解析库；解析结果为空时沿用 `update_dialog_changelog_empty` 提示 |
+| **非目标边界** | 不引入 WorkManager、前台 Service、通知权限或 Markdown/HTML 解析库；不做 HTTP Range 断点续传；不修改 `update.json` schema 与 `release.yml` 签名字段 | 应用更新模块 | 控制改动范围 |
+{#app-update-ui-param-table .wide}
+
 ### 央视网页容器（`webplayer/`）与双端交互浮层
 
 | 参数常量 | 当前设定值 | 归属类 | 作用说明 |
@@ -142,8 +166,6 @@ aliases: ["/docs/develop/parameters"]
 | 加载动图样式偏好 | `loading_character_style`：`maid`（默认）/ `hoodie` | `ui/shared/PlayerUiPreferences`、`ui/mobile/MobileSettingsActivity`、`ui/vod/VodMetadataSettingsDialog` | 持久化于 `livetv_mobile_ui`；手机全屏设置页「外观与交互」与双端设置弹窗点击即写入并即时生效 |
 | 手机全屏设置页 | `mobile_settings_max_width` 600 dp；`mobile_settings_bottom_padding` 24 dp；`mobile_home_grid_content_edge` 16 dp；`mobile_home_top_header_breathing` 8 dp | `res/values/dimens.xml`、`ui/mobile/MobileSettingsActivity` | 内容列宽上限、底部留白；系统栏、挖孔与 IME 变化时重算内边距 |
 | 手机设置卡片与行 | 卡片圆角 `18 dp`、描边 `1 dp`；行最小高度 `72 dp`；图标徽章 `36 dp`；标题 `15 sp` / 副标题 `12 sp` | `res/drawable/bg_settings_card.xml`、`res/layout/item_settings_value_row.xml` | 分组卡片与通用设置行，`clipToOutline` 只在卡片根启用 |
-| 手机升级弹窗 | 宽取 `cb_drawer_panel_portrait_max_width`（`288 dp`）；卡圆角 `20 dp`；内边距 `14 dp`；变更日志高 `140 dp`；按钮高 `40 dp` / 最小宽 `96 dp` | `res/layout/dialog_mobile_update.xml`、`ui/mobile/MobileUpdateDialog` | 系统 `AlertDialog` 的自定义卡、滚动变更日志与顺序按钮 |
-| 电视升级弹窗 | 卡宽 `520 dp`；左右 `48 dp` Overscan 内边距；卡内边距 `24 dp`、底 `22 dp`；变更日志高 `120 dp`；按钮高 `48 dp` / 最小宽 `132 dp`；按钮间距 `14 dp` / `20 dp` | `res/layout/dialog_tv_update.xml`、`ui/tv/TvUpdateDialog` | TV 全屏弹窗卡，遵守 Overscan 与 D-Pad 焦点顺序 |
 | 手机首页频道网格 | `gridSpanCount`：可用宽 `< 360 dp` 为 `1` 列，其余 `(width / 190).coerceIn(2, 5)`；`homeGridSpanCount` / `homeGridSpacingDp`：宽 `≥ 600 dp` 为 `4` 列 / `12 dp`，否则 `2` 列 / `10 dp` | `ui/mobile/MobileChannelList` | 单卡下限 `190 dp`；列数、分类导航形态与间距 |
 | 手机 Hero 高度 | `homeHeroHeightDp`：宽屏按屏高 `38%` 钳制 `[144, 240] dp`，非宽屏按 `42%` 钳制 `[176, 480] dp`；无效高度回退 `320 dp`（宽屏 `148 dp`） | `ui/mobile/MobileChannelList` | Hero 高度随屏高变化，方向不写死像素 |
 | `HeroFrameCachePolicy` 缓存阈值 | `MAX_ENTRIES=30`、`MAX_CACHE_BYTES=2 MB`、`MAX_FRAME_EDGE_PX=640`、`JPEG_QUALITY=75`、`BASELINE_CAPTURE_DELAY_MS=2500 ms`、`CAPTURE_THROTTLE_MS=1000 ms` | `util/HeroFrameCachePolicy` | 稳定首帧基准延迟、节流、长边与质量、内存条数与磁盘 LRU 裁剪 |
