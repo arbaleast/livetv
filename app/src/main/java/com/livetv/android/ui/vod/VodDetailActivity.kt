@@ -8,14 +8,14 @@ import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.Window
-
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
-
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.google.android.material.transition.platform.MaterialContainerTransform
 import com.livetv.android.R
 import com.livetv.android.data.vod.VodDiscoveryResult
@@ -103,7 +103,8 @@ class VodDetailActivity : AppCompatActivity() {
         val spanCount = resolveEpisodeSpanCount()
         binding.vodEpisodeRecycler.layoutManager = GridLayoutManager(this, spanCount)
         binding.vodEpisodeRecycler.adapter = episodeAdapter
-
+        (binding.vodEpisodeRecycler.itemAnimator as? SimpleItemAnimator)
+            ?.supportsChangeAnimations = false
         binding.vodEpisodeRecycler.addItemDecoration(
             VodGridSpacingDecoration(
                 spanCount = spanCount,
@@ -337,7 +338,7 @@ class VodDetailActivity : AppCompatActivity() {
             val canonicalTitle = detail.title
                 .ifBlank { summary?.title.orEmpty() }
                 .ifBlank { work.title }
-            binding.vodDetailTitle.text = canonicalTitle
+            setTextIfChanged(binding.vodDetailTitle, canonicalTitle)
             val canonicalPoster = detail.posterUrl
                 .ifBlank { summary?.posterUrl.orEmpty() }
                 .ifBlank { work.posterUrl }
@@ -345,7 +346,7 @@ class VodDetailActivity : AppCompatActivity() {
             VodHostWiring.catalogCoordinator.overrideWorkPoster(work.siteKey, work.workId, detail.posterUrl)
         } else {
             val canonicalTitle = summary?.title?.ifBlank { work.title } ?: work.title
-            binding.vodDetailTitle.text = canonicalTitle
+            setTextIfChanged(binding.vodDetailTitle, canonicalTitle)
             val canonicalPoster = summary?.posterUrl?.ifBlank { work.posterUrl } ?: work.posterUrl
             bindPoster(work.siteKey, canonicalPoster)
         }
@@ -356,8 +357,12 @@ class VodDetailActivity : AppCompatActivity() {
         }
 
         val synopsis = detail?.synopsis.orEmpty()
-        binding.vodDetailSynopsisCard.visibility = if (synopsis.isBlank()) View.GONE else View.VISIBLE
-        binding.vodDetailSynopsis.text = synopsis
+        val synopsisVisible = synopsis.isNotBlank()
+        val synopsisCard = binding.vodDetailSynopsisCard
+        if ((synopsisCard.visibility == View.VISIBLE) != synopsisVisible) {
+            synopsisCard.visibility = if (synopsisVisible) View.VISIBLE else View.GONE
+        }
+        setTextIfChanged(binding.vodDetailSynopsis, synopsis)
 
         val sourcesView = VodDetailUiReducer.sourcesView(detail, state.activeSeasonNumber)
         val episodes = sourcesView.episodes
@@ -419,6 +424,9 @@ class VodDetailActivity : AppCompatActivity() {
         }
     }
 
+    private fun setTextIfChanged(view: TextView, value: String) {
+        if (shouldApplyText(view.text, value)) view.text = value
+    }
 
     private fun buildDisplayMetaTags(
         detail: VodWorkDetail?,
@@ -769,3 +777,7 @@ internal fun shouldReleaseDetailToken(
     isChangingConfigurations: Boolean,
     token: Long,
 ): Boolean = isFinishing && !isChangingConfigurations && token > 0L
+
+/** L2 阶段回包不得对相同文本重复触发 TextView.setText 与布局。 */
+internal fun shouldApplyText(current: CharSequence?, next: String): Boolean =
+    current?.toString() != next

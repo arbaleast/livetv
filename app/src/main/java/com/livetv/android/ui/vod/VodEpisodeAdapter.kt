@@ -35,14 +35,15 @@ class VodEpisodeAdapter(
 
     fun setSelected(ref: VodEpisodeRef?) {
         val previous = selectedRef
+        if (previous == ref) return
         selectedRef = ref
-        if (previous != null && previous != ref) {
+        if (previous != null) {
             val prevIdx = indexOfRef(previous)
-            if (prevIdx != RecyclerView.NO_POSITION) notifyItemChanged(prevIdx)
+            if (prevIdx in 0 until itemCount) notifyItemChanged(prevIdx)
         }
         if (ref != null) {
             val idx = indexOfRef(ref)
-            if (idx != RecyclerView.NO_POSITION) notifyItemChanged(idx)
+            if (idx in 0 until itemCount) notifyItemChanged(idx)
         }
     }
 

@@ -68,14 +68,36 @@ class VodMetadataDiskCacheTest {
             assertTrue(cache.put("tmdb:discover:tv:1", """{"id":1}"""))
             now += 1_000L
             assertTrue(cache.put("tmdb:discover:tv:2", """{"id":2}"""))
-            now += 1_000L
-            assertNotNull("读取会刷新 LRU 访问时间", cache.getEntry("tmdb:discover:tv:1"))
+            now += VodMetadataDiskCache.DEFAULT_LRU_TOUCH_THRESHOLD_MS
+            assertNotNull("超过 24h 阈值的读取会刷新 LRU 访问时间", cache.getEntry("tmdb:discover:tv:1"))
             now += 1_000L
             assertTrue(cache.put("tmdb:discover:tv:3", """{"id":3}"""))
 
             assertNotNull(cache.getEntry("tmdb:discover:tv:1"))
             assertNull("最久未访问的 tv:2 应被淘汰", cache.getEntry("tmdb:discover:tv:2"))
             assertNotNull(cache.getEntry("tmdb:discover:tv:3"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `reads do not rewrite mtime before threshold but refresh after it`() {
+        val dir = tempDir("vod-pool-touch-threshold")
+        try {
+            var now = 1_000L
+            val cache = VodMetadataDiskCache(dir = dir, clockMs = { now })
+            assertTrue(cache.put("tmdb:discover:tv:1", """{"id":1}"""))
+            val file = dir.listFiles()!!.single { it.name.startsWith("catalog_") }
+            val writtenAt = file.lastModified()
+
+            now += 23L * 60L * 60L * 1000L
+            assertNotNull(cache.getEntry("tmdb:discover:tv:1"))
+            assertEquals("24h 阈值内读取不得写回 mtime", writtenAt, file.lastModified())
+
+            now += 2L * 60L * 60L * 1000L
+            assertNotNull(cache.getEntry("tmdb:discover:tv:1"))
+            assertEquals("超过 24h 阈值后读取刷新 mtime", now, file.lastModified())
         } finally {
             dir.deleteRecursively()
         }

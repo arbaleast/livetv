@@ -4,6 +4,7 @@ import java.io.File
 import java.nio.file.Files
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.concurrent.Executor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -62,6 +63,7 @@ class DoubanLinkIndexTest {
             assertTrue(index.recordLinked("tv:100", "123456", "P1", "fp-1", 1))
             assertTrue(index.recordNotFound("tv:101", "fp-1", 1, "2026-05-01"))
             assertTrue(index.recordManual("movie:5", "998877", "fp-2", 1))
+            assertTrue("测试前显式落盘", index.flush())
 
             val reloaded = DoubanLinkIndex(file, clockMs = { now })
             val linked = reloaded.lookup("tv:100", "fp-1", 1)
@@ -87,6 +89,154 @@ class DoubanLinkIndexTest {
             assertEquals("998877", manualEntry?.doubanId)
             assertNull(manualEntry?.freshUntilMs)
             assertNull(manualEntry?.staleUntilMs)
+        } finally {
+            file.parentFile?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `writes are coalesced asynchronously and flush persists current snapshot`() {
+        val file = tempFile("douban-async")
+        try {
+            val executor = ManualExecutor()
+            val index = DoubanLinkIndex(
+                file,
+                clockMs = { startMs },
+                debounceMs = 0L,
+                persistExecutor = executor,
+            )
+            assertTrue(index.recordLinked("tv:1", "d-1", "P1", "fp", 1))
+            assertTrue(index.recordLinked("tv:2", "d-2", "P1", "fp", 1))
+
+            assertFalse("落盘必须异步，不能在调用线程同步写文件", file.exists())
+            assertEquals("同一窗口多次修改必须合并为一个队列任务", 1, executor.pendingCount)
+            assertEquals(2, index.size())
+
+            assertTrue("flush 不依赖异步队列也能写入当前快照", index.flush())
+            assertTrue(file.isFile)
+            executor.runAll()
+
+            val reloaded = DoubanLinkIndex(file, clockMs = { startMs })
+            assertNotNull(reloaded.lookup("tv:1", "fp", 1))
+            assertNotNull(reloaded.lookup("tv:2", "fp", 1))
+        } finally {
+            file.parentFile?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `lookup hits schedule no persistence but expired negative eviction does`() {
+        val file = tempFile("douban-lookup-write")
+        try {
+            var now = startMs
+            val executor = ManualExecutor()
+            val index = DoubanLinkIndex(
+                file,
+                clockMs = { now },
+                debounceMs = 0L,
+                persistExecutor = executor,
+            )
+            assertTrue(index.recordNotFound("tv:1", "fp", 1, "2026-05-01"))
+            executor.runAll()
+            assertEquals(0, executor.pendingCount)
+
+            assertNotNull("有效负缓存命中只读内存，不排队写文件", index.lookup("tv:1", "fp", 1))
+            assertEquals(0, executor.pendingCount)
+
+            now += 49L * DoubanLinkIndex.HOUR_MS
+            assertNull("过期负缓存应被淘汰", index.lookup("tv:1", "fp", 1))
+            assertEquals("淘汰才触发一次异步落盘", 1, executor.pendingCount)
+            executor.runAll()
+        } finally {
+            file.parentFile?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `default debounce merges bursts without sleeping and flush persists immediately`() {
+        val file = tempFile("douban-debounce")
+        try {
+            assertTrue(DoubanLinkIndex.DEFAULT_PERSIST_DEBOUNCE_MS in 500L..1000L)
+            val executor = ManualExecutor()
+            val index = DoubanLinkIndex(
+                file,
+                clockMs = { startMs },
+                debounceMs = 60_000L,
+                persistExecutor = executor,
+            )
+            assertTrue(index.recordLinked("tv:1", "d-1", "P1", "fp", 1))
+            assertTrue(index.recordLinked("tv:2", "d-2", "P1", "fp", 1))
+
+            assertFalse("防抖窗口内不得同步写盘", file.exists())
+            assertEquals("防抖窗口内不得提交执行器", 0, executor.pendingCount)
+            assertTrue("flush 必须绕过窗口立即落盘", index.flush())
+            assertTrue(file.isFile)
+            executor.runAll()
+
+            val reloaded = DoubanLinkIndex(file, clockMs = { startMs })
+            assertNotNull(reloaded.lookup("tv:1", "fp", 1))
+            assertNotNull(reloaded.lookup("tv:2", "fp", 1))
+        } finally {
+            file.parentFile?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `manual overrides and clear persist synchronously`() {
+        val file = tempFile("douban-strong")
+        try {
+            val executor = ManualExecutor()
+            val index = DoubanLinkIndex(
+                file,
+                clockMs = { startMs },
+                debounceMs = 60_000L,
+                persistExecutor = executor,
+            )
+            assertTrue(index.recordManual("tv:1", "d-1", "fp", 1))
+            assertTrue("人工覆盖必须立即落盘", file.isFile)
+            assertEquals("同步落盘不得依赖异步队列", 0, executor.pendingCount)
+            assertNotNull(
+                "新实例必须立即读到人工覆盖",
+                DoubanLinkIndex(file, clockMs = { startMs }).lookup("tv:1", "changed", 99),
+            )
+
+            assertTrue(index.clear())
+            assertEquals("clear 后磁盘必须立即为空", 0, DoubanLinkIndex(file, clockMs = { startMs }).size())
+        } finally {
+            file.parentFile?.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `stale snapshot cannot overwrite newer persisted version`() {
+        val file = tempFile("douban-version")
+        try {
+            val index = DoubanLinkIndex(file, clockMs = { startMs }, debounceMs = 60_000L)
+            val newer = listOf(
+                DoubanLinkEntry(
+                    workKey = "tv:1",
+                    status = DoubanLinkStatus.LINKED,
+                    doubanId = "new",
+                    matchLevel = "P1",
+                    tmdbFingerprint = "fp",
+                    matcherVersion = 1,
+                    updatedAtMs = startMs,
+                    freshUntilMs = startMs + DoubanLinkIndex.LINK_FRESH_MS,
+                    staleUntilMs = startMs + DoubanLinkIndex.LINK_STALE_MS,
+                ),
+            )
+            val older = listOf(newer.single().copy(doubanId = "old"))
+            val write = DoubanLinkIndex::class.java.getDeclaredMethod(
+                "writeSnapshot",
+                Long::class.javaPrimitiveType,
+                List::class.java,
+            ).apply { isAccessible = true }
+
+            assertTrue(write.invoke(index, 2L, newer) as Boolean)
+            assertTrue(write.invoke(index, 1L, older) as Boolean)
+
+            val reloaded = DoubanLinkIndex(file, clockMs = { startMs })
+            assertEquals("new", reloaded.lookup("tv:1", "fp", 1)?.doubanId)
         } finally {
             file.parentFile?.deleteRecursively()
         }
@@ -189,6 +339,21 @@ class DoubanLinkIndexTest {
             assertEquals(1, index.size())
         } finally {
             file.parentFile?.deleteRecursively()
+        }
+    }
+
+    private class ManualExecutor : Executor {
+        private val tasks = ArrayDeque<Runnable>()
+        val pendingCount: Int get() = tasks.size
+
+        override fun execute(command: Runnable) {
+            tasks.addLast(command)
+        }
+
+        fun runAll() {
+            while (tasks.isNotEmpty()) {
+                tasks.removeFirst().run()
+            }
         }
     }
 }

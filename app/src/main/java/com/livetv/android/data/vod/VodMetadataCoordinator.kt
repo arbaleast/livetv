@@ -1053,10 +1053,12 @@ class VodMetadataCoordinator(
 
     private fun buildDetail(run: RunState): VodWorkDetail? {
         val merged = mergeSlots(run.slots)
+        val isMovie = run.request.mediaType.equals("movie", ignoreCase = true)
         return when {
-            run.tmdbDetail != null -> run.tmdbDetail!!.toWorkDetail(merged, run.seed)
+            run.tmdbDetail != null -> run.tmdbDetail!!.toWorkDetail(merged, run.seed, isMovie)
             run.memoryDetail != null -> run.memoryDetail.withMergedMetadata(merged)
-            run.slots.tmdb != null || run.slots.douban != null -> run.seed.toWorkDetail(merged)
+            run.slots.tmdb != null || run.slots.douban != null ->
+                run.seed.toWorkDetail(merged, isMovie)
             else -> null
         }
     }
@@ -1198,6 +1200,7 @@ class VodMetadataCoordinator(
     private fun VodDiscoveryDetail.toWorkDetail(
         merged: VodMetadata?,
         seed: VodWorkSummary,
+        isMovie: Boolean,
     ): VodWorkDetail {
         val meta = merged ?: metadata
         val year = meta.releaseDate?.take(4)?.toIntOrNull() ?: seed.year
@@ -1205,10 +1208,10 @@ class VodMetadataCoordinator(
         val tmdbRating = meta.tmdbRating ?: seed.tmdbRating
         val doubanRating = meta.doubanRating ?: seed.doubanRating
         val tags = tagList(year, region, tmdbRating, doubanRating)
-        val resolvedSeasons = if (seasons.isNotEmpty()) {
-            seasons
-        } else {
-            listOf(fallbackSeason(seed))
+        val resolvedSeasons = when {
+            seasons.isNotEmpty() -> seasons
+            isMovie -> listOf(fallbackSeason(seed))
+            else -> emptyList()
         }
         return VodWorkDetail(
             siteKey = seed.siteKey,
@@ -1228,7 +1231,10 @@ class VodMetadataCoordinator(
         )
     }
 
-    private fun VodWorkSummary.toWorkDetail(merged: VodMetadata?): VodWorkDetail {
+    private fun VodWorkSummary.toWorkDetail(
+        merged: VodMetadata?,
+        isMovie: Boolean,
+    ): VodWorkDetail {
         val year = merged?.releaseDate?.take(4)?.toIntOrNull() ?: year
         val region = merged?.region?.takeIf { it.isNotBlank() } ?: area
         val tmdbRating = merged?.tmdbRating ?: tmdbRating
@@ -1242,7 +1248,7 @@ class VodMetadataCoordinator(
             title = resolvedTitle,
             posterUrl = merged?.posterUrl?.takeIf { it.isNotBlank() } ?: posterUrl,
             synopsis = merged?.synopsis.orEmpty(),
-            seasons = listOf(fallbackSeason(this)),
+            seasons = if (isMovie) listOf(fallbackSeason(this)) else emptyList(),
             metaTags = tagList(year, region, tmdbRating, doubanRating),
             year = year,
             area = region,

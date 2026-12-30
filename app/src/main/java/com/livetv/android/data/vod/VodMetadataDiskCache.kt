@@ -40,35 +40,53 @@ class VodMetadataDiskCache(
     private val maxRetentionMs: Long = DEFAULT_MAX_RETENTION_MS,
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
     private val clockMs: () -> Long = System::currentTimeMillis,
+    /**
+     * 读取命中后的 LRU 时间戳刷新阈值：仅在距上次修改超过该阈值时写回 mtime，
+     * 保留 LRU 语义同时避免高频读放大为高频写 IO。0 表示每次读取都刷新。
+     */
+    private val lruTouchThresholdMs: Long = DEFAULT_LRU_TOUCH_THRESHOLD_MS,
     private val catalogMaxEntries: Int = CATALOG_MAX_ENTRIES,
     private val tmdbDetailMaxEntries: Int = TMDB_DETAIL_MAX_ENTRIES,
     private val doubanDetailMaxEntries: Int = DOUBAN_DETAIL_MAX_ENTRIES,
-    /** 可选失效通知：参数为被覆写/移除的 doubanId；null 表示清空整个 overlay LRU。 */
+    /**
+     * 可选失效通知：参数为被覆写/移除的 doubanId；null 表示清空整个 overlay LRU
+     * （clear 或 DOUBAN_DETAIL trim 驱逐时无法从哈希文件名反查 id，采取全清）。
+     */
     private val onDoubanDetailInvalidated: ((String?) -> Unit)? = null,
 ) {
     init {
         require(ttlMs > 0L) { "ttlMs must be positive" }
         require(maxRetentionMs >= ttlMs) { "maxRetentionMs must be >= ttlMs" }
         require(maxEntries > 0) { "maxEntries must be positive" }
+        require(lruTouchThresholdMs >= 0L) { "lruTouchThresholdMs must be non-negative" }
         require(catalogMaxEntries > 0) { "catalogMaxEntries must be positive" }
         require(tmdbDetailMaxEntries > 0) { "tmdbDetailMaxEntries must be positive" }
         require(doubanDetailMaxEntries > 0) { "doubanDetailMaxEntries must be positive" }
     }
 
-    private val lock = Any()
+    /** 每个命名空间独立锁；不同池的 IO 可并行，且禁止在持有一个池锁时获取另一个池锁。 */
+    private val poolLocks: Map<VodMetadataCachePool, Any> =
+        VodMetadataCachePool.values().associateWith { Any() }
 
-    /** 本进程写入的 DOUBAN_DETAIL 文件名 -> doubanId，供 trim 精确失效。 */
+    /** 仅记录本进程写入过的 DOUBAN_DETAIL 文件名 -> doubanId，由 DOUBAN_DETAIL 池锁保护。 */
     private val doubanIdByFileName = HashMap<String, String>()
+
+    private fun lockFor(pool: VodMetadataCachePool): Any = poolLocks.getValue(pool)
 
     fun put(cacheKey: String, payload: String, maxAgeSec: Long? = null): Boolean {
         if (cacheKey.isBlank() || payload.isBlank()) return false
         if (containsForbiddenSecret(cacheKey) || containsForbiddenSecret(payload)) return false
+        val pool = poolOf(cacheKey)
+        val target = fileFor(pool, cacheKey)
+        val tmp = File(dir, "${target.name}.tmp${System.nanoTime()}")
+        val doubanId = if (pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+            cacheKey.removePrefix(DOUBAN_DETAIL_PREFIX)
+        } else {
+            null
+        }
         var written = false
-        val invalidated: List<String?> = synchronized(lock) {
+        val invalidated: List<String?> = synchronized(lockFor(pool)) {
             if (!dir.isDirectory && !dir.mkdirs()) return false
-            val pool = poolOf(cacheKey)
-            val target = fileFor(pool, cacheKey)
-            val tmp = File(dir, "${target.name}.tmp${System.nanoTime()}")
             val now = clockMs()
             val maxAgeMs = resolveMaxAgeMs(maxAgeSec)
             val content = "$HEADER_V2\n$now\n$maxAgeMs\n$payload"
@@ -79,13 +97,10 @@ class VodMetadataDiskCache(
                     written = true
                     target.setLastModified(now)
                     legacyFileFor(cacheKey).takeIf { it.isFile }?.delete()
-                    val doubanId = if (pool == VodMetadataCachePool.DOUBAN_DETAIL) {
-                        cacheKey.removePrefix(DOUBAN_DETAIL_PREFIX)
-                    } else {
-                        null
+                    if (pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+                        doubanIdByFileName[target.name] = doubanId.orEmpty()
                     }
-                    if (doubanId != null) doubanIdByFileName[target.name] = doubanId
-                    val trimmed = trimLocked(pool)
+                    val trimmed = trimPoolLocked(pool)
                     if (pool == VodMetadataCachePool.DOUBAN_DETAIL) trimmed + doubanId else trimmed
                 } else {
                     tmp.delete()
@@ -96,7 +111,7 @@ class VodMetadataDiskCache(
                 emptyList()
             }
         }
-        // 失效通知在释放全局锁后触发，避免回调重入缓存。
+        // 失效通知必须在释放池锁后触发，避免回调重新进入缓存/overlay 导致跨池嵌套。
         val callback = onDoubanDetailInvalidated
         if (callback != null && invalidated.isNotEmpty()) {
             invalidated.forEach { callback(it) }
@@ -110,40 +125,44 @@ class VodMetadataDiskCache(
     fun getEntry(
         cacheKey: String,
         freshTtlMs: Long? = null,
-    ): VodMetadataCacheEntry? = synchronized(lock) {
+    ): VodMetadataCacheEntry? {
         if (cacheKey.isBlank()) return null
         val pool = poolOf(cacheKey)
-        val now = clockMs()
-        val effectiveFreshTtl = freshTtlMs ?: defaultFreshTtlFor(pool)
-        val target = fileFor(pool, cacheKey)
-        val fromTarget = target.isFile
-        val file = if (fromTarget) target else legacyFileFor(cacheKey)
-        if (!file.isFile) return null
-        val entry = readEntry(file, now, effectiveFreshTtl)
-        if (entry == null) {
-            file.delete()
-            return null
+        return synchronized(lockFor(pool)) {
+            val now = clockMs()
+            val effectiveFreshTtl = freshTtlMs ?: defaultFreshTtlFor(pool)
+            val target = fileFor(pool, cacheKey)
+            val fromTarget = target.isFile
+            val file = if (fromTarget) target else legacyFileFor(cacheKey)
+            if (!file.isFile) return@synchronized null
+            val entry = readEntry(file, now, effectiveFreshTtl)
+            if (entry == null) {
+                file.delete()
+                return@synchronized null
+            }
+            // 超阈值刷新：保留访问顺序语义，但 24h 内不把每次命中放大为一次 mtime 写。
+            if (now - file.lastModified() >= lruTouchThresholdMs) {
+                file.setLastModified(now)
+            }
+            entry
         }
-        file.setLastModified(now)
-        entry
     }
 
     /** 兼容严格 TTL 读取：仅返回未过 [ttlMs] 的 fresh 载荷；过期条目同步清理。 */
-    fun get(cacheKey: String): String? = synchronized(lock) {
+    fun get(cacheKey: String): String? {
         val entry = getEntry(cacheKey, freshTtlMs = ttlMs) ?: return null
         if (entry.freshness != VodMetadataCacheFreshness.FRESH) {
             remove(cacheKey)
             return null
         }
-        entry.payload
+        return entry.payload
     }
 
     fun hasFresh(cacheKey: String): Boolean =
         getEntry(cacheKey)?.freshness == VodMetadataCacheFreshness.FRESH
 
-    fun hasAnyCache(): Boolean = synchronized(lock) {
+    fun hasAnyCache(): Boolean =
         dir.listFiles()?.any { it.isFile && it.name.endsWith(".cache") } == true
-    }
 
     fun remove(cacheKey: String) {
         if (cacheKey.isBlank()) return
@@ -153,7 +172,7 @@ class VodMetadataDiskCache(
         } else {
             null
         }
-        synchronized(lock) {
+        synchronized(lockFor(pool)) {
             val target = fileFor(pool, cacheKey)
             target.delete()
             doubanIdByFileName.remove(target.name)
@@ -165,9 +184,14 @@ class VodMetadataDiskCache(
     }
 
     fun clear() {
-        synchronized(lock) {
-            dir.listFiles()?.forEach { it.deleteRecursively() }
-            doubanIdByFileName.clear()
+        // 逐池加锁清理，绝不嵌套持有多个池锁；每一池只处理自己的文件前缀。
+        VodMetadataCachePool.values().forEach { pool ->
+            synchronized(lockFor(pool)) {
+                filesForPoolLocked(pool).forEach { it.deleteRecursively() }
+                if (pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+                    doubanIdByFileName.clear()
+                }
+            }
         }
         onDoubanDetailInvalidated?.invoke(null)
     }
@@ -272,28 +296,39 @@ class VodMetadataDiskCache(
             .joinToString("") { "%02x".format(it) }
             .take(32)
 
-    private fun trimLocked(pool: VodMetadataCachePool): List<String?> {
-        val prefix = when (pool) {
-            VodMetadataCachePool.CATALOG -> "catalog_"
-            VodMetadataCachePool.TMDB_DETAIL -> "tmdb_detail_"
-            VodMetadataCachePool.DOUBAN_DETAIL -> "douban_detail_"
-            VodMetadataCachePool.LEGACY -> "legacy_"
-        }
+    private fun poolPrefixes(pool: VodMetadataCachePool): List<String> = when (pool) {
+        VodMetadataCachePool.CATALOG -> listOf("catalog_")
+        VodMetadataCachePool.TMDB_DETAIL -> listOf("tmdb_detail_")
+        VodMetadataCachePool.DOUBAN_DETAIL -> listOf("douban_detail_")
+        VodMetadataCachePool.LEGACY -> listOf("legacy_", "meta_")
+    }
+
+    /** 当前池的普通缓存文件（不含其余池），调用方必须持有对应池锁。 */
+    private fun filesForPoolLocked(pool: VodMetadataCachePool): List<File> {
+        val prefixes = poolPrefixes(pool)
+        return dir.listFiles()
+            ?.filter { file ->
+                prefixes.any { prefix -> file.name.startsWith(prefix) }
+            }
+            .orEmpty()
+    }
+
+    private fun trimPoolLocked(pool: VodMetadataCachePool): List<String?> {
         val cap = when (pool) {
             VodMetadataCachePool.CATALOG -> catalogMaxEntries
             VodMetadataCachePool.TMDB_DETAIL -> tmdbDetailMaxEntries
             VodMetadataCachePool.DOUBAN_DETAIL -> doubanDetailMaxEntries
             VodMetadataCachePool.LEGACY -> maxEntries
         }
-        val files = dir.listFiles()
-            ?.filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".cache") }
-            ?: return emptyList()
+        val files = filesForPoolLocked(pool)
+            .filter { it.isFile && it.name.endsWith(".cache") }
         if (files.size <= cap) return emptyList()
         val removed = mutableListOf<String?>()
         files.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
             .take(files.size - cap)
             .forEach { file ->
                 if (file.delete() && pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+                    // 已知 id 精准移除；跨进程遗留文件无法反查时返回 null 由调用方全清。
                     removed.add(doubanIdByFileName.remove(file.name))
                 }
             }
@@ -318,6 +353,9 @@ class VodMetadataDiskCache(
 
         /** 旧版扁平原语键池上限；保留原构造参数兼容既有调用方。 */
         const val DEFAULT_MAX_ENTRIES: Int = 128
+
+        /** 读取命中后仅在超过该阈值时刷新 mtime，避免把每次读取放大为写 IO。 */
+        const val DEFAULT_LRU_TOUCH_THRESHOLD_MS: Long = 24L * 60L * 60L * 1000L
 
         const val CATALOG_MAX_ENTRIES: Int = 64
         const val TMDB_DETAIL_MAX_ENTRIES: Int = 128

@@ -46,10 +46,10 @@ class VodContinueHeroAdapter(
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int, payloads: MutableList<Any>) {
-        if (payloads.contains(PAYLOAD_PROGRESS)) {
-            holder.bindProgress(getItem(position))
-        } else {
-            holder.bind(getItem(position))
+        when {
+            payloads.contains(PAYLOAD_PROGRESS) -> holder.bindProgress(getItem(position))
+            payloads.contains(PAYLOAD_CONTENT) -> holder.bindContent(getItem(position))
+            else -> holder.bind(getItem(position))
         }
     }
 
@@ -83,7 +83,12 @@ class VodContinueHeroAdapter(
 
         private var visibleRatio: Float = 0f
         private var boundKey: String? = null
-        private var bindGeneration: Long = 0L
+        private var boundSiteKey: String? = null
+        private var boundBackdropUrl: String? = null
+        private var boundPosterUrl: String? = null
+        private var boundLogoUrl: String? = null
+        private var artworkGeneration: Long = 0L
+        private var logoGeneration: Long = 0L
 
         init {
             card.setOnClickListener {
@@ -113,38 +118,80 @@ class VodContinueHeroAdapter(
         }
 
         fun bind(item: VodContinueWatchingItem) {
-            bindGeneration += 1L
-            val generation = bindGeneration
             val entry = item.entry
-            boundKey = entry.workKey
-            visibleRatio = 0f
-            applyMaskState(RectF())
+            val workKey = entry.workKey
+            val siteKey = entry.originSiteKey ?: "tmdb"
+            val sameWork = boundKey == workKey
+            val sameArtwork = sameWork &&
+                boundSiteKey == siteKey &&
+                boundBackdropUrl == entry.backdropUrl &&
+                boundPosterUrl == entry.posterUrl
+            val sameLogo = sameWork &&
+                boundSiteKey == siteKey &&
+                boundLogoUrl == entry.titleLogoUrl
 
-            val backdropUrl = entry.backdropUrl
-            val posterUrl = entry.posterUrl
-            val logoUrl = entry.titleLogoUrl
+            if (!sameWork) {
+                artworkGeneration += 1L
+                logoGeneration += 1L
+                visibleRatio = 0f
+            } else {
+                if (!sameArtwork) artworkGeneration += 1L
+                if (!sameLogo) logoGeneration += 1L
+            }
+            val artworkGen = artworkGeneration
+            val logoGen = logoGeneration
 
+            if (!sameArtwork) resetArtwork()
+            if (!sameLogo) resetTitleLogo()
+            boundKey = workKey
+            boundSiteKey = siteKey
+            boundBackdropUrl = entry.backdropUrl
+            boundPosterUrl = entry.posterUrl
+            boundLogoUrl = entry.titleLogoUrl
+
+            bindContent(item)
+            if (!sameLogo) bindTitleLogo(item, logoGen)
+            if (!sameArtwork) bindArtwork(item, entry.backdropUrl, entry.posterUrl, artworkGen)
+            if (!sameWork || !sameArtwork) applyInitialMask(workKey, artworkGen)
+        }
+
+        private fun resetArtwork() {
             posterLoader.cancel(backdrop)
             posterLoader.cancel(blurredBackdrop)
             posterLoader.cancel(fallbackPoster)
-            posterLoader.cancel(titleLogo)
             backdrop.setImageDrawable(null)
             blurredBackdrop.setImageDrawable(null)
             fallbackPoster.setImageResource(R.drawable.vod_poster_placeholder)
-            titleLogo.setImageDrawable(null)
-            titleLogo.visibility = View.GONE
-            title.visibility = View.VISIBLE
             blurredBackdrop.visibility = View.GONE
             backdropDim.visibility = View.GONE
             fallbackPoster.visibility = View.GONE
             setContentPaddingForPoster(false)
+        }
 
-            bindContent(item)
-            bindTitleLogo(item, generation)
-            bindArtwork(item, backdropUrl, posterUrl, generation)
-            card.post {
-                if (boundKey == entry.workKey && bindGeneration == generation) {
-                    applyMaskState(card.maskRectF)
+        private fun resetTitleLogo() {
+            posterLoader.cancel(titleLogo)
+            titleLogo.setImageDrawable(null)
+            titleLogo.visibility = View.GONE
+            title.visibility = View.VISIBLE
+        }
+
+        /**
+         * 布局完成时直接用真实可见区域初始化遮罩；仅未测量时延迟到下一帧，
+         * 并校验 workKey 与 artwork generation，避免旧卡片回包或旧帧闪回。
+         */
+        private fun applyInitialMask(key: String, generation: Long) {
+            if (card.width > 0 && card.height > 0) {
+                val mask = card.maskRectF
+                applyMaskState(
+                    if (mask.width() > 0f) {
+                        mask
+                    } else {
+                        RectF(0f, 0f, card.width.toFloat(), card.height.toFloat())
+                    },
+                )
+            } else {
+                card.post {
+                    if (isCurrentArtwork(key, generation)) applyMaskState(card.maskRectF)
                 }
             }
         }
@@ -161,7 +208,7 @@ class VodContinueHeroAdapter(
             }
         }
 
-        private fun bindContent(item: VodContinueWatchingItem) {
+        fun bindContent(item: VodContinueWatchingItem) {
             val display = VodWatchHistoryPolicy.displayEntry(item)
             title.text = VodWatchHistoryPolicy.displayTitle(display)
             bindProgress(item)
@@ -178,7 +225,7 @@ class VodContinueHeroAdapter(
                 targetWidthPx = card.resources.getDimensionPixelSize(R.dimen.vod_continue_hero_logo_max_width),
                 targetHeightPx = card.resources.getDimensionPixelSize(R.dimen.vod_continue_hero_logo_max_height),
                 onResult = { ok ->
-                    if (!isCurrent(entry.workKey, generation)) return@load
+                    if (!isCurrentLogo(entry.workKey, generation)) return@load
                     if (ok) {
                         titleLogo.visibility = View.VISIBLE
                         title.visibility = View.GONE
@@ -238,7 +285,7 @@ class VodContinueHeroAdapter(
                 targetWidthPx = targetWidth,
                 targetHeightPx = targetHeight,
                 onResult = { ok ->
-                    if (!isCurrent(entry.workKey, generation)) return@load
+                    if (!isCurrentArtwork(entry.workKey, generation)) return@load
                     if (ok) {
                         backdrop.visibility = View.VISIBLE
                         fallbackPoster.visibility = View.GONE
@@ -275,7 +322,7 @@ class VodContinueHeroAdapter(
                 targetWidthPx = targetWidth,
                 targetHeightPx = targetHeight,
                 onResult = { ok ->
-                    if (!isCurrent(entry.workKey, generation) || !ok) return@load
+                    if (!isCurrentArtwork(entry.workKey, generation) || !ok) return@load
                     val bitmap = (fallbackPoster.drawable as? BitmapDrawable)?.bitmap
                         ?: return@load
                     val key = VodPosterCaches.get(card.context).cacheKey(
@@ -287,7 +334,7 @@ class VodContinueHeroAdapter(
                         showBlurredBackdrop(cached)
                     } else {
                         VodContinueBlurCache.request(key, bitmap) { blurred ->
-                            if (isCurrent(entry.workKey, generation) && blurred != null) {
+                            if (isCurrentArtwork(entry.workKey, generation) && blurred != null) {
                                 showBlurredBackdrop(blurred)
                             }
                         }
@@ -302,8 +349,11 @@ class VodContinueHeroAdapter(
             backdropDim.visibility = View.VISIBLE
         }
 
-        private fun isCurrent(key: String, generation: Long): Boolean =
-            boundKey == key && bindGeneration == generation
+        private fun isCurrentArtwork(key: String, generation: Long): Boolean =
+            boundKey == key && artworkGeneration == generation
+
+        private fun isCurrentLogo(key: String, generation: Long): Boolean =
+            boundKey == key && logoGeneration == generation
 
         /**
          * 横版底图模式下释放右侧整行宽度；只有兜底竖版小海报可见时才避让海报与间距，
@@ -338,8 +388,13 @@ class VodContinueHeroAdapter(
         }
 
         fun recycle() {
-            bindGeneration += 1L
+            artworkGeneration += 1L
+            logoGeneration += 1L
             boundKey = null
+            boundSiteKey = null
+            boundBackdropUrl = null
+            boundPosterUrl = null
+            boundLogoUrl = null
             posterLoader.cancel(backdrop)
             posterLoader.cancel(blurredBackdrop)
             posterLoader.cancel(fallbackPoster)
@@ -349,6 +404,7 @@ class VodContinueHeroAdapter(
 
     companion object {
         private const val PAYLOAD_PROGRESS = "vod_continue_progress"
+        private const val PAYLOAD_CONTENT = "vod_continue_content"
         private const val HERO_BACKDROP_TARGET_WIDTH_PX = 640
         private const val HERO_BACKDROP_TARGET_HEIGHT_PX = 360
 
@@ -370,14 +426,17 @@ class VodContinueHeroAdapter(
                 val oldEntry = oldItem.entry
                 val newEntry = newItem.entry
                 val sameIdentity = oldEntry.workKey == newEntry.workKey &&
-                    oldEntry.title == newEntry.title &&
                     oldEntry.posterUrl == newEntry.posterUrl &&
                     oldEntry.backdropUrl == newEntry.backdropUrl &&
                     oldEntry.titleLogoUrl == newEntry.titleLogoUrl &&
                     oldEntry.originSiteKey == newEntry.originSiteKey &&
                     oldEntry.mediaType == newEntry.mediaType &&
                     oldEntry.categoryId == newEntry.categoryId
-                return if (sameIdentity) PAYLOAD_PROGRESS else null
+                return when {
+                    !sameIdentity -> null
+                    oldEntry.title != newEntry.title -> PAYLOAD_CONTENT
+                    else -> PAYLOAD_PROGRESS
+                }
             }
         }
     }

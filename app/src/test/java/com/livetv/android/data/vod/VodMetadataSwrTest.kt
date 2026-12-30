@@ -260,6 +260,7 @@ class VodMetadataSwrTest {
             now += 1_000L
             cache.put("b", """{"id":2}""")
             now += 1_000L
+            now += VodMetadataDiskCache.DEFAULT_LRU_TOUCH_THRESHOLD_MS
             assertNotNull(cache.getEntry("a"))
             now += 1_000L
             cache.put("c", """{"id":3}""")

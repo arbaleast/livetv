@@ -619,7 +619,9 @@ class VodCatalogPaneController(
 
             override fun onBindViewHolder(holder: CategoryPageViewHolder, position: Int) {
                 val pageHolder = getOrCreateHolder(categories[position])
-
+                if (categories[position].categoryId != currentCategory.categoryId) {
+                    pageHolder.adapter.postersEnabled = false
+                }
                 val root = pageHolder.binding.root
                 if (root.parent !== holder.container) {
                     (root.parent as? ViewGroup)?.removeView(root)
@@ -631,7 +633,7 @@ class VodCatalogPaneController(
                         ),
                     )
                 }
-
+                renderPage(categories[position].categoryId, allowAutoFill = false)
             }
 
             override fun onViewRecycled(holder: CategoryPageViewHolder) {
@@ -1367,9 +1369,14 @@ class VodCatalogPaneController(
         return VodCatalogUiReducer.reduce(VodCatalogUiInput(snapshot, inFlight))
     }
 
-    private fun renderPage(categoryId: String) {
+    private fun renderPage(categoryId: String, allowAutoFill: Boolean = true) {
         val holder = pageHolders[categoryId] ?: return
-        val state = currentState(categoryId) ?: VodCatalogUiReducer.reduce(
+        val snapshot = currentState(categoryId)
+        if (!allowAutoFill && snapshot == null) {
+            // 离屏预渲染没有内存快照时保持占位/空，不抢活跃页的 loading 态与网络请求。
+            return
+        }
+        val state = snapshot ?: VodCatalogUiReducer.reduce(
             VodCatalogUiInput(
                 snapshot = null,
                 inFlightPages = if (
@@ -1388,7 +1395,11 @@ class VodCatalogPaneController(
         holder.lastViewState = state.view
         holder.pagination.updateFromUi(state.view, state.hasMore, state.retryPages)
         renderFooter(holder)
-        holder.adapter.submitList(state.works) { onWorksCommitted(holder, categoryId) }
+        if (allowAutoFill) {
+            holder.adapter.submitList(state.works) { onWorksCommitted(holder, categoryId) }
+        } else {
+            holder.adapter.submitList(state.works)
+        }
         when (state.view) {
             VodCatalogViewState.FIRST_LOADING -> showHint(holder, null, loading = true)
             VodCatalogViewState.FIRST_PAGE_ERROR ->

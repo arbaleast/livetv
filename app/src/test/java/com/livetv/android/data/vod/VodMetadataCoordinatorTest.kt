@@ -325,6 +325,75 @@ class VodMetadataCoordinatorTest {
     }
 
     @Test
+    fun `tv detail without seasons never fabricates a fake feature episode`() = runBlocking {
+        val provider = FakeProvider(
+            peek = null,
+            loadHook = { VodDiscoveryResult.Success(detail()) },
+        )
+        val coordinator = VodMetadataCoordinator(provider)
+
+        val events = withTimeout(5_000) { coordinator.observe(request()).toList() }
+        val detail = requireNotNull(
+            (events.last() as VodMetadataCoordinator.Event.Snapshot).detail,
+        )
+
+        assertTrue("TV 缺少真实 seasons 时不得伪造正片", detail.seasons.isEmpty())
+    }
+
+    @Test
+    fun `tmdb tv seasons are preserved exactly and never replaced by fallback`() = runBlocking {
+        val realSeason = VodSeason(
+            seasonNumber = 2,
+            title = "第二季",
+            episodes = emptyList(),
+        )
+        val provider = FakeProvider(
+            peek = null,
+            loadHook = {
+                VodDiscoveryResult.Success(detail().copy(seasons = listOf(realSeason)))
+            },
+        )
+        val coordinator = VodMetadataCoordinator(provider)
+
+        val events = withTimeout(5_000) { coordinator.observe(request()).toList() }
+        val detail = requireNotNull(
+            (events.last() as VodMetadataCoordinator.Event.Snapshot).detail,
+        )
+
+        assertEquals(listOf(realSeason), detail.seasons)
+        assertEquals("第二季", detail.seasons.single().title)
+    }
+
+    @Test
+    fun `movie detail keeps single feature fallback when metadata has no seasons`() = runBlocking {
+        val movieSeed = seed().copy(categoryId = "movie")
+        val movieRequest = VodMetadataCoordinator.Request(
+            siteKey = movieSeed.siteKey,
+            workId = movieSeed.workId,
+            mediaType = "movie",
+            generation = 1L,
+            seed = movieSeed,
+            forceRefresh = false,
+        )
+        val provider = FakeProvider(
+            peek = null,
+            loadHook = {
+                VodDiscoveryResult.Success(detail().copy(mediaType = "movie"))
+            },
+        )
+        val coordinator = VodMetadataCoordinator(provider)
+
+        val events = withTimeout(5_000) { coordinator.observe(movieRequest).toList() }
+        val detail = requireNotNull(
+            (events.last() as VodMetadataCoordinator.Event.Snapshot).detail,
+        )
+
+        assertEquals(1, detail.seasons.size)
+        assertEquals("正片", detail.seasons.single().title)
+        assertEquals(1, detail.seasons.single().episodes.size)
+    }
+
+    @Test
     fun `fresh cache emits full content without network request`() = runBlocking {
         val provider = FakeProvider(
             peek = VodDiscoveryResult.Success(

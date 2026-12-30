@@ -5,4 +5,5 @@
     <stroke
         android:width="@dimen/stage_stroke_thin"
         android:color="@color/cb_vod_hero_outline" />
+    <corners android:radius="@dimen/vod_continue_hero_card_radius" />
 </shape>

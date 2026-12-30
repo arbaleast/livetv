@@ -159,6 +159,42 @@ class VodDetailSeasonLoadTest {
     }
 
     @Test
+    fun `identical title or synopsis does not trigger a second TextView write`() {
+        assertFalse(shouldApplyText("庆余年", "庆余年"))
+        assertFalse(shouldApplyText("", ""))
+        assertTrue(shouldApplyText(null, "庆余年"))
+        assertTrue(shouldApplyText("庆余年", "庆余年 第二季"))
+        assertTrue(shouldApplyText("庆余年", ""))
+    }
+
+    @Test
+    fun `detail render short-circuits text and disables item change animations`() {
+        val source = read(
+            "src/main/java/com/livetv/android/ui/vod/VodDetailActivity.kt",
+        )
+        assertTrue(
+            source.contains("(binding.vodEpisodeRecycler.itemAnimator as? SimpleItemAnimator)"),
+        )
+        assertTrue(source.contains("supportsChangeAnimations = false"))
+
+        val renderStart = source.indexOf("private fun render()")
+        val renderEnd = source.indexOf("private fun bindPoster(", renderStart)
+        assertTrue(renderStart >= 0)
+        assertTrue(renderEnd > renderStart)
+        val render = source.substring(renderStart, renderEnd)
+        assertTrue(render.contains("setTextIfChanged(binding.vodDetailTitle, canonicalTitle)"))
+        assertTrue(render.contains("setTextIfChanged(binding.vodDetailSynopsis, synopsis)"))
+        assertFalse("标题与简介不得在 stage-2 重复整段 setText", render.contains(".text = canonicalTitle"))
+
+        val helperStart = source.indexOf("private fun setTextIfChanged(")
+        val helperEnd = source.indexOf("private fun ", helperStart + 1)
+        assertTrue(helperStart >= 0)
+        assertTrue(helperEnd > helperStart)
+        val helper = source.substring(helperStart, helperEnd)
+        assertTrue(helper.contains("if (shouldApplyText(view.text, value)) view.text = value"))
+    }
+
+    @Test
     fun `detail token is released only after real exit`() {
         assertTrue(shouldReleaseDetailToken(isFinishing = true, isChangingConfigurations = false, token = 1L))
         assertFalse(shouldReleaseDetailToken(isFinishing = true, isChangingConfigurations = true, token = 1L))
