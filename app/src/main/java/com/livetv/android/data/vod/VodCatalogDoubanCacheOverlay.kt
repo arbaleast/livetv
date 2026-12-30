@@ -1,6 +1,7 @@
 package com.livetv.android.data.vod
 
 import com.livetv.android.domain.vod.VodWorkSummary
+import java.util.LinkedHashMap
 import org.json.JSONObject
 
 /**
@@ -13,7 +14,22 @@ class VodCatalogDoubanCacheOverlay(
     private val linkIndex: DoubanLinkIndex,
     private val diskCache: VodMetadataDiskCache,
     private val matcherVersion: Int = DoubanLinkIndex.CURRENT_MATCHER_VERSION,
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val maxEntries: Int = VodMetadataDiskCache.DOUBAN_DETAIL_MAX_ENTRIES,
 ) {
+
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
+    private data class CachedEnhancement(
+        val title: String?,
+        val rating: Double?,
+        val expiresAtMs: Long,
+    )
+
+    private val lruLock = Any()
+    private val lru = object : LinkedHashMap<String, CachedEnhancement>(16, 0.75f, true) {}
 
     fun overlay(
         categoryId: String,
@@ -45,18 +61,39 @@ class VodCatalogDoubanCacheOverlay(
             return work
         }
         val doubanId = entry.doubanId?.takeIf { it.isNotBlank() } ?: return work
-        val cached = diskCache.getEntry(
-            cacheKey = doubanCacheKey(doubanId),
-            freshTtlMs = VodMetadataDiskCache.DOUBAN_DETAIL_FRESH_TTL_MS,
-        ) ?: return work
-        val enhancement = decodeEnhancement(cached.payload) ?: return work
-        val title = enhancement.first?.takeIf { it.isNotBlank() } ?: work.title
-        val doubanRating = enhancement.second ?: work.doubanRating
+        val now = clockMs()
+        val enhancement = cachedEnhancement(doubanId, now) ?: run {
+            val cached = diskCache.getEntry(
+                cacheKey = doubanCacheKey(doubanId),
+                freshTtlMs = VodMetadataDiskCache.DOUBAN_DETAIL_FRESH_TTL_MS,
+            ) ?: return work
+            val decoded = decodeEnhancement(cached.payload) ?: return work
+            val expiresAtMs = minOf(
+                cached.savedAtMs + VodMetadataDiskCache.DOUBAN_DETAIL_FRESH_TTL_MS,
+                now + LOCAL_CACHE_TTL_MS,
+            )
+            if (expiresAtMs > now) {
+                CachedEnhancement(decoded.first, decoded.second, expiresAtMs).also { value ->
+                    putCachedEnhancement(doubanId, value)
+                }
+            } else {
+                CachedEnhancement(decoded.first, decoded.second, expiresAtMs)
+            }
+        }
+        val title = enhancement.title?.takeIf { it.isNotBlank() } ?: work.title
+        val doubanRating = enhancement.rating ?: work.doubanRating
         if (title == work.title && doubanRating == work.doubanRating) return work
         return work.copy(
             title = title,
             doubanRating = doubanRating,
         )
+    }
+
+    /** 供磁盘缓存覆写/清除/驱逐时精准失效（null 表示全清）。 */
+    fun invalidateDoubanDetail(doubanId: String?) {
+        synchronized(lruLock) {
+            if (doubanId == null) lru.clear() else lru.remove(doubanId)
+        }
     }
 
     private fun mediaTypeOf(categoryId: String, work: VodWorkSummary): String? {
@@ -97,7 +134,29 @@ class VodCatalogDoubanCacheOverlay(
 
     private fun doubanCacheKey(doubanId: String): String = "douban:detail:$doubanId"
 
+    private fun cachedEnhancement(doubanId: String, now: Long): CachedEnhancement? =
+        synchronized(lruLock) {
+            val hit = lru[doubanId] ?: return null
+            if (hit.expiresAtMs <= now) {
+                lru.remove(doubanId)
+                return null
+            }
+            hit
+        }
+
+    private fun putCachedEnhancement(doubanId: String, value: CachedEnhancement) {
+        synchronized(lruLock) {
+            lru[doubanId] = value
+            val iterator = lru.entries.iterator()
+            while (lru.size > maxEntries && iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+    }
+
     private companion object {
         const val DISCOVERY_SITE_KEY: String = "tmdb"
+        const val LOCAL_CACHE_TTL_MS: Long = 5L * 60L * 1000L
     }
 }

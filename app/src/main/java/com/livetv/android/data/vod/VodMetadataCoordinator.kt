@@ -243,6 +243,19 @@ class VodMetadataCoordinator(
             else -> needsTmdbRefresh || coldMatchNeeded
         }
 
+        if (!initialRefreshing && offlineHotPath && linkIndex != null &&
+            offlineDoubanId != null && run.slots.douban != null
+        ) {
+            // P0.5 两源都命中本地 FRESH 缓存时仍要完成离线映射晋升。
+            startOfflinePromotion(
+                run = run,
+                doubanId = offlineDoubanId,
+                tmdbDeferred = null,
+                initialFingerprint = initialFingerprint,
+                fetchDeferred = null,
+            )
+        }
+
         emitSnapshot(
             run = run,
             refreshing = initialRefreshing,
@@ -258,6 +271,8 @@ class VodMetadataCoordinator(
                 run = run,
                 p0Entry = p0Entry!!,
                 doubanGatewayEnabled = doubanGatewayEnabled,
+                needsTmdbRefresh = needsTmdbRefresh,
+                needsDoubanRefresh = needsDoubanRefresh,
             )
             return@flow
         }
@@ -268,6 +283,8 @@ class VodMetadataCoordinator(
                 run = run,
                 offlineDoubanId = offlineDoubanId!!,
                 doubanGatewayEnabled = doubanGatewayEnabled,
+                needsTmdbRefresh = needsTmdbRefresh,
+                needsOfflineDoubanRefresh = needsOfflineDoubanRefresh,
             )
             return@flow
         }
@@ -295,16 +312,22 @@ class VodMetadataCoordinator(
         run: RunState,
         p0Entry: DoubanLinkEntry,
         doubanGatewayEnabled: Boolean,
+        needsTmdbRefresh: Boolean,
+        needsDoubanRefresh: Boolean,
     ) {
         val request = run.request
         val doubanId = p0Entry.doubanId
-        val tmdbDeferred = loadDetailDeferred(
-            mediaType = request.mediaType,
-            tmdbId = request.workId,
-            forceRefresh = request.forceRefresh || run.tmdbStale,
-        )
+        val tmdbDeferred = if (needsTmdbRefresh) {
+            loadDetailDeferred(
+                mediaType = request.mediaType,
+                tmdbId = request.workId,
+                forceRefresh = request.forceRefresh || run.tmdbStale,
+            )
+        } else {
+            null
+        }
         val initialAnchor = buildAnchor(run)
-        val doubanDeferred = if (doubanGatewayEnabled && !doubanId.isNullOrBlank()) {
+        val doubanDeferred = if (needsDoubanRefresh && doubanGatewayEnabled && !doubanId.isNullOrBlank()) {
             doubanFetchDeferred(
                 key = "fetch:$doubanId",
                 sideEffect = doubanSideEffect(
@@ -322,14 +345,26 @@ class VodMetadataCoordinator(
         } else {
             null
         }
-        var tmdbDone = false
+        var tmdbDone = tmdbDeferred == null
         var tmdbFailed = false
         var doubanDone = doubanDeferred == null
+        if (tmdbDeferred == null && doubanDeferred == null) {
+            collector.emitSnapshot(
+                run = run,
+                refreshing = false,
+                fromCache = run.tmdbFromCache || run.doubanFromCache,
+                isStale = run.tmdbStale || run.doubanStale,
+                networkAttempted = false,
+            )
+            return
+        }
         val results = Channel<ConcurrentResult>(Channel.UNLIMITED)
         coroutineScope {
             val jobs = ArrayList<Job>()
-            jobs += launch {
-                results.send(ConcurrentResult.Tmdb(tmdbDeferred.await()))
+            if (tmdbDeferred != null) {
+                jobs += launch {
+                    results.send(ConcurrentResult.Tmdb(tmdbDeferred.await()))
+                }
             }
             if (doubanDeferred != null) {
                 jobs += launch {
@@ -389,6 +424,44 @@ class VodMetadataCoordinator(
     }
 
     /**
+     * P0.5 晋升写入：无论本轮豆瓣是远端 fetch 还是命中本地 FRESH 缓存而跳过 fetch，
+     * 只要拿到有效 TMDB 指纹，就把离线映射晋升为 LINKED（P0_5_OFFLINE）。
+     * 写入放在共享 flightScope 内，不受 UI 收集器取消影响。
+     */
+    private fun startOfflinePromotion(
+        run: RunState,
+        doubanId: String,
+        tmdbDeferred: Deferred<VodDiscoveryResult<VodDiscoveryDetail>>?,
+        initialFingerprint: String?,
+        fetchDeferred: Deferred<DoubanGatewayResult>?,
+    ): Job? {
+        val index = linkIndex ?: return null
+        return flightScope.launch {
+            val tmdbResult = tmdbDeferred?.await()
+            val fingerprint = (tmdbResult as? VodDiscoveryResult.Success)
+                ?.takeIf { !it.refreshFailed }
+                ?.data
+                ?.let { fingerprintOf(it) }
+                ?: initialFingerprint
+                ?: return@launch
+            val resolvedDoubanId = if (fetchDeferred != null) {
+                val doubanResult = fetchDeferred.await()
+                if (doubanResult !is DoubanGatewayResult.Success) return@launch
+                doubanResult.doubanId
+            } else {
+                doubanId
+            }
+            index.recordLinked(
+                workKey = run.workKey,
+                doubanId = resolvedDoubanId,
+                matchLevel = OFFLINE_MATCH_LEVEL,
+                tmdbFingerprint = fingerprint,
+                matcherVersion = matcherVersion,
+            )
+        }
+    }
+
+    /**
      * P0.5 离线映射热路径：与 P0 一样让 TMDB 与豆瓣详情并行，但豆瓣请求不等待 TMDB 锚点。
      * 成功结果会把离线映射晋升为 `LINKED`（`matchLevel = P0_5_OFFLINE`），指纹取本地已有锚点
      * 或随后到达的 TMDB 详情；404 则只回退一次冷路径进行自愈，不回查离线表。
@@ -398,17 +471,25 @@ class VodMetadataCoordinator(
         run: RunState,
         offlineDoubanId: String,
         doubanGatewayEnabled: Boolean,
+        needsTmdbRefresh: Boolean,
+        needsOfflineDoubanRefresh: Boolean,
     ) {
         val request = run.request
         val mediaType = DoubanMediaType.fromWire(request.mediaType)
-        val tmdbDeferred = loadDetailDeferred(
-            mediaType = request.mediaType,
-            tmdbId = request.workId,
-            forceRefresh = request.forceRefresh || run.tmdbStale,
-        )
+        val tmdbDeferred = if (needsTmdbRefresh) {
+            loadDetailDeferred(
+                mediaType = request.mediaType,
+                tmdbId = request.workId,
+                forceRefresh = request.forceRefresh || run.tmdbStale,
+            )
+        } else {
+            null
+        }
         val initialAnchor = buildAnchor(run)
         val initialFingerprint = initialAnchor?.tmdbFingerprint
-        val doubanDeferred = if (doubanGatewayEnabled && offlineDoubanId.isNotBlank()) {
+        val doubanDeferred = if (
+            needsOfflineDoubanRefresh && doubanGatewayEnabled && offlineDoubanId.isNotBlank()
+        ) {
             doubanFetchDeferred(
                 key = "fetch:$offlineDoubanId",
                 sideEffect = doubanOfflineCacheSideEffect(),
@@ -422,41 +503,43 @@ class VodMetadataCoordinator(
             null
         }
         // 晋升写入放在共享飞行线程域内：即使 UI 收集器切走，迟到回包仍能独立落盘。
-        val promotion = if (doubanDeferred != null && linkIndex != null) {
-            flightScope.launch {
-                val tmdbResult = tmdbDeferred.await()
-                val doubanResult = doubanDeferred.await()
-                if (doubanResult is DoubanGatewayResult.Success) {
-                    val tmdbSuccess = tmdbResult as? VodDiscoveryResult.Success
-                    val fingerprint = tmdbSuccess
-                        ?.takeIf { !it.refreshFailed }
-                        ?.data
-                        ?.let { fingerprintOf(it) }
-                        ?: initialFingerprint
-                    if (fingerprint != null) {
-                        linkIndex.recordLinked(
-                            workKey = run.workKey,
-                            doubanId = doubanResult.doubanId,
-                            matchLevel = OFFLINE_MATCH_LEVEL,
-                            tmdbFingerprint = fingerprint,
-                            matcherVersion = matcherVersion,
-                        )
-                    }
-                }
-            }
+        val localFreshDoubanSkipped = doubanDeferred == null &&
+            run.slots.douban != null && !run.doubanStale
+        val promotion = if (
+            linkIndex != null && (doubanDeferred != null || localFreshDoubanSkipped)
+        ) {
+            startOfflinePromotion(
+                run = run,
+                doubanId = offlineDoubanId,
+                tmdbDeferred = tmdbDeferred,
+                initialFingerprint = initialFingerprint,
+                fetchDeferred = doubanDeferred,
+            )
         } else {
             null
         }
 
-        var tmdbDone = false
+        var tmdbDone = tmdbDeferred == null
         var tmdbFailed = false
         var doubanDone = doubanDeferred == null
         var offlineFallbackPending = false
+        if (tmdbDeferred == null && doubanDeferred == null) {
+            collector.emitSnapshot(
+                run = run,
+                refreshing = false,
+                fromCache = run.tmdbFromCache || run.doubanFromCache,
+                isStale = run.tmdbStale || run.doubanStale,
+                networkAttempted = false,
+            )
+            return
+        }
         val results = Channel<ConcurrentResult>(Channel.UNLIMITED)
         coroutineScope {
             val jobs = ArrayList<Job>()
-            jobs += launch {
-                results.send(ConcurrentResult.Tmdb(tmdbDeferred.await()))
+            if (tmdbDeferred != null) {
+                jobs += launch {
+                    results.send(ConcurrentResult.Tmdb(tmdbDeferred.await()))
+                }
             }
             if (doubanDeferred != null) {
                 jobs += launch {

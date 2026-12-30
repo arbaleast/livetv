@@ -85,6 +85,24 @@ internal object VodPosterReusePolicy {
 }
 
 /**
+ * 是否保留同一个 View 上仍活跃的在途海报请求：
+ * 必须同规范化 URL 键、同内存尺寸桶、同 loader scope；策略上允许“网络请求继续服务 memoryOnly 新请求”，
+ * 但不允许“仅内存请求拦截需要发网的新请求”。
+ */
+internal fun shouldRetainPosterInFlight(
+    tokenActive: Boolean,
+    sameNormalizedCacheKey: Boolean,
+    sameMemoryKey: Boolean,
+    sameScope: Boolean,
+    previousMemoryOnly: Boolean,
+    requestedMemoryOnly: Boolean,
+): Boolean {
+    if (!tokenActive || !sameNormalizedCacheKey || !sameMemoryKey || !sameScope) return false
+    if (previousMemoryOnly == requestedMemoryOnly) return true
+    return !previousMemoryOnly && requestedMemoryOnly
+}
+
+/**
  * 纯 Kotlin 字节级 single-flight 与引用计数真取消调度核心（无 Android 依赖，便于纯 JVM 单测）。
  */
 internal class VodPosterFlightCoordinator<T>(
@@ -190,6 +208,11 @@ internal class VodPosterFlightCoordinator<T>(
         }
         toAbort?.let { abortFlight(it) }
         return VodPosterCancelStats(inFlight, queued)
+    }
+
+    /** 判断某个 token 是否仍绑定在活跃（排队或已开始）的飞行请求上。 */
+    fun isTokenActive(tokenId: Long): Boolean = synchronized(lock) {
+        tokenToKey.containsKey(tokenId)
     }
 
     fun cancelScope(scopeId: Long, keepUrl: String? = null): VodPosterCancelStats {
@@ -344,8 +367,10 @@ class VodPosterLoader(
         val url: String,
         val targetWidthPx: Int,
         val targetHeightPx: Int,
+        val scopeId: Long,
         var tokenId: Long = 0L,
         var displayed: Boolean = false,
+        var memoryOnly: Boolean = false,
     )
 
     private val scopeId: Long = scopeSeq.incrementAndGet()
@@ -381,6 +406,28 @@ class VodPosterLoader(
         onResult: ((Boolean) -> Unit)? = null,
     ) {
         val previous = view.tag as? ViewState
+        val caches = VodPosterCaches.get(view.context)
+        val requestedCacheKey = caches.cacheKey(siteKey, url)
+        val requestedMemoryKey = caches.memoryKey(requestedCacheKey, targetWidthPx)
+        if (previous != null && previous.tokenId != 0L &&
+            url.isNotBlank() && VodUrlSafetyPolicy.isAllowed(url)
+        ) {
+            val previousCacheKey = caches.cacheKey(previous.siteKey, previous.url)
+            val previousMemoryKey = caches.memoryKey(previousCacheKey, previous.targetWidthPx)
+            if (shouldRetainPosterInFlight(
+                    tokenActive = sharedCoordinator?.isTokenActive(previous.tokenId) == true,
+                    sameNormalizedCacheKey = previousCacheKey == requestedCacheKey,
+                    sameMemoryKey = previousMemoryKey == requestedMemoryKey,
+                    sameScope = previous.scopeId == scopeId,
+                    previousMemoryOnly = previous.memoryOnly,
+                    requestedMemoryOnly = memoryOnly,
+                )
+            ) {
+                // 同 URL、同尺寸桶、同 scope、兼容的加载策略下保留在途请求，
+                // 不 cancel/disconnect 后重新排队，也不清空当前占位或旧图。
+                return
+            }
+        }
         if (previous != null && previous.tokenId != 0L) {
             sharedCoordinator?.cancelToken(previous.tokenId)
         }
@@ -388,15 +435,17 @@ class VodPosterLoader(
             previous.siteKey == siteKey &&
             previous.url == url &&
             previous.targetWidthPx == targetWidthPx &&
-            previous.targetHeightPx == targetHeightPx
+            previous.targetHeightPx == targetHeightPx &&
+            previous.scopeId == scopeId
         val state = if (sameTarget && previous != null) {
             previous
         } else {
-            ViewState(siteKey, url, targetWidthPx, targetHeightPx)
+            ViewState(siteKey, url, targetWidthPx, targetHeightPx, scopeId)
         }
         val tokenId = tokenSeq.incrementAndGet()
         state.tokenId = tokenId
         state.displayed = false
+        state.memoryOnly = memoryOnly
         view.tag = state
         if (url.isBlank() || !VodUrlSafetyPolicy.isAllowed(url)) {
             if (!keepExistingDrawable) view.setImageResource(placeholderRes)
@@ -405,7 +454,6 @@ class VodPosterLoader(
             onResultWithSource?.invoke(false, VodPosterSource.NONE)
             return
         }
-        val caches = VodPosterCaches.get(view.context)
         val cacheKey = caches.cacheKey(siteKey, url)
         val memKey = caches.memoryKey(cacheKey, targetWidthPx)
         val cached = caches.memory.get(memKey)

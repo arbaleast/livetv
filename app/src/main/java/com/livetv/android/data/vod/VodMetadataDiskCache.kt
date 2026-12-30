@@ -43,6 +43,8 @@ class VodMetadataDiskCache(
     private val catalogMaxEntries: Int = CATALOG_MAX_ENTRIES,
     private val tmdbDetailMaxEntries: Int = TMDB_DETAIL_MAX_ENTRIES,
     private val doubanDetailMaxEntries: Int = DOUBAN_DETAIL_MAX_ENTRIES,
+    /** 可选失效通知：参数为被覆写/移除的 doubanId；null 表示清空整个 overlay LRU。 */
+    private val onDoubanDetailInvalidated: ((String?) -> Unit)? = null,
 ) {
     init {
         require(ttlMs > 0L) { "ttlMs must be positive" }
@@ -55,32 +57,51 @@ class VodMetadataDiskCache(
 
     private val lock = Any()
 
-    fun put(cacheKey: String, payload: String, maxAgeSec: Long? = null): Boolean = synchronized(lock) {
+    /** 本进程写入的 DOUBAN_DETAIL 文件名 -> doubanId，供 trim 精确失效。 */
+    private val doubanIdByFileName = HashMap<String, String>()
+
+    fun put(cacheKey: String, payload: String, maxAgeSec: Long? = null): Boolean {
         if (cacheKey.isBlank() || payload.isBlank()) return false
         if (containsForbiddenSecret(cacheKey) || containsForbiddenSecret(payload)) return false
-        if (!dir.isDirectory && !dir.mkdirs()) return false
-        val pool = poolOf(cacheKey)
-        val target = fileFor(pool, cacheKey)
-        val tmp = File(dir, "${target.name}.tmp${System.nanoTime()}")
-        val now = clockMs()
-        val maxAgeMs = resolveMaxAgeMs(maxAgeSec)
-        val content = "$HEADER_V2\n$now\n$maxAgeMs\n$payload"
-        return try {
-            tmp.writeText(content, Charsets.UTF_8)
-            tmp.setLastModified(now)
-            if (tmp.renameTo(target)) {
-                target.setLastModified(now)
-                legacyFileFor(cacheKey).takeIf { it.isFile }?.delete()
-                trimLocked(pool)
-                true
-            } else {
+        var written = false
+        val invalidated: List<String?> = synchronized(lock) {
+            if (!dir.isDirectory && !dir.mkdirs()) return false
+            val pool = poolOf(cacheKey)
+            val target = fileFor(pool, cacheKey)
+            val tmp = File(dir, "${target.name}.tmp${System.nanoTime()}")
+            val now = clockMs()
+            val maxAgeMs = resolveMaxAgeMs(maxAgeSec)
+            val content = "$HEADER_V2\n$now\n$maxAgeMs\n$payload"
+            try {
+                tmp.writeText(content, Charsets.UTF_8)
+                tmp.setLastModified(now)
+                if (tmp.renameTo(target)) {
+                    written = true
+                    target.setLastModified(now)
+                    legacyFileFor(cacheKey).takeIf { it.isFile }?.delete()
+                    val doubanId = if (pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+                        cacheKey.removePrefix(DOUBAN_DETAIL_PREFIX)
+                    } else {
+                        null
+                    }
+                    if (doubanId != null) doubanIdByFileName[target.name] = doubanId
+                    val trimmed = trimLocked(pool)
+                    if (pool == VodMetadataCachePool.DOUBAN_DETAIL) trimmed + doubanId else trimmed
+                } else {
+                    tmp.delete()
+                    emptyList()
+                }
+            } catch (_: IOException) {
                 tmp.delete()
-                false
+                emptyList()
             }
-        } catch (_: IOException) {
-            tmp.delete()
-            false
         }
+        // 失效通知在释放全局锁后触发，避免回调重入缓存。
+        val callback = onDoubanDetailInvalidated
+        if (callback != null && invalidated.isNotEmpty()) {
+            invalidated.forEach { callback(it) }
+        }
+        return written
     }
 
     /**
@@ -125,16 +146,30 @@ class VodMetadataDiskCache(
     }
 
     fun remove(cacheKey: String) {
+        if (cacheKey.isBlank()) return
+        val pool = poolOf(cacheKey)
+        val doubanId = if (pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+            cacheKey.removePrefix(DOUBAN_DETAIL_PREFIX)
+        } else {
+            null
+        }
         synchronized(lock) {
-            if (cacheKey.isBlank()) return
-            val pool = poolOf(cacheKey)
-            fileFor(pool, cacheKey).delete()
+            val target = fileFor(pool, cacheKey)
+            target.delete()
+            doubanIdByFileName.remove(target.name)
             legacyFileFor(cacheKey).takeIf { it.isFile }?.delete()
+        }
+        if (pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+            onDoubanDetailInvalidated?.invoke(doubanId)
         }
     }
 
-    fun clear() = synchronized(lock) {
-        dir.listFiles()?.forEach { it.deleteRecursively() }
+    fun clear() {
+        synchronized(lock) {
+            dir.listFiles()?.forEach { it.deleteRecursively() }
+            doubanIdByFileName.clear()
+        }
+        onDoubanDetailInvalidated?.invoke(null)
     }
 
     /** 静默清理旧 `cacheDir/vod_metadata/` 迁移残留目录。 */
@@ -237,7 +272,7 @@ class VodMetadataDiskCache(
             .joinToString("") { "%02x".format(it) }
             .take(32)
 
-    private fun trimLocked(pool: VodMetadataCachePool) {
+    private fun trimLocked(pool: VodMetadataCachePool): List<String?> {
         val prefix = when (pool) {
             VodMetadataCachePool.CATALOG -> "catalog_"
             VodMetadataCachePool.TMDB_DETAIL -> "tmdb_detail_"
@@ -252,15 +287,22 @@ class VodMetadataDiskCache(
         }
         val files = dir.listFiles()
             ?.filter { it.isFile && it.name.startsWith(prefix) && it.name.endsWith(".cache") }
-            ?: return
-        if (files.size <= cap) return
+            ?: return emptyList()
+        if (files.size <= cap) return emptyList()
+        val removed = mutableListOf<String?>()
         files.sortedWith(compareBy<File> { it.lastModified() }.thenBy { it.name })
             .take(files.size - cap)
-            .forEach { it.delete() }
+            .forEach { file ->
+                if (file.delete() && pool == VodMetadataCachePool.DOUBAN_DETAIL) {
+                    removed.add(doubanIdByFileName.remove(file.name))
+                }
+            }
+        return removed
     }
 
     companion object {
         const val CACHE_DIR_NAME: String = "vod_metadata"
+        private const val DOUBAN_DETAIL_PREFIX: String = "douban:detail:"
 
         /** 发现页分类列表 fresh 窗口：6 小时。 */
         const val CATALOG_FRESH_TTL_MS: Long = 6L * 60L * 60L * 1000L

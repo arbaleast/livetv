@@ -202,7 +202,12 @@ object VodHostWiring {
                 val appContext = context.applicationContext
                 val persistentDir = File(appContext.filesDir, VodMetadataDiskCache.CACHE_DIR_NAME)
                 val legacyDir = File(appContext.cacheDir, VodMetadataDiskCache.CACHE_DIR_NAME)
-                VodMetadataDiskCache(dir = persistentDir).also { cache ->
+                VodMetadataDiskCache(
+                    dir = persistentDir,
+                    onDoubanDetailInvalidated = { doubanId ->
+                        catalogDoubanCacheOverlayInstance?.invalidateDoubanDetail(doubanId)
+                    },
+                ).also { cache ->
                     cache.cleanLegacyDirectory(legacyDir)
                     metadataDiskCacheInstance = cache
                 }

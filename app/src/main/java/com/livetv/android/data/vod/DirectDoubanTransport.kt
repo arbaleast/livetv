@@ -27,7 +27,11 @@ class DirectDoubanTransport(
     private val logSink: ((String) -> Unit)? = null,
 ) : DoubanTransport {
 
-    override val supportsImdbQuerySearch: Boolean = true
+    /**
+     * subject_suggest 的解析结果不携带 imdbId，且该端点不接受 tt 查询；
+     * 直连冷路径直接走标题/原名搜索，避免一轮必空的 IMDb 搜索与其节流等待。
+     */
+    override val supportsImdbQuerySearch: Boolean = false
 
     override val prefersDetailWithoutHtmlImdb: Boolean = true
 

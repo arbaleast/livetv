@@ -33,6 +33,9 @@ class VodWorkAdapter(
 
         override fun areContentsTheSame(oldItem: VodWorkSummary, newItem: VodWorkSummary): Boolean =
             oldItem == newItem
+
+        override fun getChangePayload(oldItem: VodWorkSummary, newItem: VodWorkSummary): Any? =
+            vodWorkChangePayload(oldItem, newItem)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): WorkHolder {
@@ -45,8 +48,10 @@ class VodWorkAdapter(
     }
 
     override fun onBindViewHolder(holder: WorkHolder, position: Int, payloads: MutableList<Any>) {
-        if (isPosterRefreshOnly(payloads)) {
-            holder.bindPoster(getItem(position))
+        if (isKnownVodWorkPayloadList(payloads)) {
+            val work = getItem(position)
+            if (payloads.any { it == PAYLOAD_REFRESH_METADATA }) holder.bindMetadata(work)
+            if (payloads.any { it == VodWorkAdapter.PAYLOAD_REFRESH_POSTER }) holder.bindPoster(work)
         } else {
             holder.bind(getItem(position))
         }
@@ -59,6 +64,18 @@ class VodWorkAdapter(
 
     inner class WorkHolder(val binding: ItemVodWorkBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(work: VodWorkSummary) {
+            bindMetadata(work)
+            bindPoster(work)
+            binding.root.setOnClickListener {
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    onClick(getItem(pos), binding.vodWorkPoster)
+                }
+            }
+        }
+
+        /** 仅更新标题、副标题与评分角标，不触碰海报绑定与图片加载。 */
+        fun bindMetadata(work: VodWorkSummary) {
             binding.vodWorkTitle.text = work.title
             // 卡片仅展示单一主评分（TMDB 优先，缺失回退豆瓣，均缺失则隐藏占位）。
             val ratingBadge = work.primaryRatingText() ?: work.badgeText.takeIf { it.isNotBlank() }
@@ -70,14 +87,6 @@ class VodWorkAdapter(
             val hasSubtitle = work.subtitle.isNotBlank()
             binding.vodWorkSubtitle.visibility = if (hasSubtitle) View.VISIBLE else View.GONE
             binding.vodWorkSubtitle.text = work.subtitle
-
-            bindPoster(work)
-            binding.root.setOnClickListener {
-                val pos = bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION) {
-                    onClick(getItem(pos), binding.vodWorkPoster)
-                }
-            }
         }
 
         /** 仅刷新海报：不重绑文本、角标与点击监听，由复用策略决定跳过 / 保图 / 重置。 */
@@ -118,3 +127,23 @@ class VodWorkAdapter(
             payloads.isNotEmpty() && payloads.all { it == PAYLOAD_REFRESH_POSTER }
     }
 }
+
+internal const val PAYLOAD_REFRESH_METADATA: String = "vod_refresh_metadata"
+
+/**
+ * 仅当作品身份与海报地址都未变化时，才允许走文本/角标局部刷新。
+ * 海报地址变化必须返回 null 走完整 bind，确保海报重建不被跳过。
+ */
+internal fun vodWorkChangePayload(
+    oldItem: VodWorkSummary,
+    newItem: VodWorkSummary,
+): String? {
+    if (oldItem.siteKey != newItem.siteKey || oldItem.workId != newItem.workId) return null
+    if (oldItem.posterUrl != newItem.posterUrl) return null
+    return if (oldItem == newItem) null else PAYLOAD_REFRESH_METADATA
+}
+
+internal fun isKnownVodWorkPayloadList(payloads: List<Any>): Boolean =
+    payloads.isNotEmpty() && payloads.all {
+        it == VodWorkAdapter.PAYLOAD_REFRESH_POSTER || it == PAYLOAD_REFRESH_METADATA
+    }

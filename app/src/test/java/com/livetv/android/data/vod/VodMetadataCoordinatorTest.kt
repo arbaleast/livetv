@@ -710,6 +710,116 @@ class VodMetadataCoordinatorTest {
     }
 
     @Test
+    fun `hot path skips douban fetch when local douban cache is fresh and tmdb needs refresh`() =
+        runBlocking {
+            val dir = tempDir("coord-hot-skip-douban")
+            try {
+                var now = 1_700_000_000_000L
+                val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+                link.manualLink()
+                val cache = VodMetadataDiskCache(
+                    dir = File(dir, "cache").apply { mkdirs() },
+                    clockMs = { now },
+                )
+                cache.put("douban:detail:d-1", """{"titleZh":"豆瓣缓存","rating":9.2}""")
+                val gateway = FakeGateway()
+                gateway.onFetch = { throw AssertionError("豆瓣缓存 FRESH 时不得发 fetchByDoubanId") }
+                val provider = FakeProvider(
+                    peek = null,
+                    loadHook = {
+                        VodDiscoveryResult.Success(detail(title = "TMDB 刷新型"))
+                    },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    diskCache = cache,
+                )
+
+                val events = withTimeout(5_000) { coordinator.observe(request()).toList() }
+                val final = events.last() as VodMetadataCoordinator.Event.Snapshot
+                val detail = requireNotNull(final.detail)
+                assertEquals("豆瓣缓存", detail.title)
+                assertEquals(9.2, detail.doubanRating!!, 0.0)
+                assertEquals(8.5, detail.tmdbRating!!, 0.0)
+                assertEquals(1, provider.loadDetailCalls.get())
+                assertEquals(0, gateway.fetchCalls.get())
+                assertEquals(0, gateway.matchCalls.get())
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `hot path skips tmdb fetch when peek is fresh and douban needs refresh`() = runBlocking {
+        val dir = tempDir("coord-hot-skip-tmdb")
+        try {
+            var now = 1_700_000_000_000L
+            val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+            link.manualLink()
+            val gateway = FakeGateway()
+            gateway.onFetch = { DoubanGatewayResult.Success(doubanSource(), "d-1", "P0") }
+            val provider = FakeProvider(
+                peek = VodDiscoveryResult.Success(detail(title = "TMDB 缓存"), fromCache = true, isStale = false),
+            )
+            val coordinator = VodMetadataCoordinator(
+                provider,
+                linkIndex = link,
+                doubanGateway = gateway,
+            )
+
+            val events = withTimeout(5_000) { coordinator.observe(request()).toList() }
+            val final = events.last() as VodMetadataCoordinator.Event.Snapshot
+            val detail = requireNotNull(final.detail)
+            assertEquals("豆瓣中文名", detail.title)
+            assertEquals(8.5, detail.tmdbRating!!, 0.0)
+            assertEquals(0, provider.loadDetailCalls.get())
+            assertEquals(1, gateway.fetchCalls.get())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `hot path with both sources fresh completes with zero remote requests`() = runBlocking {
+        val dir = tempDir("coord-hot-both-fresh")
+        try {
+            var now = 1_700_000_000_000L
+            val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+            link.manualLink()
+            val cache = VodMetadataDiskCache(
+                dir = File(dir, "cache").apply { mkdirs() },
+                clockMs = { now },
+            )
+            cache.put("douban:detail:d-1", """{"titleZh":"豆瓣缓存","rating":9.2}""")
+            val gateway = FakeGateway()
+            gateway.onFetch = { throw AssertionError("两源 FRESH 不得访问豆瓣网关") }
+            val provider = FakeProvider(
+                peek = VodDiscoveryResult.Success(detail(title = "TMDB 缓存"), fromCache = true, isStale = false),
+            )
+            val coordinator = VodMetadataCoordinator(
+                provider,
+                linkIndex = link,
+                doubanGateway = gateway,
+                diskCache = cache,
+            )
+
+            val events = withTimeout(5_000) { coordinator.observe(request()).toList() }
+            val snapshot = events.single() as VodMetadataCoordinator.Event.Snapshot
+            val detail = requireNotNull(snapshot.detail)
+            assertFalse(snapshot.refreshing)
+            assertEquals("豆瓣缓存", detail.title)
+            assertEquals(9.2, detail.doubanRating!!, 0.0)
+            assertEquals(8.5, detail.tmdbRating!!, 0.0)
+            assertEquals(0, provider.loadDetailCalls.get())
+            assertEquals(0, gateway.fetchCalls.get())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `concurrent dual source responses converge to deterministic merged state`() = runBlocking {
         val dir = tempDir("coord-race")
         try {
@@ -1313,6 +1423,54 @@ class VodMetadataCoordinatorTest {
                 assertEquals("1292052", linkEntry.doubanId)
                 assertEquals(fingerprintFor(target), linkEntry.tmdbFingerprint)
                 assertNotNull(cache.getEntry("douban:detail:1292052"))
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `p0p5 fresh local douban cache skips fetch but still promotes offline link`() =
+        runBlocking {
+            val dir = tempDir("coord-p05-fresh-local")
+            try {
+                var now = 1_700_000_000_000L
+                val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+                val cache = VodMetadataDiskCache(
+                    dir = File(dir, "cache").apply { mkdirs() },
+                    clockMs = { now },
+                )
+                cache.put("douban:detail:1292052", """{"titleZh":"离线缓存","rating":9.3}""")
+                val map = offlineMap(dir, tvs = mapOf(100 to "1292052"))
+                val gateway = FakeGateway()
+                gateway.onFetch = { throw AssertionError("本地 FRESH 豆瓣缓存不得重复 fetch") }
+                val target = detail()
+                val provider = FakeProvider(
+                    peek = null,
+                    loadHook = { VodDiscoveryResult.Success(target) },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    diskCache = cache,
+                    offlineIdMap = map,
+                )
+
+                val events = withTimeout(5_000) { coordinator.observe(request()).toList() }
+                val final = events.last() as VodMetadataCoordinator.Event.Snapshot
+                val detail = requireNotNull(final.detail)
+                assertEquals("离线缓存", detail.title)
+                assertEquals(9.3, detail.doubanRating!!, 0.0)
+                assertEquals(8.5, detail.tmdbRating!!, 0.0)
+                assertEquals(1, provider.loadDetailCalls.get())
+                assertEquals(0, gateway.fetchCalls.get())
+                assertEquals(0, gateway.matchCalls.get())
+
+                val entry = link.snapshot().single { it.workKey == "tv:100" }
+                assertEquals(DoubanLinkStatus.LINKED, entry.status)
+                assertEquals("P0_5_OFFLINE", entry.matchLevel)
+                assertEquals("1292052", entry.doubanId)
+                assertEquals(fingerprintFor(target), entry.tmdbFingerprint)
             } finally {
                 dir.deleteRecursively()
             }

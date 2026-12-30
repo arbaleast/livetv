@@ -83,8 +83,16 @@ class VodPosterRefreshReuseTest {
     fun `adapter partial bind and recycled target reset are wired`() {
         val adapter = read("src/main/java/com/livetv/android/ui/vod/VodWorkAdapter.kt")
         assertTrue(
-            "payload 分支必须只调用 bindPoster，不得触发全量 bind",
-            adapter.contains("holder.bindPoster(getItem(position))"),
+            "payload 分支必须走已知 payload 局部绑定，不得触发全量 bind",
+            adapter.contains("isKnownVodWorkPayloadList(payloads)"),
+        )
+        assertTrue(
+            "元数据 payload 只更新文本/角标",
+            adapter.contains("holder.bindMetadata(work)"),
+        )
+        assertTrue(
+            "海报 payload 只更新图片",
+            adapter.contains("holder.bindPoster(work)"),
         )
         assertTrue(
             "回收时必须清空目标标记，避免占位图被误判为已展示",

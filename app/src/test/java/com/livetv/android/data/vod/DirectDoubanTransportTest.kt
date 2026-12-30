@@ -11,6 +11,14 @@ import org.junit.Test
 /** 直连豆瓣传输：subject_suggest、Rexxar 详情、HTML 校验路径、风控红线与 Cookie 脱敏。 */
 class DirectDoubanTransportTest {
 
+    private class MemoryKv : VodKeyValueBackend {
+        private val values = HashMap<String, String?>()
+        override fun getString(key: String): String? = values[key]
+        override fun putString(key: String, value: String?) {
+            if (value == null) values.remove(key) else values[key] = value
+        }
+    }
+
     private class RecordingExecutor : DoubanHttpExecutor {
         val requests = ArrayList<DoubanHttpRequest>()
         var responder: (DoubanHttpRequest) -> DoubanHttpResponse = {
@@ -104,6 +112,56 @@ class DirectDoubanTransportTest {
         </script></head>
         <body><span>IMDb:</span> tt0111161</body></html>
     """.trimIndent()
+
+    @Test
+    fun `direct transport does not claim imdb query search`() {
+        assertFalse(transport(RecordingExecutor()).supportsImdbQuerySearch)
+    }
+
+    @Test
+    fun `direct cold path with imdb id skips imdb suggest and only searches title`() {
+        val executor = RecordingExecutor()
+        executor.responder = { request ->
+            when {
+                request.url.contains("subject_suggest") -> DoubanHttpResponse(
+                    status = 200,
+                    body = """[{"id":"1292052","title":"肖申克的救赎","type":"movie","year":"1994"}]""",
+                )
+                request.url.contains("/rexxar/api/v2/movie/1292052") ->
+                    DoubanHttpResponse(status = 200, body = movieJson())
+                else -> DoubanHttpResponse(status = 404)
+            }
+        }
+        val store = VodMetadataConfigStore(MemoryKv()).apply {
+            setDoubanTransportMode(DoubanTransportMode.DIRECT)
+        }
+        val client = DoubanMetadataClient(
+            configStore = store,
+            transport = transport(executor),
+            circuitBreaker = DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 }),
+        )
+        val anchor = DoubanMatchAnchor(
+            workKey = "movie:100",
+            mediaType = "movie",
+            tmdbId = "100",
+            titleZh = "肖申克的救赎",
+            originalTitle = null,
+            year = 1994,
+            imdbId = "tt0111161",
+            tmdbFingerprint = "fp",
+            matcherVersion = 1,
+            zhTitles = listOf("肖申克的救赎"),
+            casts = emptyList(),
+        )
+
+        val result = client.matchAndFetch(anchor)
+        assertTrue(result is DoubanGatewayResult.Success)
+        assertEquals("P2", (result as DoubanGatewayResult.Success).matchLevel)
+        assertEquals(2, executor.requests.size)
+        assertTrue(executor.requests[0].url.contains("subject_suggest"))
+        assertFalse("直连冷路径不得再发 tt... 的 IMDb 空搜", executor.requests[0].url.contains("tt0111161"))
+        assertTrue(executor.requests[1].url.contains("/rexxar/api/v2/movie/1292052"))
+    }
 
     @Test
     fun `subject suggest corrects media type and drops images`() {
