@@ -37,6 +37,12 @@ class DoubanMetadataClientTest {
             get() = supportsImdbSearch
 
         @Volatile
+        var prefersDetailWithoutHtml: Boolean = false
+
+        override val prefersDetailWithoutHtmlImdb: Boolean
+            get() = prefersDetailWithoutHtml
+
+        @Volatile
         var onSearch: (
             query: String,
             mediaType: DoubanMediaType,
@@ -563,4 +569,175 @@ class DoubanMetadataClientTest {
         assertTrue(client.fetchByDoubanId("1292052") == DoubanGatewayResult.Disabled)
     }
 
+    @Test
+    fun `direct prefers local p2 matching then rexxar detail without html imdb lookup`() {
+        val transport = FakeTransport().apply {
+            supportsImdbSearch = true
+            prefersDetailWithoutHtml = true
+            onSearch = { query, _, _ ->
+                if (query == "tt0111161") {
+                    DoubanTransportResult.SearchSuccess(emptyList())
+                } else {
+                    DoubanTransportResult.SearchSuccess(
+                        listOf(
+                            candidate(
+                                id = "2000002",
+                                title = "肖申克的救赎",
+                                year = 1994,
+                                imdbId = null,
+                            ),
+                        ),
+                    )
+                }
+            }
+            onSubject = { id, _ ->
+                DoubanTransportResult.SubjectSuccess(subject(id, imdbId = null))
+            }
+        }
+        val store = configuredStore().apply {
+            setDoubanTransportMode(DoubanTransportMode.DIRECT)
+        }
+        val client = DoubanMetadataClient(
+            store,
+            transport,
+            DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 }),
+        )
+
+        val result = client.matchAndFetch(anchor(imdbId = "tt0111161"))
+        assertTrue(result is DoubanGatewayResult.Success)
+        val success = result as DoubanGatewayResult.Success
+        assertEquals("P2", success.matchLevel)
+        assertEquals("2000002", success.doubanId)
+        assertEquals(
+            listOf("tt0111161", "肖申克的救赎"),
+            transport.searchQueries.toList(),
+        )
+        assertEquals(1, transport.subjectCalls.get())
+        assertEquals(
+            "直连模式详情必须走 Rexxar（requireImdbId=false），不得请求桌面 HTML",
+            listOf(false),
+            transport.subjectRequireImdbFlags.toList(),
+        )
+    }
+
+    @Test
+    fun `direct candidate with matching imdb matches p1 locally and fetches rexxar detail`() {
+        val transport = FakeTransport().apply {
+            supportsImdbSearch = true
+            prefersDetailWithoutHtml = true
+            onSearch = { query, _, _ ->
+                if (query == "tt0111161") {
+                    DoubanTransportResult.SearchSuccess(
+                        listOf(
+                            candidate(
+                                id = "2000003",
+                                title = "别的片名",
+                                year = 1990,
+                                imdbId = "tt0111161",
+                            ),
+                        ),
+                    )
+                } else {
+                    DoubanTransportResult.SearchSuccess(emptyList())
+                }
+            }
+            onSubject = { id, _ ->
+                DoubanTransportResult.SubjectSuccess(subject(id, imdbId = "tt0111161"))
+            }
+        }
+        val store = configuredStore().apply {
+            setDoubanTransportMode(DoubanTransportMode.DIRECT)
+        }
+        val client = DoubanMetadataClient(
+            store,
+            transport,
+            DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 }),
+        )
+
+        val result = client.matchAndFetch(anchor(imdbId = "tt0111161"))
+        assertTrue(result is DoubanGatewayResult.Success)
+        assertEquals("P1", (result as DoubanGatewayResult.Success).matchLevel)
+        assertEquals(listOf("tt0111161"), transport.searchQueries.toList())
+        assertEquals(listOf(false), transport.subjectRequireImdbFlags.toList())
+    }
+
+    @Test
+    fun `half open cold path claims probe succeeds and closes breaker`() {
+        var now = 0L
+        val breaker = DoubanCircuitBreaker(nowMs = { now }, jitterFactor = { 1.0 })
+        breaker.record(
+            DoubanTransportResult.RateLimited(),
+            breaker.tryAcquire(allowProbe = true),
+        )
+        now = 120_000L
+        val transport = FakeTransport().apply {
+            prefersDetailWithoutHtml = true
+            onSearch = { _, _, _ ->
+                DoubanTransportResult.SearchSuccess(
+                    listOf(
+                        candidate(
+                            id = "3000003",
+                            title = "肖申克的救赎",
+                            year = 1994,
+                            imdbId = null,
+                        ),
+                    ),
+                )
+            }
+            onSubject = { id, _ ->
+                DoubanTransportResult.SubjectSuccess(subject(id, imdbId = null))
+            }
+        }
+        val store = configuredStore().apply {
+            setDoubanTransportMode(DoubanTransportMode.DIRECT)
+        }
+        val client = DoubanMetadataClient(store, transport, breaker)
+
+        val result = client.matchAndFetch(anchor(imdbId = "tt0111161"))
+        assertTrue(result is DoubanGatewayResult.Success)
+        assertEquals("P2", (result as DoubanGatewayResult.Success).matchLevel)
+        assertEquals(DoubanCircuitState.CLOSED, breaker.currentState())
+        assertEquals(1, transport.searchCalls.get())
+        assertEquals(1, transport.subjectCalls.get())
+        assertEquals(listOf(false), transport.subjectRequireImdbFlags.toList())
+    }
+
+    @Test
+    fun `rejected concurrent probe logs circuit_open instead of transient`() {
+        var now = 0L
+        val logs = Collections.synchronizedList(ArrayList<String>())
+        val breaker = DoubanCircuitBreaker(
+            nowMs = { now },
+            jitterFactor = { 1.0 },
+            logSink = logs::add,
+        )
+        breaker.record(
+            DoubanTransportResult.RateLimited(),
+            breaker.tryAcquire(allowProbe = true),
+        )
+        now = 120_000L
+        val claimed = breaker.tryAcquire(allowProbe = false)
+        assertTrue(claimed is DoubanCircuitPermit.Probe)
+
+        val transport = FakeTransport()
+        val store = configuredStore().apply {
+            setDoubanTransportMode(DoubanTransportMode.DIRECT)
+        }
+        val client = DoubanMetadataClient(store, transport, breaker, logSink = logs::add)
+        val result = client.fetchByDoubanId("1292052")
+        assertTrue(result == DoubanGatewayResult.TransientFailure)
+        assertEquals(0, transport.subjectCalls.get())
+        assertTrue(
+            logs.any {
+                it.startsWith("douban.client") &&
+                    it.contains("path=hot") &&
+                    it.contains("result=circuit_open")
+            },
+        )
+        assertFalse(
+            logs.any {
+                it.startsWith("douban.client") && it.contains("result=transient")
+            },
+        )
+    }
 }

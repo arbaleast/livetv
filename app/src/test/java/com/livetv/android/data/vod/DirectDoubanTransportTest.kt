@@ -44,10 +44,12 @@ class DirectDoubanTransportTest {
         executor: RecordingExecutor,
         cookie: () -> String? = { null },
         pacer: DirectRequestPacer = fakePacer(),
+        logSink: ((String) -> Unit)? = null,
     ): DirectDoubanTransport = DirectDoubanTransport(
         cookieProvider = cookie,
         httpExecutor = executor,
         pacer = pacer,
+        logSink = logSink,
     )
 
     private fun movieJson(id: String = "1292052"): String = """
@@ -294,6 +296,31 @@ class DirectDoubanTransportTest {
         assertTrue(result is DoubanTransportResult.Blocked)
         assertEquals(1, executor.requests.size)
         assertTrue(executor.requests.single().url.contains("/movie/1000001"))
+    }
+
+    @Test
+    fun `redirect to sec with empty body logs redirect reason instead of too large`() {
+        val executor = RecordingExecutor()
+        executor.responder = {
+            DoubanHttpResponse(
+                status = 302,
+                headers = mapOf("Location" to "https://sec.douban.com/c?url=https%3A%2F%2Fexample.test"),
+                body = "",
+                failure = DoubanHttpFailure.TOO_LARGE,
+            )
+        }
+        val logs = ArrayList<String>()
+        val result = transport(executor, logSink = logs::add)
+            .subject("1428365", DoubanMediaType.TV, requireImdbId = true)
+        assertTrue(result is DoubanTransportResult.Blocked)
+        val line = logs.single()
+        assertTrue(line, line.contains("op=html id=1428365"))
+        assertTrue(line, line.contains("http=302"))
+        assertTrue(line, line.contains("loc=sec.douban.com/c"))
+        assertTrue(line, line.contains("outcome=blocked"))
+        assertTrue(line, line.contains("reason=redirect_sec"))
+        assertTrue(line, line.contains("bodyBytes=0"))
+        assertFalse("Location query 不得进入日志", line.contains("example.test"))
     }
 
     @Test

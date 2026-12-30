@@ -11,6 +11,7 @@ class RoutingDoubanTransportTest {
 
     private class RecordingTransport(
         override val supportsImdbQuerySearch: Boolean,
+        override val prefersDetailWithoutHtmlImdb: Boolean = false,
         var result: DoubanTransportResult = DoubanTransportResult.NotFound,
     ) : DoubanTransport {
         val searchCalls = AtomicInteger(0)
@@ -55,6 +56,7 @@ class RoutingDoubanTransportTest {
     fun `direct mode routes to direct transport and exposes imdb search capability`() {
         val direct = RecordingTransport(
             supportsImdbQuerySearch = true,
+            prefersDetailWithoutHtmlImdb = true,
         )
         val proxy = RecordingTransport(supportsImdbQuerySearch = false)
         val routing = RoutingDoubanTransport(
@@ -63,6 +65,7 @@ class RoutingDoubanTransportTest {
             proxyTransport = proxy,
         )
         assertTrue(routing.supportsImdbQuerySearch)
+        assertTrue(routing.prefersDetailWithoutHtmlImdb)
         routing.search("tt0111161", DoubanMediaType.MOVIE, null, 8)
         routing.subject("1292052", DoubanMediaType.MOVIE)
         routing.subject("1292052", DoubanMediaType.MOVIE, requireImdbId = true)
@@ -78,6 +81,7 @@ class RoutingDoubanTransportTest {
     fun `proxy mode routes to proxy transport and hides imdb search capability`() {
         val direct = RecordingTransport(
             supportsImdbQuerySearch = true,
+            prefersDetailWithoutHtmlImdb = true,
         )
         val proxy = RecordingTransport(supportsImdbQuerySearch = false)
         val routing = RoutingDoubanTransport(
@@ -86,6 +90,7 @@ class RoutingDoubanTransportTest {
             proxyTransport = proxy,
         )
         assertFalse(routing.supportsImdbQuerySearch)
+        assertFalse(routing.prefersDetailWithoutHtmlImdb)
         routing.search("肖申克", DoubanMediaType.MOVIE, 1994, 8)
         routing.subject("1292052", DoubanMediaType.MOVIE)
         routing.subject("1292052", DoubanMediaType.MOVIE, requireImdbId = true)
@@ -102,6 +107,7 @@ class RoutingDoubanTransportTest {
         var mode = DoubanTransportMode.OFF
         val direct = RecordingTransport(
             supportsImdbQuerySearch = true,
+            prefersDetailWithoutHtmlImdb = true,
         )
         val proxy = RecordingTransport(supportsImdbQuerySearch = false)
         val routing = RoutingDoubanTransport(
@@ -110,6 +116,7 @@ class RoutingDoubanTransportTest {
             proxyTransport = proxy,
         )
         assertFalse(routing.supportsImdbQuerySearch)
+        assertFalse(routing.prefersDetailWithoutHtmlImdb)
         assertTrue(routing.search("q", DoubanMediaType.MOVIE) == DoubanTransportResult.InvalidRequest)
         assertTrue(
             routing.subject("1292052", DoubanMediaType.MOVIE) ==
@@ -120,12 +127,14 @@ class RoutingDoubanTransportTest {
 
         mode = DoubanTransportMode.DIRECT
         assertTrue(routing.supportsImdbQuerySearch)
+        assertTrue(routing.prefersDetailWithoutHtmlImdb)
         routing.search("q", DoubanMediaType.MOVIE)
         assertEquals(1, direct.searchCalls.get())
         assertEquals(0, proxy.searchCalls.get())
 
         mode = DoubanTransportMode.PROXY
         assertFalse(routing.supportsImdbQuerySearch)
+        assertFalse(routing.prefersDetailWithoutHtmlImdb)
         routing.subject("1292052", DoubanMediaType.MOVIE)
         assertEquals(0, direct.subjectCalls.get())
         assertEquals(1, proxy.subjectCalls.get())

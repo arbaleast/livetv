@@ -2,6 +2,7 @@ package com.livetv.android.data.vod
 
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -23,9 +24,12 @@ class DirectDoubanTransport(
     private val cookieProvider: () -> String? = { null },
     private val httpExecutor: DoubanHttpExecutor = UrlConnectionDoubanHttpExecutor(),
     private val pacer: DirectRequestPacer = DirectRequestPacer(),
+    private val logSink: ((String) -> Unit)? = null,
 ) : DoubanTransport {
 
     override val supportsImdbQuerySearch: Boolean = true
+
+    override val prefersDetailWithoutHtmlImdb: Boolean = true
 
     override fun search(
         query: String,
@@ -38,12 +42,15 @@ class DirectDoubanTransport(
         val encoded = URLEncoder.encode(cleanedQuery, StandardCharsets.UTF_8.name())
             .replace("+", "%20")
         val url = "$SEARCH_ENDPOINT?q=$encoded"
+        val waitStartNs = System.nanoTime()
         pacer.acquire()
+        val waitMs = elapsedMs(waitStartNs)
         val headers = LinkedHashMap<String, String>()
         headers["User-Agent"] = DESKTOP_USER_AGENT
         headers["Accept"] = "application/json"
         headers["Referer"] = "https://movie.douban.com/"
         cookieHeaderOrNull()?.let { headers["Cookie"] = it }
+        val requestStartNs = System.nanoTime()
         val response = execute(
             DoubanHttpRequest(
                 url = url,
@@ -51,7 +58,7 @@ class DirectDoubanTransport(
                 timeoutMs = SEARCH_TIMEOUT_MS,
             ),
         )
-        return run {
+        val result = run {
             mapStatusOrFailure(response)?.let { return@run it }
             val body = response.body
             if (body.isBlank()) return@run DoubanTransportResult.SearchSuccess(emptyList())
@@ -65,6 +72,16 @@ class DirectDoubanTransport(
             }
             DoubanTransportResult.SearchSuccess(candidates)
         }
+        logRequest(
+            op = "suggest",
+            idLabel = "qlen:${cleanedQuery.length}",
+            waitMs = waitMs,
+            requestStartNs = requestStartNs,
+            response = response,
+            result = result,
+            isHtml = false,
+        )
+        return result
     }
 
     override fun subject(
@@ -87,13 +104,16 @@ class DirectDoubanTransport(
 
     /** P1 校验专用：只打一次桌面详情页，返回可含 IMDb ID 的详情。 */
     private fun fetchHtmlSubject(doubanId: String): DoubanTransportResult {
+        val waitStartNs = System.nanoTime()
         pacer.acquire()
+        val waitMs = elapsedMs(waitStartNs)
         val headers = LinkedHashMap<String, String>()
         headers["User-Agent"] = DESKTOP_USER_AGENT
         headers["Accept"] = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         headers["Accept-Language"] = "zh-CN,zh;q=0.9,en;q=0.8"
         headers["Referer"] = "https://movie.douban.com/"
         cookieHeaderOrNull()?.let { headers["Cookie"] = it }
+        val requestStartNs = System.nanoTime()
         val response = execute(
             DoubanHttpRequest(
                 url = "$SUBJECT_HTML_BASE$doubanId/",
@@ -102,7 +122,17 @@ class DirectDoubanTransport(
                 maxResponseBytes = HTML_MAX_RESPONSE_BYTES,
             ),
         )
-        return DoubanHtmlSubjectParser.parse(doubanId, response)
+        val result = DoubanHtmlSubjectParser.parse(doubanId, response)
+        logRequest(
+            op = "html",
+            idLabel = doubanId,
+            waitMs = waitMs,
+            requestStartNs = requestStartNs,
+            response = response,
+            result = result,
+            isHtml = true,
+        )
+        return result
     }
 
     /** Rexxar 详情热路径；任何风控/限流/瞬时错误都立即返回，绝不降级抓 HTML。 */
@@ -126,13 +156,16 @@ class DirectDoubanTransport(
         doubanId: String,
         kind: String,
     ): DoubanTransportResult {
+        val waitStartNs = System.nanoTime()
         pacer.acquire()
+        val waitMs = elapsedMs(waitStartNs)
         val headers = LinkedHashMap<String, String>()
         headers["User-Agent"] = MOBILE_USER_AGENT
         headers["Referer"] = "https://m.douban.com/movie/subject/$doubanId/"
         headers["Origin"] = "https://m.douban.com"
         headers["Accept"] = "application/json, text/plain, */*"
         cookieHeaderOrNull()?.let { headers["Cookie"] = it }
+        val requestStartNs = System.nanoTime()
         val response = execute(
             DoubanHttpRequest(
                 url = "$REXXAR_BASE/$kind/$doubanId?ck=&for_mobile=1",
@@ -140,13 +173,23 @@ class DirectDoubanTransport(
                 timeoutMs = SUBJECT_REXXAR_TIMEOUT_MS,
             ),
         )
-        return run {
+        val result = run {
             mapStatusOrFailure(response)?.let { return@run it }
             if (containsBlockMarker(response.body)) return@run DoubanTransportResult.Blocked()
             val root = runCatching { JSONObject(response.body) }.getOrNull()
                 ?: return@run DoubanTransportResult.ParseError
             parseRexxarSubject(doubanId, kind, root)
         }
+        logRequest(
+            op = "rexxar_$kind",
+            idLabel = doubanId,
+            waitMs = waitMs,
+            requestStartNs = requestStartNs,
+            response = response,
+            result = result,
+            isHtml = false,
+        )
+        return result
     }
 
     private fun parseRexxarSubject(
@@ -286,6 +329,111 @@ class DirectDoubanTransport(
     private fun containsBlockMarker(body: String): Boolean {
         val value = body.lowercase(Locale.US)
         return BLOCK_BODY_MARKERS.any { value.contains(it) }
+    }
+
+    private fun logRequest(
+        op: String,
+        idLabel: String,
+        waitMs: Long,
+        requestStartNs: Long,
+        response: DoubanHttpResponse,
+        result: DoubanTransportResult,
+        isHtml: Boolean,
+    ) {
+        val sink = logSink ?: return
+        val durMs = elapsedMs(requestStartNs)
+        val http = if (response.status > 0) {
+            response.status.toString()
+        } else {
+            response.failure?.name?.lowercase(Locale.US) ?: "unknown"
+        }
+        val bodyBytes = runCatching {
+            response.body.toByteArray(Charsets.UTF_8).size
+        }.getOrDefault(0)
+        val line = "douban.direct op=$op id=$idLabel waitMs=$waitMs http=$http " +
+            "durMs=$durMs loc=${locationLabel(response.location())} " +
+            "outcome=${outcomeTag(result)} reason=${reasonTag(response, result, isHtml)} " +
+            "bodyBytes=$bodyBytes"
+        runCatching { sink(line) }
+    }
+
+    private fun elapsedMs(startNs: Long): Long =
+        ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+
+    private fun outcomeTag(result: DoubanTransportResult): String = when (result) {
+        is DoubanTransportResult.SearchSuccess ->
+            if (result.items.isEmpty()) "empty" else "ok"
+        is DoubanTransportResult.SubjectSuccess -> "ok"
+        DoubanTransportResult.NotFound -> "not_found"
+        is DoubanTransportResult.Blocked -> "blocked"
+        is DoubanTransportResult.RateLimited -> "rate_limited"
+        DoubanTransportResult.ParseError,
+        DoubanTransportResult.InvalidRequest -> "parse_err"
+        is DoubanTransportResult.TransientError,
+        is DoubanTransportResult.AuthError -> "transient"
+    }
+
+    private fun reasonTag(
+        response: DoubanHttpResponse,
+        result: DoubanTransportResult,
+        isHtml: Boolean,
+    ): String {
+        val status = response.status
+        if (status in 300..399) {
+            val location = response.location()?.lowercase(Locale.US).orEmpty()
+            val marker = when {
+                location.contains("sec.douban.com") -> "sec"
+                location.contains("accounts.douban.com") -> "accounts"
+                location.contains("misc/sorry") -> "sorry"
+                else -> "other"
+            }
+            return "redirect_$marker"
+        }
+        response.failure?.let { return "failure_${it.name.lowercase(Locale.US)}" }
+        if (status == 403 || status == 418) return "http_$status"
+        if (status == 429) return "http_429"
+        if (status == 404) return "http_404"
+        if (status == 400) return "http_400"
+        if (status in 500..599) return "http_$status"
+        if (status !in 200..299) return "http_$status"
+        if (result is DoubanTransportResult.Blocked) {
+            val body = response.body.lowercase(Locale.US)
+            return when {
+                body.contains("sec.douban.com") -> "body_marker_sec"
+                body.contains("<title>禁止访问") -> "body_marker_title"
+                body.contains("检测到有异常请求") -> "body_marker_abnormal"
+                body.contains("登录豆瓣") -> "body_marker_login"
+                else -> "blocked"
+            }
+        }
+        return when (result) {
+            is DoubanTransportResult.SearchSuccess ->
+                if (result.items.isEmpty()) "empty_response" else "ok"
+            is DoubanTransportResult.SubjectSuccess -> "ok"
+            DoubanTransportResult.NotFound -> "not_found"
+            is DoubanTransportResult.RateLimited -> "rate_limited"
+            DoubanTransportResult.ParseError ->
+                if (isHtml) "html_parse_error" else "json_parse_error"
+            DoubanTransportResult.InvalidRequest -> "invalid_request"
+            is DoubanTransportResult.TransientError -> "transient"
+            is DoubanTransportResult.AuthError -> "auth"
+            is DoubanTransportResult.Blocked -> "blocked"
+        }
+    }
+
+    /** 仅输出 host + path，剥离 scheme、userinfo、query 与 fragment。 */
+    private fun locationLabel(raw: String?): String {
+        val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return "none"
+        val uri = runCatching { URI(value) }.getOrNull()
+        val host = uri?.host?.takeIf { it.isNotBlank() }
+        if (uri != null && host != null) {
+            val path = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
+            return (host + path).take(120)
+        }
+        if (value.startsWith("/")) {
+            return value.substringBefore('?').substringBefore('#').take(120)
+        }
+        return "other"
     }
 
     /** 可选个人 Cookie：清洗控制字符、去空白；空串不发 Cookie 头。 */

@@ -267,6 +267,7 @@ object VodHostWiring {
         doubanCircuitBreakerInstance ?: synchronized(this) {
             doubanCircuitBreakerInstance ?: DoubanCircuitBreaker(
                 store = SharedPrefsDoubanBreakerStore(context),
+                logSink = doubanLogSink(context),
             ).also { breaker ->
                 doubanCircuitBreakerInstance = breaker
                 metadataConfigStore(context).addDoubanConfigChangedListener {
@@ -285,11 +286,7 @@ object VodHostWiring {
                 ProxyDoubanTransport(
                     baseUrlProvider = { store.getDoubanProxyBaseUrl() },
                     tokenProvider = { store.getDoubanProxyToken() },
-                    requestLogger = { message ->
-                        val logSink = (context.applicationContext as? LiveTvApplication)?.logSink
-                            ?: NoOpLogSink
-                        logSink.d(LogTag.VOD) { message }
-                    },
+                    requestLogger = doubanLogSink(context),
                 ).also { doubanTransportInstance = it }
             }
         }
@@ -317,6 +314,7 @@ object VodHostWiring {
                         store.getDoubanDirectCookie().takeIf { it.isNotEmpty() }
                     },
                     pacer = directRequestPacer(),
+                    logSink = doubanLogSink(context),
                 ).also { directDoubanTransportInstance = it }
             }
         }
@@ -372,8 +370,17 @@ object VodHostWiring {
                 configStore = metadataConfigStore(context),
                 transport = routingDoubanTransport(context),
                 circuitBreaker = doubanCircuitBreaker(context),
+                logSink = doubanLogSink(context),
             ).also { doubanMetadataGatewayInstance = it }
         }
+
+    private fun doubanLogSink(context: Context): (String) -> Unit {
+        val appContext = context.applicationContext
+        return { message ->
+            val logSink = (appContext as? LiveTvApplication)?.logSink ?: NoOpLogSink
+            logSink.d(LogTag.VOD) { message }
+        }
+    }
 
     /** L2 元数据协调层（阶段一摘要、阶段二异步刷新与同键 single-flight）。 */
     fun vodMetadataCoordinator(context: Context): VodMetadataCoordinator =

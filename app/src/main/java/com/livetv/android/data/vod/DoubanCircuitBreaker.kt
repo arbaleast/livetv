@@ -62,6 +62,7 @@ class DoubanCircuitBreaker(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val jitterFactor: () -> Double = { Random.nextDouble(0.85, 1.15) },
     private val store: DoubanCircuitBreakerStore = InMemoryDoubanCircuitBreakerStore(),
+    private val logSink: ((String) -> Unit)? = null,
 ) {
     private val lock = Any()
     private val probeInFlight = AtomicBoolean(false)
@@ -85,7 +86,6 @@ class DoubanCircuitBreaker(
         when (state) {
             DoubanCircuitState.CLOSED -> DoubanCircuitPermit.Normal
             DoubanCircuitState.HALF_OPEN -> {
-                if (!allowProbe) return DoubanCircuitPermit.Rejected
                 if (probeInFlight.compareAndSet(false, true)) {
                     DoubanCircuitPermit.Probe
                 } else {
@@ -122,6 +122,7 @@ class DoubanCircuitBreaker(
     fun isAuthLocked(): Boolean = synchronized(lock) { authLocked }
 
     fun reset() = synchronized(lock) {
+        val previous = state
         state = DoubanCircuitState.CLOSED
         openUntilMs = 0L
         backoffLevel = 0
@@ -131,6 +132,7 @@ class DoubanCircuitBreaker(
         transientEvents.clear()
         probeInFlight.set(false)
         store.clear()
+        logTransition(previous, state, 0, 0L, "reset")
     }
 
     private fun handleNormalResult(result: DoubanTransportResult) {
@@ -151,18 +153,22 @@ class DoubanCircuitBreaker(
                 parseFailures += 1
                 if (parseFailures >= PARSE_FAILURE_THRESHOLD) {
                     parseFailures = 0
-                    openBlockedLocked(PARSE_FAILURE_LEVEL)
+                    openBlockedLocked(PARSE_FAILURE_LEVEL, "parse_failure_threshold")
                 }
             }
             is DoubanTransportResult.RateLimited -> {
                 transientEvents.clear()
                 parseFailures = 0
-                openRateLimitedLocked(level = 0, retryAfterSec = result.retryAfterSec)
+                openRateLimitedLocked(
+                    level = 0,
+                    retryAfterSec = result.retryAfterSec,
+                    cause = "rate_limited",
+                )
             }
             is DoubanTransportResult.Blocked -> {
                 transientEvents.clear()
                 parseFailures = 0
-                openBlockedLocked(level = 0)
+                openBlockedLocked(level = 0, cause = "blocked")
             }
         }
     }
@@ -180,13 +186,20 @@ class DoubanCircuitBreaker(
             is DoubanTransportResult.RateLimited -> openRateLimitedLocked(
                 level = (backoffLevel + 1).coerceAtMost(RATE_LIMITED_BACKOFF_MS.lastIndex),
                 retryAfterSec = result.retryAfterSec,
+                cause = "probe_rate_limited",
             )
             is DoubanTransportResult.Blocked -> openBlockedLocked(
                 level = (backoffLevel + 1).coerceAtMost(BLOCKED_BACKOFF_MS.lastIndex),
+                cause = "probe_blocked",
             )
             is DoubanTransportResult.TransientError,
             DoubanTransportResult.ParseError -> openTransientLocked(
                 level = (transientLevel + 1).coerceAtMost(TRANSIENT_BACKOFF_MS.lastIndex),
+                cause = if (result is DoubanTransportResult.ParseError) {
+                    "probe_parse_error"
+                } else {
+                    "probe_transient"
+                },
             )
         }
     }
@@ -198,35 +211,48 @@ class DoubanCircuitBreaker(
         if (transientEvents.size >= TRANSIENT_FAILURE_THRESHOLD) {
             transientEvents.clear()
             transientLevel = 0
-            openTransientLocked(level = 0)
+            openTransientLocked(level = 0, cause = "transient_threshold")
         }
     }
 
-    private fun openTransientLocked(level: Int) {
+    private fun openTransientLocked(level: Int, cause: String = "transient") {
+        val previous = state
         transientLevel = level.coerceIn(0, TRANSIENT_BACKOFF_MS.lastIndex)
         state = DoubanCircuitState.OPEN_TRANSIENT
         val delay = jittered(TRANSIENT_BACKOFF_MS[transientLevel])
         openUntilMs = nowMs() + delay
         store.clear()
+        logTransition(previous, state, transientLevel, delay, cause)
     }
 
-    private fun openRateLimitedLocked(level: Int, retryAfterSec: Long?) {
+    private fun openRateLimitedLocked(
+        level: Int,
+        retryAfterSec: Long?,
+        cause: String = "rate_limited",
+    ) {
+        val previous = state
         backoffLevel = level.coerceIn(0, RATE_LIMITED_BACKOFF_MS.lastIndex)
         state = DoubanCircuitState.OPEN_RATE_LIMITED
         val baseDelay = jittered(RATE_LIMITED_BACKOFF_MS[backoffLevel])
         val retryDelay = retryAfterSec?.takeIf { it > 0L }?.let { it * 1_000L } ?: 0L
-        openUntilMs = nowMs() + maxOf(baseDelay, retryDelay)
+        val cooldownMs = maxOf(baseDelay, retryDelay)
+        openUntilMs = nowMs() + cooldownMs
         persistLocked()
+        logTransition(previous, state, backoffLevel, cooldownMs, cause)
     }
 
-    private fun openBlockedLocked(level: Int) {
+    private fun openBlockedLocked(level: Int, cause: String = "blocked") {
+        val previous = state
         backoffLevel = level.coerceIn(0, BLOCKED_BACKOFF_MS.lastIndex)
         state = DoubanCircuitState.OPEN_BLOCKED
-        openUntilMs = nowMs() + jittered(BLOCKED_BACKOFF_MS[backoffLevel])
+        val cooldownMs = jittered(BLOCKED_BACKOFF_MS[backoffLevel])
+        openUntilMs = nowMs() + cooldownMs
         persistLocked()
+        logTransition(previous, state, backoffLevel, cooldownMs, cause)
     }
 
     private fun closeLocked() {
+        val previous = state
         state = DoubanCircuitState.CLOSED
         openUntilMs = 0L
         backoffLevel = 0
@@ -235,6 +261,7 @@ class DoubanCircuitBreaker(
         transientEvents.clear()
         probeInFlight.set(false)
         store.clear()
+        logTransition(previous, state, 0, 0L, "probe_ok")
     }
 
     private fun clearFailuresLocked() {
@@ -248,8 +275,32 @@ class DoubanCircuitBreaker(
             state == DoubanCircuitState.OPEN_BLOCKED
         ) {
             if (now >= openUntilMs) {
+                val previous = state
                 state = DoubanCircuitState.HALF_OPEN
+                val level = if (previous == DoubanCircuitState.OPEN_TRANSIENT) {
+                    transientLevel
+                } else {
+                    backoffLevel
+                }
+                logTransition(previous, state, level, 0L, "cooldown_elapsed")
             }
+        }
+    }
+
+    private fun logTransition(
+        from: DoubanCircuitState,
+        to: DoubanCircuitState,
+        level: Int,
+        cooldownMs: Long,
+        cause: String,
+    ) {
+        if (from == to) return
+        val sink = logSink ?: return
+        runCatching {
+            sink(
+                "douban.breaker from=${from.name} to=${to.name} " +
+                    "level=$level cooldownMs=$cooldownMs cause=$cause",
+            )
         }
     }
 

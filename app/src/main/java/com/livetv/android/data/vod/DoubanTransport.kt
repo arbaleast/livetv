@@ -150,6 +150,12 @@ interface DoubanTransport {
     /** 是否支持以 IMDb ID 直接发起搜索；仅直连模式开启，代理与旧实现默认关闭。 */
     val supportsImdbQuerySearch: Boolean get() = false
 
+    /**
+     * 冷路径是否应避免默认使用桌面 HTML 补查 IMDb（优先本地 P2/P3 + Rexxar）。
+     * 仅直连模式开启，代理与旧实现默认关闭。
+     */
+    val prefersDetailWithoutHtmlImdb: Boolean get() = false
+
     companion object {
         const val DEFAULT_SEARCH_LIMIT: Int = 8
     }

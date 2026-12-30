@@ -15,10 +15,12 @@ class DoubanMetadataClient(
     private val configStore: VodMetadataConfigStore,
     private val transport: DoubanTransport,
     private val circuitBreaker: DoubanCircuitBreaker = DoubanCircuitBreaker(),
+    private val logSink: ((String) -> Unit)? = null,
 ) : DoubanMetadataGateway {
 
     private val semaphore = Semaphore(MAX_CONCURRENT_REQUESTS, true)
     private val inFlight = ConcurrentHashMap<String, CompletableFuture<DoubanGatewayResult>>()
+    private val circuitRejected = ThreadLocal<Boolean>()
 
     init {
         configStore.addDoubanConfigChangedListener {
@@ -35,9 +37,14 @@ class DoubanMetadataClient(
         doubanId: String,
         mediaType: DoubanMediaType,
     ): DoubanGatewayResult {
-        if (!isDoubanEnabled()) return DoubanGatewayResult.Disabled
-        if (!IS_DOUBAN_ID.matches(doubanId)) return DoubanGatewayResult.TransientFailure
-        return singleFlight("subject:$doubanId") {
+        circuitRejected.remove()
+        if (!isDoubanEnabled()) {
+            return emitClientLog("hot", safeTargetId(doubanId), DoubanGatewayResult.Disabled)
+        }
+        if (!IS_DOUBAN_ID.matches(doubanId)) {
+            return emitClientLog("hot", "invalid", DoubanGatewayResult.TransientFailure)
+        }
+        val result = singleFlight("subject:$doubanId") {
             when (val result = executeWithCircuit(allowProbe = true) {
                 transport.subject(doubanId, mediaType)
             }) {
@@ -57,24 +64,46 @@ class DoubanMetadataClient(
                 is DoubanTransportResult.SearchSuccess -> DoubanGatewayResult.TransientFailure
             }
         }
+        return emitClientLog("hot", doubanId, result)
     }
 
     /**
      * 冷路径：先搜索，再由 [DoubanMatcher] 执行 P1–P4。冷搜索不可充当 HALF_OPEN 探针。
      */
     override fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult {
-        if (!isDoubanEnabled()) return DoubanGatewayResult.Disabled
+        circuitRejected.remove()
         val rawMediaType = anchor.mediaType.trim().lowercase()
+        val targetLabel = when (rawMediaType) {
+            "movie", "tv" -> rawMediaType
+            else -> "other"
+        }
+        val preferredPath = if (
+            transport.supportsImdbQuerySearch && !anchor.imdbId.isNullOrBlank()
+        ) {
+            "cold_imdb"
+        } else {
+            "cold_title"
+        }
+        if (!isDoubanEnabled()) {
+            return emitClientLog(preferredPath, targetLabel, DoubanGatewayResult.Disabled)
+        }
         val mediaType = when (rawMediaType) {
             "movie" -> DoubanMediaType.MOVIE
             "tv" -> DoubanMediaType.TV
-            else -> return DoubanGatewayResult.Disabled
+            else -> return emitClientLog(
+                preferredPath,
+                targetLabel,
+                DoubanGatewayResult.Disabled,
+            )
         }
         val query = buildQuery(anchor)
         val imdbQuery = anchor.imdbId?.trim()?.takeIf { it.isNotEmpty() }
         val tryImdbFirst = transport.supportsImdbQuerySearch && imdbQuery != null
-        if (!tryImdbFirst && query == null) return DoubanGatewayResult.Disabled
-        return singleFlight("match:${anchor.workKey}:${anchor.tmdbFingerprint}") {
+        if (!tryImdbFirst && query == null) {
+            return emitClientLog(preferredPath, targetLabel, DoubanGatewayResult.Disabled)
+        }
+        var usedPath = preferredPath
+        val result = singleFlight("match:${anchor.workKey}:${anchor.tmdbFingerprint}") {
             if (tryImdbFirst && imdbQuery != null) {
                 val imdbResult = executeWithCircuit(allowProbe = false) {
                     transport.search(imdbQuery, mediaType, year = null)
@@ -101,6 +130,7 @@ class DoubanMetadataClient(
                     else -> return@singleFlight mapTransportFailureToGateway(imdbResult)
                 }
             }
+            usedPath = "cold_title"
             if (query == null) return@singleFlight DoubanGatewayResult.Disabled
             val searchResult = executeWithCircuit(allowProbe = false) {
                 transport.search(query, mediaType, anchor.year)
@@ -111,6 +141,7 @@ class DoubanMetadataClient(
                 else -> mapTransportFailureToGateway(searchResult)
             }
         }
+        return emitClientLog(usedPath, targetLabel, result)
     }
 
     private fun handleSearchSuccess(
@@ -119,9 +150,14 @@ class DoubanMetadataClient(
         candidates: List<DoubanSearchCandidate>,
     ): DoubanGatewayResult {
         val match = DoubanMatcher.match(anchor, candidates) { candidateId ->
-            executeWithCircuit(allowProbe = false) {
-                // P1 补查 Top 2 候选详情校验 imdb_id：代理模式保持既有 HTML/代理路径。
-                transport.subject(candidateId, mediaType, requireImdbId = true)
+            if (transport.prefersDetailWithoutHtmlImdb) {
+                // 直连模式：不默认用桌面 HTML 补查 IMDb，让匹配器直接进入本地 P2/P3 判定。
+                DoubanTransportResult.NotFound
+            } else {
+                executeWithCircuit(allowProbe = false) {
+                    // P1 补查 Top 2 候选详情校验 imdb_id：代理模式保持既有 HTML/代理路径。
+                    transport.subject(candidateId, mediaType, requireImdbId = true)
+                }
             }
         }
         return when (match) {
@@ -183,6 +219,7 @@ class DoubanMetadataClient(
     ): DoubanTransportResult {
         val permit = circuitBreaker.tryAcquire(allowProbe)
         if (permit == DoubanCircuitPermit.Rejected) {
+            circuitRejected.set(true)
             return rejectionAsTransportResult()
         }
         val acquired = try {
@@ -259,6 +296,38 @@ class DoubanMetadataClient(
         DoubanTransportMode.OFF -> false
         DoubanTransportMode.DIRECT -> true
         DoubanTransportMode.PROXY -> configStore.getDoubanProxyBaseUrl().isNotEmpty()
+    }
+
+    private fun safeTargetId(raw: String): String =
+        raw.takeIf { IS_DOUBAN_ID.matches(it) } ?: "invalid"
+
+    private fun emitClientLog(
+        path: String,
+        target: String,
+        result: DoubanGatewayResult,
+    ): DoubanGatewayResult {
+        val circuitOpen = circuitRejected.get() == true
+        circuitRejected.remove()
+        val sink = logSink ?: return result
+        val outcome = if (circuitOpen) {
+            "circuit_open"
+        } else {
+            when (result) {
+                is DoubanGatewayResult.Success -> "ok"
+                DoubanGatewayResult.NotFound -> "not_found"
+                DoubanGatewayResult.Ambiguous -> "ambiguous"
+                DoubanGatewayResult.SubjectRemoved -> "subject_removed"
+                DoubanGatewayResult.Blocked -> "blocked"
+                DoubanGatewayResult.RateLimited -> "rate_limited"
+                DoubanGatewayResult.TransientFailure -> "transient"
+                DoubanGatewayResult.Disabled -> "disabled"
+            }
+        }
+        val match = (result as? DoubanGatewayResult.Success)?.matchLevel ?: "none"
+        runCatching {
+            sink("douban.client path=$path target=$target result=$outcome match=$match")
+        }
+        return result
     }
 
     private fun toMetadataSource(subject: DoubanRawSubject): VodMetadataSource = VodMetadataSource(

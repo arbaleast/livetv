@@ -21,6 +21,13 @@ class RoutingDoubanTransport(
             DoubanTransportMode.OFF -> false
         }
 
+    override val prefersDetailWithoutHtmlImdb: Boolean
+        get() = when (modeProvider()) {
+            DoubanTransportMode.DIRECT -> directTransport.prefersDetailWithoutHtmlImdb
+            DoubanTransportMode.PROXY -> proxyTransport.prefersDetailWithoutHtmlImdb
+            DoubanTransportMode.OFF -> false
+        }
+
     override fun search(
         query: String,
         mediaType: DoubanMediaType,

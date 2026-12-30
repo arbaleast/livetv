@@ -153,30 +153,48 @@ class DoubanCircuitBreakerTest {
     }
 
     @Test
-    fun `half open allows only one hot probe and rejects cold search probes`() {
+    fun `half open allows cold path to claim single probe and closes on success`() {
         var now = 0L
         val store = FakeStore()
-        val breaker = breaker({ now }, store)
+        val logs = ArrayList<String>()
+        val breaker = DoubanCircuitBreaker(
+            nowMs = { now },
+            jitterFactor = { 1.0 },
+            store = store,
+            logSink = logs::add,
+        )
         breaker.record(
             DoubanTransportResult.RateLimited(),
             breaker.tryAcquire(true),
         )
         now = 120_000L
 
-        assertTrue(
-            "冷搜索不能充当探针",
-            breaker.tryAcquire(allowProbe = false) == DoubanCircuitPermit.Rejected,
-        )
-        val probe = breaker.tryAcquire(allowProbe = true)
+        val probe = breaker.tryAcquire(allowProbe = false)
         assertTrue(probe is DoubanCircuitPermit.Probe)
         assertTrue(
-            "探针在途期间并发请求继续短路",
+            "探针在途期间并发冷请求继续短路",
+            breaker.tryAcquire(allowProbe = false) == DoubanCircuitPermit.Rejected,
+        )
+        assertTrue(
+            "探针在途期间并发热请求继续短路",
             breaker.tryAcquire(allowProbe = true) == DoubanCircuitPermit.Rejected,
         )
         breaker.record(subjectSuccess(), probe)
         assertEquals(DoubanCircuitState.CLOSED, breaker.currentState())
         assertEquals(0, breaker.currentBackoffLevel())
         assertTrue(breaker.tryAcquire(true) is DoubanCircuitPermit.Normal)
+        assertTrue(
+            logs.contains(
+                "douban.breaker from=OPEN_RATE_LIMITED to=HALF_OPEN " +
+                    "level=0 cooldownMs=0 cause=cooldown_elapsed",
+            ),
+        )
+        assertTrue(
+            logs.contains(
+                "douban.breaker from=HALF_OPEN to=CLOSED " +
+                    "level=0 cooldownMs=0 cause=probe_ok",
+            ),
+        )
 
         now = 300_000L
         val rateOpen = breaker.tryAcquire(true)
