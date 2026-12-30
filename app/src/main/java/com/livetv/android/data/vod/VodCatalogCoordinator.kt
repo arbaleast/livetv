@@ -283,6 +283,40 @@ class VodCatalogCoordinator(
     }
 
     /**
+     * 仅用 L1 本地缓存叠加结果原地替换已加载页中的同作品摘要，保持页序、分页边界与世代不变。
+     * 调用方必须先在 IO 线程完成只读缓存叠加。
+     */
+    @Synchronized
+    fun applyLocalWorkOverlay(
+        siteKey: String,
+        categoryId: String,
+        generation: Long,
+        overlaid: List<VodWorkSummary>,
+    ): VodCatalogSnapshot? {
+        val key = VodKeys.categoryKey(siteKey, categoryId)
+        if (generation != (catalogGeneration[key] ?: 0L)) return null
+        val state = categories[key] ?: return null
+        if (overlaid.isEmpty()) return state.snapshot
+        val byKey = overlaid.associateBy { VodKeys.workKey(it.siteKey, it.workId) }
+        fun merge(works: List<VodWorkSummary>): List<VodWorkSummary> = works.map { work ->
+            byKey[VodKeys.workKey(work.siteKey, work.workId)] ?: work
+        }
+        val newPageWorks = LinkedHashMap<Int, List<VodWorkSummary>>()
+        state.pageWorks.forEach { (page, works) ->
+            newPageWorks[page] = merge(works)
+        }
+        val updated = state.snapshot.copy(
+            orderedWorks = merge(state.snapshot.orderedWorks),
+        )
+        categories[key] = state.copy(
+            snapshot = updated,
+            pageWorks = newPageWorks,
+        )
+        categoryUpdatedAt[key] = clockMs()
+        return updated
+    }
+
+    /**
      * 仅移除指定页的失败标记，保留已加载有效页、顺序与世代。
      * 供分页 Footer 的精确重试在重新发起原页请求前调用；不存在该失败页返回 false。
      */

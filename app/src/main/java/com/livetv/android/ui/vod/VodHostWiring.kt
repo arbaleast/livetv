@@ -13,6 +13,7 @@ import com.livetv.android.data.vod.Ncat22SiteProfile
 import com.livetv.android.data.vod.PinnedManifestPrefetchClient
 import com.livetv.android.data.vod.ProxyDoubanTransport
 import com.livetv.android.data.vod.SharedPrefsDoubanBreakerStore
+import com.livetv.android.data.vod.VodCatalogDoubanCacheOverlay
 import com.livetv.android.data.vod.TmdbMetadataClient
 import com.livetv.android.data.vod.VodBuiltinSitePlugins
 import com.livetv.android.data.vod.VodCandidatePreparationCoordinator
@@ -289,6 +290,18 @@ object VodHostWiring {
                 doubanGateway = doubanMetadataGateway(context),
                 diskCache = metadataDiskCache(context),
             ).also { vodMetadataCoordinatorInstance = it }
+        }
+
+    @Volatile
+    private var catalogDoubanCacheOverlayInstance: VodCatalogDoubanCacheOverlay? = null
+
+    /** L1 本地豆瓣缓存只读叠加；调用方必须在 IO 线程执行。 */
+    fun catalogDoubanCacheOverlay(context: Context): VodCatalogDoubanCacheOverlay =
+        catalogDoubanCacheOverlayInstance ?: synchronized(this) {
+            catalogDoubanCacheOverlayInstance ?: VodCatalogDoubanCacheOverlay(
+                linkIndex = doubanLinkIndex(context),
+                diskCache = metadataDiskCache(context),
+            ).also { catalogDoubanCacheOverlayInstance = it }
         }
 
     @Volatile

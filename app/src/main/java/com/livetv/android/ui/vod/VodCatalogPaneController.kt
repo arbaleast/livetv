@@ -233,6 +233,7 @@ class VodCatalogPaneController(
             VodCatalogActivationPolicy.Action.USE_MEMORY -> {
                 renderPage(category.categoryId)
                 restoreFocusIfNeeded()
+                refreshVisibleCategoryLocalOverlay()
             }
             VodCatalogActivationPolicy.Action.LOAD -> {
                 startPreservingReload(holder, deferFocusRestore = true)
@@ -249,6 +250,34 @@ class VodCatalogPaneController(
         holder.pagination.beginReload()
         renderFooter(holder)
         loadFromSnapshotThenRefresh(holder)
+    }
+
+    /**
+     * 从 L2 返回或面板重新可见时，仅用本地豆瓣缓存对当前已展示列表做一次原地只读叠加。
+     * 不发起网络请求；叠加结果无变化时不提交新列表，避免闪烁与焦点丢失。
+     */
+    private fun refreshVisibleCategoryLocalOverlay() {
+        val categoryId = currentCategory.categoryId
+        val snapshot = VodHostWiring.catalogCoordinator.snapshotOf(siteKey, categoryId) ?: return
+        if (snapshot.orderedWorks.isEmpty()) return
+        val generation = snapshot.loadGeneration
+        hostActivity.lifecycleScope.launch {
+            val overlaid = withContext(Dispatchers.IO) {
+                VodHostWiring.catalogDoubanCacheOverlay(hostActivity)
+                    .overlay(categoryId, snapshot.orderedWorks)
+            }
+            if (overlaid == snapshot.orderedWorks) return@launch
+            VodHostWiring.catalogCoordinator.applyLocalWorkOverlay(
+                siteKey = siteKey,
+                categoryId = categoryId,
+                generation = generation,
+                overlaid = overlaid,
+            ) ?: return@launch
+            if (currentCategory.categoryId == categoryId) {
+                renderPage(categoryId)
+                restoreFocusIfNeeded()
+            }
+        }
     }
 
     fun setInlineCategoryBarVisible(visible: Boolean) {
@@ -1035,7 +1064,16 @@ class VodCatalogPaneController(
         holder.snapshotJob = hostActivity.lifecycleScope.launch {
             try {
                 val snap = withContext(Dispatchers.IO) {
-                    runCatching { VodHostWiring.snapshotStore(hostActivity).load(siteKey, categoryId) }.getOrNull()
+                    runCatching {
+                        VodHostWiring.snapshotStore(hostActivity)
+                            .load(siteKey, categoryId)
+                            ?.let { page ->
+                                page.copy(
+                                    works = VodHostWiring.catalogDoubanCacheOverlay(hostActivity)
+                                        .overlay(categoryId, page.works),
+                                )
+                            }
+                    }.getOrNull()
                 }
                 if (snapshotGeneration != holder.activeGeneration) return@launch
                 if (snap != null) {
@@ -1097,31 +1135,38 @@ class VodCatalogPaneController(
         forceRefresh: Boolean,
     ) {
         val categoryId = holder.category.categoryId
-        val discovery = withContext(Dispatchers.IO) {
-            VodHostWiring.discoveryProvider(hostActivity).discover(
+        val (discovery, baseWorks, result) = withContext(Dispatchers.IO) {
+            val loaded = VodHostWiring.discoveryProvider(hostActivity).discover(
                 mediaType = categoryId,
                 page = page,
                 forceRefresh = forceRefresh,
                 onBackgroundRefresh = { bgResult ->
-                    hostActivity.runOnUiThread {
-                        if (generation != holder.activeGeneration) return@runOnUiThread
-                        if (bgResult is VodDiscoveryResult.Success) {
-                            if (!bgResult.refreshFailed) {
-                                val refreshed = toPageResult(categoryId, page, bgResult)
-                                VodHostWiring.catalogCoordinator.applyPageResult(
-                                    siteKey, categoryId, refreshed, generation,
-                                )
-                                renderPage(categoryId)
-                            } else {
-                                showHint(holder, "刷新失败，显示上次内容")
+                    if (bgResult is VodDiscoveryResult.Success && !bgResult.refreshFailed) {
+                        hostActivity.lifecycleScope.launch {
+                            val refreshedBase = withContext(Dispatchers.IO) {
+                                mapBaseWorks(categoryId, bgResult)
                             }
+                            val refreshed = withContext(Dispatchers.IO) {
+                                toPageResult(categoryId, page, bgResult, refreshedBase)
+                            }
+                            if (generation != holder.activeGeneration) return@launch
+                            VodHostWiring.catalogCoordinator.applyPageResult(
+                                siteKey, categoryId, refreshed, generation,
+                            )
+                            renderPage(categoryId)
+                        }
+                    } else if (bgResult is VodDiscoveryResult.Success) {
+                        hostActivity.lifecycleScope.launch {
+                            if (generation != holder.activeGeneration) return@launch
+                            showHint(holder, "刷新失败，显示上次内容")
                         }
                     }
                 },
             )
+            val base = mapBaseWorks(categoryId, loaded)
+            Triple(loaded, base, toPageResult(categoryId, page, loaded, base))
         }
         if (generation != holder.activeGeneration) return
-        val result = toPageResult(categoryId, page, discovery)
         val applied = VodHostWiring.catalogCoordinator.applyPageResult(siteKey, categoryId, result, generation)
         if (generation == VodHostWiring.catalogCoordinator.currentCatalogGeneration(siteKey, categoryId)) {
             renderPage(categoryId)
@@ -1134,7 +1179,7 @@ class VodCatalogPaneController(
             withContext(Dispatchers.IO) {
                 runCatching {
                     VodHostWiring.snapshotStore(hostActivity)
-                        .save(siteKey, categoryId, 1, result.works, result.hasMore)
+                        .save(siteKey, categoryId, 1, baseWorks ?: result.works, result.hasMore)
                 }
             }
         }
@@ -1153,16 +1198,27 @@ class VodCatalogPaneController(
         onWorksCommitted(holder, categoryId)
     }
 
+    private fun mapBaseWorks(
+        categoryId: String,
+        result: VodDiscoveryResult<List<VodDiscoveryItem>>,
+    ): List<VodWorkSummary>? = when (result) {
+        is VodDiscoveryResult.Success -> result.data.map { item -> item.toWorkSummary(categoryId) }
+        is VodDiscoveryResult.Failure -> null
+    }
+
     private fun toPageResult(
         categoryId: String,
         page: Int,
         result: VodDiscoveryResult<List<VodDiscoveryItem>>,
+        baseWorks: List<VodWorkSummary>? = null,
     ): VodPageResult = when (result) {
         is VodDiscoveryResult.Success -> {
-            val works = result.data.map { item -> item.toWorkSummary(categoryId) }
+            val works = baseWorks ?: result.data.map { item -> item.toWorkSummary(categoryId) }
+            val overlaid = VodHostWiring.catalogDoubanCacheOverlay(hostActivity)
+                .overlay(categoryId, works)
             VodPageResult.Success(
                 page = page,
-                works = works,
+                works = overlaid,
                 hasMore = VodCatalogPaginationMath.hasMore(works.size),
             )
         }
