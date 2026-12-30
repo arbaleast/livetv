@@ -5,9 +5,12 @@ import com.livetv.android.domain.vod.VodMetadataSource
 import com.livetv.android.domain.vod.VodSeason
 import com.livetv.android.domain.vod.VodSiteError
 import com.livetv.android.domain.vod.VodWorkSummary
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -235,6 +238,38 @@ class VodMetadataCoordinatorTest {
             .digest(material.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
             .take(32)
+    }
+
+    private fun offlineMap(
+        dir: File,
+        movies: Map<Int, String> = emptyMap(),
+        tvs: Map<Int, String> = emptyMap(),
+    ): DoubanOfflineIdMap {
+        val records = ArrayList<Pair<Int, Long>>()
+        movies.forEach { (tmdbId, doubanId) ->
+            records += (tmdbId and 0x3FFFFFFF) to doubanId.toLong()
+        }
+        tvs.forEach { (tmdbId, doubanId) ->
+            records += ((1 shl 30) or (tmdbId and 0x3FFFFFFF)) to doubanId.toLong()
+        }
+        records.sortBy { it.first }
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use { out ->
+            out.writeInt(DoubanOfflineIdMap.MAGIC)
+            out.writeShort(DoubanOfflineIdMap.VERSION)
+            out.writeShort(0)
+            out.writeInt(records.size)
+            out.writeInt(1_700_000_000)
+            records.forEach { (key, value) ->
+                out.writeInt(key)
+                out.writeInt(value.toInt())
+            }
+        }
+        val tmp = File(dir, "offline_${System.nanoTime()}.bin")
+            .apply { writeBytes(bytes.toByteArray()) }
+        val map = DoubanOfflineIdMap(File(dir, DoubanOfflineIdMap.FILE_NAME))
+        assertTrue("测试离线映射必须安装成功", map.replaceAtomically(tmp))
+        return map
     }
 
     private fun DoubanLinkIndex.manualLink(
@@ -1212,4 +1247,434 @@ class VodMetadataCoordinatorTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `p0p5 offline hit runs douban in parallel with tmdb and promotes linked mapping`() =
+        runBlocking {
+            val dir = tempDir("coord-p05-parallel")
+            try {
+                var now = 1_700_000_000_000L
+                val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+                val cache = VodMetadataDiskCache(
+                    dir = File(dir, "cache").apply { mkdirs() },
+                    clockMs = { now },
+                )
+                val map = offlineMap(dir, tvs = mapOf(100 to "1292052"))
+                val gateway = FakeGateway()
+                val fetchedIds = Collections.synchronizedList(ArrayList<String>())
+                gateway.onFetch = { id ->
+                    fetchedIds += id
+                    DoubanGatewayResult.Success(doubanSource(title = "离线豆瓣"), id, "P0")
+                }
+                val tmdbGate = CountDownLatch(1)
+                val target = detail()
+                val provider = FakeProvider(
+                    peek = null,
+                    loadHook = {
+                        tmdbGate.await(5, TimeUnit.SECONDS)
+                        VodDiscoveryResult.Success(target)
+                    },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    diskCache = cache,
+                    offlineIdMap = map,
+                )
+                val events =
+                    Collections.synchronizedList(ArrayList<VodMetadataCoordinator.Event>())
+                val job = launch {
+                    coordinator.observe(request()).collect { events += it }
+                }
+                withTimeout(2_000) { while (events.isEmpty()) delay(5) }
+                withTimeout(2_000) { while (provider.loadDetailCalls.get() == 0) delay(5) }
+                withTimeout(2_000) {
+                    while (gateway.fetchCalls.get() == 0) delay(5)
+                }
+                assertEquals("TMDB 未返回前豆瓣必须已被并发调用", 1, gateway.fetchCalls.get())
+                assertEquals(listOf("1292052"), fetchedIds.toList())
+                assertEquals(DoubanMediaType.TV, gateway.lastFetchMediaType)
+
+                tmdbGate.countDown()
+                job.join()
+
+                val final = events.last() as VodMetadataCoordinator.Event.Snapshot
+                val detail = requireNotNull(final.detail)
+                assertEquals("离线豆瓣", detail.title)
+                assertEquals(8.5, detail.tmdbRating!!, 0.0)
+                assertEquals(9.1, detail.doubanRating!!, 0.0)
+                assertEquals(1, gateway.fetchCalls.get())
+                assertEquals(0, gateway.matchCalls.get())
+
+                val linkEntry = link.snapshot().single { it.workKey == "tv:100" }
+                assertEquals(DoubanLinkStatus.LINKED, linkEntry.status)
+                assertEquals("P0_5_OFFLINE", linkEntry.matchLevel)
+                assertEquals("1292052", linkEntry.doubanId)
+                assertEquals(fingerprintFor(target), linkEntry.tmdbFingerprint)
+                assertNotNull(cache.getEntry("douban:detail:1292052"))
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `p0 manual or linked entry always beats offline map`() = runBlocking {
+        val dir = tempDir("coord-p05-p0-priority")
+        try {
+            var now = 1_700_000_000_000L
+            val target = detail()
+            listOf("manual", "linked").forEach { mode ->
+                val caseDir = File(dir, mode).apply { mkdirs() }
+                val link = DoubanLinkIndex(
+                    File(caseDir, DoubanLinkIndex.FILE_NAME),
+                    clockMs = { now },
+                )
+                if (mode == "manual") {
+                    link.recordManual("tv:100", "d-manual", "fp", 1)
+                } else {
+                    link.recordLinked("tv:100", "d-linked", "P1", fingerprintFor(target), 1)
+                }
+                val map = offlineMap(caseDir, tvs = mapOf(100 to "9000001"))
+                val gateway = FakeGateway()
+                val fetchedIds = Collections.synchronizedList(ArrayList<String>())
+                gateway.onFetch = { id ->
+                    fetchedIds += id
+                    DoubanGatewayResult.Success(doubanSource(), id, "P0")
+                }
+                val provider = FakeProvider(
+                    peek = null,
+                    loadHook = { VodDiscoveryResult.Success(target) },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    offlineIdMap = map,
+                )
+                coordinator.observe(request()).toList()
+                val expectedId = if (mode == "manual") "d-manual" else "d-linked"
+                assertEquals("P0 必须优先于离线映射（$mode）", listOf(expectedId), fetchedIds.toList())
+                assertEquals(1, gateway.fetchCalls.get())
+                assertEquals(0, gateway.matchCalls.get())
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `valid negative cache skips offline map entirely`() = runBlocking {
+        val dir = tempDir("coord-p05-negative")
+        try {
+            var now = 1_700_000_000_000L
+            val target = detail()
+            val fingerprint = fingerprintFor(target)
+            listOf(DoubanLinkStatus.NOT_FOUND, DoubanLinkStatus.AMBIGUOUS).forEach { status ->
+                val caseDir = File(dir, status.name).apply { mkdirs() }
+                val link = DoubanLinkIndex(
+                    File(caseDir, DoubanLinkIndex.FILE_NAME),
+                    clockMs = { now },
+                )
+                if (status == DoubanLinkStatus.NOT_FOUND) {
+                    link.recordNotFound("tv:100", fingerprint, 1, releaseDate = "2024-01-01")
+                } else {
+                    link.recordAmbiguous("tv:100", fingerprint, 1)
+                }
+                val map = offlineMap(caseDir, tvs = mapOf(100 to "9000001"))
+                val gateway = FakeGateway()
+                gateway.onFetch = { DoubanGatewayResult.Success(doubanSource(), "d-offline", "P0") }
+                val provider = FakeProvider(
+                    peek = VodDiscoveryResult.Success(target, fromCache = true, isStale = false),
+                    loadHook = { VodDiscoveryResult.Success(target) },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    offlineIdMap = map,
+                )
+                coordinator.observe(request(seed = seed(doubanRating = null))).toList()
+                assertEquals("有效负缓存不得触发 P0.5（$status）", 0, gateway.fetchCalls.get())
+                assertEquals(0, gateway.matchCalls.get())
+                assertTrue(
+                    link.snapshot().none { it.status == DoubanLinkStatus.LINKED },
+                )
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `expired negative cache allows offline lookup again`() = runBlocking {
+        val dir = tempDir("coord-p05-negative-expired")
+        try {
+            var now = 1_700_000_000_000L
+            val target = detail()
+            val fingerprint = fingerprintFor(target)
+            val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+            link.recordNotFound("tv:100", fingerprint, 1, releaseDate = "2024-01-01")
+            now += 3L * 24L * 60L * 60L * 1000L
+            val map = offlineMap(dir, tvs = mapOf(100 to "9000001"))
+            val gateway = FakeGateway()
+            gateway.onFetch = { id ->
+                DoubanGatewayResult.Success(doubanSource(), id, "P0")
+            }
+            val provider = FakeProvider(
+                peek = VodDiscoveryResult.Success(target, fromCache = true, isStale = false),
+                loadHook = { VodDiscoveryResult.Success(target) },
+            )
+            val coordinator = VodMetadataCoordinator(
+                provider,
+                linkIndex = link,
+                doubanGateway = gateway,
+                offlineIdMap = map,
+            )
+            coordinator.observe(request()).toList()
+            assertEquals("过期负缓存不得永久屏蔽离线映射", 1, gateway.fetchCalls.get())
+            assertEquals("9000001", link.snapshot().single { it.workKey == "tv:100" }.doubanId)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `p0p5 subject removed falls back once to cold match and writes new linked mapping`() =
+        runBlocking {
+            val dir = tempDir("coord-p05-fallback-ok")
+            try {
+                var now = 1_700_000_000_000L
+                val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+                val cache = VodMetadataDiskCache(
+                    dir = File(dir, "cache").apply { mkdirs() },
+                    clockMs = { now },
+                )
+                val map = offlineMap(dir, tvs = mapOf(100 to "9000004"))
+                val gateway = FakeGateway()
+                gateway.onFetch = { DoubanGatewayResult.SubjectRemoved }
+                gateway.onMatch = {
+                    DoubanGatewayResult.Success(
+                        doubanSource(title = "冷路径豆瓣"),
+                        "d-good",
+                        "P2",
+                    )
+                }
+                val target = detail()
+                val provider = FakeProvider(
+                    peek = null,
+                    loadHook = { VodDiscoveryResult.Success(target) },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    diskCache = cache,
+                    offlineIdMap = map,
+                )
+                val events = coordinator.observe(request()).toList()
+                assertEquals(1, gateway.fetchCalls.get())
+                assertEquals("404 自愈最多触发一次冷路径", 1, gateway.matchCalls.get())
+
+                val entry = link.snapshot().single { it.workKey == "tv:100" }
+                assertEquals(DoubanLinkStatus.LINKED, entry.status)
+                assertEquals("P2", entry.matchLevel)
+                assertEquals("d-good", entry.doubanId)
+                assertEquals(fingerprintFor(target), entry.tmdbFingerprint)
+                assertNotNull(cache.getEntry("douban:detail:d-good"))
+                assertNull("失效的离线 ID 不得写入缓存", cache.getEntry("douban:detail:9000004"))
+
+                val final = events.last() as VodMetadataCoordinator.Event.Snapshot
+                assertEquals("冷路径豆瓣", requireNotNull(final.detail).title)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `p0p5 subject removed then cold not found writes negative cache and stops offline retries`() =
+        runBlocking {
+            val dir = tempDir("coord-p05-fallback-notfound")
+            try {
+                var now = 1_700_000_000_000L
+                val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+                val map = offlineMap(dir, tvs = mapOf(100 to "9000004"))
+                val gateway = FakeGateway()
+                gateway.onFetch = { DoubanGatewayResult.SubjectRemoved }
+                gateway.onMatch = { DoubanGatewayResult.NotFound }
+                val target = detail()
+                val provider = FakeProvider(
+                    peek = null,
+                    loadHook = { VodDiscoveryResult.Success(target) },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    offlineIdMap = map,
+                )
+                coordinator.observe(request()).toList()
+                assertEquals(1, gateway.fetchCalls.get())
+                assertEquals(1, gateway.matchCalls.get())
+                val entry = requireNotNull(
+                    link.lookup("tv:100", fingerprintFor(target), 1),
+                )
+                assertEquals(DoubanLinkStatus.NOT_FOUND, entry.status)
+
+                provider.peek = VodDiscoveryResult.Success(
+                    target,
+                    fromCache = true,
+                    isStale = false,
+                )
+                coordinator.observe(request()).toList()
+                assertEquals("后续请求不得再触发 P0.5", 1, gateway.fetchCalls.get())
+                assertEquals("后续请求不得再触发冷匹配", 1, gateway.matchCalls.get())
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `p0p5 blocked rate limited transient failures keep tmdb and write no negative cache`() =
+        runBlocking {
+            val dir = tempDir("coord-p05-failures")
+            try {
+                var now = 1_700_000_000_000L
+                listOf(
+                    DoubanGatewayResult.Blocked,
+                    DoubanGatewayResult.RateLimited,
+                    DoubanGatewayResult.TransientFailure,
+                ).forEachIndexed { index, failure ->
+                    val caseDir = File(dir, "case$index").apply { mkdirs() }
+                    val link = DoubanLinkIndex(
+                        File(caseDir, DoubanLinkIndex.FILE_NAME),
+                        clockMs = { now },
+                    )
+                    val map = offlineMap(caseDir, tvs = mapOf(100 to "1292052"))
+                    val gateway = FakeGateway()
+                    gateway.onFetch = { failure }
+                    gateway.onMatch = { DoubanGatewayResult.Disabled }
+                    val provider = FakeProvider(
+                        peek = null,
+                        loadHook = { VodDiscoveryResult.Success(detail()) },
+                    )
+                    val coordinator = VodMetadataCoordinator(
+                        provider,
+                        linkIndex = link,
+                        doubanGateway = gateway,
+                        offlineIdMap = map,
+                    )
+                    val events = coordinator.observe(
+                        request(seed = seed(doubanRating = null)),
+                    ).toList()
+                    val final = events.last() as VodMetadataCoordinator.Event.Snapshot
+                    val detail = requireNotNull(final.detail)
+                    assertEquals("TMDB 展示必须保留", "TMDB 详情标题", detail.title)
+                    assertEquals(8.5, detail.tmdbRating!!, 0.0)
+                    assertNull(detail.doubanRating)
+                    assertEquals(1, gateway.fetchCalls.get())
+                    assertEquals("失败不得补刀冷路径搜索（$failure）", 0, gateway.matchCalls.get())
+                    assertTrue(
+                        "失败不得写负缓存（$failure）",
+                        link.snapshot().none {
+                            it.status == DoubanLinkStatus.NOT_FOUND ||
+                                it.status == DoubanLinkStatus.AMBIGUOUS
+                        },
+                    )
+                }
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun `p0p5 work a late response persists cache and link while work b events stay isolated`() =
+        runBlocking {
+            val dir = tempDir("coord-p05-ab")
+            try {
+                var now = 1_700_000_000_000L
+                val link = DoubanLinkIndex(File(dir, DoubanLinkIndex.FILE_NAME), clockMs = { now })
+                val cache = VodMetadataDiskCache(
+                    dir = File(dir, "cache").apply { mkdirs() },
+                    clockMs = { now },
+                )
+                val map = offlineMap(dir, tvs = mapOf(101 to "9000006"))
+                val detailA = detail(id = "101", title = "作品 A")
+                val detailB = detail(id = "202", title = "作品 B")
+                val doubanGate = CountDownLatch(1)
+                val gateway = FakeGateway()
+                gateway.onFetch = { id ->
+                    doubanGate.await(5, TimeUnit.SECONDS)
+                    DoubanGatewayResult.Success(doubanSource(title = "豆瓣 A"), id, "P0")
+                }
+                gateway.onMatch = { DoubanGatewayResult.Disabled }
+                val provider = FakeProvider(
+                    peek = VodDiscoveryResult.Success(
+                        detailA,
+                        fromCache = true,
+                        isStale = false,
+                    ),
+                    loadHook = { VodDiscoveryResult.Success(detailA) },
+                )
+                val coordinator = VodMetadataCoordinator(
+                    provider,
+                    linkIndex = link,
+                    doubanGateway = gateway,
+                    diskCache = cache,
+                    offlineIdMap = map,
+                )
+                val events =
+                    Collections.synchronizedList(ArrayList<VodMetadataCoordinator.Event>())
+                val job = launch {
+                    coordinator.observe(
+                        request(
+                            seed = seed(id = "101", title = "作品 A 摘要", doubanRating = null),
+                        ),
+                    ).collect { events += it }
+                }
+                withTimeout(2_000) { while (gateway.fetchCalls.get() == 0) delay(5) }
+                job.cancel()
+                doubanGate.countDown()
+
+                withTimeout(3_000) {
+                    while (
+                        cache.getEntry("douban:detail:9000006") == null ||
+                        link.snapshot().none {
+                            it.workKey == "tv:101" &&
+                                it.status == DoubanLinkStatus.LINKED &&
+                                it.matchLevel == "P0_5_OFFLINE"
+                        }
+                    ) {
+                        delay(10)
+                    }
+                }
+                assertNotNull(cache.getEntry("douban:detail:9000006"))
+
+                provider.peek = VodDiscoveryResult.Success(
+                    detailB,
+                    fromCache = true,
+                    isStale = false,
+                )
+                provider.loadHook = { VodDiscoveryResult.Success(detailB) }
+                val bEvents = coordinator.observe(
+                    request(
+                        seed = seed(id = "202", title = "作品 B 摘要", doubanRating = null),
+                        generation = 2L,
+                    ),
+                ).toList()
+                assertTrue(bEvents.isNotEmpty())
+                assertTrue("B 的事件只能属于 B", bEvents.all { it.workId == "202" })
+                assertTrue(
+                    bEvents.none {
+                        it is VodMetadataCoordinator.Event.Snapshot &&
+                            it.summary.title.contains("作品 A")
+                    },
+                )
+                val finalB = bEvents.last() as VodMetadataCoordinator.Event.Snapshot
+                assertEquals("作品 B", requireNotNull(finalB.detail).title)
+                assertNull(finalB.detail!!.doubanRating)
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
 }

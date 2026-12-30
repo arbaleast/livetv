@@ -183,4 +183,61 @@ class VodMetadataDiskCacheTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `douban detail pool default capacity is 384 without changing other pools`() {
+        assertEquals(384, VodMetadataDiskCache.DOUBAN_DETAIL_MAX_ENTRIES)
+        assertEquals(64, VodMetadataDiskCache.CATALOG_MAX_ENTRIES)
+        assertEquals(128, VodMetadataDiskCache.TMDB_DETAIL_MAX_ENTRIES)
+        assertEquals("旧扁平池保持 128", 128, VodMetadataDiskCache.DEFAULT_MAX_ENTRIES)
+
+        val dir = tempDir("vod-pool-384")
+        try {
+            var now = 1_000L
+            val cache = VodMetadataDiskCache(dir = dir, clockMs = { now })
+
+            for (index in 1..390) {
+                now += 1_000L
+                assertTrue(
+                    cache.put("douban:detail:$index", """{"douban":$index}"""),
+                )
+            }
+            val doubanFiles = dir.listFiles()
+                ?.filter { it.name.startsWith("douban_detail_") && it.name.endsWith(".cache") }
+                .orEmpty()
+            assertEquals("豆瓣详情池上限必须严格为 384", 384, doubanFiles.size)
+            assertNull("最早 6 条必须按 LRU 淘汰", cache.getEntry("douban:detail:1"))
+            assertNull(cache.getEntry("douban:detail:6"))
+            assertNotNull(cache.getEntry("douban:detail:7"))
+            assertNotNull(cache.getEntry("douban:detail:390"))
+
+            for (index in 1..130) {
+                now += 1_000L
+                assertTrue(cache.put("tmdb:detail:v2:tv:$index", """{"tmdb":$index}"""))
+            }
+            val tmdbFiles = dir.listFiles()
+                ?.filter { it.name.startsWith("tmdb_detail_") && it.name.endsWith(".cache") }
+                .orEmpty()
+            assertEquals("TMDB 详情池仍为 128", 128, tmdbFiles.size)
+            assertNull(cache.getEntry("tmdb:detail:v2:tv:1"))
+            assertNotNull(cache.getEntry("tmdb:detail:v2:tv:130"))
+
+            for (index in 1..66) {
+                now += 1_000L
+                assertTrue(cache.put("tmdb:discover:tv:$index", """{"catalog":$index}"""))
+            }
+            val catalogFiles = dir.listFiles()
+                ?.filter { it.name.startsWith("catalog_") && it.name.endsWith(".cache") }
+                .orEmpty()
+            assertEquals("目录池仍为 64", 64, catalogFiles.size)
+            assertNull(cache.getEntry("tmdb:discover:tv:1"))
+            assertNotNull(cache.getEntry("tmdb:discover:tv:66"))
+
+            // 三池互不挤占：各自的新旧边界保持一致。
+            assertNotNull(cache.getEntry("douban:detail:390"))
+            assertNotNull(cache.getEntry("tmdb:detail:v2:tv:130"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

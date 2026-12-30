@@ -279,7 +279,7 @@ class VodMetadataDiskCache(
 
         const val CATALOG_MAX_ENTRIES: Int = 64
         const val TMDB_DETAIL_MAX_ENTRIES: Int = 128
-        const val DOUBAN_DETAIL_MAX_ENTRIES: Int = 128
+        const val DOUBAN_DETAIL_MAX_ENTRIES: Int = 384
 
         const val DOUBAN_CACHE_MIN_MAX_AGE_MS: Long = 60L * 60L * 1000L
         const val DOUBAN_CACHE_MAX_MAX_AGE_MS: Long = 30L * 24L * 60L * 60L * 1000L

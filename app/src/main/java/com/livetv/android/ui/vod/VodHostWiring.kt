@@ -10,6 +10,7 @@ import com.livetv.android.data.vod.DoubanHealthCheckResult
 import com.livetv.android.data.vod.DoubanMetadataClient
 import com.livetv.android.data.vod.DoubanMetadataGateway
 import com.livetv.android.data.vod.DoubanLinkIndex
+import com.livetv.android.data.vod.DoubanOfflineIdMap
 import com.livetv.android.data.vod.Ncat22SiteProfile
 import com.livetv.android.data.vod.PinnedManifestPrefetchClient
 import com.livetv.android.data.vod.ProxyDoubanTransport
@@ -235,6 +236,26 @@ object VodHostWiring {
         }
 
     @Volatile
+    private var doubanOfflineIdMapInstance: DoubanOfflineIdMap? = null
+
+    /**
+     * 豆瓣离线双 ID 映射（`filesDir/vod_metadata/douban_tmdb_map.bin`，LVDM 只读二分索引）。
+     * 未部署映射文件时所有查询静默返回 `null`，回落到 P0 / 冷路径。
+     */
+    fun doubanOfflineIdMap(context: Context): DoubanOfflineIdMap =
+        doubanOfflineIdMapInstance ?: synchronized(this) {
+            doubanOfflineIdMapInstance ?: DoubanOfflineIdMap(
+                file = File(
+                    File(
+                        context.applicationContext.filesDir,
+                        VodMetadataDiskCache.CACHE_DIR_NAME,
+                    ),
+                    DoubanOfflineIdMap.FILE_NAME,
+                ),
+            ).also { doubanOfflineIdMapInstance = it }
+        }
+
+    @Volatile
     private var doubanCircuitBreakerInstance: DoubanCircuitBreaker? = null
 
     /** 豆瓣独立熔断器（独立偏好持久化，配置变更时由配置监听器重置）。 */
@@ -297,6 +318,7 @@ object VodHostWiring {
                 linkIndex = doubanLinkIndex(context),
                 doubanGateway = doubanMetadataGateway(context),
                 diskCache = metadataDiskCache(context),
+                offlineIdMap = doubanOfflineIdMap(context),
             ).also { vodMetadataCoordinatorInstance = it }
         }
 

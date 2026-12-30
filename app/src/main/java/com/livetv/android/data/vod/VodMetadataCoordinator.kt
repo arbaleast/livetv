@@ -48,6 +48,7 @@ class VodMetadataCoordinator(
     private val doubanGateway: DoubanMetadataGateway = NoOpDoubanMetadataGateway,
     private val diskCache: VodMetadataDiskCache? = null,
     private val matcherVersion: Int = DoubanLinkIndex.CURRENT_MATCHER_VERSION,
+    private val offlineIdMap: DoubanOfflineIdMap? = null,
 ) {
 
     data class Request(
@@ -202,14 +203,42 @@ class VodMetadataCoordinator(
             }
         }
         val negativeEntry = validatedLink?.takeIf { it.isNegative() }
+        // P0.5 离线静态映射：仅在没有有效 P0 且没有有效负缓存时启用。
+        val offlineMediaType = offlineMediaTypeOf(request.mediaType)
+        val offlineTmdbId = offlineTmdbIdOf(request.workId)
+        val offlineDoubanId = if (
+            p0Entry == null &&
+            negativeEntry == null &&
+            doubanGatewayEnabled &&
+            offlineIdMap != null &&
+            offlineMediaType != null &&
+            offlineTmdbId != null
+        ) {
+            withContext(ioDispatcher) {
+                offlineIdMap.lookup(offlineMediaType, offlineTmdbId)
+            }
+        } else {
+            null
+        }
+        if (offlineDoubanId != null) {
+            readDoubanCache(offlineDoubanId)?.let { hit ->
+                run.slots = run.slots.copy(douban = hit.source)
+                run.doubanStale = hit.stale
+                run.doubanFromCache = true
+            }
+        }
+        val offlineHotPath = p0Entry == null && negativeEntry == null && offlineDoubanId != null
         val linkStale = p0Entry != null && linkIndex?.isFresh(p0Entry) == false
         val needsTmdbRefresh = !run.tmdbFresh || request.forceRefresh
         val needsDoubanRefresh = p0Entry != null && doubanGatewayEnabled &&
             (run.slots.douban == null || run.doubanStale || request.forceRefresh || linkStale)
+        val needsOfflineDoubanRefresh = offlineHotPath && doubanGatewayEnabled &&
+            (run.slots.douban == null || run.doubanStale || request.forceRefresh)
         val hotPath = p0Entry != null
-        val coldMatchNeeded = !hotPath && negativeEntry == null && doubanGatewayEnabled
+        val coldMatchNeeded = !hotPath && !offlineHotPath && negativeEntry == null && doubanGatewayEnabled
         val initialRefreshing = when {
             hotPath -> needsTmdbRefresh || needsDoubanRefresh
+            offlineHotPath -> needsTmdbRefresh || needsOfflineDoubanRefresh
             negativeEntry != null -> needsTmdbRefresh
             else -> needsTmdbRefresh || coldMatchNeeded
         }
@@ -228,6 +257,16 @@ class VodMetadataCoordinator(
                 collector = this,
                 run = run,
                 p0Entry = p0Entry!!,
+                doubanGatewayEnabled = doubanGatewayEnabled,
+            )
+            return@flow
+        }
+
+        if (offlineHotPath) {
+            startOfflineHotPath(
+                collector = this,
+                run = run,
+                offlineDoubanId = offlineDoubanId!!,
                 doubanGatewayEnabled = doubanGatewayEnabled,
             )
             return@flow
@@ -346,6 +385,208 @@ class VodMetadataCoordinator(
             }
             jobs.forEach { it.join() }
             results.close()
+        }
+    }
+
+    /**
+     * P0.5 离线映射热路径：与 P0 一样让 TMDB 与豆瓣详情并行，但豆瓣请求不等待 TMDB 锚点。
+     * 成功结果会把离线映射晋升为 `LINKED`（`matchLevel = P0_5_OFFLINE`），指纹取本地已有锚点
+     * 或随后到达的 TMDB 详情；404 则只回退一次冷路径进行自愈，不回查离线表。
+     */
+    private suspend fun startOfflineHotPath(
+        collector: FlowCollector<Event>,
+        run: RunState,
+        offlineDoubanId: String,
+        doubanGatewayEnabled: Boolean,
+    ) {
+        val request = run.request
+        val mediaType = DoubanMediaType.fromWire(request.mediaType)
+        val tmdbDeferred = loadDetailDeferred(
+            mediaType = request.mediaType,
+            tmdbId = request.workId,
+            forceRefresh = request.forceRefresh || run.tmdbStale,
+        )
+        val initialAnchor = buildAnchor(run)
+        val initialFingerprint = initialAnchor?.tmdbFingerprint
+        val doubanDeferred = if (doubanGatewayEnabled && offlineDoubanId.isNotBlank()) {
+            doubanFetchDeferred(
+                key = "fetch:$offlineDoubanId",
+                sideEffect = doubanOfflineCacheSideEffect(),
+            ) {
+                doubanGateway.fetchByDoubanId(
+                    doubanId = offlineDoubanId,
+                    mediaType = mediaType,
+                )
+            }
+        } else {
+            null
+        }
+        // 晋升写入放在共享飞行线程域内：即使 UI 收集器切走，迟到回包仍能独立落盘。
+        val promotion = if (doubanDeferred != null && linkIndex != null) {
+            flightScope.launch {
+                val tmdbResult = tmdbDeferred.await()
+                val doubanResult = doubanDeferred.await()
+                if (doubanResult is DoubanGatewayResult.Success) {
+                    val tmdbSuccess = tmdbResult as? VodDiscoveryResult.Success
+                    val fingerprint = tmdbSuccess
+                        ?.takeIf { !it.refreshFailed }
+                        ?.data
+                        ?.let { fingerprintOf(it) }
+                        ?: initialFingerprint
+                    if (fingerprint != null) {
+                        linkIndex.recordLinked(
+                            workKey = run.workKey,
+                            doubanId = doubanResult.doubanId,
+                            matchLevel = OFFLINE_MATCH_LEVEL,
+                            tmdbFingerprint = fingerprint,
+                            matcherVersion = matcherVersion,
+                        )
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+        var tmdbDone = false
+        var tmdbFailed = false
+        var doubanDone = doubanDeferred == null
+        var offlineFallbackPending = false
+        val results = Channel<ConcurrentResult>(Channel.UNLIMITED)
+        coroutineScope {
+            val jobs = ArrayList<Job>()
+            jobs += launch {
+                results.send(ConcurrentResult.Tmdb(tmdbDeferred.await()))
+            }
+            if (doubanDeferred != null) {
+                jobs += launch {
+                    results.send(ConcurrentResult.Douban(doubanDeferred.await()))
+                }
+            }
+            repeat(jobs.size) {
+                when (val item = results.receive()) {
+                    is ConcurrentResult.Tmdb -> {
+                        tmdbDone = true
+                        when (val result = item.result) {
+                            is VodDiscoveryResult.Success -> {
+                                if (result.refreshFailed) {
+                                    tmdbFailed = true
+                                    collector.emitFailure(
+                                        run,
+                                        VodLoadError.UPSTREAM,
+                                        networkAttempted = true,
+                                    )
+                                } else {
+                                    tmdbFailed = false
+                                    run.tmdbDetail = result.data
+                                    run.tmdbFresh = !result.isStale
+                                    run.tmdbStale = result.isStale
+                                    run.tmdbFromCache = result.fromCache
+                                    run.slots = run.slots.copy(
+                                        tmdb = result.data.toMetadataSource(),
+                                    )
+                                    collector.emitSnapshot(
+                                        run = run,
+                                        refreshing = !(tmdbDone && doubanDone) ||
+                                            offlineFallbackPending,
+                                        fromCache = result.fromCache,
+                                        isStale = result.isStale,
+                                        networkAttempted = !result.fromCache,
+                                    )
+                                }
+                            }
+                            is VodDiscoveryResult.Failure -> {
+                                tmdbFailed = true
+                                collector.emitFailure(
+                                    run = run,
+                                    error = mapError(result.error),
+                                    networkAttempted = true,
+                                )
+                            }
+                        }
+                    }
+                    is ConcurrentResult.Douban -> {
+                        doubanDone = true
+                        when (val doubanResult = item.result) {
+                            DoubanGatewayResult.SubjectRemoved -> {
+                                // 离线映射已失效：留在本分支末端做一次冷路径自愈。
+                                run.slots = run.slots.copy(douban = null)
+                                run.doubanStale = false
+                                run.doubanFromCache = false
+                                offlineFallbackPending = true
+                            }
+                            else -> collector.applyDoubanResult(
+                                run = run,
+                                result = doubanResult,
+                                refreshingOnSuccess = !(tmdbDone && doubanDone) ||
+                                    offlineFallbackPending,
+                                settleOnTerminal = tmdbDone && !tmdbFailed,
+                            )
+                        }
+                    }
+                }
+            }
+            jobs.forEach { it.join() }
+            results.close()
+        }
+        promotion?.join()
+        if (offlineFallbackPending) {
+            runOfflineFallbackColdPath(
+                collector = collector,
+                run = run,
+                doubanGatewayEnabled = doubanGatewayEnabled,
+                tmdbFailed = tmdbFailed,
+            )
+        }
+    }
+
+    /** 404 自愈：复用本轮 TMDB 详情锚点执行一次 `matchAndFetch`，绝不再查离线映射。 */
+    private suspend fun runOfflineFallbackColdPath(
+        collector: FlowCollector<Event>,
+        run: RunState,
+        doubanGatewayEnabled: Boolean,
+        tmdbFailed: Boolean,
+    ) {
+        val anchor = buildAnchor(run)
+        if (!doubanGatewayEnabled || anchor == null) {
+            if (!tmdbFailed) {
+                collector.emitTerminalSettle(run)
+            }
+            return
+        }
+        collector.emitSnapshot(
+            run = run,
+            refreshing = true,
+            fromCache = run.tmdbFromCache,
+            isStale = run.tmdbStale,
+            networkAttempted = true,
+        )
+        val result = doubanMatchDeferred(
+            anchor = anchor,
+            sideEffect = doubanSideEffect(
+                workKey = run.workKey,
+                anchor = anchor,
+                expectedDoubanId = null,
+                fallbackFingerprint = null,
+            ),
+        ) {
+            doubanGateway.matchAndFetch(anchor)
+        }.await()
+        collector.applyDoubanResult(
+            run = run,
+            result = result,
+            refreshingOnSuccess = false,
+            settleOnTerminal = !tmdbFailed,
+        )
+    }
+
+    private fun doubanOfflineCacheSideEffect(): (DoubanGatewayResult) -> Unit = { result ->
+        if (result is DoubanGatewayResult.Success) {
+            diskCache?.put(
+                cacheKey = doubanCacheKey(result.doubanId),
+                payload = encodeDoubanSource(result.source),
+                maxAgeSec = result.cacheMaxAgeSec,
+            )
         }
     }
 
@@ -1015,10 +1256,28 @@ class VodMetadataCoordinator(
     private fun DoubanLinkEntry.isNegative(): Boolean =
         status == DoubanLinkStatus.NOT_FOUND || status == DoubanLinkStatus.AMBIGUOUS
 
+    private fun offlineMediaTypeOf(mediaType: String): DoubanMediaType? =
+        when (mediaType.trim().lowercase()) {
+            "movie" -> DoubanMediaType.MOVIE
+            "tv" -> DoubanMediaType.TV
+            else -> null
+        }
+
+    /** 仅纯数字且落在合法 TMDB 范围的 workId 才允许查询离线映射。 */
+    private fun offlineTmdbIdOf(workId: String): Int? {
+        val trimmed = workId.trim()
+        if (trimmed.isEmpty() || !trimmed.all { it.isDigit() }) return null
+        return trimmed.toIntOrNull()?.takeIf { it in 1..DoubanOfflineIdMap.MAX_TMDB_ID }
+    }
+
     private fun mapError(error: VodSiteError): VodLoadError = when (error) {
         VodSiteError.NetworkUnavailable -> VodLoadError.NETWORK
         is VodSiteError.Timeout -> VodLoadError.TIMEOUT
         is VodSiteError.ContractMismatch -> VodLoadError.PARSE
         else -> VodLoadError.UPSTREAM
+    }
+
+    companion object {
+        const val OFFLINE_MATCH_LEVEL: String = "P0_5_OFFLINE"
     }
 }
