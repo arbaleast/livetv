@@ -11,6 +11,10 @@ import com.livetv.android.data.vod.DoubanMetadataClient
 import com.livetv.android.data.vod.DoubanMetadataGateway
 import com.livetv.android.data.vod.DoubanLinkIndex
 import com.livetv.android.data.vod.DoubanOfflineIdMap
+import com.livetv.android.data.vod.DoubanOfflineMapUpdater
+import com.livetv.android.data.vod.DirectDoubanTransport
+import com.livetv.android.data.vod.DirectRequestPacer
+import com.livetv.android.data.vod.RoutingDoubanTransport
 import com.livetv.android.data.vod.Ncat22SiteProfile
 import com.livetv.android.data.vod.PinnedManifestPrefetchClient
 import com.livetv.android.data.vod.ProxyDoubanTransport
@@ -290,6 +294,67 @@ object VodHostWiring {
             }
         }
 
+    @Volatile
+    private var directRequestPacerInstance: DirectRequestPacer? = null
+
+    /** 直连全局节流器（默认 2000 ms ±20% 抖动），进程内单例。 */
+    fun directRequestPacer(): DirectRequestPacer =
+        directRequestPacerInstance ?: synchronized(this) {
+            directRequestPacerInstance ?: DirectRequestPacer()
+                .also { directRequestPacerInstance = it }
+        }
+
+    @Volatile
+    private var directDoubanTransportInstance: DirectDoubanTransport? = null
+
+    /** 客户端直连传输（个人 Cookie 仅从本机配置读取；与代理共用同一熔断器）。 */
+    private fun directDoubanTransport(context: Context): DirectDoubanTransport =
+        directDoubanTransportInstance ?: synchronized(this) {
+            directDoubanTransportInstance ?: run {
+                val store = metadataConfigStore(context)
+                DirectDoubanTransport(
+                    cookieProvider = {
+                        store.getDoubanDirectCookie().takeIf { it.isNotEmpty() }
+                    },
+                    pacer = directRequestPacer(),
+                ).also { directDoubanTransportInstance = it }
+            }
+        }
+
+    @Volatile
+    private var routingDoubanTransportInstance: RoutingDoubanTransport? = null
+
+    /** 豆瓣传输路由：按当前 OFF / DIRECT / PROXY 模式实时委托，不缓存模式。 */
+    private fun routingDoubanTransport(context: Context): RoutingDoubanTransport =
+        routingDoubanTransportInstance ?: synchronized(this) {
+            routingDoubanTransportInstance ?: run {
+                val store = metadataConfigStore(context)
+                RoutingDoubanTransport(
+                    modeProvider = { store.getDoubanTransportMode() },
+                    directTransport = directDoubanTransport(context),
+                    proxyTransport = doubanTransport(context),
+                ).also { routingDoubanTransportInstance = it }
+            }
+        }
+
+    @Volatile
+    private var doubanOfflineMapUpdaterInstance: DoubanOfflineMapUpdater? = null
+
+    /** 离线映射手动更新器（仅设置页显式触发，绝不后台自动下载）。 */
+    fun doubanOfflineMapUpdater(context: Context): DoubanOfflineMapUpdater =
+        doubanOfflineMapUpdaterInstance ?: synchronized(this) {
+            doubanOfflineMapUpdaterInstance ?: run {
+                val appContext = context.applicationContext
+                DoubanOfflineMapUpdater(
+                    offlineIdMap = doubanOfflineIdMap(appContext),
+                    tempDir = File(
+                        appContext.filesDir,
+                        VodMetadataDiskCache.CACHE_DIR_NAME,
+                    ),
+                ).also { doubanOfflineMapUpdaterInstance = it }
+            }
+        }
+
     /** 设置页 `/healthz` 连通性探针：独立于熔断器，不写缓存也不计入失败计数。 */
     fun checkDoubanProxyHealth(
         context: Context,
@@ -300,12 +365,12 @@ object VodHostWiring {
     @Volatile
     private var doubanMetadataGatewayInstance: DoubanMetadataGateway? = null
 
-    /** 豆瓣网关：未配置有效代理地址时客户端直接返回 Disabled，零传输调用。 */
+    /** 豆瓣网关：OFF 或代理地址缺失时客户端直接返回 Disabled，零传输调用。 */
     fun doubanMetadataGateway(context: Context): DoubanMetadataGateway =
         doubanMetadataGatewayInstance ?: synchronized(this) {
             doubanMetadataGatewayInstance ?: DoubanMetadataClient(
                 configStore = metadataConfigStore(context),
-                transport = doubanTransport(context),
+                transport = routingDoubanTransport(context),
                 circuitBreaker = doubanCircuitBreaker(context),
             ).also { doubanMetadataGatewayInstance = it }
         }

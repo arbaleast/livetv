@@ -14,6 +14,18 @@ enum class VodDiscoveryEntryState {
     OFFLINE_RETRYABLE,
 }
 
+/** 豆瓣数据源模式：OFF 关闭 / DIRECT 客户端直连 / PROXY 自建代理。 */
+enum class DoubanTransportMode(val wireValue: String) {
+    OFF("off"),
+    DIRECT("direct"),
+    PROXY("proxy");
+
+    companion object {
+        fun fromWire(raw: String?): DoubanTransportMode? =
+            entries.firstOrNull { it.wireValue == raw?.trim()?.lowercase() }
+    }
+}
+
 /** 便于纯 JVM 单测注入的轻量键值存储后端。 */
 interface VodKeyValueBackend {
     fun getString(key: String): String?
@@ -139,6 +151,50 @@ class VodMetadataConfigStore(
     fun isDoubanProxyConfigured(): Boolean =
         getDoubanProxyEnabled() && getDoubanProxyBaseUrl().isNotEmpty()
 
+    /**
+     * 豆瓣数据源模式；尚未写入 `douban_transport_mode` 时按旧代理开关与合法代理地址
+     * 做无损迁移：旧开关为真且地址非空合法 → `PROXY`，否则 `OFF`。
+     */
+    fun getDoubanTransportMode(): DoubanTransportMode {
+        val raw = backend.getString(KEY_DOUBAN_TRANSPORT_MODE)?.trim()
+        if (!raw.isNullOrEmpty()) {
+            return DoubanTransportMode.fromWire(raw) ?: DoubanTransportMode.OFF
+        }
+        return if (getDoubanProxyEnabled() && getDoubanProxyBaseUrl().isNotEmpty()) {
+            DoubanTransportMode.PROXY
+        } else {
+            DoubanTransportMode.OFF
+        }
+    }
+
+    /** 保存模式并同步旧代理开关（仅 PROXY 为 true），值实际变化时通知监听器。 */
+    fun setDoubanTransportMode(mode: DoubanTransportMode): Boolean {
+        val oldMode = getDoubanTransportMode()
+        val oldProxyEnabled = getDoubanProxyEnabled()
+        val desiredProxyEnabled = mode == DoubanTransportMode.PROXY
+        backend.putString(KEY_DOUBAN_TRANSPORT_MODE, mode.wireValue)
+        backend.putString(KEY_DOUBAN_PROXY_ENABLED, if (desiredProxyEnabled) "true" else "false")
+        if (oldMode != mode || oldProxyEnabled != desiredProxyEnabled) {
+            notifyDoubanConfigChanged()
+        }
+        return true
+    }
+
+    /** 可选个人 Cookie（仅 DIRECT 模式使用）；读取时剔除 CR/LF 并 trim。 */
+    fun getDoubanDirectCookie(): String =
+        sanitizeDoubanCookie(backend.getString(KEY_DOUBAN_DIRECT_COOKIE))
+
+    /** 保存个人 Cookie；值实际变化时通知监听器。绝不写入日志、异常或 Toast。 */
+    fun setDoubanDirectCookie(cookie: String?): Boolean {
+        val old = getDoubanDirectCookie()
+        val cleaned = sanitizeDoubanCookie(cookie)
+        if (cleaned != old) {
+            backend.putString(KEY_DOUBAN_DIRECT_COOKIE, cleaned.takeIf { it.isNotEmpty() })
+            notifyDoubanConfigChanged()
+        }
+        return true
+    }
+
     fun addDoubanConfigChangedListener(listener: () -> Unit) {
         doubanConfigListeners += listener
     }
@@ -183,13 +239,17 @@ class VodMetadataConfigStore(
     fun clear() {
         val hadDoubanConfig = backend.getString(KEY_DOUBAN_PROXY_BASE_URL) != null ||
             backend.getString(KEY_DOUBAN_PROXY_TOKEN) != null ||
-            backend.getString(KEY_DOUBAN_PROXY_ENABLED) != null
+            backend.getString(KEY_DOUBAN_PROXY_ENABLED) != null ||
+            backend.getString(KEY_DOUBAN_TRANSPORT_MODE) != null ||
+            backend.getString(KEY_DOUBAN_DIRECT_COOKIE) != null
         backend.putString(KEY_TMDB_TOKEN, null)
         backend.putString(KEY_CUSTOM_API_BASE_URL, null)
         backend.putString(KEY_CUSTOM_IMAGE_BASE_URL, null)
         backend.putString(KEY_DOUBAN_PROXY_BASE_URL, null)
         backend.putString(KEY_DOUBAN_PROXY_TOKEN, null)
         backend.putString(KEY_DOUBAN_PROXY_ENABLED, null)
+        backend.putString(KEY_DOUBAN_TRANSPORT_MODE, null)
+        backend.putString(KEY_DOUBAN_DIRECT_COOKIE, null)
         if (hadDoubanConfig) notifyDoubanConfigChanged()
     }
 
@@ -210,6 +270,13 @@ class VodMetadataConfigStore(
         private const val KEY_DOUBAN_PROXY_BASE_URL = "douban_proxy_base_url"
         private const val KEY_DOUBAN_PROXY_TOKEN = "douban_proxy_token"
         private const val KEY_DOUBAN_PROXY_ENABLED = "douban_proxy_enabled"
+        const val KEY_DOUBAN_TRANSPORT_MODE = "douban_transport_mode"
+        private const val KEY_DOUBAN_DIRECT_COOKIE = "douban_direct_cookie"
+
+        private fun sanitizeDoubanCookie(raw: String?): String =
+            raw.orEmpty()
+                .filterNot { it == '\r' || it == '\n' }
+                .trim()
 
         /** 校验反代基址：必须为 HTTPS，无 userinfo/query/fragment，且通过 [VodUrlSafetyPolicy]。 */
         fun sanitizeBaseUrl(raw: String?): String? {

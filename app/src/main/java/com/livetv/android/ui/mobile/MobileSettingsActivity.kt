@@ -12,7 +12,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -36,6 +35,10 @@ import com.livetv.android.BuildConfig
 import com.livetv.android.LiveTvApplication
 import com.livetv.android.databinding.ActivityMobileSettingsBinding
 import com.livetv.android.data.update.AppUpdateManifest
+import com.livetv.android.data.vod.DoubanOfflineMapFailureReason
+import com.livetv.android.data.vod.DoubanOfflineMapUpdateResult
+import com.livetv.android.data.vod.DoubanTransportMode
+import com.livetv.android.data.vod.OfflineMapMetadata
 import com.livetv.android.data.vod.VodMetadataConfigStore
 import com.livetv.android.media.VodCacheClearResult
 import com.livetv.android.media.VodMediaCache
@@ -54,6 +57,8 @@ import com.livetv.android.ui.vod.VodPlaybackDiagnosticsDialog
 import com.livetv.android.util.VideoEnhanceMode
 import com.livetv.android.util.ApkInstaller
 import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -224,8 +229,8 @@ class MobileSettingsActivity : AppCompatActivity() {
                 card = card,
                 iconRes = R.drawable.ic_vod_entry,
                 titleRes = R.string.mobile_settings_douban_title,
-                subtitle = { doubanProxySummaryText(metadataStore) },
-                onClick = { showDoubanProxyEditor(metadataStore) },
+                subtitle = { doubanSourceSummaryText(metadataStore) },
+                onClick = { showDoubanSourceEditor(metadataStore) },
             )
         }
 
@@ -561,16 +566,70 @@ class MobileSettingsActivity : AppCompatActivity() {
         return getString(R.string.mobile_settings_tmdb_summary, proxy, token)
     }
 
-    private fun doubanProxySummaryText(store: VodMetadataConfigStore): String {
-        val base = store.getDoubanProxyBaseUrl()
-        if (base.isEmpty() || !store.getDoubanProxyEnabled()) {
-            return getString(R.string.vod_settings_douban_unconfigured)
+    private fun doubanSourceSummaryText(store: VodMetadataConfigStore): String =
+        when (store.getDoubanTransportMode()) {
+            DoubanTransportMode.OFF ->
+                getString(R.string.vod_settings_douban_summary_off)
+            DoubanTransportMode.DIRECT ->
+                getString(R.string.vod_settings_douban_summary_direct)
+            DoubanTransportMode.PROXY -> {
+                val base = store.getDoubanProxyBaseUrl()
+                if (base.isEmpty()) {
+                    getString(R.string.vod_settings_douban_summary_proxy_unset)
+                } else {
+                    val host = runCatching { java.net.URI(base).host }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?: base
+                    getString(R.string.vod_settings_douban_summary_proxy, host)
+                }
+            }
         }
-        val host = runCatching { java.net.URI(base).host }.getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: base
-        return getString(R.string.vod_settings_douban_configured, host)
+
+    private fun offlineMapStatusText(meta: OfflineMapMetadata?): String {
+        if (meta == null) return getString(R.string.vod_settings_offline_map_none)
+        val date = runCatching {
+            Instant.ofEpochSecond(meta.builtAtSec)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate()
+                .toString()
+        }.getOrDefault("-")
+        return getString(R.string.vod_settings_offline_map_installed, meta.recordCount, date)
     }
+
+    private fun offlineUpdateResultText(result: DoubanOfflineMapUpdateResult): String =
+        when (result) {
+            is DoubanOfflineMapUpdateResult.Success ->
+                getString(R.string.vod_settings_offline_map_update_done, result.metadata.recordCount)
+            is DoubanOfflineMapUpdateResult.AlreadyUpToDate ->
+                getString(R.string.vod_settings_offline_map_up_to_date, result.metadata.recordCount)
+            is DoubanOfflineMapUpdateResult.Failure ->
+                getString(
+                    R.string.vod_settings_offline_map_update_failed,
+                    offlineFailureLabel(result.reason),
+                )
+        }
+
+    private fun offlineFailureLabel(reason: DoubanOfflineMapFailureReason): String =
+        getString(
+            when (reason) {
+                DoubanOfflineMapFailureReason.INVALID_URL ->
+                    R.string.vod_settings_offline_map_failure_invalid_url
+                DoubanOfflineMapFailureReason.INVALID_MANIFEST ->
+                    R.string.vod_settings_offline_map_failure_invalid_manifest
+                DoubanOfflineMapFailureReason.DOWNLOAD_FAILED ->
+                    R.string.vod_settings_offline_map_failure_download
+                DoubanOfflineMapFailureReason.TOO_LARGE ->
+                    R.string.vod_settings_offline_map_failure_too_large
+                DoubanOfflineMapFailureReason.SIZE_MISMATCH ->
+                    R.string.vod_settings_offline_map_failure_size
+                DoubanOfflineMapFailureReason.CHECKSUM_MISMATCH ->
+                    R.string.vod_settings_offline_map_failure_checksum
+                DoubanOfflineMapFailureReason.INVALID_MAP ->
+                    R.string.vod_settings_offline_map_failure_invalid_map
+                DoubanOfflineMapFailureReason.IO_ERROR ->
+                    R.string.vod_settings_offline_map_failure_io
+            },
+        )
 
     private fun enhanceSummary(mode: VideoEnhanceMode, descRes: Int): String =
         getString(VideoEnhanceUiText.modeLabelRes(mode)) + " · " + getString(descRes)
@@ -686,13 +745,75 @@ class MobileSettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun showDoubanProxyEditor(store: VodMetadataConfigStore) {
+    private fun showDoubanSourceEditor(store: VodMetadataConfigStore) {
         val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val enabledCheckBox = CheckBox(this).apply {
-            text = getString(R.string.vod_settings_douban_enabled)
-            isChecked = store.getDoubanProxyEnabled()
+        var selectedMode = store.getDoubanTransportMode()
+        val captionColor = ContextCompat.getColor(this, R.color.mobile_text_secondary)
+        val captionSize = resources.getDimension(R.dimen.stage_text_caption)
+        val optionTextColor =
+            ContextCompat.getColorStateList(this, R.color.vod_diag_button_text)
+        val optionMinHeight =
+            resources.getDimensionPixelSize(R.dimen.vod_diag_button_min_height)
+
+        fun optionButton(labelRes: Int, startMarginDp: Int = 0): Button = Button(this).apply {
+            setText(labelRes)
+            isAllCaps = false
+            background = ContextCompat.getDrawable(
+                this@MobileSettingsActivity,
+                R.drawable.bg_loading_style_option,
+            )
+            setTextColor(optionTextColor)
+            setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.stage_text_body),
+            )
+            minHeight = optionMinHeight
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(startMarginDp) }
+        }
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        val modeButtons = mutableListOf<Pair<DoubanTransportMode, Button>>()
+        listOf(
+            DoubanTransportMode.OFF to R.string.vod_settings_douban_mode_off,
+            DoubanTransportMode.DIRECT to R.string.vod_settings_douban_mode_direct,
+            DoubanTransportMode.PROXY to R.string.vod_settings_douban_mode_proxy,
+        ).forEachIndexed { index, (mode, labelRes) ->
+            val button = optionButton(labelRes, if (index == 0) 0 else 6)
+            modeButtons += mode to button
+            modeRow.addView(button)
+        }
+
+        val directContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val directHint = TextView(this).apply {
+            text = getString(R.string.vod_settings_douban_direct_hint)
+            setTextColor(captionColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, captionSize)
             setPadding(0, dp(6), 0, 0)
         }
+        val cookieInput = MobileAppDialogs.createRoundedInput(
+            context = this,
+            hint = getString(R.string.vod_settings_douban_cookie_hint),
+            initialText = store.getDoubanDirectCookie(),
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        ).apply {
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
+        val cookieNotice = TextView(this).apply {
+            text = getString(R.string.vod_settings_douban_cookie_notice)
+            setTextColor(captionColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, captionSize)
+            setPadding(0, dp(4), 0, 0)
+        }
+        directContainer.addView(directHint)
+        directContainer.addView(formLabel(R.string.vod_settings_douban_cookie_label))
+        directContainer.addView(cookieInput)
+        directContainer.addView(cookieNotice)
+
+        val proxyContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val baseInput = MobileAppDialogs.createRoundedInput(
             context = this,
             hint = getString(R.string.vod_settings_douban_hint),
@@ -707,45 +828,142 @@ class MobileSettingsActivity : AppCompatActivity() {
         ).apply {
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
-        val status = TextView(this).apply {
-            text = doubanProxySummaryText(store)
-            setTextColor(ContextCompat.getColor(this@MobileSettingsActivity, R.color.mobile_text_secondary))
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.stage_text_caption))
+        val proxyStatus = TextView(this).apply {
+            text = getString(R.string.vod_settings_douban_unconfigured)
+            setTextColor(captionColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, captionSize)
             setPadding(0, dp(6), 0, 0)
         }
-        val buttonRow = LinearLayout(this).apply {
+        val proxyButtonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(8), 0, 0)
         }
         val testButton = Button(this).apply {
             setText(R.string.vod_settings_douban_test)
             isAllCaps = false
-            background = ContextCompat.getDrawable(this@MobileSettingsActivity, R.drawable.bg_vod_diag_button)
-            setTextColor(ContextCompat.getColorStateList(this@MobileSettingsActivity, R.color.vod_diag_button_text))
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.stage_text_body))
-            minHeight = resources.getDimensionPixelSize(R.dimen.vod_diag_button_min_height)
+            background = ContextCompat.getDrawable(
+                this@MobileSettingsActivity,
+                R.drawable.bg_vod_diag_button,
+            )
+            setTextColor(optionTextColor)
+            setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.stage_text_body),
+            )
+            minHeight = optionMinHeight
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val clearButton = Button(this).apply {
+        val clearProxyButton = Button(this).apply {
             setText(R.string.vod_settings_clear)
             isAllCaps = false
-            background = ContextCompat.getDrawable(this@MobileSettingsActivity, R.drawable.bg_vod_diag_button)
-            setTextColor(ContextCompat.getColorStateList(this@MobileSettingsActivity, R.color.vod_diag_button_text))
-            setTextSize(TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.stage_text_body))
-            minHeight = resources.getDimensionPixelSize(R.dimen.vod_diag_button_min_height)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(8)
+            background = ContextCompat.getDrawable(
+                this@MobileSettingsActivity,
+                R.drawable.bg_vod_diag_button,
+            )
+            setTextColor(optionTextColor)
+            setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.stage_text_body),
+            )
+            minHeight = optionMinHeight
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(8) }
+        }
+        proxyButtonRow.addView(testButton)
+        proxyButtonRow.addView(clearProxyButton)
+        proxyContainer.addView(formLabel(R.string.vod_settings_douban_label))
+        proxyContainer.addView(baseInput)
+        proxyContainer.addView(formLabel(R.string.vod_settings_douban_token_label))
+        proxyContainer.addView(tokenInput)
+        proxyContainer.addView(proxyButtonRow)
+        proxyContainer.addView(proxyStatus)
+
+        val offlineContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val offlineStatus = TextView(this).apply {
+            setTextColor(captionColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, captionSize)
+            setPadding(0, dp(4), 0, 0)
+        }
+        val offlineButtonRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val updateMapButton = Button(this).apply {
+            setText(R.string.vod_settings_offline_map_update)
+            isAllCaps = false
+            background = ContextCompat.getDrawable(
+                this@MobileSettingsActivity,
+                R.drawable.bg_vod_diag_button,
+            )
+            setTextColor(optionTextColor)
+            setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.stage_text_body),
+            )
+            minHeight = optionMinHeight
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val clearMapButton = Button(this).apply {
+            setText(R.string.vod_settings_offline_map_clearing)
+            isAllCaps = false
+            background = ContextCompat.getDrawable(
+                this@MobileSettingsActivity,
+                R.drawable.bg_vod_diag_button,
+            )
+            setTextColor(optionTextColor)
+            setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                resources.getDimension(R.dimen.stage_text_body),
+            )
+            minHeight = optionMinHeight
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                .apply { marginStart = dp(8) }
+        }
+        offlineButtonRow.addView(updateMapButton)
+        offlineButtonRow.addView(clearMapButton)
+        offlineContainer.addView(formLabel(R.string.vod_settings_offline_map_label))
+        offlineContainer.addView(offlineStatus)
+        offlineContainer.addView(offlineButtonRow)
+
+        form.addView(formLabel(R.string.vod_settings_douban_mode_label))
+        form.addView(modeRow)
+        form.addView(directContainer)
+        form.addView(proxyContainer)
+        form.addView(offlineContainer)
+
+        var offlineOperationInFlight = false
+        fun refreshOfflineStatus() {
+            offlineStatus.text = getString(R.string.vod_settings_offline_map_loading)
+            cacheIoExecutor.execute {
+                val metadata =
+                    VodHostWiring.doubanOfflineIdMap(applicationContext).metadata()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (!offlineOperationInFlight) {
+                        offlineStatus.text = offlineMapStatusText(metadata)
+                    }
+                }
             }
         }
-        buttonRow.addView(testButton)
-        buttonRow.addView(clearButton)
-        form.addView(enabledCheckBox)
-        form.addView(formLabel(R.string.vod_settings_douban_label))
-        form.addView(baseInput)
-        form.addView(formLabel(R.string.vod_settings_douban_token_label))
-        form.addView(tokenInput)
-        form.addView(buttonRow)
-        form.addView(status)
+
+        fun applyModeVisibility() {
+            modeButtons.forEach { (mode, view) -> view.isSelected = mode == selectedMode }
+            directContainer.visibility =
+                if (selectedMode == DoubanTransportMode.DIRECT) View.VISIBLE else View.GONE
+            proxyContainer.visibility =
+                if (selectedMode == DoubanTransportMode.PROXY) View.VISIBLE else View.GONE
+            offlineContainer.visibility =
+                if (selectedMode == DoubanTransportMode.OFF) View.GONE else View.VISIBLE
+        }
+
+        modeButtons.forEach { (mode, button) ->
+            button.setOnClickListener {
+                selectedMode = mode
+                applyModeVisibility()
+            }
+        }
+        applyModeVisibility()
+        refreshOfflineStatus()
 
         testButton.setOnClickListener {
             val rawBase = baseInput.text?.toString()?.trim().orEmpty()
@@ -755,11 +973,11 @@ class MobileSettingsActivity : AppCompatActivity() {
             ) {
                 val err = getString(R.string.vod_settings_douban_invalid_url)
                 baseInput.error = err
-                status.text = err
+                proxyStatus.text = err
                 return@setOnClickListener
             }
             testButton.isEnabled = false
-            status.text = getString(R.string.vod_settings_douban_testing)
+            proxyStatus.text = getString(R.string.vod_settings_douban_testing)
             cacheIoExecutor.execute {
                 val result = VodHostWiring.checkDoubanProxyHealth(
                     context = applicationContext,
@@ -769,15 +987,52 @@ class MobileSettingsActivity : AppCompatActivity() {
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     testButton.isEnabled = true
-                    status.text = doubanHealthText(result)
+                    proxyStatus.text = doubanHealthText(result)
                 }
             }
         }
-        clearButton.setOnClickListener {
+        clearProxyButton.setOnClickListener {
             baseInput.setText("")
             tokenInput.setText("")
-            enabledCheckBox.isChecked = false
-            status.text = getString(R.string.vod_settings_douban_cleared_pending)
+            proxyStatus.text = getString(R.string.vod_settings_douban_cleared_pending)
+        }
+        updateMapButton.setOnClickListener {
+            offlineOperationInFlight = true
+            updateMapButton.isEnabled = false
+            clearMapButton.isEnabled = false
+            offlineStatus.text = getString(R.string.vod_settings_offline_map_updating)
+            cacheIoExecutor.execute {
+                val result = VodHostWiring.doubanOfflineMapUpdater(applicationContext).update()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    offlineOperationInFlight = false
+                    updateMapButton.isEnabled = true
+                    clearMapButton.isEnabled = true
+                    offlineStatus.text = offlineUpdateResultText(result)
+                }
+            }
+        }
+        clearMapButton.setOnClickListener {
+            offlineOperationInFlight = true
+            updateMapButton.isEnabled = false
+            clearMapButton.isEnabled = false
+            cacheIoExecutor.execute {
+                val cleared =
+                    VodHostWiring.doubanOfflineIdMap(applicationContext).clear()
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    offlineOperationInFlight = false
+                    updateMapButton.isEnabled = true
+                    clearMapButton.isEnabled = true
+                    offlineStatus.text = offlineMapStatusText(null)
+                    Toast.makeText(
+                        this,
+                        if (cleared) R.string.vod_settings_offline_map_cleared
+                        else R.string.vod_settings_offline_map_clear_failed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
         }
 
         MobileAppDialogs.showForm(
@@ -788,19 +1043,38 @@ class MobileSettingsActivity : AppCompatActivity() {
             negativeLabel = getString(R.string.vod_settings_cancel),
         ) {
             val rawBase = baseInput.text?.toString()?.trim().orEmpty()
-            if (rawBase.isNotEmpty() &&
-                VodMetadataConfigStore.sanitizeDoubanProxyBaseUrl(rawBase) == null
-            ) {
-                val err = getString(R.string.vod_settings_douban_invalid_url)
-                baseInput.error = err
-                Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
-                return@showForm false
+            if (selectedMode == DoubanTransportMode.PROXY) {
+                if (rawBase.isEmpty()) {
+                    val err = getString(R.string.vod_settings_douban_proxy_required)
+                    baseInput.error = err
+                    Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+                    return@showForm false
+                }
+                if (VodMetadataConfigStore.sanitizeDoubanProxyBaseUrl(rawBase) == null) {
+                    val err = getString(R.string.vod_settings_douban_invalid_url)
+                    baseInput.error = err
+                    Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+                    return@showForm false
+                }
             }
-            store.setDoubanProxyBaseUrl(rawBase.ifEmpty { null })
-            store.setDoubanProxyToken(
-                tokenInput.text?.toString()?.trim().orEmpty().ifEmpty { null },
-            )
-            store.setDoubanProxyEnabled(enabledCheckBox.isChecked && rawBase.isNotEmpty())
+            when (selectedMode) {
+                DoubanTransportMode.OFF -> {
+                    store.setDoubanTransportMode(DoubanTransportMode.OFF)
+                }
+                DoubanTransportMode.DIRECT -> {
+                    store.setDoubanDirectCookie(
+                        cookieInput.text?.toString()?.trim().orEmpty().ifEmpty { null },
+                    )
+                    store.setDoubanTransportMode(DoubanTransportMode.DIRECT)
+                }
+                DoubanTransportMode.PROXY -> {
+                    store.setDoubanProxyBaseUrl(rawBase.ifEmpty { null })
+                    store.setDoubanProxyToken(
+                        tokenInput.text?.toString()?.trim().orEmpty().ifEmpty { null },
+                    )
+                    store.setDoubanTransportMode(DoubanTransportMode.PROXY)
+                }
+            }
             Toast.makeText(this, R.string.vod_settings_saved, Toast.LENGTH_SHORT).show()
             notifyTmdbConfigChanged()
             true

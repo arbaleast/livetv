@@ -1,5 +1,6 @@
 package com.livetv.android.data.settings
 
+import com.livetv.android.data.vod.DoubanTransportMode
 import com.livetv.android.data.vod.VodKeyValueBackend
 import com.livetv.android.data.vod.VodMetadataConfigStore
 import com.livetv.android.ui.shared.PlayerUiPreferenceBackend
@@ -36,7 +37,7 @@ class SettingsBackupCodecTest {
     }
 
     @Test
-    fun `export then import round-trip preserves all 14 whitelisted settings`() {
+    fun `export then import round-trip preserves all 15 whitelisted settings`() {
         val srcUi = PlayerUiPreferenceStore(FakeUiBackend()).apply {
             setVideoEnhanceModeStorageValue("strong")
             setVodVideoEnhanceModeStorageValue("standard")
@@ -73,21 +74,23 @@ class SettingsBackupCodecTest {
         val parsed = SettingsBackupCodec.parseImport(exported)
         assertTrue(parsed is SettingsBackupParseResult.Success)
         val preview = (parsed as SettingsBackupParseResult.Success).preview
-        assertEquals(14, preview.applicableCount)
+        assertEquals(15, preview.applicableCount)
         assertEquals(0, preview.skippedCount)
         assertTrue(preview.includesTmdbSecret)
         assertTrue(preview.includesDoubanConfig)
         assertTrue(preview.includesDoubanSecret)
+        assertEquals(DoubanTransportMode.PROXY, preview.doubanTransportMode)
 
         val dstUi = PlayerUiPreferenceStore(FakeUiBackend())
         val dstMeta = VodMetadataConfigStore(FakeMetaBackend())
         val applied = SettingsBackupCodec.applyImport(preview, dstUi, dstMeta)
-        assertEquals(14, applied.appliedCount)
+        assertEquals(15, applied.appliedCount)
         assertFalse(dstUi.isAutoCheckUpdateEnabled())
         assertTrue(applied.tmdbConfigChanged)
         assertEquals("https://douban-proxy.example.com", dstMeta.getDoubanProxyBaseUrl())
         assertEquals("douban-secret-token-456", dstMeta.getDoubanProxyToken())
         assertTrue(dstMeta.getDoubanProxyEnabled())
+        assertEquals(DoubanTransportMode.PROXY, dstMeta.getDoubanTransportMode())
 
         val reExported = SettingsBackupCodec.exportJson(dstUi, dstMeta, appVersionName = "1.2.3", nowMs = 1700000000000L)
         assertEquals(exported, reExported)
@@ -227,5 +230,80 @@ class SettingsBackupCodecTest {
         val parsed = SettingsBackupCodec.parseImport(json) as SettingsBackupParseResult.Success
         assertEquals(0, parsed.preview.applicableCount)
         assertEquals(10, parsed.preview.skippedCount)
+    }
+
+    @Test
+    fun `douban transport mode round-trips and direct cookie never enters backup or preview`() {
+        val ui = PlayerUiPreferenceStore(FakeUiBackend()).apply {
+            setVodMediaCacheMaxBytes(PlayerUiPreferenceStore.QUOTA_512_MIB)
+        }
+        val secret = "dbcl2=SUPER_SECRET_COOKIE_VALUE"
+        val src = VodMetadataConfigStore(FakeMetaBackend()).apply {
+            setDoubanTransportMode(DoubanTransportMode.DIRECT)
+            setDoubanDirectCookie(secret)
+        }
+        val exported = SettingsBackupCodec.exportJson(ui, src, appVersionName = "1.2.3")
+        assertFalse("Cookie 明文绝不得进入导出 JSON", exported.contains(secret))
+        assertFalse("Cookie 键不得进入导出 JSON", exported.contains("douban_direct_cookie"))
+        assertTrue(exported.contains("douban_transport_mode"))
+        assertTrue(exported.contains("\"direct\""))
+
+        val preview = (SettingsBackupCodec.parseImport(exported) as SettingsBackupParseResult.Success).preview
+        assertEquals(DoubanTransportMode.DIRECT, preview.doubanTransportMode)
+        assertTrue(preview.hasDoubanTransportMode)
+        assertFalse(preview.toString().contains(secret))
+
+        val dst = VodMetadataConfigStore(FakeMetaBackend()).apply {
+            setDoubanDirectCookie("keep-existing-cookie")
+        }
+        val result = SettingsBackupCodec.applyImport(preview, ui, dst)
+        assertTrue(result.appliedCount > 0)
+        assertEquals(DoubanTransportMode.DIRECT, dst.getDoubanTransportMode())
+        assertEquals("导入不得覆盖或清空现有 Cookie", "keep-existing-cookie", dst.getDoubanDirectCookie())
+
+        // 恶意注入的 cookie 字段在导入时按黑名单跳过，绝不应用也不进入预览。
+        val injectedJson = JSONObject(exported).apply {
+            getJSONObject("vodMetadata").put("douban_direct_cookie", "injected-secret")
+        }.toString()
+        val injectedPreview =
+            (SettingsBackupCodec.parseImport(injectedJson) as SettingsBackupParseResult.Success).preview
+        assertFalse(injectedPreview.toString().contains("injected-secret"))
+        SettingsBackupCodec.applyImport(injectedPreview, ui, dst)
+        assertEquals("keep-existing-cookie", dst.getDoubanDirectCookie())
+        assertEquals(1, injectedPreview.skippedCount)
+    }
+
+    @Test
+    fun `legacy backup without mode derives proxy or off from old proxy fields`() {
+        fun legacyJson(enabled: Boolean, baseUrl: String?): String = JSONObject().apply {
+            put("schemaVersion", 1)
+            put("vodMetadata", JSONObject().apply {
+                if (baseUrl != null) put("douban_proxy_base_url", baseUrl)
+                put("douban_proxy_enabled", enabled)
+            })
+        }.toString()
+
+        val ui = PlayerUiPreferenceStore(FakeUiBackend())
+        val enabledPreview = (
+            SettingsBackupCodec.parseImport(
+                legacyJson(true, "https://proxy.example.test"),
+            ) as SettingsBackupParseResult.Success
+            ).preview
+        assertFalse(enabledPreview.hasDoubanTransportMode)
+        val enabledStore = VodMetadataConfigStore(FakeMetaBackend())
+        val enabledResult = SettingsBackupCodec.applyImport(enabledPreview, ui, enabledStore)
+        assertTrue(enabledResult.tmdbConfigChanged)
+        assertEquals(DoubanTransportMode.PROXY, enabledStore.getDoubanTransportMode())
+        assertTrue(enabledStore.getDoubanProxyEnabled())
+
+        val disabledPreview = (
+            SettingsBackupCodec.parseImport(
+                legacyJson(false, "https://proxy.example.test"),
+            ) as SettingsBackupParseResult.Success
+            ).preview
+        val disabledStore = VodMetadataConfigStore(FakeMetaBackend())
+        SettingsBackupCodec.applyImport(disabledPreview, ui, disabledStore)
+        assertEquals(DoubanTransportMode.OFF, disabledStore.getDoubanTransportMode())
+        assertFalse(disabledStore.getDoubanProxyEnabled())
     }
 }

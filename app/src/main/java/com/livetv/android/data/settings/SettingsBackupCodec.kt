@@ -1,5 +1,6 @@
 package com.livetv.android.data.settings
 
+import com.livetv.android.data.vod.DoubanTransportMode
 import com.livetv.android.data.vod.VodMetadataConfigStore
 import com.livetv.android.util.VideoEnhanceMode
 import org.json.JSONObject
@@ -75,6 +76,8 @@ data class SettingsBackupPreview(
     val doubanProxyEnabled: Boolean? = null,
     val hasDoubanProxyToken: Boolean = false,
     val doubanProxyToken: String? = null,
+    val hasDoubanTransportMode: Boolean = false,
+    val doubanTransportMode: DoubanTransportMode? = null,
     val skippedCount: Int = 0,
 ) {
     val applicableCount: Int
@@ -93,7 +96,8 @@ data class SettingsBackupPreview(
             (if (hasCustomImageBaseUrl) 1 else 0) +
             (if (hasDoubanProxyBaseUrl) 1 else 0) +
             (if (hasDoubanProxyEnabled) 1 else 0) +
-            (if (hasDoubanProxyToken) 1 else 0)
+            (if (hasDoubanProxyToken) 1 else 0) +
+            (if (hasDoubanTransportMode) 1 else 0)
 
     val includesTmdbConfig: Boolean
         get() = hasTmdbToken || hasCustomApiBaseUrl || hasCustomImageBaseUrl
@@ -102,7 +106,8 @@ data class SettingsBackupPreview(
         get() = hasTmdbToken && !tmdbToken.isNullOrBlank()
 
     val includesDoubanConfig: Boolean
-        get() = hasDoubanProxyBaseUrl || hasDoubanProxyEnabled || hasDoubanProxyToken
+        get() = hasDoubanProxyBaseUrl || hasDoubanProxyEnabled || hasDoubanProxyToken ||
+            hasDoubanTransportMode
 
     val includesDoubanSecret: Boolean
         get() = hasDoubanProxyToken && !doubanProxyToken.isNullOrBlank()
@@ -128,7 +133,7 @@ data class SettingsBackupApplyResult(
 /**
  * 纯 Kotlin 设置配置编解码与校验器（零 Android 依赖，仅使用 `org.json`）。
  *
- * 白名单仅覆盖 14 项纯用户设置（8 项 `playerUi` + 6 项 `vodMetadata`）；
+ * 白名单仅覆盖 15 项纯用户设置（8 项 `playerUi` + 7 项 `vodMetadata`）；
  * 用户资产、运行态、调试态与设备标识严格排除。
  */
 internal object SettingsBackupCodec {
@@ -148,6 +153,8 @@ internal object SettingsBackupCodec {
     private const val KEY_DOUBAN_PROXY_BASE_URL = "douban_proxy_base_url"
     private const val KEY_DOUBAN_PROXY_ENABLED = "douban_proxy_enabled"
     private const val KEY_DOUBAN_PROXY_TOKEN = "douban_proxy_token"
+    private const val KEY_DOUBAN_TRANSPORT_MODE =
+        VodMetadataConfigStore.KEY_DOUBAN_TRANSPORT_MODE
 
     private val VALID_ENHANCE_VALUES: Set<String> = VideoEnhanceMode.entries.map { it.storageValue }.toSet()
     private val VALID_LOADING_STYLES: Set<String> = PlayerUiBackupStore.VALID_LOADING_CHARACTER_STYLES
@@ -181,6 +188,8 @@ internal object SettingsBackupCodec {
                 KEY_DOUBAN_PROXY_TOKEN,
                 metadataStore.getDoubanProxyToken().takeIf { it.isNotEmpty() } ?: JSONObject.NULL,
             )
+            put(KEY_DOUBAN_TRANSPORT_MODE, metadataStore.getDoubanTransportMode().wireValue)
+            // 安全红线：douban_direct_cookie 属于本机个人凭据，绝不进入备份 JSON 或预览。
         }
         val root = JSONObject().apply {
             put(FIELD_SCHEMA_VERSION, SCHEMA_VERSION)
@@ -253,6 +262,8 @@ internal object SettingsBackupCodec {
         var doubanProxyEnabled: Boolean? = null
         var hasDoubanProxyToken = false
         var doubanProxyToken: String? = null
+        var hasDoubanTransportMode = false
+        var doubanTransportMode: DoubanTransportMode? = null
 
         // 顶层未知或黑名单键计入 skipped
         val topKeys = root.keys()
@@ -454,6 +465,20 @@ internal object SettingsBackupCodec {
                             }
                         }
 
+                        KEY_DOUBAN_TRANSPORT_MODE -> {
+                            if (raw is String) {
+                                val mode = DoubanTransportMode.fromWire(raw)
+                                if (mode != null) {
+                                    hasDoubanTransportMode = true
+                                    doubanTransportMode = mode
+                                } else {
+                                    skipped += 1
+                                }
+                            } else {
+                                skipped += 1
+                            }
+                        }
+
                         else -> skipped += 1
                     }
                 }
@@ -484,6 +509,8 @@ internal object SettingsBackupCodec {
             doubanProxyEnabled = doubanProxyEnabled,
             hasDoubanProxyToken = hasDoubanProxyToken,
             doubanProxyToken = doubanProxyToken,
+            hasDoubanTransportMode = hasDoubanTransportMode,
+            doubanTransportMode = doubanTransportMode,
             skippedCount = skipped,
         )
         if (preview.applicableCount == 0 && skipped == 0) {
@@ -567,6 +594,27 @@ internal object SettingsBackupCodec {
             metadataStore.setDoubanProxyToken(preview.doubanProxyToken)
             if (before != metadataStore.getDoubanProxyToken()) tmdbChanged = true
             applied += 1
+        }
+        if (preview.hasDoubanTransportMode) {
+            val before = metadataStore.getDoubanTransportMode()
+            metadataStore.setDoubanTransportMode(
+                preview.doubanTransportMode ?: DoubanTransportMode.OFF,
+            )
+            if (before != metadataStore.getDoubanTransportMode()) tmdbChanged = true
+            applied += 1
+        } else if (preview.hasDoubanProxyBaseUrl || preview.hasDoubanProxyEnabled) {
+            // 旧版备份没有模式键：按已恢复的代理开关与合法基址兼容推导 PROXY / OFF。
+            val before = metadataStore.getDoubanTransportMode()
+            val legacyMode = if (
+                metadataStore.getDoubanProxyEnabled() &&
+                metadataStore.getDoubanProxyBaseUrl().isNotEmpty()
+            ) {
+                DoubanTransportMode.PROXY
+            } else {
+                DoubanTransportMode.OFF
+            }
+            metadataStore.setDoubanTransportMode(legacyMode)
+            if (before != metadataStore.getDoubanTransportMode()) tmdbChanged = true
         }
         return SettingsBackupApplyResult(appliedCount = applied, tmdbConfigChanged = tmdbChanged)
     }

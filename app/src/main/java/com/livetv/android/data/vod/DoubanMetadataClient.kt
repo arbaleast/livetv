@@ -35,7 +35,7 @@ class DoubanMetadataClient(
         doubanId: String,
         mediaType: DoubanMediaType,
     ): DoubanGatewayResult {
-        if (!configStore.isDoubanProxyConfigured()) return DoubanGatewayResult.Disabled
+        if (!isDoubanEnabled()) return DoubanGatewayResult.Disabled
         if (!IS_DOUBAN_ID.matches(doubanId)) return DoubanGatewayResult.TransientFailure
         return singleFlight("subject:$doubanId") {
             when (val result = executeWithCircuit(allowProbe = true) {
@@ -63,7 +63,7 @@ class DoubanMetadataClient(
      * 冷路径：先搜索，再由 [DoubanMatcher] 执行 P1–P4。冷搜索不可充当 HALF_OPEN 探针。
      */
     override fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult {
-        if (!configStore.isDoubanProxyConfigured()) return DoubanGatewayResult.Disabled
+        if (!isDoubanEnabled()) return DoubanGatewayResult.Disabled
         val rawMediaType = anchor.mediaType.trim().lowercase()
         val mediaType = when (rawMediaType) {
             "movie" -> DoubanMediaType.MOVIE
@@ -254,6 +254,12 @@ class DoubanMetadataClient(
         ) + anchor.zhTitles)
             .map { it.trim() }
             .firstOrNull { it.isNotEmpty() }
+
+    private fun isDoubanEnabled(): Boolean = when (configStore.getDoubanTransportMode()) {
+        DoubanTransportMode.OFF -> false
+        DoubanTransportMode.DIRECT -> true
+        DoubanTransportMode.PROXY -> configStore.getDoubanProxyBaseUrl().isNotEmpty()
+    }
 
     private fun toMetadataSource(subject: DoubanRawSubject): VodMetadataSource = VodMetadataSource(
         titleZh = subject.title.takeIf { it.isNotBlank() },

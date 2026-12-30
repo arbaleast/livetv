@@ -482,4 +482,85 @@ class DoubanMetadataClientTest {
         )
     }
 
+    @Test
+    fun `legacy proxy settings migrate to transport mode and explicit mode wins`() {
+        val legacyKv = InMemoryKv().apply {
+            map["douban_proxy_base_url"] = "https://proxy.example.test"
+        }
+        val legacy = VodMetadataConfigStore(legacyKv)
+        assertEquals(DoubanTransportMode.PROXY, legacy.getDoubanTransportMode())
+
+        legacyKv.putString("douban_transport_mode", "off")
+        assertEquals(DoubanTransportMode.OFF, legacy.getDoubanTransportMode())
+        legacyKv.putString("douban_transport_mode", "direct")
+        assertEquals(DoubanTransportMode.DIRECT, legacy.getDoubanTransportMode())
+        legacyKv.putString("douban_transport_mode", "garbage")
+        assertEquals(DoubanTransportMode.OFF, legacy.getDoubanTransportMode())
+
+        val disabledKv = InMemoryKv().apply {
+            map["douban_proxy_base_url"] = "https://proxy.example.test"
+            map["douban_proxy_enabled"] = "false"
+        }
+        assertEquals(
+            DoubanTransportMode.OFF,
+            VodMetadataConfigStore(disabledKv).getDoubanTransportMode(),
+        )
+
+        val invalidUrlKv = InMemoryKv().apply {
+            map["douban_proxy_base_url"] = "ftp://bad.example.test"
+            map["douban_proxy_enabled"] = "true"
+        }
+        assertEquals(
+            DoubanTransportMode.OFF,
+            VodMetadataConfigStore(invalidUrlKv).getDoubanTransportMode(),
+        )
+    }
+
+    @Test
+    fun `mode and cookie changes notify listeners sync proxy switch and reset breaker`() {
+        val kv = InMemoryKv()
+        val store = VodMetadataConfigStore(kv)
+        val changes = AtomicInteger(0)
+        store.addDoubanConfigChangedListener { changes.incrementAndGet() }
+        val breaker = DoubanCircuitBreaker(nowMs = { 0L }, jitterFactor = { 1.0 })
+        val client = DoubanMetadataClient(store, FakeTransport(), breaker)
+        assertEquals(DoubanTransportMode.OFF, store.getDoubanTransportMode())
+
+        store.setDoubanTransportMode(DoubanTransportMode.DIRECT)
+        assertEquals(1, changes.get())
+        assertFalse(store.getDoubanProxyEnabled())
+        assertEquals("false", kv.map["douban_proxy_enabled"])
+        breaker.record(DoubanTransportResult.RateLimited(), DoubanCircuitPermit.Normal)
+        assertEquals(DoubanCircuitState.OPEN_RATE_LIMITED, breaker.currentState())
+
+        store.setDoubanTransportMode(DoubanTransportMode.DIRECT)
+        assertEquals("模式未变不得重复通知", 1, changes.get())
+
+        store.setDoubanTransportMode(DoubanTransportMode.PROXY)
+        assertEquals(2, changes.get())
+        assertTrue(store.getDoubanProxyEnabled())
+        assertEquals("true", kv.map["douban_proxy_enabled"])
+        assertEquals("模式变化必须重置熔断器", DoubanCircuitState.CLOSED, breaker.currentState())
+
+        breaker.record(DoubanTransportResult.Blocked(), DoubanCircuitPermit.Normal)
+        assertEquals(DoubanCircuitState.OPEN_BLOCKED, breaker.currentState())
+        store.setDoubanDirectCookie(" dbcl2=abc;\r\nbid=def \n")
+        assertEquals(3, changes.get())
+        assertEquals("dbcl2=abc;bid=def", store.getDoubanDirectCookie())
+        assertEquals("Cookie 变化必须重置熔断器", DoubanCircuitState.CLOSED, breaker.currentState())
+
+        store.setDoubanDirectCookie("dbcl2=abc;bid=def")
+        assertEquals("Cookie 未变不得重复通知", 3, changes.get())
+        store.setDoubanDirectCookie(null)
+        assertEquals(4, changes.get())
+        assertEquals("", store.getDoubanDirectCookie())
+        assertNull(kv.map["douban_direct_cookie"])
+
+        store.setDoubanTransportMode(DoubanTransportMode.OFF)
+        assertEquals(5, changes.get())
+        assertFalse(store.getDoubanProxyEnabled())
+        assertEquals(DoubanTransportMode.OFF, store.getDoubanTransportMode())
+        assertTrue(client.fetchByDoubanId("1292052") == DoubanGatewayResult.Disabled)
+    }
+
 }
