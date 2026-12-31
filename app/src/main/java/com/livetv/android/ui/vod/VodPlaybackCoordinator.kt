@@ -54,7 +54,10 @@ import com.livetv.android.domain.vod.VodWatchHistoryDraft
 import com.livetv.android.domain.vod.VodWatchHistoryPolicy
 import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlayerManager
+import com.livetv.android.media.ScopedHeaderDataSourceFactory
 import com.livetv.android.media.VodCacheIdentity
+import com.livetv.android.media.VodNonRedirectingHttpDataSourceFactory
+import com.livetv.android.domain.vod.VodUrlSafetyPolicy
 import java.util.concurrent.Executors
 
 /**
@@ -854,10 +857,29 @@ internal class VodPlaybackCoordinator(
             nextRef = nextRef,
             nextIdentity = nextIdentity,
             resolver = resolver,
-            upstreamFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory(),
+            upstreamFactory = buildVodPrefetchUpstreamFactory(),
             cacheManager = com.livetv.android.media.VodMediaCache.getInstance(appContext),
         )
     }
+
+    /**
+     * N4：预取清单/分片与播放共用同一套逐跳安全边界。
+     * 禁止默认 HttpURLConnection 自动跟随同协议 302；每一跳重新校验 HTTPS 与 URL policy。
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun buildVodPrefetchUpstreamFactory(): androidx.media3.datasource.DataSource.Factory =
+        ScopedHeaderDataSourceFactory(
+            delegate = VodNonRedirectingHttpDataSourceFactory(
+                connectTimeoutMs = PlayerManager.CONNECT_TIMEOUT_MS,
+                readTimeoutMs = PlayerManager.READ_TIMEOUT_MS,
+                requireHttps = true,
+            ),
+            headers = emptyMap(),
+            allowedHostSuffixes = emptySet(),
+            logSink = logSink,
+            requireHttps = true,
+            urlSafetyCheck = { VodUrlSafetyPolicy.isAllowed(it) },
+        )
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun release() {

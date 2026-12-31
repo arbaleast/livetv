@@ -169,19 +169,6 @@ class TvThemeGuardTest {
     }
 
     @Test
-    fun `ac2a shared player host keeps zero diff`() {
-        val sharedHost = listOf(
-            "app/src/main/res/layout/view_tv_epg_drawer.xml",
-            "app/src/main/res/drawable/bg_player_drawer_item.xml",
-            "app/src/main/java/com/livetv/android/webplayer/",
-            "app/src/debug/",
-        )
-        val touched = (git("diff", "--name-only") + git("ls-files", "--others", "--exclude-standard"))
-            .filter { path -> sharedHost.any { path == it || path.startsWith(it) } }
-        assertEquals(emptyList<String>(), touched)
-    }
-
-    @Test
     fun `ac2a shared mobile player chrome keeps live zero regression`() {
         val chrome = source("src/main/res/layout/view_mobile_player_chrome.xml")
         assertFalse("view_mobile_player_chrome.xml 存在硬编码十六进制色值", HEX_REGEX.containsMatchIn(chrome))

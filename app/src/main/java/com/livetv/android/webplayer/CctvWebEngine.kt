@@ -45,6 +45,33 @@ import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** 纯 JVM 可测的生命周期判定，避免 WebView 崩溃/PiP 分支依赖 Activity 才能验证。 */
+internal object CctvWebLifecyclePolicy {
+    fun isMainRendererCrash(
+        warmSlotMatch: Boolean,
+        previousSlotMatch: Boolean,
+        mainViewMatch: Boolean,
+    ): Boolean = !warmSlotMatch && !previousSlotMatch && mainViewMatch
+
+    fun shouldScheduleBackgroundSuspend(
+        isChangingConfigurations: Boolean,
+        isFinishingOrDestroyed: Boolean,
+        hasWebView: Boolean,
+        loadFailed: Boolean,
+        isInPipMode: Boolean,
+    ): Boolean = !isChangingConfigurations &&
+        !isFinishingOrDestroyed &&
+        hasWebView &&
+        !loadFailed &&
+        !isInPipMode
+
+    fun shouldSuspendInBackground(
+        isFinishingOrDestroyed: Boolean,
+        loadFailed: Boolean,
+        isInPipMode: Boolean,
+    ): Boolean = !isFinishingOrDestroyed && !loadFailed && !isInPipMode
+}
+
 /**
  * CCTV 手机端 WebView 播放引擎：独占 WebView 实例与页面生命周期，不依赖任何 Activity 类型。
  *
@@ -321,6 +348,7 @@ internal class CctvWebEngine(
     }
 
     private fun pollState() {
+        if (loadFailed) return
         val view = webView ?: return
         val generation = activePollGeneration
         if (!switchGeneration.isCurrent(generation)) return
@@ -339,6 +367,7 @@ internal class CctvWebEngine(
 
         view.evaluateJavascript(CctvWebViewportFocusScript.CHECK_STATE_SCRIPT) { raw ->
             if (!switchGeneration.isCurrent(generation)) return@evaluateJavascript
+            if (loadFailed) return@evaluateJavascript
             if (host.isHostFinishingOrDestroyed() || playing || awaitingPageCommit) return@evaluateJavascript
             when (raw?.trim()?.trim('"')) {
                 STATE_PLAYING -> {
@@ -469,6 +498,7 @@ internal class CctvWebEngine(
 
             override fun onPageCommitVisible(view: WebView, url: String) {
                 if (url == ABOUT_BLANK) return
+                if (loadFailed) return
                 warmSlot?.takeIf { it.webView === view }?.let { slot ->
                     if (!slot.focusScriptInjected) {
                         slot.focusScriptInjected = true
@@ -491,6 +521,7 @@ internal class CctvWebEngine(
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (url == ABOUT_BLANK) return
+                if (loadFailed) return
                 warmSlot?.takeIf { it.webView === view }?.let { slot ->
                     if (!slot.focusScriptInjected) {
                         slot.focusScriptInjected = true
@@ -552,20 +583,30 @@ internal class CctvWebEngine(
                 view.webChromeClient = null
                 view.removeAllViews()
                 view.destroy()
-                runCatching {
-                    CookieManager.getInstance().removeAllCookies(null)
-                    CookieManager.getInstance().flush()
-                    WebStorage.getInstance().deleteAllData()
-                }
-                if (warmSlot?.webView === view) {
+                val isWarmSlotCrash = warmSlot?.webView === view
+                val isPreviousSlotCrash = previousSlot?.webView === view
+                val isMainCrash = CctvWebLifecyclePolicy.isMainRendererCrash(
+                    warmSlotMatch = isWarmSlotCrash,
+                    previousSlotMatch = isPreviousSlotCrash,
+                    mainViewMatch = webView === view,
+                )
+                if (isWarmSlotCrash) {
                     mainHandler.removeCallbacks(warmPoolPollRunnable)
                     warmSlot = null
                     return true
                 }
-                if (previousSlot?.webView === view) {
+                if (isPreviousSlotCrash) {
                     mainHandler.removeCallbacks(previousSlotExpireRunnable)
                     previousSlot = null
                     return true
+                }
+                if (!isMainCrash) return true
+                // 只有主 WebView 崩溃才清理全局 Cookie/WebStorage，避免预热槽连累正在播放的主页面。
+                switchGeneration.nextGeneration()
+                runCatching {
+                    CookieManager.getInstance().removeAllCookies(null)
+                    CookieManager.getInstance().flush()
+                    WebStorage.getInstance().deleteAllData()
                 }
                 cancelPendingPixelCopy()
                 host.clearLastFrame()
@@ -1223,7 +1264,12 @@ internal class CctvWebEngine(
 
     private fun suspendWebViewInBackground() {
         val view = webView ?: return
-        if (host.isHostFinishingOrDestroyed() || loadFailed) return
+        if (!CctvWebLifecyclePolicy.shouldSuspendInBackground(
+                isFinishingOrDestroyed = host.isHostFinishingOrDestroyed(),
+                loadFailed = loadFailed,
+                isInPipMode = host.isHostInPipMode(),
+            )
+        ) return
         suspendedInBackground = true
         switchGeneration.nextGeneration()
         cancelPendingPixelCopy()
@@ -1284,7 +1330,14 @@ internal class CctvWebEngine(
             webView?.onPause()
             webView?.pauseTimers()
         }
-        if (!isChangingConfigurations && !host.isHostFinishingOrDestroyed() && webView != null && !loadFailed) {
+        if (CctvWebLifecyclePolicy.shouldScheduleBackgroundSuspend(
+                isChangingConfigurations = isChangingConfigurations,
+                isFinishingOrDestroyed = host.isHostFinishingOrDestroyed(),
+                hasWebView = webView != null,
+                loadFailed = loadFailed,
+                isInPipMode = host.isHostInPipMode(),
+            )
+        ) {
             mainHandler.removeCallbacks(backgroundSuspendRunnable)
             mainHandler.postDelayed(backgroundSuspendRunnable, BACKGROUND_SUSPEND_DELAY_MS)
         }
