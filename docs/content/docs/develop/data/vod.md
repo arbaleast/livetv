@@ -89,6 +89,9 @@ flowchart TD
 - **候选映射缓存**：按集映射只在进程内保留短期结果，键包含作品、季、集与提供者维度；策略版本或提供者停用后相关结果失效。签名 URL 不进入缓存摘要。
 - **三层缓存职责**：元数据磁盘缓存落在 `filesDir/vod_metadata/` 保存作品与季集快照，60 秒会话内存缓存由 `VodSessionCacheResolver` 持有解析会话，[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})落在独立 `cacheDir/vod_media_cache/` 仅保存传输层媒体字节区间；三层互不替代，签名 URL、播放会话、AES-128 Key 与 `exo_redir` 重定向元数据严禁落盘。
 - **控制面解析复用**：`IkanbotCatalogLoader` 由站点装配与播放适配器共享同一进程内单例，对成功解析的播放源列表维护有界 LRU 内存缓存与同作品并发单飞（Single-flight）；采用单调时钟绝对过期（默认 60 秒，命中不续期），失败结果不缓存、严禁落盘与写敏感日志。403/410 触发重解析时，`VodSessionCacheResolver` 将 `forceRefresh = true` 全链路穿透至底层加载器以绕过内存缓存重新发网。
+- **会话缓存强刷隔离**：`VodSessionCacheResolver` 保留全局 `cacheEpoch` 处理按站失效与全局清空，并维护按缓存键隔离的 `keyGenerations`。`forceRefresh = true` 只递增目标键代次；写回同时校验全局 epoch 与目标键 generation，防止慢普通请求覆盖已完成的强刷结果，也不阻断其他键的并发有效写回。
+- **候选聚合快照**：`VodWorkCandidateResolver` 在锁内将站点集合、候选条目与 `siteResults` 复制为不可变快照，并以单调 `snapshotSeq` / `latestSnapshotSeq` 更新 `latestSnapshot`；锁外只执行索引构建等纯计算，超时读取在锁内取得一致副本，避免并发修改异常与旧快照倒退覆盖。
+- **后台刷新等待者隔离**：`TmdbMetadataClient` 的后台单飞刷新逐个通知等待者，单个等待者的 `Exception` 不阻断其他等待者；`CancellationException` 继续向上传播，`Error` 不被吞掉。
 - **稳定来源身份与跨季边界**：Ikanbot `sourceId` 基于稳定业务身份（`providerId` 与规范化线路 `flag`，同组重名时按原响应顺序序号消歧），与剧集列表内容解耦，避免连载更新导致 `sourceId` 漂移；`FileVodSourceQualityStore` 旧键冷启动自动重建，不影响按 `(workId, seasonNumber, episodeNumber)` 索引的本地播放历史。跨站季号与年份匹配遵循：`target=1` 兼容无季号单季剧且优先显式第 1 季；`target>=2` 严格拒绝无季号与异季，严禁将来源第 1 季静默回退到请求的第 N 季（N > 1），且优先使用 TMDB 单季 `airYear`（零额外 HTTP 请求），在季号精确一致前提下允许兼容整剧首播年 `seriesYear` 作为次级命中（同时存在时单季年严格优先）；电影请求（`target=null`）拒绝带季号剧集条目。
 - **检索终态四态区分**：`VodWorkLookupResult` 明确区分确认无匹配（`NotFound`，全部已启用站点均完成有效检查且无匹配）与检索失败/未查明（`Failed`，存在站点超时/网络/403/解析失败且无任何已命中候选），避免上游瞬时故障被误报为无资源；只要任一站点成功命中候选，其余站点失败不覆盖成功结果。
 - **质量记录**：播放层按提供者与来源记录聚合质量统计，用于候选排序；记录不含 URL、Token、Cookie、请求头或用户标识，网络不可用期间的重缓冲不扣分。

@@ -131,6 +131,8 @@ flowchart TD
 
 [代次防抖]({{< relref "/docs/appendix/glossary#term-generation" >}})（`CctvWebSwitchGeneration`）负责管住连点错乱：每次切台递增全局 `generation`，旧频道迟到的异步回调发现自己的代次已过期就自动丢弃，不会把旧台的加载遮罩或错误状态盖到新台上。
 
+- **渲染进程死亡与 PiP 守卫**：`CctvWebEngine.onRenderProcessGone` 先判定崩溃 WebView 属于主槽、`warmSlot` 还是 `previousSlot`；只有主 WebView 崩溃才递增 `switchGeneration` 并清理全局 Cookie/WebStorage，预热槽或旧槽崩溃只回收自身槽位，不影响主画面 Cookie。主 WebView 崩溃后的 `pollState`、`onPageCommitVisible` 与 `onPageFinished` 均以 `loadFailed` 早退，避免迟到页面回调覆盖失败态；`onHostStop` 的后台休眠调度和 `suspendWebViewInBackground` 执行均要求 `!host.isHostInPipMode()`，PiP 小窗不因 `onStop` 在 5 秒后切换到 `about:blank`。
+
 一前一后两个槽位的并发交接时序如下：
 
 ```mermaid

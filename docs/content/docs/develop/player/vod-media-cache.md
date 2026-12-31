@@ -277,6 +277,7 @@ Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，
 ### 11.4 安全红线、淘汰约束与真机实测
 
 - **零敏感落盘**：复用 Media3 `CacheWriter`、URL 安全校验与剥离签名的 `VodCacheKeyFactory`，严格遵守零签名 URL、零清单、零 AES-128 密钥与零 `exo_redir` 落盘红线。
+- **预取上游安全边界**：生产 `VodPlaybackCoordinator` 为下一集预取装配 `ScopedHeaderDataSourceFactory` 包装的 `VodNonRedirectingHttpDataSourceFactory(requireHttps = true)`，清单、variant 与分片每一跳都重新执行 HTTPS 与 `VodUrlSafetyPolicy.isAllowed`，禁止 `DefaultHttpDataSource` 自动跟随同协议重定向；`VodNextEpisodePrefetcher` 保留可注入 `upstreamFactory` 参数，测试仍可提供环回数据源。
 - **容量与活跃保护**：预取写入受 `SimpleCache` 既有容量上限（手机可配置四档 / TV `192 MiB`）与 LRU 淘汰约束，且不抢占或驱逐当前正在播放集的活跃 key。
 - **PKG110 真机回环实测**（`VodNextEpisodePrefetchInstrumentedTest`）：
   - 单一 `HlsMediaPlaylist` 预取落盘 `4` 项（`EXT-X-MAP` + `seg0..seg2`），切集读取 `seg0.m4s` **100% 命中磁盘**（切集后 `0` 次额外网络请求）。
