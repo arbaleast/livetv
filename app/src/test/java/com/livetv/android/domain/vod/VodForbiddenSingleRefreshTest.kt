@@ -145,6 +145,55 @@ class VodForbiddenSingleRefreshTest {
     }
 
     @Test
+    fun `refetch advances active generation and current generation can handle the next error`() {
+        val (controller, surface, _) = fixture()
+        val current = candidate("site-a", "p1")
+        val backup = candidate("site-b", "p2")
+        controller.beginPlayback(current, listOf(current, backup), activeDurationMs = 120_000L)
+        val oldGeneration = controller.currentGeneration()
+
+        val first = controller.reportCurrent(context(403, signed = true, alreadyRefetched = false))
+        assertTrue(first is VodFailoverDecision.RefetchedSameSource)
+        val currentGeneration = controller.currentGeneration()
+        assertTrue("refetch 必须推进 failover activeGeneration", currentGeneration > oldGeneration)
+
+        val stale = controller.onPlaybackError(
+            context(403, signed = true, alreadyRefetched = false).copy(generation = oldGeneration),
+        )
+        assertTrue("旧 failover 世代的错误仍应丢弃", stale is VodFailoverDecision.StaleGenerationIgnored)
+
+        val next = controller.onPlaybackError(
+            context(403, signed = true, alreadyRefetched = true).copy(generation = currentGeneration),
+        )
+        assertTrue("使用 currentGeneration 的后续错误应继续进入回退链", next is VodFailoverDecision.Switched)
+        assertEquals("p2", (next as VodFailoverDecision.Switched).targetProviderId)
+        assertEquals(1, surface.refetchCount)
+    }
+
+    @Test
+    fun `playback recovery resets single refetch budget but keeps active generation monotonic`() {
+        val (controller, surface, _) = fixture()
+        val current = candidate("site-a", "p1")
+        controller.beginPlayback(current, listOf(current), activeDurationMs = 120_000L)
+
+        val first = controller.reportCurrent(context(403, signed = true, alreadyRefetched = false))
+        assertTrue(first is VodFailoverDecision.RefetchedSameSource)
+        val generationBeforeRecovery = controller.currentGeneration()
+        assertEquals(1, surface.refetchCount)
+
+        controller.onPlaybackRecovered()
+        assertEquals(
+            "恢复不得重置 activeGeneration，旧异步回调仍需被隔离",
+            generationBeforeRecovery,
+            controller.currentGeneration(),
+        )
+
+        val second = controller.reportCurrent(context(403, signed = true, alreadyRefetched = false))
+        assertTrue("正常恢复后再次过期应允许再重取 1 次", second is VodFailoverDecision.RefetchedSameSource)
+        assertEquals(2, surface.refetchCount)
+    }
+
+    @Test
     fun `unsigned 401 403 stops immediately without force refresh and both layers agree`() {
         listOf(401, 403).forEach { code ->
             val url = "https://cdn.example.test/v.m3u8?id=1"

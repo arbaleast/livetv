@@ -251,7 +251,10 @@ internal class VodPlaybackCoordinator(
     private var lineSwitchCount: Int = 0
     private var siteSwitchCount: Int = 0
     private var watchdogFired: Boolean = false
+    /** 单调递增，仅作为 refetch 结果回传的尝试号；不得用它表达“本集是否已重取”。 */
     private var refetchGeneration: Long = 0L
+    /** 当前播放/重取尝试是否已使用过一次同源重取；恢复确认后清零。 */
+    private var alreadyRefetchedSinceRecovery: Boolean = false
     private var startupAttemptId: Int = 0
     private var playStartedAtMs: Long = 0L
     private var firstFrameWatchdog: Runnable? = null
@@ -261,7 +264,11 @@ internal class VodPlaybackCoordinator(
         hasTerminalFailure = { terminalFailure != null },
         onTimeout = { generation ->
             watchdogFired = true
-            failoverController.onFirstFrameFailed(generation = generation)
+            if (sessionPlanner.isCurrent(generation)) {
+                failoverController.onFirstFrameFailed(
+                    generation = failoverController.currentGeneration(),
+                )
+            }
         },
     )
     private var traceSessionId: String? = null
@@ -293,6 +300,8 @@ internal class VodPlaybackCoordinator(
             val ref = activeEpisodeRef ?: currentEpisode()?.ref ?: return -1L
             flushPlayedDuration()
             statsTracker.resetForNewPlayback(resetTotal = false)
+            beginPlaybackAttempt()
+            alreadyRefetchedSinceRecovery = true
             startupAttemptId += 1
             callbacks.onStartupEvent(
                 com.livetv.android.domain.vod.ui.VodStartupEvent.FailoverTriggered(
@@ -325,6 +334,8 @@ internal class VodPlaybackCoordinator(
             entrySiteKey = null
             flushPlayedDuration()
             statsTracker.resetForNewPlayback(resetTotal = true)
+            beginPlaybackAttempt()
+            alreadyRefetchedSinceRecovery = false
             startupAttemptId += 1
             callbacks.onStartupEvent(
                 com.livetv.android.domain.vod.ui.VodStartupEvent.FailoverTriggered(
@@ -473,7 +484,8 @@ internal class VodPlaybackCoordinator(
         lineSwitchCount = 0
         siteSwitchCount = 0
         watchdogFired = false
-        refetchGeneration = 0L
+        alreadyRefetchedSinceRecovery = false
+        failoverController.resetForNewEpisode()
         playStartedAtMs = clockMs()
 
         val episode = ordered[index]
@@ -759,6 +771,7 @@ internal class VodPlaybackCoordinator(
             .map { toAutoCandidate(it) }
         val firstAuto = toAutoCandidate(candidate)
         failoverController.beginPlayback(firstAuto, autoCandidates, durationProvider())
+        alreadyRefetchedSinceRecovery = false
         startVodPlayback(
             ref = candidate.episodeRef,
             resolver = timedResolver(candidate.siteKey, session),
@@ -1032,6 +1045,8 @@ internal class VodPlaybackCoordinator(
         activeEpisodeRef = target.episodeRef
         val autoCandidates = resolvedEpisodeCandidates.map { toAutoCandidate(it) }
         failoverController.beginPlayback(toAutoCandidate(target), autoCandidates, durationProvider())
+        alreadyRefetchedSinceRecovery = false
+        beginPlaybackAttempt()
         notifySourceCandidatesChanged()
         startVodPlayback(
             ref = target.episodeRef,
@@ -1172,9 +1187,11 @@ internal class VodPlaybackCoordinator(
         fatal: Boolean = false,
         generation: Long = activeSession,
     ): Boolean {
-        if (generation <= 0L || !sessionPlanner.isCurrent(generation) || terminalFailure != null) {
+        if (generation <= 0L || !sessionPlanner.isCurrent(generation)) {
             return false
         }
+        // 终态已经由 controller -> terminalCleanup 通知过 UI，重复错误不得再派发一次 Fatal。
+        if (terminalFailure != null) return true
         val pendingResolveGeneration = pendingResolveFailureGeneration
         pendingResolveFailureGeneration = 0L
         val isResolveFailure = pendingResolveGeneration == generation
@@ -1241,21 +1258,21 @@ internal class VodPlaybackCoordinator(
                 VodPlaybackSwitchTrigger.PERSISTENT_PLAYER_FAILURE
         }
         val activeCandidate = lineCandidates.getOrNull(activeLineIndex)
-        failoverController.onPlaybackError(
+        val decision = failoverController.onPlaybackError(
             VodPlaybackErrorContext(
                 error = siteError,
                 trigger = trigger,
                 isSignedUrl = isSignedMediaSource(activeCandidate?.url, activeCandidate?.headers.orEmpty()),
-                alreadyRefetched = refetchGeneration > 0L,
+                alreadyRefetched = alreadyRefetchedSinceRecovery,
                 positionMs = positionProvider(),
                 newDurationMs = durationProvider(),
                 timelineEvidenceVerified = false,
                 nowMs = clockMs(),
-                generation = generation,
+                generation = failoverController.currentGeneration(),
             ),
             trace = currentTraceContext(),
         )
-        return false
+        return shouldSuppressHostFatal(decision, terminalNotified = terminalFailure != null)
     }
 
     fun onVideoSizeChanged(width: Int, height: Int) {
@@ -1266,13 +1283,16 @@ internal class VodPlaybackCoordinator(
         failoverController.observeInputFormat(mimeType, bitrate)
     }
 
-    fun onFirstFrameRendered() {
+    fun onFirstFrameRendered(generation: Long = activeSession) {
+        if (generation <= 0L || !sessionPlanner.isCurrent(generation)) return
         if (firstFrameLocked || terminalFailure != null) return
         firstFrameLocked = true
         cancelFirstFrameWatchdog()
         statsTracker.onFirstFrame()
         hasRenderedFirstFrame = true
         firstFrameWatchdogState.onFirstFrame()
+        failoverController.onPlaybackRecovered()
+        alreadyRefetchedSinceRecovery = false
         ttffRecorder.onFirstFrameRendered(
             lineSwitchCount = lineSwitchCount,
             siteSwitchCount = siteSwitchCount,
@@ -1290,9 +1310,23 @@ internal class VodPlaybackCoordinator(
         syncLinesFromManager()
     }
 
-    fun onPlayingChanged(isPlaying: Boolean, isBuffering: Boolean) {
+    fun onPlayingChanged(
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        generation: Long = activeSession,
+    ) {
         val total = statsTracker.onPlayingChanged(isPlaying, bufferingHint = isBuffering)
         failoverController.observePlayedDuration(total)
+        if (isPlaying &&
+            !isBuffering &&
+            generation > 0L &&
+            sessionPlanner.isCurrent(generation) &&
+            hasRenderedFirstFrame &&
+            terminalFailure == null
+        ) {
+            failoverController.onPlaybackRecovered()
+            alreadyRefetchedSinceRecovery = false
+        }
         if (!isPlaying && !isBuffering) {
             mainHandler.removeCallbacks(historyFlushRunnable)
             historyFlushScheduled = false
@@ -1393,11 +1427,17 @@ internal class VodPlaybackCoordinator(
         }
         if (candidates.isEmpty()) return
         val activeIndex = activeLineIndex.coerceIn(0, candidates.lastIndex)
-        failoverController.beginPlayback(
-            candidates[activeIndex],
-            candidates,
-            durationProvider(),
-        )
+        if (!failoverController.hasActivePlayback()) {
+            failoverController.beginPlayback(
+                candidates[activeIndex],
+                candidates,
+                durationProvider(),
+            )
+            alreadyRefetchedSinceRecovery = false
+        } else {
+            // 已有活跃播放时只增量补充候选池，绝不再 beginPlayback 重置世代/预算。
+            failoverController.appendCandidates(candidates)
+        }
         val siteGeneration = VodHostWiring.generationTracker.beginRequest(ref.siteKey)
         val sessionKey = VodKeys.sessionKey(ref, candidates[activeIndex].providerId, VodHostWiring.policyStampFor(ref.siteKey))
         playerManager.configureVodOneShot(
@@ -1434,6 +1474,12 @@ internal class VodPlaybackCoordinator(
         pendingPreparation = handle
     }
 
+    /** 新的媒体起播尝试：清空首帧锁，允许新线路重新上报首帧并触发恢复。 */
+    private fun beginPlaybackAttempt() {
+        firstFrameLocked = false
+        hasRenderedFirstFrame = false
+    }
+
     private fun readableSourceDisplayName(siteKey: String): String = when (siteKey.trim().lowercase()) {
         "ikanbot" -> "优选线路"
         "ncat22" -> "高速线路"
@@ -1460,6 +1506,26 @@ internal class VodPlaybackCoordinator(
             failedSiteCount > 0 || !isComplete -> "metadata_failed"
             hasOtherEpisodes -> "episode_not_found"
             else -> "metadata_empty"
+        }
+
+        /**
+         * failover 已接管错误时，宿主不得再派发 UI Fatal。
+         * terminal 路径由 controller 通过 surface 回调通知，只有未通知终态的决策才交回宿主。
+         */
+        internal fun shouldSuppressHostFatal(
+            decision: VodFailoverDecision,
+            terminalNotified: Boolean,
+        ): Boolean = when (decision) {
+            is VodFailoverDecision.RefetchedSameSource,
+            is VodFailoverDecision.Switched,
+            is VodFailoverDecision.RetryWithBackoff,
+            VodFailoverDecision.KeepCurrent,
+            -> true
+            is VodFailoverDecision.Failed,
+            is VodFailoverDecision.AwaitingUserConfirm,
+            -> terminalNotified
+            // 过期错误属于旧异步尝试，当前活跃会话不应因此被宿主打入 FATAL。
+            is VodFailoverDecision.StaleGenerationIgnored -> true
         }
 
         internal fun classifyNoPlayableSourceFailure(

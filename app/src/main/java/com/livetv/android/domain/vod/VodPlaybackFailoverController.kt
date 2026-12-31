@@ -167,6 +167,42 @@ class VodPlaybackFailoverController(
     @Synchronized
     fun currentGeneration(): Long = activeGeneration
 
+    /** 当前是否已有活跃候选；供协调器区分首次建池与后续增量补充。 */
+    @Synchronized
+    fun hasActivePlayback(): Boolean = active != null
+
+    /**
+     * 播放已稳定恢复（首帧或正常 PLAYING）：重置单次尝试的重取预算。
+     *
+     * 不清空 activeGeneration，避免恢复前的旧异步回调重新匹配；只允许长播恢复后
+     * 再次遇到签名过期时重新获得一次重取机会。
+     */
+    @Synchronized
+    fun onPlaybackRecovered() {
+        if (active == null) return
+        reResolveBudget = DEFAULT_RE_RESOLVE_BUDGET
+        alreadyRefetched = false
+    }
+
+    /**
+     * 新剧集/新会话开始前的状态清空：不推进世代，避免把旧剧集的 active 误用到新会话。
+     * 新候选到达后由 beginPlayback 再推进世代。
+     */
+    @Synchronized
+    fun resetForNewEpisode() {
+        active = null
+        activeDurationMs = null
+        pool = emptyList()
+        reResolveBudget = DEFAULT_RE_RESOLVE_BUDGET
+        alreadyRefetched = false
+        serverErrorRetryBudget = maxServerErrorRetries.coerceAtLeast(0)
+        serverErrorRetryAttempt = 0
+        attemptedKeys.clear()
+        sessionSkippedKeys.clear()
+        notice = null
+        observation = Observation()
+    }
+
     /** 指定站点提供者是否正处于 429 提供者级冷却期。 */
     @Synchronized
     fun isProviderInCooldown(siteKey: String, nowMs: Long = clockMs()): Boolean {

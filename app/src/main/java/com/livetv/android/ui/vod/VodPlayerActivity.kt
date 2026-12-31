@@ -267,7 +267,7 @@ class VodPlayerActivity : AppCompatActivity() {
 
         override fun onRenderedFirstFrame() {
             diagnosticLogs.onFirstFrameRendered()
-            coordinator.onFirstFrameRendered()
+            coordinator.onFirstFrameRendered(sessionGeneration)
             dispatch(VodPlaybackEvent.FirstFrame(sessionGeneration))
             syncHeaderAndTransport()
             chrome.markPlaybackReady()
@@ -276,7 +276,7 @@ class VodPlayerActivity : AppCompatActivity() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val buffering = playerPlaybackState == Player.STATE_BUFFERING ||
                 (binding.vodPlayerView.player as? ExoPlayer)?.playbackState == Player.STATE_BUFFERING
-            coordinator.onPlayingChanged(isPlaying, buffering)
+            coordinator.onPlayingChanged(isPlaying, buffering, sessionGeneration)
         }
 
         override fun onPositionDiscontinuity(
@@ -1533,6 +1533,7 @@ class VodPlayerActivity : AppCompatActivity() {
                 coordinator.onPlayingChanged(
                     isPlaying = true,
                     isBuffering = exo.playbackState == Player.STATE_BUFFERING,
+                    generation = sessionGeneration,
                 )
             }
         }
