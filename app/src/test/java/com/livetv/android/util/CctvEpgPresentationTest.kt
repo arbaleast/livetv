@@ -25,6 +25,50 @@ class CctvEpgPresentationTest {
     }
 
     @Test
+    fun `stale guide binding is dropped without overwriting current channel data or state`() {
+        val now = Instant.ofEpochSecond(1200)
+        val bPrograms = listOf(program("cctv2", 0, 7200))
+        val aPrograms = listOf(program("cctv1", 0, 7200))
+        val current = EpgGuideBinding(
+            programs = bPrograms,
+            channelName = "CCTV-2",
+            epgId = "cctv2",
+            dataState = EpgDataState.Ready,
+        )
+        val updated = CctvEpgPresentation.applyGuideBinding(
+            current = current,
+            programs = aPrograms,
+            channelName = "CCTV-1",
+            epgId = "cctv1",
+            generationCurrent = false,
+            requestComplete = true,
+            now = now,
+        )
+        assertEquals(current, updated)
+        assertEquals(EpgDataState.Ready, updated.dataState)
+        assertEquals("cctv2", updated.epgId)
+        assertEquals(bPrograms, updated.programs)
+    }
+
+    @Test
+    fun `current generation guide binding updates data and can reach ready`() {
+        val now = Instant.ofEpochSecond(1200)
+        val programs = listOf(program("cctv2", 0, 7200))
+        val updated = CctvEpgPresentation.applyGuideBinding(
+            current = EpgGuideBinding(emptyList(), "", "", EpgDataState.NoSource),
+            programs = programs,
+            channelName = "CCTV-2",
+            epgId = "cctv2",
+            generationCurrent = true,
+            requestComplete = true,
+            now = now,
+        )
+        assertEquals(EpgDataState.Ready, updated.dataState)
+        assertEquals("cctv2", updated.epgId)
+        assertEquals(programs, updated.programs)
+    }
+
+    @Test
     fun `empty programs resolve no source and overnight gap resolves gap`() {
         val now = Instant.ofEpochSecond(1200)
         assertEquals(

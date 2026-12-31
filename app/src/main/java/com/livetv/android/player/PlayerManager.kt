@@ -80,6 +80,7 @@ import com.livetv.android.domain.vod.VodResolveResult
 import com.livetv.android.domain.vod.VodSessionController
 import com.livetv.android.domain.vod.VodSourceResolver
 import com.livetv.android.domain.vod.VodUrlSafetyPolicy
+import com.livetv.android.domain.vod.ui.VodBackgroundPlaybackGate
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -449,6 +450,9 @@ class PlayerManager(
     /** 点播轮播续播与连续短结束保护（纯 Kotlin；仅 autoAdvanceOnEnd 会话启用）。 */
     private val vodAutoAdvancePolicy = VodAutoAdvancePolicy(clock = clock)
 
+    /** 点播宿主前后台播放门控：后台拦截迟到 prepare/playVod，回前台按保存位置恢复。 */
+    private val vodBackgroundGate = VodBackgroundPlaybackGate()
+
     /**
      * 会话解析后台线程（单线程，保证解析与协调器状态串行访问）。
      *
@@ -749,9 +753,77 @@ class PlayerManager(
         player?.clearMediaItems()
     }
 
+    /**
+     * 点播宿主退后台收口（仅非配置变更/非 PiP 调用）。
+     *
+     * 先采样可恢复位置并登记门控，再取消在途解析与退避任务、暂停并停止播放器。
+     * 门控打开后，迟到的 `applyVodDecision`/`prepareVod()` 与新 `playVod()` 都不会在后台起播。
+     */
+    fun onVodHostStopped() {
+        val exoPlayer = player
+        val ready = vodCurrentLineReady
+        val sampledPosition = exoPlayer?.currentPosition?.takeIf { it > 0L }
+        val resumePosition = sampledPosition ?: vodController?.resumePositionMs
+        val hasVodSession = activeSession?.isVod == true || vodController != null || vodRef != null
+        val resolveInFlight = activeVodResolveFuture?.isDone == false
+        val accepted = vodBackgroundGate.onHostStopped(
+            positionMs = resumePosition,
+            playWhenReady = exoPlayer?.playWhenReady == true,
+            // 在途解析尚未形成可恢复线路：交给协调器回前台按 ref 幂等重启，
+            // 不复用可能已失效的旧线路地址。
+            hasVodSession = hasVodSession && !resolveInFlight,
+        )
+        if (!accepted) return
+        if (vodController != null && (ready || sampledPosition != null)) {
+            resumePosition?.let { vodController?.notePosition(it) }
+        }
+        cancelPendingPlaybackTasks()
+        activeVodResolveToken?.cancel()
+        activeVodResolveToken = null
+        activeVodResolveFuture?.cancel(true)
+        activeVodResolveFuture = null
+        vodCurrentLineReady = false
+        resetAdMuteState(AdMuteStateMachine.Event.Stopped)
+        exoPlayer?.let {
+            it.pause()
+            it.stop()
+        }
+    }
+
+    /**
+     * 点播宿主回前台：解除门控并恢复既有会话；返回 true 表示已按保存位置重新 prepare。
+     *
+     * 若退后台期间留下了线路决策的待执行 prepare，优先执行它；否则按保存位置恢复当前会话。
+     * 没有可恢复会话时返回 false，由协调器按元数据反查/直连解析路径重启。
+     */
+    fun onVodHostStarted(resumePreparedPlayback: Boolean = true): Boolean {
+        val result = vodBackgroundGate.onHostStarted() ?: return false
+        // 终态错误期间只解除门控，不自动恢复旧会话；避免错误页背后重新出声。
+        if (!resumePreparedPlayback) return false
+        // 播放器实例已不存在时交给协调器按 ref 重启，不能空转报“已恢复”。
+        if (player == null) return false
+        val deferred = result.deferredPrepare
+        val plan = result.resumePlan
+        if (deferred != null) {
+            val position = plan?.positionMs?.takeIf { it > 0L } ?: deferred.startPositionMs ?: 0L
+            prepareVod(deferred.url, position, deferred.isRetry)
+            player?.playWhenReady = plan?.playWhenReady ?: true
+            return true
+        }
+        if (plan != null) {
+            val url = activeSession?.takeIf { it.isVod }?.url
+            if (url.isNullOrBlank()) return false
+            prepareVod(url, plan.positionMs, isRetry = false)
+            player?.playWhenReady = plan.playWhenReady
+            return true
+        }
+        return false
+    }
+
     /** 销毁后台解析线程池，应在 `Activity.onDestroy()` 调用。 */
     fun release() {
         stop()
+        vodBackgroundGate.reset()
         resolutionExecutor.shutdownNow()
         vodResolutionExecutor.shutdownNow()
         adAudioTapProcessor.release()
@@ -1159,6 +1231,8 @@ class PlayerManager(
         vodCacheIdentity: VodCacheIdentity? = null,
         traceContext: com.livetv.android.domain.vod.VodTraceContext? = null,
     ) {
+        // 宿主已退后台：不启动新解析；回前台由协调器按 ref/会话幂等重启。
+        if (!vodBackgroundGate.isForeground()) return
         cancelPendingPlaybackTasks()
         // 同一会话世代内可能再次起播（换线/同源重取/故障转移/5xx 重试），
         // 首帧上报必须按“单次播放尝试”重置，否则第二次出画不会触发淡出。
@@ -1223,6 +1297,7 @@ class PlayerManager(
             val resolveElapsedMs = (clock.nowMs() - resolveStartMs).coerceAtLeast(0L)
             val startupGen = vodStartupGeneration
             postPlaybackTask {
+                if (!vodBackgroundGate.isForeground()) return@postPlaybackTask
                 if (!generationGate.isCurrent(generation) || vodResolver !== resolver) return@postPlaybackTask
                 when (result) {
                     is VodResolveResult.Failure -> {
@@ -1371,6 +1446,7 @@ class PlayerManager(
                         }
                     }
                     postPlaybackTask {
+                        if (!vodBackgroundGate.isForeground()) return@postPlaybackTask
                         if (!generationGate.isCurrent(generation) || vodController !== controller ||
                             !controller.isLoadCurrent(expectedLoadGen)
                         ) return@postPlaybackTask
@@ -1396,6 +1472,11 @@ class PlayerManager(
      * 时长未知（null）时不夹紧、不做减法。
      */
     private fun prepareVod(url: String, startPositionMs: Long?, isRetry: Boolean = false) {
+        // 后台门控：只登记决策，不建 MediaSource、不 prepare、不置 playWhenReady。
+        if (!vodBackgroundGate.isForeground()) {
+            vodBackgroundGate.deferPrepare(url, startPositionMs, isRetry)
+            return
+        }
         val exoPlayer = player ?: return
         exoPlayer.setSeekParameters(androidx.media3.exoplayer.SeekParameters.CLOSEST_SYNC)
         vodSpeedMeter.reset()
@@ -1517,6 +1598,7 @@ class PlayerManager(
         // 原实现拿 controller.loadGeneration 跟自己比恒为 true，退避期间切线/重解析后迟到任务会覆盖新线路。
         val expectedLoadGen = controller.loadGeneration
         postPlaybackTask(delayMs) {
+            if (!vodBackgroundGate.isForeground()) return@postPlaybackTask
             if (!generationGate.isCurrent(generation) || vodController !== controller) return@postPlaybackTask
             if (!controller.isLoadCurrent(expectedLoadGen)) return@postPlaybackTask
             prepareVod(url, controller.resumePositionMs, isRetry = true)

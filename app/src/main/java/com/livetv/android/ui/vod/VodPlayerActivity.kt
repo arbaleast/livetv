@@ -19,6 +19,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -51,6 +52,7 @@ import com.livetv.android.domain.vod.ui.VodPlaybackUiState
 import com.livetv.android.domain.vod.ui.VodPlaybackViewState
 import com.livetv.android.domain.vod.ui.VodRetryTextPolicy
 import com.livetv.android.domain.vod.ui.VodStartupDiagnosticBuffer
+import com.livetv.android.domain.vod.ui.VodHostLifecyclePolicy
 import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlaybackState
 import com.livetv.android.player.PlayerAction
@@ -128,6 +130,8 @@ class VodPlayerActivity : AppCompatActivity() {
     private var state: VodPlaybackUiState = VodPlaybackUiReducer.initial(0L)
     private var lastRenderedView: VodPlaybackViewState? = null
     private var progressJob: Job? = null
+    /** 仅宿主处于前台（onStart~onStop 且非配置变更）时渲染与跑进度 tick。 */
+    private var hostForeground: Boolean = false
     private var fullscreen = true
     private var playerPlaybackState: Int = Player.STATE_IDLE
     private var vodLogSink: com.livetv.android.domain.logging.LogSink = NoOpLogSink
@@ -611,7 +615,6 @@ class VodPlayerActivity : AppCompatActivity() {
         playCurrent()
         updateVideoEnhanceUi(showHud = false)
         refreshVideoInfoOverlay()
-        startProgressLoop()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1262,9 +1265,16 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun startProgressLoop() {
-        progressJob?.cancel()
+        if (progressJob?.isActive == true) return
         progressJob = lifecycleScope.launch {
             while (isActive) {
+                if (!VodHostLifecyclePolicy.shouldRunProgressTicks(
+                        hostForeground = hostForeground,
+                        lifecycleStarted = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    )
+                ) {
+                    break
+                }
                 val tickMs = if (lastUpNextState.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN && upNextCardShown) {
                     150L
                 } else {
@@ -1303,6 +1313,13 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     private fun render() {
+        if (!VodHostLifecyclePolicy.shouldRender(
+                hostForeground = hostForeground,
+                lifecycleStarted = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+            )
+        ) {
+            return
+        }
         val showInitialLoading = state.view == VodPlaybackViewState.LOADING
         val showMidPlayBuffering = state.view == VodPlaybackViewState.REBUFFERING && state.firstFrameShown
         when {
@@ -1527,7 +1544,10 @@ class VodPlayerActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        hostForeground = true
         if (::binding.isInitialized && ::coordinator.isInitialized) {
+            // 解除后台播放门控并按保存位置恢复既有会话；无既有会话时由协调器幂等重启被中断的反查。
+            coordinator.onHostStarted()
             val exo = binding.vodPlayerView.player as? ExoPlayer
             if (exo?.isPlaying == true) {
                 coordinator.onPlayingChanged(
@@ -1536,6 +1556,8 @@ class VodPlayerActivity : AppCompatActivity() {
                     generation = sessionGeneration,
                 )
             }
+            startProgressLoop()
+            render()
         }
     }
 
@@ -1545,15 +1567,24 @@ class VodPlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        val rotating = isChangingConfigurations
+        val pip = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
+        val backgroundStop = VodHostLifecyclePolicy.shouldRunBackgroundStop(
+            isChangingConfigurations = rotating,
+            isInPictureInPicture = pip,
+        )
+        if (backgroundStop) {
+            hostForeground = false
+            progressJob?.cancel()
+            progressJob = null
+        }
         if (::diagnosticLogs.isInitialized) diagnosticLogs.clearNow()
         binding.universalLoadingOverlay.clear()
         if (::gestureController.isInitialized) gestureController.release()
         if (dpadSeekPolicy.onCancel() is com.livetv.android.ui.shared.VodDpadSeekPolicy.Action.Cancel) {
             if (::chrome.isInitialized) chrome.finishGestureSeek(null)
         }
-        val rotating = isChangingConfigurations
-        val pip = Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode
-        if (::coordinator.isInitialized && !rotating && !pip) {
+        if (::coordinator.isInitialized && backgroundStop) {
             coordinator.onHostStopped()
         }
         super.onStop()

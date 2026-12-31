@@ -415,17 +415,19 @@ class MobileNativePlayerActivity : NativePlayerHostActivity() {
 
         fun bind(resolution: CctvEpgResolution) {
             if (isFinishing || isDestroyed) return
+            // 切台即递增 epgBarGeneration；旧台的迟到回包不得下发到控制器，
+            // 否则会把新台已 Ready 的节目单覆盖成旧台数据并退回 Loading。
+            if (barGeneration != epgBarGeneration) return
             val nowPlaying = (resolution as? CctvEpgResolution.Playing)?.program?.title
             val nextProgram = (resolution as? CctvEpgResolution.Playing)?.next?.title
             // 遮罩世代随起播 hide 自增，只用于过渡期文案；世代失效时遮罩自行丢弃。
             overlay.bindProgramInfo(nowPlaying, nextProgram, overlayGeneration)
-            // 完整节目流绑定当前世代的全量列表与频道名。世代过期时仍更新内存，
-            // 但由控制器按 Loading 判定保持面板 GONE，旧台回包不会唤醒面板。
+            // 完整节目流绑定当前世代的全量列表与频道名；世代校验已在入口完成。
             mobileChrome?.bindEpgGuide(
                 programs = repository.currentPrograms(epgId),
                 channelName = channel.name,
                 epgId = epgId,
-                generationCurrent = barGeneration == epgBarGeneration,
+                generationCurrent = true,
                 requestComplete = true,
             )
         }

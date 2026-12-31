@@ -48,6 +48,7 @@ import com.livetv.android.domain.vod.httpCodeOrNull
 import com.livetv.android.domain.vod.traceErrorClass
 import com.livetv.android.domain.vod.VodWorkLookupSummary
 import com.livetv.android.domain.vod.VodWorkSummary
+import com.livetv.android.domain.vod.ui.VodHostLifecyclePolicy
 import com.livetv.android.domain.vod.VodHistoryWriteResult
 import com.livetv.android.domain.vod.VodPlaybackWriteToken
 import com.livetv.android.domain.vod.VodWatchHistoryDraft
@@ -240,6 +241,15 @@ internal class VodPlaybackCoordinator(
     private var resolvedPlayableIndex: VodEpisodePlayableIndex? = playableIndex
     private var resolvedEpisodeCandidates: List<VodPlayCandidate> = emptyList()
     private var isProgressiveSearching: Boolean = false
+    /** 因退后台被中断的元数据反查（回前台按同一 session 幂等重启）。 */
+    private var interruptedMetadataLookup: Boolean = false
+    private var interruptedLookupIndex: Int = -1
+    private var interruptedLookupEpisodeNumber: Int = 0
+    private var interruptedLookupResumeMs: Long? = null
+    private var interruptedLookupSession: Long = 0L
+    private var hostBackgrounded: Boolean = false
+    /** 当前候选预读的所有权令牌：切换线路/退后台/新集后旧回调必须丢弃。 */
+    private var activePreparationToken: Any? = null
     private var activeEpisodeRef: VodEpisodeRef? = null
     private var entrySiteKey: String? = null
     private var pendingResolveFailureGeneration: Long = 0L
@@ -467,6 +477,7 @@ internal class VodPlaybackCoordinator(
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun startEpisode(index: Int, startPositionMs: Long? = null) {
         if (index !in ordered.indices) return
+        clearInterruptedLookupState()
         nextEpisodePrefetcher.cancel()
         cancelFirstFrameWatchdog()
         discardPendingPreparations()
@@ -693,6 +704,8 @@ internal class VodPlaybackCoordinator(
         resumeMs: Long?,
         candidate: VodPlayCandidate,
     ) {
+        // 退后台期间主线程排队的候选回调必须丢弃：回前台按中断状态重启，避免后台写会话态。
+        if (hostBackgrounded) return
         if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
         isProgressiveSearching = false
         notifySourceCandidatesChanged()
@@ -716,6 +729,7 @@ internal class VodPlaybackCoordinator(
         resumeMs: Long?,
         summary: VodWorkLookupSummary,
     ) {
+        if (hostBackgrounded) return
         if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
         isProgressiveSearching = false
         notifySourceCandidatesChanged()
@@ -762,6 +776,7 @@ internal class VodPlaybackCoordinator(
         resumeMs: Long?,
         session: Long,
     ) {
+        if (hostBackgrounded) return
         if (!sessionPlanner.isCurrent(session) || currentIndex != index) return
         isProgressiveSearching = false
         notifySourceCandidatesChanged()
@@ -903,6 +918,8 @@ internal class VodPlaybackCoordinator(
         activeLookupFuture?.cancel(true)
         activeLookupFuture = null
         lookupExecutor.shutdownNow()
+        clearInterruptedLookupState()
+        hostBackgrounded = false
     }
 
     private fun scheduleFirstFrameWatchdog(episodeIndex: Int, session: Long) {
@@ -922,6 +939,7 @@ internal class VodPlaybackCoordinator(
     private fun discardPendingPreparations() {
         pendingPreparation?.discard()
         pendingPreparation = null
+        activePreparationToken = null
         activeLookupToken?.cancel()
         activeLookupToken = null
         activeLookupFuture?.cancel(true)
@@ -1386,9 +1404,27 @@ internal class VodPlaybackCoordinator(
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun onHostStopped() {
+        if (hostBackgrounded) return
+        hostBackgrounded = true
+        val interruptMetadataLookup = VodHostLifecyclePolicy.shouldInterruptMetadataLookup(
+            progressiveSearching = isProgressiveSearching,
+            progressiveSessionActive = progressiveSessionActive,
+            hasActiveEpisodeRef = activeEpisodeRef != null,
+            hasTerminalFailure = terminalFailure != null,
+        )
+        if (interruptMetadataLookup) {
+            interruptedMetadataLookup = true
+            interruptedLookupIndex = currentIndex
+            interruptedLookupEpisodeNumber = currentEpisodeNumber
+            interruptedLookupResumeMs = activeResumeMs
+            interruptedLookupSession = activeSession
+            // 取消后不会再收到 onAllCompleted，显式结束 searching 态，避免 UI 永远显示“反查中”。
+            isProgressiveSearching = false
+        }
         nextEpisodePrefetcher.cancel()
         cancelFirstFrameWatchdog()
         discardPendingPreparations()
+        playerManager.onVodHostStopped()
         flushPlayedDuration()
         mainHandler.removeCallbacks(historyFlushRunnable)
         historyFlushScheduled = false
@@ -1403,6 +1439,66 @@ internal class VodPlaybackCoordinator(
         )
         pendingResolveFailureGeneration = 0L
         entrySiteKey = null
+    }
+
+    /**
+     * 点播宿主回前台：先让播放器按保存位置恢复既有会话；否则按退后台前中断的路径幂等重启。
+     *
+     * - 被中断的元数据反查：复用同一 session 重发反查，不重新 beginSession；
+     * - 直连解析被中断：用同一 ref/session 重走 startVodPlayback；
+     * - 正常首次 onStart（未退过后台）不得重复发起任何反查。
+     */
+    fun onHostStarted() {
+        val wasBackgrounded = hostBackgrounded
+        hostBackgrounded = false
+        val playerResumed = playerManager.onVodHostStarted(
+            resumePreparedPlayback = terminalFailure == null,
+        )
+        val session = activeSession
+        val action = VodHostLifecyclePolicy.decideForegroundResume(
+            hostWasBackgrounded = wasBackgrounded,
+            hasTerminalFailure = terminalFailure != null,
+            playerResumedPreparedPlayback = playerResumed,
+            interruptedMetadataLookup = interruptedMetadataLookup,
+            interruptedLookupSessionMatches = interruptedLookupSession == session,
+            hasActiveEpisodeRef = activeEpisodeRef != null,
+            sessionCurrent = session > 0L && sessionPlanner.isCurrent(session),
+        )
+        when (action) {
+            VodHostLifecyclePolicy.ForegroundResumeAction.NONE,
+            VodHostLifecyclePolicy.ForegroundResumeAction.RESPECT_PLAYER_RESUME,
+            -> Unit
+
+            VodHostLifecyclePolicy.ForegroundResumeAction.RESTART_METADATA_LOOKUP -> {
+                val index = interruptedLookupIndex
+                val episodeNumber = interruptedLookupEpisodeNumber
+                val resumeMs = interruptedLookupResumeMs
+                clearInterruptedLookupState()
+                if (index in ordered.indices) {
+                    resolveMetadataCandidatesInBackground(index, episodeNumber, resumeMs, session)
+                }
+            }
+
+            VodHostLifecyclePolicy.ForegroundResumeAction.RESTART_DIRECT_RESOLUTION -> {
+                val ref = activeEpisodeRef ?: return
+                clearInterruptedLookupState()
+                startVodPlayback(
+                    ref = ref,
+                    resolver = timedResolver(ref.siteKey, session),
+                    startPositionMs = activeResumeMs,
+                    session = session,
+                    sourceLabel = readableSourceDisplayName(ref.siteKey),
+                )
+            }
+        }
+    }
+
+    private fun clearInterruptedLookupState() {
+        interruptedMetadataLookup = false
+        interruptedLookupIndex = -1
+        interruptedLookupEpisodeNumber = 0
+        interruptedLookupResumeMs = null
+        interruptedLookupSession = 0L
     }
 
     fun flushPlayedDuration() {
@@ -1467,11 +1563,22 @@ internal class VodPlaybackCoordinator(
             generation = siteGeneration,
             sessionKey = sessionKey,
         )
+        val preparationSession = activeSession
+        val preparationEpisodeIndex = currentIndex
+        val preparationToken = Any()
         val prepHandle = VodHostWiring.prepareAutoSource(
             ref = ref,
             candidates = candidates,
             onOutcome = { outcome ->
-                if (outcome is VodPreparationOutcome.Success) {
+                if (outcome is VodPreparationOutcome.Success &&
+                    activePreparationToken === preparationToken &&
+                    VodHostLifecyclePolicy.shouldAcceptPreparationOutcome(
+                        sessionCurrent = preparationSession > 0L &&
+                            sessionPlanner.isCurrent(preparationSession),
+                        currentEpisodeIndex = currentIndex,
+                        preparationEpisodeIndex = preparationEpisodeIndex,
+                    )
+                ) {
                     playerManager.configureVodOneShot(
                         handoff = VodHostWiring.oneShotManifestHandoff,
                         generation = outcome.generation,
@@ -1488,12 +1595,13 @@ internal class VodPlaybackCoordinator(
                 generation = activeSession.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             ),
         )
-        beginPreparation(prepHandle)
+        beginPreparation(prepHandle, preparationToken)
     }
 
-    private fun beginPreparation(handle: VodPreparationHandle?) {
+    private fun beginPreparation(handle: VodPreparationHandle?, token: Any? = null) {
         pendingPreparation?.discard()
         pendingPreparation = handle
+        activePreparationToken = token
     }
 
     /** 新的媒体起播尝试：清空首帧锁，允许新线路重新上报首帧并触发恢复。 */

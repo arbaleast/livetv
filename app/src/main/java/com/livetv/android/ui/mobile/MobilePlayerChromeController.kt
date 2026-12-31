@@ -50,6 +50,7 @@ import com.livetv.android.ui.shared.ChannelDrawerRow
 import com.livetv.android.ui.shared.ChannelDrawerSegment
 import com.livetv.android.util.CctvEpgPresentation
 import com.livetv.android.util.EpgDataState
+import com.livetv.android.util.EpgGuideBinding
 import com.livetv.android.util.MobileEpgGuidePolicy
 import com.livetv.android.util.VideoEnhanceDebugState
 import com.livetv.android.util.VideoEnhanceMode
@@ -1450,12 +1451,27 @@ internal class MobilePlayerChromeController(
         generationCurrent: Boolean = true,
         requestComplete: Boolean = true,
     ) {
-        epgGuidePrograms = programs
-        epgGuideChannelName = channelName
-        epgGuideEpgId = epgId
-        epgDataState = CctvEpgPresentation.resolveState(
-            programs, Instant.now(), generationCurrent, requestComplete,
+        val current = EpgGuideBinding(
+            programs = epgGuidePrograms,
+            channelName = epgGuideChannelName,
+            epgId = epgGuideEpgId,
+            dataState = epgDataState,
         )
+        val updated = CctvEpgPresentation.applyGuideBinding(
+            current = current,
+            programs = programs,
+            channelName = channelName,
+            epgId = epgId,
+            generationCurrent = generationCurrent,
+            requestComplete = requestComplete,
+            now = Instant.now(),
+        )
+        // 旧世代回包整体丢弃：不写数据、不退回 Loading，也不触发无意义重绘。
+        if (updated === current) return
+        epgGuidePrograms = updated.programs
+        epgGuideChannelName = updated.channelName
+        epgGuideEpgId = updated.epgId
+        epgDataState = updated.dataState
         applyPhaseToViews(animate = false)
     }
 

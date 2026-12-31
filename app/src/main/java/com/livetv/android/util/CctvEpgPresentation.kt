@@ -34,12 +34,46 @@ data class EpgCurrentNext(
 )
 
 /**
+ * 手机端节目单数据的原子快照：节目列表、频道名、epgId 与展示状态必须同进同退，
+ * 避免旧世代回包只覆盖其中一部分字段造成“数据是旧台、状态却是新台”的撕裂。
+ */
+data class EpgGuideBinding(
+    val programs: List<CctvEpgProgram>,
+    val channelName: String,
+    val epgId: String,
+    val dataState: EpgDataState,
+)
+
+/**
  * CCTV 手机端 EPG 纯展示组装器（零 Android 依赖，可纯 JVM 单测）。
  *
  * 把时间比较、进度换算、角标派生、分段标尺偏移、状态判定收口到这里；
  * 外框控制器只负责把纯结果绑定到视图与手势，不在其中写时间比较与几何换算。
  */
 object CctvEpgPresentation {
+
+    /**
+     * 节目单绑定世代准入：旧世代回包必须整体丢弃，既不能覆盖当前频道数据，
+     * 也不能把已 Ready 的状态退回 Loading。`beginChannelSwitch()` 已负责切台清空，
+     * 因此不存在依赖 `generationCurrent == false` 触发重置的合法调用点。
+     */
+    fun applyGuideBinding(
+        current: EpgGuideBinding,
+        programs: List<CctvEpgProgram>,
+        channelName: String,
+        epgId: String,
+        generationCurrent: Boolean,
+        requestComplete: Boolean,
+        now: Instant,
+    ): EpgGuideBinding {
+        if (!generationCurrent) return current
+        return EpgGuideBinding(
+            programs = programs,
+            channelName = channelName,
+            epgId = epgId,
+            dataState = resolveState(programs, now, generationCurrent = true, requestComplete = requestComplete),
+        )
+    }
 
     /** 状态判定：世代过期或未回包优先判加载中；无数据判无源；空窗口判跨夜空档。 */
     fun resolveState(
