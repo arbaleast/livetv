@@ -98,31 +98,17 @@ class PinnedHttp1ControlClient(
         require(maxTransientRetries >= 0) { "maxTransientRetries must not be negative" }
     }
 
-    /** 生产默认构造：启用幂等 GET 单次瞬态重试（受总超时预算约束），共享进程内坏节点冷却表。 */
+    /**
+     * 生产默认构造：启用幂等 GET 单次瞬态重试（受总超时预算约束），共享进程内坏节点冷却表。
+     *
+     * 复用同一个 `DnsPinnedSocketConnector` 实例，使实例内 `dnsLookups` 单飞表在并发请求
+     * 与重定向同 host 跳之间真正生效，避免重复 DNS 解析打满解析线程池。
+     */
     constructor() : this(
-        opener = PinnedControlConnectionOpener { host, port, timeoutMs ->
-            openWithConnector(
-                connector = DnsPinnedSocketConnector(
-                    cooldownStore = com.livetv.android.domain.vod.VodEndpointCooldownStore.DEFAULT,
-                ),
-                host = host,
-                port = port,
-                timeoutMs = timeoutMs,
-                rotateOffset = 0,
-            )
-        },
+        connector = DnsPinnedSocketConnector(
+            cooldownStore = com.livetv.android.domain.vod.VodEndpointCooldownStore.DEFAULT,
+        ),
         maxTransientRetries = DEFAULT_MAX_TRANSIENT_RETRIES,
-        attemptOpener = { host, port, timeoutMs, attempt ->
-            openWithConnector(
-                connector = DnsPinnedSocketConnector(
-                    cooldownStore = com.livetv.android.domain.vod.VodEndpointCooldownStore.DEFAULT,
-                ),
-                host = host,
-                port = port,
-                timeoutMs = timeoutMs,
-                rotateOffset = (attempt - 1).coerceAtLeast(0),
-            )
-        },
     )
 
     /** 仅用于测试/特殊调用方复用已有 connector；每次 open 仍会重新解析与建连。 */
@@ -499,8 +485,9 @@ class PinnedHttp1ControlClient(
                 }
             }
 
+            val closeHandler: () -> Unit = { connection.close() }
+            cancelScope?.token?.registerClose(closeHandler)
             try {
-                cancelScope?.token?.registerClose { connection.close() }
                 val requestBytes = buildRequest(
                     uri = uri,
                     method = currentMethod,
@@ -584,6 +571,7 @@ class PinnedHttp1ControlClient(
             } catch (_: IOException) {
                 return ControlHttpResult.Failure(VodSiteError.NetworkUnavailable)
             } finally {
+                cancelScope?.token?.unregisterClose(closeHandler)
                 connection.close()
             }
         }

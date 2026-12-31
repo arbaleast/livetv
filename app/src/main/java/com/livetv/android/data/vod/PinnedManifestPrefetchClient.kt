@@ -25,12 +25,44 @@ import java.util.zip.GZIPInputStream
  * 5. 响应 [VodControlCancellation.Scope] 与 [VodPreparationToken]，取消时主动关闭底层连接。
  */
 class PinnedManifestPrefetchClient(
-    private val opener: PinnedControlConnectionOpener = defaultOpener(),
+    private val opener: PinnedControlConnectionOpener,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
     private val maxManifestBytes: Int = DEFAULT_MAX_MANIFEST_BYTES,
     private val maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
 ) {
+
+    /** 生产默认构造：客户端生命周期内复用一个连接器，恢复同 host 并发 DNS 单飞。 */
+    constructor(
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+        maxManifestBytes: Int = DEFAULT_MAX_MANIFEST_BYTES,
+        maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
+    ) : this(
+        opener = openerForConnector(
+            DnsPinnedSocketConnector(cooldownStore = VodEndpointCooldownStore.DEFAULT),
+        ),
+        connectTimeoutMs = connectTimeoutMs,
+        readTimeoutMs = readTimeoutMs,
+        maxManifestBytes = maxManifestBytes,
+        maxRedirects = maxRedirects,
+    )
+
+    /** 测试/特殊调用方复用注入连接器（每次建连共享其 DNS 单飞表与冷却表）。 */
+    constructor(
+        connector: DnsPinnedSocketConnector,
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
+        maxManifestBytes: Int = DEFAULT_MAX_MANIFEST_BYTES,
+        maxRedirects: Int = DEFAULT_MAX_REDIRECTS,
+    ) : this(
+        opener = openerForConnector(connector),
+        connectTimeoutMs = connectTimeoutMs,
+        readTimeoutMs = readTimeoutMs,
+        maxManifestBytes = maxManifestBytes,
+        maxRedirects = maxRedirects,
+    )
+
     fun prefetch(
         url: String,
         token: VodPreparationToken,
@@ -80,8 +112,9 @@ class PinnedManifestPrefetchClient(
                 return null
             }
 
+            val closeHandler: () -> Unit = { runCatching { connection.close() } }
+            token.registerClose(closeHandler)
             try {
-                token.registerClose { runCatching { connection.close() } }
                 connection.setReadTimeout(readTimeoutMs)
 
                 val sendHeaders = if (bareHost.lowercase(Locale.US) in allowedHeaderHosts) {
@@ -130,6 +163,7 @@ class PinnedManifestPrefetchClient(
             } catch (_: Exception) {
                 return null
             } finally {
+                token.unregisterClose(closeHandler)
                 runCatching { connection.close() }
             }
         }
@@ -284,8 +318,15 @@ class PinnedManifestPrefetchClient(
         private const val MAX_HEADER_COUNT: Int = 64
         private val REDIRECT_CODES: Set<Int> = setOf(301, 302, 303, 307, 308)
 
-        fun defaultOpener(): PinnedControlConnectionOpener = PinnedControlConnectionOpener { host, port, timeoutMs ->
-            val connector = DnsPinnedSocketConnector(cooldownStore = VodEndpointCooldownStore.DEFAULT)
+        private val DEFAULT_CONNECTOR: DnsPinnedSocketConnector by lazy {
+            DnsPinnedSocketConnector(cooldownStore = VodEndpointCooldownStore.DEFAULT)
+        }
+
+        fun defaultOpener(): PinnedControlConnectionOpener = openerForConnector(DEFAULT_CONNECTOR)
+
+        private fun openerForConnector(
+            connector: DnsPinnedSocketConnector,
+        ): PinnedControlConnectionOpener = PinnedControlConnectionOpener { host, port, timeoutMs ->
             when (val res = connector.connect(host, port, timeoutMs, 0)) {
                 is VodPinnedConnectResult.Connected -> PinnedControlConnectResult.Opened(
                     PinnedControlConnection(

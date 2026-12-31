@@ -312,108 +312,126 @@ class DnsPinnedSocketConnector(
             val canonicalIp = address.hostAddress.orEmpty()
             if (cancelScope?.isCancelled == true) return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
             var connectedSocket: java.net.Socket? = null
-            val connected = try {
-                cancelScope?.token?.registerClose { connectedSocket?.let { closeQuietly(it) } }
-                rawSocketFactory(address, port, perAttemptTimeoutMs)
-            } catch (_: SocketTimeoutException) {
-                if (cancelScope?.isCancelled == true) {
-                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
-                }
-                cooldownStore.markBad(normalizedHost, port, canonicalIp)
-                lastError = VodSiteError.Timeout(
-                    stage = VodRequestStage.CATALOG,
-                    reason = VodSiteError.Timeout.REASON_CONNECT,
-                )
-                continue
-            } catch (_: Exception) {
-                if (cancelScope?.isCancelled == true) {
-                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
-                }
-                cooldownStore.markBad(normalizedHost, port, canonicalIp)
-                lastError = VodSiteError.NetworkUnavailable
-                continue
-            }
-            connectedSocket = connected
-
-            val ssl = try {
-                cancelScope?.token?.registerClose { closeQuietly(connected) }
-                tlsWrapper(connected, normalizedHost, port)
-            } catch (_: Exception) {
-                closeQuietly(connected)
-                if (cancelScope?.isCancelled == true) {
-                    return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
-                }
-                cooldownStore.markBad(normalizedHost, port, canonicalIp)
-                lastError = VodSiteError.TlsOrSafetyReject("tls socket creation failed")
-                continue
-            }
-
+            // 每个 IP 尝试的 socket/TLS 关闭钩子必须在本次循环结束时成对注销，
+            // 避免长生命周期 token 的 CopyOnWriteArrayList 长期滞留已关闭连接引用。
+            val closeHandlers = ArrayList<() -> Unit>(3)
             try {
-                val tlsDeadlineMs = minOf(deadlineMs, attemptDeadlineMs)
-                val tlsTimeoutMs = (tlsDeadlineMs - nanoTimeMs()).coerceAtLeast(1L).toInt()
-                ssl.soTimeout = tlsTimeoutMs
-                cancelScope?.token?.registerClose { closeQuietly(ssl) }
-                val params = ssl.sslParameters
-                params.endpointIdentificationAlgorithm = "HTTPS"
-                ssl.sslParameters = params
-                ssl.startHandshake()
-            } catch (_: SocketTimeoutException) {
-                closeQuietly(ssl)
-                closeQuietly(connected)
+                val rawCloseHandler: () -> Unit = { connectedSocket?.let { closeQuietly(it) } }
+                closeHandlers += rawCloseHandler
+                cancelScope?.token?.registerClose(rawCloseHandler)
+                val connected = try {
+                    rawSocketFactory(address, port, perAttemptTimeoutMs)
+                } catch (_: SocketTimeoutException) {
+                    if (cancelScope?.isCancelled == true) {
+                        return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                    }
+                    cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                    lastError = VodSiteError.Timeout(
+                        stage = VodRequestStage.CATALOG,
+                        reason = VodSiteError.Timeout.REASON_CONNECT,
+                    )
+                    continue
+                } catch (_: Exception) {
+                    if (cancelScope?.isCancelled == true) {
+                        return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                    }
+                    cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                    lastError = VodSiteError.NetworkUnavailable
+                    continue
+                }
+                connectedSocket = connected
                 if (cancelScope?.isCancelled == true) {
+                    closeQuietly(connected)
                     return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
                 }
-                cooldownStore.markBad(normalizedHost, port, canonicalIp)
-                lastError = VodSiteError.Timeout(
-                    stage = VodRequestStage.CATALOG,
-                    reason = VodSiteError.Timeout.REASON_TLS_HANDSHAKE,
-                )
-                continue
-            } catch (_: Exception) {
-                closeQuietly(ssl)
-                closeQuietly(connected)
+
+                val tlsCloseHandler: () -> Unit = { closeQuietly(connected) }
+                closeHandlers += tlsCloseHandler
+                cancelScope?.token?.registerClose(tlsCloseHandler)
+                val ssl = try {
+                    tlsWrapper(connected, normalizedHost, port)
+                } catch (_: Exception) {
+                    closeQuietly(connected)
+                    if (cancelScope?.isCancelled == true) {
+                        return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                    }
+                    cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                    lastError = VodSiteError.TlsOrSafetyReject("tls socket creation failed")
+                    continue
+                }
+
+                try {
+                    val tlsDeadlineMs = minOf(deadlineMs, attemptDeadlineMs)
+                    val tlsTimeoutMs = (tlsDeadlineMs - nanoTimeMs()).coerceAtLeast(1L).toInt()
+                    ssl.soTimeout = tlsTimeoutMs
+                    val sslCloseHandler: () -> Unit = { closeQuietly(ssl) }
+                    closeHandlers += sslCloseHandler
+                    cancelScope?.token?.registerClose(sslCloseHandler)
+                    val params = ssl.sslParameters
+                    params.endpointIdentificationAlgorithm = "HTTPS"
+                    ssl.sslParameters = params
+                    ssl.startHandshake()
+                } catch (_: SocketTimeoutException) {
+                    closeQuietly(ssl)
+                    closeQuietly(connected)
+                    if (cancelScope?.isCancelled == true) {
+                        return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                    }
+                    cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                    lastError = VodSiteError.Timeout(
+                        stage = VodRequestStage.CATALOG,
+                        reason = VodSiteError.Timeout.REASON_TLS_HANDSHAKE,
+                    )
+                    continue
+                } catch (_: Exception) {
+                    closeQuietly(ssl)
+                    closeQuietly(connected)
+                    if (cancelScope?.isCancelled == true) {
+                        return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
+                    }
+                    cooldownStore.markBad(normalizedHost, port, canonicalIp)
+                    lastError = VodSiteError.TlsOrSafetyReject("tls handshake failed")
+                    continue
+                }
+
+                val verified = try {
+                    hostnameVerifier.verify(normalizedHost, ssl.session)
+                } catch (_: Exception) {
+                    false
+                }
+                if (!verified) {
+                    closeQuietly(ssl)
+                    closeQuietly(connected)
+                    return VodPinnedConnectResult.Rejected(
+                        error = VodSiteError.TlsOrSafetyReject("hostname verification failed"),
+                        attemptedIpFamily = lastAttemptedIpFamily,
+                        dnsV4Count = dnsV4Count,
+                        dnsV6Count = dnsV6Count,
+                        ipTier = lastIpTier,
+                        cooledCount = cooledCount,
+                    )
+                }
                 if (cancelScope?.isCancelled == true) {
+                    closeQuietly(ssl)
+                    closeQuietly(connected)
                     return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
                 }
-                cooldownStore.markBad(normalizedHost, port, canonicalIp)
-                lastError = VodSiteError.TlsOrSafetyReject("tls handshake failed")
-                continue
-            }
 
-            val verified = try {
-                hostnameVerifier.verify(normalizedHost, ssl.session)
-            } catch (_: Exception) {
-                false
-            }
-            if (!verified) {
-                closeQuietly(ssl)
-                closeQuietly(connected)
-                return VodPinnedConnectResult.Rejected(
-                    error = VodSiteError.TlsOrSafetyReject("hostname verification failed"),
-                    attemptedIpFamily = lastAttemptedIpFamily,
-                    dnsV4Count = dnsV4Count,
-                    dnsV6Count = dnsV6Count,
-                    ipTier = lastIpTier,
-                    cooledCount = cooledCount,
+                return VodPinnedConnectResult.Connected(
+                    VodPinnedTlsConnection(
+                        socket = ssl,
+                        connectedAddress = address,
+                        originalHost = normalizedHost,
+                        dnsV4Count = dnsV4Count,
+                        dnsV6Count = dnsV6Count,
+                        ipTier = lastIpTier,
+                        cooledCount = cooledCount,
+                    ),
                 )
+            } finally {
+                val token = cancelScope?.token
+                closeHandlers.forEach { token?.unregisterClose(it) }
             }
-            if (cancelScope?.isCancelled == true) {
-                closeQuietly(ssl)
-                closeQuietly(connected)
-                return VodPinnedConnectResult.Rejected(VodSiteError.NetworkUnavailable)
-            }
-
-            return VodPinnedConnectResult.Connected(
-                VodPinnedTlsConnection(
-                    socket = ssl,
-                    connectedAddress = address,
-                    originalHost = normalizedHost,
-                    dnsV4Count = dnsV4Count,
-                    dnsV6Count = dnsV6Count,
-                    ipTier = lastIpTier,
-                    cooledCount = cooledCount,
-                ),
-            )
         }
 
         return VodPinnedConnectResult.Rejected(
@@ -544,14 +562,17 @@ class DnsPinnedSocketConnector(
     }
 
     private fun releaseDnsLookup(lookup: InFlightDnsLookup) {
-        if (lookup.removeWaiter() > 0) return
-        lookup.cancelled.set(true)
-        lookup.task.cancel(true)
+        // 等待者计数、取消标记与 map 移除必须与 acquireDnsLookup 在同一把锁内完成：
+        // 否则“最后一个等待者刚递减到 0、尚未标 cancelled”的窗口里新等待者可加入同一查询，
+        // 随后又被旧等待者取消底层 DNS，造成无辜调用方被连坐。
         synchronized(dnsLookups) {
+            if (lookup.removeWaiter() > 0) return
+            lookup.cancelled.set(true)
             if (dnsLookups[lookup.host] === lookup) {
                 dnsLookups.remove(lookup.host)
             }
         }
+        lookup.task.cancel(true)
     }
 
     /**

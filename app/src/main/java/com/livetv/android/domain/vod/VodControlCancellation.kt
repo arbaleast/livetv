@@ -39,6 +39,9 @@ class VodPreparationToken : VodCancellationHandle {
     override fun unregisterClose(handler: () -> Unit) {
         closeHandlers.remove(handler)
     }
+
+    /** 仅供同模块单测观察滞留句柄数；不对外暴露为业务 API。 */
+    internal fun activeCloseHandlerCountForTest(): Int = closeHandlers.size
 }
 
 /**
