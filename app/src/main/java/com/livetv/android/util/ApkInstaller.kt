@@ -15,6 +15,64 @@ import java.io.File
 import java.security.MessageDigest
 
 /**
+ * 待安装 APK 的包名与版本元数据校验策略（纯 Kotlin，可纯 JVM 单测）。
+ *
+ * 元数据缺失、包名不一致、版本号非法、降级或与更新清单目标版本不一致均按 fail-closed 拒绝。
+ * 更新包由 [com.livetv.android.data.update.AppUpdateCoordinator] 统一命名为 `update-<versionCode>.apk`，
+ * 文件名中的版本号即下载时更新的 manifest 目标版本。
+ */
+internal object ApkInstallMetadataPolicy {
+
+    enum class Verdict {
+        OK,
+        PACKAGE_NAME_MISMATCH,
+        INVALID_VERSION_CODE,
+        VERSION_DOWNGRADE,
+        VERSION_MISMATCH,
+    }
+
+    private val UPDATE_APK_NAME = Regex("^update-(\\d+)\\.apk$")
+
+    fun manifestVersionFromApkName(fileName: String): Long? =
+        UPDATE_APK_NAME.matchEntire(fileName)
+            ?.groupValues
+            ?.get(1)
+            ?.toLongOrNull()
+            ?.takeIf { it > 0L }
+
+    fun verify(
+        expectedPackageName: String?,
+        installedVersionCode: Long?,
+        candidatePackageName: String?,
+        candidateVersionCode: Long?,
+        expectedVersionCode: Long?,
+    ): Verdict {
+        if (expectedPackageName.isNullOrBlank() ||
+            candidatePackageName.isNullOrBlank() ||
+            candidatePackageName != expectedPackageName
+        ) {
+            return Verdict.PACKAGE_NAME_MISMATCH
+        }
+        if (candidateVersionCode == null || candidateVersionCode <= 0L) {
+            return Verdict.INVALID_VERSION_CODE
+        }
+        if (installedVersionCode == null || installedVersionCode < 0L) {
+            return Verdict.INVALID_VERSION_CODE
+        }
+        if (candidateVersionCode < installedVersionCode) {
+            return Verdict.VERSION_DOWNGRADE
+        }
+        if (expectedVersionCode == null ||
+            expectedVersionCode <= 0L ||
+            candidateVersionCode != expectedVersionCode
+        ) {
+            return Verdict.VERSION_MISMATCH
+        }
+        return Verdict.OK
+    }
+}
+
+/**
  * 应用内 APK 安装轻外壳：
  * - 封装 `REQUEST_INSTALL_PACKAGES` 权限检查与授权跳转；
  * - 拉起系统安装器前比对当前应用与待装 APK 的签名证书；
@@ -69,19 +127,13 @@ object ApkInstaller {
      */
     fun isSignatureCompatible(context: Context, apkFile: File): Boolean {
         if (!apkFile.isFile) return false
-        val installed = runCatching {
-            installedPackageInfo(context)?.toSigningCertificates()
-        }.getOrNull()
-        val candidate = runCatching {
-            archivePackageInfo(context, apkFile)?.toSigningCertificates()
-        }.getOrNull()
-        if (installed == null || candidate == null) return false
-        return ApkSignaturePolicy.isCompatible(installed, candidate)
+        val (installed, candidate) = readPackageInfos(context, apkFile) ?: return false
+        return signatureCompatible(installed, candidate)
     }
 
     fun installApk(context: Context, apkFile: File): Boolean {
         if (!apkFile.isFile) return false
-        if (!isSignatureCompatible(context, apkFile)) return false
+        if (validateInstallCandidate(context, apkFile) != CandidateValidation.OK) return false
         return launchInstaller(context, apkFile)
     }
 
@@ -91,8 +143,10 @@ object ApkInstaller {
         launchPermissionSettings: (Intent) -> Unit,
     ): InstallActionResult {
         if (!apkFile.isFile) return InstallActionResult.FAILED
-        if (!isSignatureCompatible(context, apkFile)) {
-            return InstallActionResult.SIGNATURE_MISMATCH
+        when (validateInstallCandidate(context, apkFile)) {
+            CandidateValidation.METADATA_INVALID -> return InstallActionResult.FAILED
+            CandidateValidation.SIGNATURE_MISMATCH -> return InstallActionResult.SIGNATURE_MISMATCH
+            CandidateValidation.OK -> Unit
         }
         if (canRequestPackageInstalls(context)) {
             return if (launchInstaller(context, apkFile)) {
@@ -117,6 +171,46 @@ object ApkInstaller {
                 InstallActionResult.FAILED
             }
         }
+    }
+
+    private enum class CandidateValidation {
+        OK,
+        METADATA_INVALID,
+        SIGNATURE_MISMATCH,
+    }
+
+    /** 单次读取当前安装包与待装 APK 的 PackageInfo，同时用于元数据与签名校验。 */
+    private fun validateInstallCandidate(context: Context, apkFile: File): CandidateValidation {
+        if (!apkFile.isFile) return CandidateValidation.METADATA_INVALID
+        val (installed, candidate) = readPackageInfos(context, apkFile)
+            ?: return CandidateValidation.METADATA_INVALID
+        val verdict = ApkInstallMetadataPolicy.verify(
+            expectedPackageName = context.packageName,
+            installedVersionCode = installed.longVersionCode,
+            candidatePackageName = candidate.packageName,
+            candidateVersionCode = candidate.longVersionCode,
+            expectedVersionCode = ApkInstallMetadataPolicy.manifestVersionFromApkName(apkFile.name),
+        )
+        if (verdict != ApkInstallMetadataPolicy.Verdict.OK) {
+            return CandidateValidation.METADATA_INVALID
+        }
+        return if (signatureCompatible(installed, candidate)) {
+            CandidateValidation.OK
+        } else {
+            CandidateValidation.SIGNATURE_MISMATCH
+        }
+    }
+
+    private fun readPackageInfos(context: Context, apkFile: File): Pair<PackageInfo, PackageInfo>? {
+        val installed = runCatching { installedPackageInfo(context) }.getOrNull() ?: return null
+        val candidate = runCatching { archivePackageInfo(context, apkFile) }.getOrNull() ?: return null
+        return installed to candidate
+    }
+
+    private fun signatureCompatible(installed: PackageInfo, candidate: PackageInfo): Boolean {
+        val installedCerts = installed.toSigningCertificates() ?: return false
+        val candidateCerts = candidate.toSigningCertificates() ?: return false
+        return ApkSignaturePolicy.isCompatible(installedCerts, candidateCerts)
     }
 
     fun createShareIntent(

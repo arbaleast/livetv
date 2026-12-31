@@ -55,6 +55,18 @@ class AdAudioTapProcessor(
         }
     }
 
+    /**
+     * 切台/停止时丢弃旧播放缓冲并推进代次：
+     * - 仅推进代次与置位重置标记，读写指针与 detector 重置由 worker 在安全点完成；
+     * - 已进入 `processPcm16k` 的旧样本结果因代次不一致被丢弃，不触发新会话静音回调；
+     * - 不触碰 native 释放路径，release 后调用为安全空操作。
+     */
+    fun resetForPlayback() {
+        if (released.get()) return
+        pendingReset.set(true)
+        resetGeneration.incrementAndGet()
+    }
+
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT ||
             inputAudioFormat.channelCount <= 0 ||
@@ -152,6 +164,7 @@ class AdAudioTapProcessor(
                     hasPrevSample = false
                     runCatching { detector.reset() }
                 }
+                val processingGen = resetGeneration.get()
 
                 if (!enabled) {
                     readCount.set(writeCount.get())
@@ -219,7 +232,10 @@ class AdAudioTapProcessor(
                 if (outCount > 0) {
                     val pcm16k = monoOutBuffer.copyOf(outCount)
                     val signal = runCatching { detector.processPcm16k(pcm16k) }.getOrNull()
-                    if (signal != null && !released.get()) {
+                    if (signal != null &&
+                        !released.get() &&
+                        resetGeneration.get() == processingGen
+                    ) {
                         onSignal(signal)
                     }
                 }

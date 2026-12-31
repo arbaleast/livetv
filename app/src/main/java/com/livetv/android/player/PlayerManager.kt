@@ -801,6 +801,7 @@ class PlayerManager(
         retryHandler.removeCallbacks(adMuteTickRunnable)
         volumeFadeRunnable?.let { retryHandler.removeCallbacks(it) }
         volumeFadeRunnable = null
+        adAudioTapProcessor.resetForPlayback()
         val prev = adMuteStateMachine.state
         val next = adMuteStateMachine.onEvent(event)
         player?.volume = next.targetVolume

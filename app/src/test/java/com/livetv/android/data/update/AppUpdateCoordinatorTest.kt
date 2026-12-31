@@ -988,6 +988,140 @@ class AppUpdateCoordinatorTest {
         )
     }
 
+    @Test
+    fun `clearCache deletes cached apk resets state to idle and forces redownload`() {
+        val payload = apkPayload(16 * 1024) { 5 }
+        val downloads = AtomicInteger(0)
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult =
+                ManifestFetchResult.Failed("unused")
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult {
+                downloads.incrementAndGet()
+                destTmpFile.parentFile?.mkdirs()
+                destTmpFile.writeBytes(payload)
+                return ApkDownloadResult.Success
+            }
+        }
+        val updatesDir = File(tempFolder.root, "clear_cache_ready")
+        val manifest = AppUpdateManifest(
+            schemaVersion = 1,
+            versionCode = 21,
+            versionName = "1.21.0",
+            minSdk = 28,
+            forceUpdate = false,
+            changelog = "",
+            apkUrl = "https://github.com/arbaleast/livetv/releases/download/v1/livetv.apk",
+            mirrors = emptyList(),
+            sizeBytes = payload.size.toLong(),
+            sha256 = sha256Hex(payload),
+        )
+        val coordinator = AppUpdateCoordinator(
+            currentVersionCode = 1,
+            deviceSdk = 30,
+            updatesDir = updatesDir,
+            httpClient = client,
+            preferenceStore = InMemoryUpdatePrefs(),
+            manifestUrlProvider = { "" },
+            executor = directExecutor,
+        )
+
+        val states = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.startDownload(manifest) { states.add(it) }
+        assertTrue(states.last() is AppUpdateCoordinator.State.ReadyToInstall)
+        val apk = File(updatesDir, "update-21.apk")
+        assertTrue(apk.isFile)
+
+        coordinator.clearCache()
+
+        assertFalse("clearCache 必须删除已下载 APK", apk.exists())
+        assertEquals(AppUpdateCoordinator.State.Idle, coordinator.state.value)
+        assertEquals(1, downloads.get())
+
+        val redownloadStates = mutableListOf<AppUpdateCoordinator.State>()
+        coordinator.startDownload(manifest) { redownloadStates.add(it) }
+        assertEquals("缓存删除后不得复用已删 APK，必须重新下载", 2, downloads.get())
+        assertTrue(redownloadStates.last() is AppUpdateCoordinator.State.ReadyToInstall)
+        assertTrue(apk.isFile)
+    }
+
+    @Test
+    fun `clearCache during in-flight download blocks stale rename and state publish`() {
+        val payload = apkPayload(16 * 1024) { 6 }
+        val updatesDir = File(tempFolder.root, "clear_cache_race")
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val client = object : AppUpdateHttpClient {
+            override fun fetchManifest(url: String): ManifestFetchResult =
+                ManifestFetchResult.Failed("unused")
+
+            override fun downloadApk(
+                url: String,
+                destTmpFile: File,
+                expectedSizeBytes: Long,
+                expectedSha256: String,
+                cancelSignal: java.util.concurrent.atomic.AtomicBoolean,
+                onProgress: (Long, Long) -> Unit,
+            ): ApkDownloadResult {
+                destTmpFile.parentFile?.mkdirs()
+                destTmpFile.writeBytes(payload)
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                return ApkDownloadResult.Success
+            }
+        }
+        val manifest = AppUpdateManifest(
+            schemaVersion = 1,
+            versionCode = 22,
+            versionName = "1.22.0",
+            minSdk = 28,
+            forceUpdate = false,
+            changelog = "",
+            apkUrl = "https://github.com/arbaleast/livetv/releases/download/v1/livetv.apk",
+            mirrors = emptyList(),
+            sizeBytes = payload.size.toLong(),
+            sha256 = sha256Hex(payload),
+        )
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "clear-cache-race").apply { isDaemon = true }
+        }
+        try {
+            val coordinator = AppUpdateCoordinator(
+                currentVersionCode = 1,
+                deviceSdk = 30,
+                updatesDir = updatesDir,
+                httpClient = client,
+                preferenceStore = InMemoryUpdatePrefs(),
+                manifestUrlProvider = { "" },
+                executor = executor,
+            )
+            val states = CopyOnWriteArrayList<AppUpdateCoordinator.State>()
+            coordinator.startDownload(manifest) { states.add(it) }
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+
+            coordinator.clearCache()
+            release.countDown()
+            val taskDrained = CountDownLatch(1)
+            executor.execute { taskDrained.countDown() }
+            assertTrue(taskDrained.await(5, TimeUnit.SECONDS))
+
+            assertFalse(File(updatesDir, "update-22.apk").exists())
+            assertFalse(File(updatesDir, "update-22.apk.tmp").exists())
+            assertEquals(AppUpdateCoordinator.State.Idle, coordinator.state.value)
+            assertFalse(states.any { it is AppUpdateCoordinator.State.ReadyToInstall })
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
     private fun sha256Hex(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 

@@ -164,4 +164,57 @@ class AdAudioTapProcessorLifecycleTest {
             processor.release()
         }
     }
+
+    @Test
+    fun `resetForPlayback drops in-flight stale signal and next generation still notifies`() {
+        val delivered = AtomicInteger(0)
+        val nextGenerationSignal = CountDownLatch(1)
+        val detector = BlockingDetector()
+        val processor = createProcessor(detector) {
+            delivered.incrementAndGet()
+            nextGenerationSignal.countDown()
+        }
+        try {
+            feedSamples(processor)
+            assertTrue(detector.processStarted.await(5, TimeUnit.SECONDS))
+
+            processor.resetForPlayback()
+            detector.allowProcessToFinish.countDown()
+            assertTrue(
+                "worker must execute pending reset after process returns",
+                detector.resetObserved.await(5, TimeUnit.SECONDS),
+            )
+            assertEquals(
+                "old generation signal after reset must be dropped",
+                0,
+                delivered.get(),
+            )
+            assertEquals(1L, nextGenerationSignal.count)
+
+            feedSamples(processor)
+            assertTrue(
+                "new generation signal must still be delivered",
+                nextGenerationSignal.await(5, TimeUnit.SECONDS),
+            )
+            assertEquals(1, delivered.get())
+        } finally {
+            detector.allowProcessToFinish.countDown()
+            processor.release()
+        }
+    }
+
+    @Test
+    fun `resetForPlayback after release is a no-op and detector releases once`() {
+        val detector = BlockingDetector()
+        val processor = createProcessor(detector)
+        try {
+            processor.release()
+            processor.resetForPlayback()
+            assertTrue(detector.released.await(5, TimeUnit.SECONDS))
+            assertEquals(1, detector.releaseCount.get())
+        } finally {
+            detector.allowProcessToFinish.countDown()
+            processor.release()
+        }
+    }
 }

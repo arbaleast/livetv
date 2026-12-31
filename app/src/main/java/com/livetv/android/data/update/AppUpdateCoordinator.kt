@@ -132,6 +132,13 @@ class AppUpdateCoordinator(
     @Volatile
     private var activeTmpFileName: String? = null
 
+    /** 串行化缓存清理与下载写回，避免 clearCache 后旧任务重新落盘或发布过期状态。 */
+    private val stateWriteLock = Any()
+
+    /** 缓存代次：clearCache 递增；下载任务只有代次未变时才允许重命名与发布状态。 */
+    @Volatile
+    private var cacheEpoch: Long = 0L
+
     fun effectiveManifestUrl(): String = manifestUrlProvider().trim()
 
     fun checkForUpdates(
@@ -257,6 +264,7 @@ class AppUpdateCoordinator(
 
         val cancelSignal = AtomicBoolean(false)
         activeCancelSignal = cancelSignal
+        val downloadEpoch = cacheEpoch
 
         executor.execute {
             val targetApk = apkFileFor(manifest.versionCode)
@@ -265,10 +273,14 @@ class AppUpdateCoordinator(
             activeTmpFileName = tmpApk.name
 
             try {
+                if (cancelSignal.get() || downloadEpoch != cacheEpoch) {
+                    postDownloadState(downloadEpoch, onState, State.Idle)
+                    return@execute
+                }
                 // 已下载同版本且大小+SHA256 完整匹配时直接复用，零流量重复下载
                 if (isApkValid(targetApk, manifest.sizeBytes, manifest.sha256)) {
                     logSink.i(LogTag.HTTP) { "reusing verified cached apk v=${manifest.versionCode}" }
-                    postState(onState, State.ReadyToInstall(manifest, targetApk))
+                    postDownloadState(downloadEpoch, onState, State.ReadyToInstall(manifest, targetApk))
                     return@execute
                 }
                 if (targetApk.exists()) {
@@ -278,12 +290,14 @@ class AppUpdateCoordinator(
                 val urls = ReleaseMirrorPolicy.buildApkCandidateUrls(manifest.candidateUrls)
                 var lastFailure = "download failed"
                 for ((index, url) in urls.withIndex()) {
-                    if (cancelSignal.get()) {
-                        postState(onState, State.Idle)
+                    if (cancelSignal.get() || downloadEpoch != cacheEpoch) {
+                        runCatching { tmpApk.delete() }
+                        postDownloadState(downloadEpoch, onState, State.Idle)
                         return@execute
                     }
                     speedEstimator.reset()
-                    postState(
+                    if (!postDownloadState(
+                        downloadEpoch,
                         onState,
                         State.Downloading(
                             manifest = manifest,
@@ -294,7 +308,7 @@ class AppUpdateCoordinator(
                             mirrorCount = urls.size,
                             speedBytesPerSec = 0L,
                         ),
-                    )
+                    )) return@execute
                     val dlResult = httpClient.downloadApk(
                         url = url,
                         destTmpFile = tmpApk,
@@ -303,7 +317,8 @@ class AppUpdateCoordinator(
                         cancelSignal = cancelSignal,
                     ) { downloaded, total ->
                         val percent = ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                        postState(
+                        postDownloadState(
+                            downloadEpoch,
                             onState,
                             State.Downloading(
                                 manifest = manifest,
@@ -322,9 +337,24 @@ class AppUpdateCoordinator(
 
                     when (dlResult) {
                         ApkDownloadResult.Success -> {
-                            if (tmpApk.renameTo(targetApk)) {
+                            val renamed = synchronized(stateWriteLock) {
+                                if (cancelSignal.get() || downloadEpoch != cacheEpoch) {
+                                    false
+                                } else {
+                                    tmpApk.renameTo(targetApk)
+                                }
+                            }
+                            if (renamed) {
                                 logSink.i(LogTag.HTTP) { "apk ready v=${manifest.versionCode} mirror=${index + 1}/${urls.size}" }
-                                postState(onState, State.ReadyToInstall(manifest, targetApk))
+                                postDownloadState(
+                                    downloadEpoch,
+                                    onState,
+                                    State.ReadyToInstall(manifest, targetApk),
+                                )
+                                return@execute
+                            } else if (cancelSignal.get() || downloadEpoch != cacheEpoch) {
+                                runCatching { tmpApk.delete() }
+                                postDownloadState(downloadEpoch, onState, State.Idle)
                                 return@execute
                             } else {
                                 runCatching { tmpApk.delete() }
@@ -334,19 +364,22 @@ class AppUpdateCoordinator(
 
                         ApkDownloadResult.Cancelled -> {
                             runCatching { tmpApk.delete() }
-                            postState(onState, State.Idle)
+                            postDownloadState(downloadEpoch, onState, State.Idle)
                             return@execute
                         }
 
                         is ApkDownloadResult.Failed -> {
                             runCatching { tmpApk.delete() }
+                            if (downloadEpoch != cacheEpoch) return@execute
                             lastFailure = dlResult.reason
                             logSink.w(LogTag.HTTP) { "mirror ${index + 1}/${urls.size} failed: $lastFailure" }
                         }
                     }
                 }
 
-                postState(
+                if (downloadEpoch != cacheEpoch) return@execute
+                postDownloadState(
+                    downloadEpoch,
                     onState,
                     State.Failed(
                         reason = lastFailure,
@@ -402,11 +435,15 @@ class AppUpdateCoordinator(
 
     fun clearCache() {
         cancelDownload()
+        synchronized(stateWriteLock) {
+            cacheEpoch++
+            if (updatesDir.isDirectory) {
+                updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+            }
+            _state.value = State.Idle
+        }
         preferenceStore.setLastUpdateCheckMs(0L)
         preferenceStore.setIgnoredUpdateVersionCode(0)
-        if (updatesDir.isDirectory) {
-            updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
-        }
     }
 
     private fun apkFileFor(versionCode: Int): File =
@@ -437,6 +474,25 @@ class AppUpdateCoordinator(
     private fun postState(onState: (State) -> Unit, state: State) {
         _state.value = state
         callbackExecutor.execute { onState(state) }
+    }
+
+    /**
+     * 下载任务专用状态发布：缓存代次已变化时拒绝写回 StateFlow 与宿主回调，
+     * 防止 clearCache 之后迟到的 ReadyToInstall 重新指向已删除的 APK。
+     */
+    private fun postDownloadState(
+        epoch: Long,
+        onState: (State) -> Unit,
+        state: State,
+    ): Boolean {
+        synchronized(stateWriteLock) {
+            if (epoch != cacheEpoch) return false
+            _state.value = state
+        }
+        callbackExecutor.execute {
+            if (epoch == cacheEpoch) onState(state)
+        }
+        return true
     }
 
     companion object {
