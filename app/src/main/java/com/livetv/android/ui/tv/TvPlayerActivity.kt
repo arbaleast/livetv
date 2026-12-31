@@ -8,9 +8,11 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.livetv.android.R
 import com.livetv.android.databinding.ViewTvEpgCardBinding
 import com.livetv.android.data.cctv.CctvEpgRepository
@@ -24,6 +26,7 @@ import com.livetv.android.player.PlaybackError
 import com.livetv.android.player.PlaybackState
 import com.livetv.android.player.PlayerAction
 import com.livetv.android.ui.shared.ChannelDrawerModel
+import com.livetv.android.ui.shared.ChannelDrawerFocusPolicy
 import com.livetv.android.ui.shared.ChannelDrawerRow
 import com.livetv.android.ui.shared.PlayerTransitionAndPipPolicy
 import com.livetv.android.ui.player.NativePlayerHostActivity
@@ -973,11 +976,82 @@ class TvPlayerActivity : NativePlayerHostActivity() {
     // ---------------- 频道抽屉 ----------------
 
     private fun refreshDrawerRows() {
+        val restoreFocus = ChannelDrawerFocusPolicy.shouldRestoreFocus(
+            drawerOpen = isDrawerOpen,
+            drawerListHasFocus = binding.drawerList.hasFocus(),
+        )
+        val focusedChannelId = if (restoreFocus) focusedDrawerChannelId() else null
+        val focusedIndex = if (restoreFocus) focusedDrawerPosition() else RecyclerView.NO_POSITION
+        val focusedTop = if (restoreFocus) focusedDrawerItemTop() else null
         val rows = ChannelDrawerModel.buildRows(categories, currentChannel?.id)
         currentDrawerRows = rows
         binding.drawerEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
         binding.drawerList.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
         drawerAdapter?.updateRows(rows)
+        if (restoreFocus && rows.isNotEmpty()) {
+            val targetIndex = ChannelDrawerFocusPolicy.resolveTargetIndex(
+                rows = rows,
+                focusedChannelId = focusedChannelId,
+                currentChannelId = currentChannel?.id,
+                previousFocusedIndex = focusedIndex,
+            )
+            if (targetIndex >= 0) {
+                binding.drawerList.doOnNextLayout {
+                    if (!isDrawerOpen || isFinishing || isDestroyed) return@doOnNextLayout
+                    val list = binding.drawerList
+                    val lm = list.layoutManager as? LinearLayoutManager
+                    if (lm != null) {
+                        lm.scrollToPositionWithOffset(targetIndex, focusedTop ?: 0)
+                    } else {
+                        list.scrollToPosition(targetIndex)
+                    }
+                    list.post { focusDrawerRow(targetIndex) }
+                }
+            }
+        }
+    }
+
+    private fun focusedDrawerPosition(): Int {
+        val list = binding.drawerList
+        val focused = list.findFocus() ?: return RecyclerView.NO_POSITION
+        var child: View? = focused
+        while (child != null && child.parent !== list) {
+            child = child.parent as? View
+        }
+        return child?.let { list.getChildAdapterPosition(it) } ?: RecyclerView.NO_POSITION
+    }
+
+    private fun focusedDrawerChannelId(): String? {
+        val position = focusedDrawerPosition()
+        if (position == RecyclerView.NO_POSITION) return null
+        return (currentDrawerRows.getOrNull(position) as? ChannelDrawerRow.ChannelItem)?.channel?.id
+    }
+
+    private fun focusedDrawerItemTop(): Int? {
+        val list = binding.drawerList
+        val focused = list.findFocus() ?: return null
+        var child: View? = focused
+        while (child != null && child.parent !== list) {
+            child = child.parent as? View
+        }
+        return child?.top
+    }
+
+    private fun focusDrawerRow(index: Int) {
+        if (!isDrawerOpen || isFinishing || isDestroyed) return
+        if (index !in currentDrawerRows.indices) return
+        val list = binding.drawerList
+        val holder = list.findViewHolderForAdapterPosition(index)
+        if (holder != null) {
+            holder.itemView.requestFocus()
+            return
+        }
+        list.scrollToPosition(index)
+        list.post {
+            if (!isDrawerOpen || isFinishing || isDestroyed) return@post
+            list.findViewHolderForAdapterPosition(index)?.itemView?.requestFocus()
+                ?: list.requestFocus()
+        }
     }
 
     override fun openDrawer() {

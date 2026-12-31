@@ -23,6 +23,13 @@ data class VodLogoBounds(
     val height: Int get() = (bottom - top + 1).coerceAtLeast(1)
 }
 
+/** 标题 Logo 一次完整分析结果：裁剪框、高度档位与是否需要深色提亮。 */
+data class VodLogoAnalysis(
+    val bounds: VodLogoBounds,
+    val heightTier: VodLogoHeightTier,
+    val isDark: Boolean,
+)
+
 /**
  * ClearLogo 透明边距裁剪、比例分档与深色笔触自动提亮判定（纯 Kotlin，可纯 JVM 单测）。
  */
@@ -34,6 +41,12 @@ object VodTitleLogoPresentation {
     const val TRIM_PADDING_PX: Int = 2
     const val OPAQUE_ALPHA_THRESHOLD: Int = 128
     const val DARK_LUMINANCE_THRESHOLD: Double = 0.28
+
+    /** 标题 Logo 像素分析硬上限：超限直接走文本标题降级，不在后台分配整图 IntArray。 */
+    const val MAX_LOGO_ANALYSIS_PIXELS: Long = 1_000_000L
+
+    fun shouldAnalyzePixels(width: Int, height: Int): Boolean =
+        width > 0 && height > 0 && width.toLong() * height.toLong() <= MAX_LOGO_ANALYSIS_PIXELS
 
     /**
      * 裁掉四周透明像素（`alpha <= alphaThreshold` 视为透明），四周保留 [paddingPx] 余量防切边锯齿；
@@ -81,6 +94,48 @@ object VodTitleLogoPresentation {
             aspectRatio >= MEDIUM_ASPECT_RATIO_THRESHOLD -> VodLogoHeightTier.MEDIUM
             else -> VodLogoHeightTier.SQUARE
         }
+    }
+
+    /**
+     * 从整图像素一次性完成裁剪框、裁剪后高度档位与深色判定。
+     * 采样逻辑与原 `Bitmap.createBitmap + 8x8 getPixel` 保持一致；全部为纯数组读取，
+     * 可安全在 Dispatchers.Default 执行。像素超限/全透明/尺寸非法返回 null。
+     */
+    fun analyze(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+    ): VodLogoAnalysis? {
+        if (!shouldAnalyzePixels(width, height)) return null
+        if (pixels.size < width * height) return null
+        val bounds = computeTrimmedBounds(pixels, width, height) ?: return null
+        val samples = sampleCroppedPixels(pixels, width, bounds)
+        return VodLogoAnalysis(
+            bounds = bounds,
+            heightTier = resolveHeightTier(bounds.width, bounds.height),
+            isDark = isDarkLogo(samples),
+        )
+    }
+
+    private fun sampleCroppedPixels(
+        pixels: IntArray,
+        sourceWidth: Int,
+        bounds: VodLogoBounds,
+    ): IntArray {
+        val cols = 8
+        val rows = 8
+        val w = bounds.width.coerceAtLeast(1)
+        val h = bounds.height.coerceAtLeast(1)
+        val out = IntArray(cols * rows)
+        var idx = 0
+        for (r in 0 until rows) {
+            val y = ((r + 0.5) * h / rows).toInt().coerceIn(0, h - 1)
+            for (c in 0 until cols) {
+                val x = ((c + 0.5) * w / cols).toInt().coerceIn(0, w - 1)
+                out[idx++] = pixels[(bounds.top + y) * sourceWidth + (bounds.left + x)]
+            }
+        }
+        return out
     }
 
     /**

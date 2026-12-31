@@ -72,6 +72,11 @@ class VodCatalogActivity : AppCompatActivity() {
         paneController?.resumeVisiblePosterLoads()
     }
 
+    override fun onStop() {
+        paneController?.pausePosterLoads(keepUrl = null)
+        super.onStop()
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) applyImmersiveSystemBars()

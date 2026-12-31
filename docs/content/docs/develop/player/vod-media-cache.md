@@ -244,8 +244,8 @@ Media3 1.4.1 的 `SimpleCache` 全部读方法共享实例 `synchronized` 锁，
 
 ### 10.2 SimpleCache 后台预热与真机实测
 
-- **共享同步初始化与失败边界**：`VodMediaCache.warmUpAsync(context)` 与正常起播、设置页共用同一同步锁保护的 `getCacheOrNull()` 入口，确保同目录同时只初始化一个 `SimpleCache`；仅捕获 `applicationContext`，严禁持有 `Activity` 或 `View` 引用。初始化成功后不重复执行；任务在进入 `getCacheOrNull()` 前被取消或投递异常时允许再次触发；一旦 `getCacheOrNull()` 真实初始化失败，沿用第 2.2 节进程周期降级纯在线语义，不再重复建库。
-- **幂等入口与双端触发时机**：`VodMediaCache.warmUpAsync(context)` 通过 `AtomicBoolean` 去重，并在独立后台 IO 线程记录只读耗时 `lastWarmUpDurationMs()`；手机端在 `MobileMainActivity` 首次切入「影视」Tab 或 `VodDetailActivity` 首帧后、TV 端在 `VodCatalogActivity` 或 `VodDetailActivity` 首帧后，均通过 `window.decorView.post` 投递预热；严禁在主线程调用 `getCacheOrNull()`，纯直播启动与观看路径全程零触发，不影响首页首帧 TTFF。
+- **共享同步初始化与失败边界**：`VodMediaCache.warmUpAsync(context)` 与设置页等后台入口共用同一同步锁保护的 `getCacheOrNull()` 初始化入口，确保同目录同时只初始化一个 `SimpleCache`；仅捕获 `applicationContext`，严禁持有 `Activity` 或 `View` 引用。初始化成功后不重复执行；任务在进入 `getCacheOrNull()` 前被取消或投递异常时允许再次触发；一旦 `getCacheOrNull()` 真实初始化失败，沿用第 2.2 节进程周期降级纯在线语义，不再重复建库。主线程播放装配只调用无锁快路径 `getCacheIfReadyOrNull()`：缓存已发布则直接返回，未就绪（含 `warmUpAsync()` 正在初始化）立即返回 `null` 并走纯在线降级，绝不等待初始化锁；同时触发一次幂等后台预热，后续切集/续播自动命中缓存。
+- **幂等入口与双端触发时机**：`VodMediaCache.warmUpAsync(context)` 通过 `AtomicBoolean` 去重，并在独立后台 IO 线程记录只读耗时 `lastWarmUpDurationMs()`；手机端在 `MobileMainActivity` 首次切入「影视」Tab、`VodDetailActivity` / `VodCatalogActivity` / `VodPlayerActivity` 首帧后执行 `window.decorView.post` 投递预热；纯直播启动与观看路径全程零触发，不影响首页首帧 TTFF。
 - **PKG110 真机实测结论**（`VodCacheHitRateAndWarmUpInstrumentedTest`）：
   - `warmUpAsync(context)` 真实 `SimpleCache` 后台预热耗时 `41 ms`（二次调用去重返回 `false`）。
   - 同分片回环冷播命中率 `0%`（`cached = 0 B`、`network = 262,144 B`），热播回放命中率 `100%`（`cached = 262,144 B`、`network = 0 B`）。

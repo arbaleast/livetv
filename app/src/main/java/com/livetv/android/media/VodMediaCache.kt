@@ -74,6 +74,8 @@ class VodMediaCache internal constructor(
     private val maxBytes: Long,
     private val injectedCache: Cache? = null,
     private val databaseProvider: DatabaseProvider? = null,
+    /** 仅供单测注入阻塞/慢初始化工厂；生产为 null 走 SimpleCache。 */
+    private val cacheFactory: (() -> Cache?)? = null,
 ) {
     private val lock = Any()
     private val activeSessions = HashMap<String, MutableSet<String>>()
@@ -99,17 +101,20 @@ class VodMediaCache internal constructor(
                     initializationFailed = true
                     null
                 } else {
-                    val provider = databaseProvider ?: appContext?.let { StandaloneDatabaseProvider(it) }
-                    if (provider == null) {
-                        initializationFailed = true
-                        return null
+                    val created: Cache = if (cacheFactory != null) {
+                        cacheFactory.invoke() ?: error("cacheFactory returned null")
+                    } else {
+                        val provider = databaseProvider ?: appContext?.let { StandaloneDatabaseProvider(it) }
+                        if (provider == null) {
+                            initializationFailed = true
+                            return null
+                        }
+                        SimpleCache(
+                            cacheDir,
+                            LeastRecentlyUsedCacheEvictor(maxBytes),
+                            provider,
+                        ).also { it.checkInitialization() }
                     }
-                    val created = SimpleCache(
-                        cacheDir,
-                        LeastRecentlyUsedCacheEvictor(maxBytes),
-                        provider,
-                    )
-                    created.checkInitialization()
                     MetadataSanitizingCache(created).also { cache = it }
                 }
             } catch (t: Throwable) {
@@ -120,6 +125,15 @@ class VodMediaCache internal constructor(
                 null
             }
         }
+    }
+
+    /**
+     * 主线程安全的非阻塞探测：只读已发布引用，不进入初始化锁、不等待后台预热。
+     * 未就绪（首次冷启动或 warmUpAsync 仍构造中）立即返回 null，由调用方走纯在线降级。
+     */
+    fun getCacheIfReadyOrNull(): Cache? {
+        injectedCache?.let { return MetadataSanitizingCache(it) }
+        return if (initializationFailed) null else cache
     }
 
     fun getCacheSpaceBytes(): Long = try {

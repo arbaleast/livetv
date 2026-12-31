@@ -32,6 +32,7 @@ import com.livetv.android.R
 import com.livetv.android.databinding.ActivityVodPlayerBinding
 import com.livetv.android.domain.logging.NoOpLogSink
 import com.livetv.android.domain.perf.PlaybackPerfRecorder
+import com.livetv.android.domain.stream.SessionGenerationGate
 import com.livetv.android.domain.stream.StreamResolveError
 import com.livetv.android.domain.vod.VodEpisode
 import com.livetv.android.domain.vod.VodPlaybackFailoverController
@@ -77,9 +78,11 @@ import com.livetv.android.util.VideoEnhancePolicy
 import com.livetv.android.util.VideoEnhanceRuntimeState
 import com.livetv.android.util.VideoEnhanceRuntimeStatus
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -140,6 +143,8 @@ class VodPlayerActivity : AppCompatActivity() {
     private var videoInfoVisible: Boolean = false
     private var pendingVideoEnhanceHud: Boolean = false
     private lateinit var logoLoader: VodPosterLoader
+    private var logoAnalysisJob: Job? = null
+    private val logoGenerationGate = SessionGenerationGate()
     private lateinit var diagnosticLogs: PlayerDiagnosticLogController
     private var attachedPlayer: ExoPlayer? = null
     private var hlsTelemetryReqId: Long = 0L
@@ -399,6 +404,8 @@ class VodPlayerActivity : AppCompatActivity() {
         }
         binding = ActivityVodPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        // 冷启动直接进播放页也提前在后台预热媒体缓存，主线程装配只做无锁就绪探测。
+        window.decorView.post { com.livetv.android.media.VodMediaCache.warmUpAsync(this) }
         diagnosticLogs = PlayerDiagnosticLogController(
             target = binding.universalLoadingOverlay,
             startupBuffer = VodStartupDiagnosticBuffer(),
@@ -1618,97 +1625,133 @@ class VodPlayerActivity : AppCompatActivity() {
     private fun bindTitleLogo() {
         val logoView = binding.vodChrome.chromeTitleLogo
         val titleView = binding.vodChrome.chromeTitle
+        logoAnalysisJob?.cancel()
+        logoAnalysisJob = null
+        val generation = logoGenerationGate.next()
         logoView.clearColorFilter()
         logoView.visibility = View.GONE
         titleView.visibility = View.VISIBLE
         val url = titleLogoUrl?.trim().orEmpty()
         if (url.isEmpty()) return
         logoLoader.load(work.siteKey, url, logoView) { loaded ->
-            if (!isDestroyed && !isFinishing && loaded) {
-                val bitmap = (logoView.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-                if (bitmap != null && !bitmap.isRecycled) {
-                    val pixels = IntArray(bitmap.width * bitmap.height)
-                    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                    val bounds = com.livetv.android.domain.vod.ui.VodTitleLogoPresentation
-                        .computeTrimmedBounds(pixels, bitmap.width, bitmap.height)
-                    if (bounds == null) {
-                        logoView.clearColorFilter()
-                        logoView.visibility = View.GONE
-                        titleView.visibility = View.VISIBLE
-                        return@load
-                    }
-                    val displayBitmap = if (
-                        bounds.left > 0 || bounds.top > 0 ||
-                        bounds.width < bitmap.width || bounds.height < bitmap.height
-                    ) {
-                        android.graphics.Bitmap.createBitmap(
-                            bitmap,
-                            bounds.left,
-                            bounds.top,
-                            bounds.width,
-                            bounds.height,
-                        ).also { logoView.setImageBitmap(it) }
+            if (!logoGenerationGate.isCurrent(generation) || isDestroyed || isFinishing) return@load
+            if (!loaded) {
+                showTitleLogoTextFallback(logoView, titleView)
+                return@load
+            }
+            val bitmap = (logoView.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            if (bitmap == null || bitmap.isRecycled ||
+                !com.livetv.android.domain.vod.ui.VodTitleLogoPresentation
+                    .shouldAnalyzePixels(bitmap.width, bitmap.height)
+            ) {
+                showTitleLogoTextFallback(logoView, titleView)
+                return@load
+            }
+            logoAnalysisJob?.cancel()
+            logoAnalysisJob = lifecycleScope.launch {
+                val outcome = withContext(Dispatchers.Default) {
+                    analyzeTitleLogoBitmap(bitmap)
+                }
+                if (!logoGenerationGate.isCurrent(generation) || isDestroyed || isFinishing) {
+                    outcome?.croppedBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    return@launch
+                }
+                if (outcome == null) {
+                    showTitleLogoTextFallback(logoView, titleView)
+                    return@launch
+                }
+                val displayBitmap = outcome.croppedBitmap ?: bitmap
+                if (displayBitmap.isRecycled) {
+                    outcome.croppedBitmap?.let { if (!it.isRecycled) it.recycle() }
+                    showTitleLogoTextFallback(logoView, titleView)
+                    return@launch
+                }
+                outcome.croppedBitmap?.let { logoView.setImageBitmap(it) }
+                val tier = outcome.analysis.heightTier
+                val targetHeight = resources.getDimensionPixelSize(
+                    when (tier) {
+                        com.livetv.android.domain.vod.ui.VodLogoHeightTier.WIDE ->
+                            R.dimen.vod_player_title_logo_height
+                        com.livetv.android.domain.vod.ui.VodLogoHeightTier.MEDIUM ->
+                            R.dimen.vod_player_title_logo_height_medium
+                        com.livetv.android.domain.vod.ui.VodLogoHeightTier.SQUARE ->
+                            R.dimen.vod_player_title_logo_height_square
+                    },
+                )
+                logoView.maxWidth = resources.getDimensionPixelSize(
+                    if (tier == com.livetv.android.domain.vod.ui.VodLogoHeightTier.WIDE) {
+                        R.dimen.vod_player_title_logo_max_width
                     } else {
-                        bitmap
+                        R.dimen.vod_player_title_logo_max_width_medium
+                    },
+                )
+                logoView.layoutParams?.let { lp ->
+                    if (lp.height != targetHeight) {
+                        lp.height = targetHeight
+                        logoView.layoutParams = lp
                     }
-                    val tier = com.livetv.android.domain.vod.ui.VodTitleLogoPresentation
-                        .resolveHeightTier(displayBitmap.width, displayBitmap.height)
-                    val targetHeight = resources.getDimensionPixelSize(
-                        when (tier) {
-                            com.livetv.android.domain.vod.ui.VodLogoHeightTier.WIDE ->
-                                R.dimen.vod_player_title_logo_height
-                            com.livetv.android.domain.vod.ui.VodLogoHeightTier.MEDIUM ->
-                                R.dimen.vod_player_title_logo_height_medium
-                            com.livetv.android.domain.vod.ui.VodLogoHeightTier.SQUARE ->
-                                R.dimen.vod_player_title_logo_height_square
-                        },
-                    )
-                    logoView.maxWidth = resources.getDimensionPixelSize(
-                        if (tier == com.livetv.android.domain.vod.ui.VodLogoHeightTier.WIDE) {
-                            R.dimen.vod_player_title_logo_max_width
-                        } else {
-                            R.dimen.vod_player_title_logo_max_width_medium
-                        },
-                    )
-                    logoView.layoutParams?.let { lp ->
-                        if (lp.height != targetHeight) {
-                            lp.height = targetHeight
-                            logoView.layoutParams = lp
-                        }
-                    }
-                    val samples = sampleBitmapPixels(displayBitmap)
-                    if (com.livetv.android.domain.vod.ui.VodTitleLogoPresentation.isDarkLogo(samples)) {
-                        val white = androidx.core.content.ContextCompat.getColor(this, R.color.cb_on_dark_text)
-                        logoView.setColorFilter(white, android.graphics.PorterDuff.Mode.SRC_IN)
-                    } else {
-                        logoView.clearColorFilter()
-                    }
+                }
+                if (outcome.analysis.isDark) {
+                    val white = androidx.core.content.ContextCompat.getColor(this@VodPlayerActivity, R.color.cb_on_dark_text)
+                    logoView.setColorFilter(white, android.graphics.PorterDuff.Mode.SRC_IN)
+                } else {
+                    logoView.clearColorFilter()
                 }
                 logoView.visibility = View.VISIBLE
                 titleView.visibility = View.GONE
-            } else {
-                logoView.clearColorFilter()
-                logoView.visibility = View.GONE
-                titleView.visibility = View.VISIBLE
             }
         }
     }
 
-    private fun sampleBitmapPixels(bitmap: android.graphics.Bitmap): IntArray {
-        val cols = 8
-        val rows = 8
-        val w = bitmap.width.coerceAtLeast(1)
-        val h = bitmap.height.coerceAtLeast(1)
-        val out = IntArray(cols * rows)
-        var idx = 0
-        for (r in 0 until rows) {
-            val y = ((r + 0.5) * h / rows).toInt().coerceIn(0, h - 1)
-            for (c in 0 until cols) {
-                val x = ((c + 0.5) * w / cols).toInt().coerceIn(0, w - 1)
-                out[idx++] = bitmap.getPixel(x, y)
+    private data class TitleLogoOutcome(
+        val analysis: com.livetv.android.domain.vod.ui.VodLogoAnalysis,
+        val croppedBitmap: android.graphics.Bitmap?,
+    )
+
+    /** 纯后台像素分析：只读源 Bitmap（不 recycle 源），裁剪副本由调用方按世代消费/回收。 */
+    private fun analyzeTitleLogoBitmap(bitmap: android.graphics.Bitmap): TitleLogoOutcome? {
+        val width = bitmap.width
+        val height = bitmap.height
+        if (bitmap.isRecycled ||
+            !com.livetv.android.domain.vod.ui.VodTitleLogoPresentation
+                .shouldAnalyzePixels(width, height)
+        ) return null
+        val pixels = try {
+            IntArray(width * height).also {
+                bitmap.getPixels(it, 0, width, 0, 0, width, height)
             }
+        } catch (_: Throwable) {
+            return null
         }
-        return out
+        val analysis = com.livetv.android.domain.vod.ui.VodTitleLogoPresentation
+            .analyze(pixels, width, height) ?: return null
+        val bounds = analysis.bounds
+        val needsCrop = bounds.left > 0 || bounds.top > 0 ||
+            bounds.width < width || bounds.height < height
+        val cropped = if (needsCrop) {
+            if (bitmap.isRecycled) return null
+            runCatching {
+                android.graphics.Bitmap.createBitmap(
+                    bitmap,
+                    bounds.left,
+                    bounds.top,
+                    bounds.width,
+                    bounds.height,
+                )
+            }.getOrNull() ?: return null
+        } else {
+            null
+        }
+        return TitleLogoOutcome(analysis, cropped)
+    }
+
+    private fun showTitleLogoTextFallback(
+        logoView: android.widget.ImageView,
+        titleView: android.widget.TextView,
+    ) {
+        logoView.clearColorFilter()
+        logoView.visibility = View.GONE
+        titleView.visibility = View.VISIBLE
     }
 
     override fun onDestroy() {
@@ -1718,6 +1761,9 @@ class VodPlayerActivity : AppCompatActivity() {
         if (isFinishing && !isChangingConfigurations && navToken > 0L) {
             VodNavigationHolder.releasePlayer(navToken)
         }
+        logoGenerationGate.next()
+        logoAnalysisJob?.cancel()
+        logoAnalysisJob = null
         if (::logoLoader.isInitialized) {
             logoLoader.shutdown()
         }

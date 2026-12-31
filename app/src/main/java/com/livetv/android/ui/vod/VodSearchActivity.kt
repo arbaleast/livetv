@@ -1156,6 +1156,34 @@ class VodSearchActivity : AppCompatActivity() {
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).roundToInt()
 
+    override fun onStart() {
+        super.onStart()
+        resumeVisiblePosterLoads()
+    }
+
+    override fun onStop() {
+        posterLoader.cancelScope(keepUrl = null)
+        super.onStop()
+    }
+
+    /** 只重新绑定当前可见搜索结果的海报；已展示项命中内存缓存不闪烁，被取消项重新入队。 */
+    private fun resumeVisiblePosterLoads() {
+        if (!::binding.isInitialized) return
+        val recycler = binding.vodSearchRecycler
+        val layoutManager = recycler.layoutManager as? GridLayoutManager ?: return
+        val first = layoutManager.findFirstVisibleItemPosition()
+        if (first == RecyclerView.NO_POSITION) return
+        val itemCount = workAdapter.itemCount
+        if (itemCount <= 0) return
+        val last = layoutManager.findLastVisibleItemPosition().coerceAtMost(itemCount - 1)
+        if (last < first) return
+        workAdapter.notifyItemRangeChanged(
+            first,
+            last - first + 1,
+            VodWorkAdapter.PAYLOAD_REFRESH_POSTER,
+        )
+    }
+
     override fun onDestroy() {
         searchJob?.cancel()
         hotDiscoveryJob?.cancel()

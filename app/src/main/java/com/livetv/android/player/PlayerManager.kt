@@ -1833,7 +1833,11 @@ class PlayerManager(
         val vodCache = session?.vodCacheIdentity
         if (channel == null && isVod && !vodCacheFallback.isFallbackUsed && vodCache != null && streamKind != null) {
             val manager = cacheManager()
-            val cache = manager.getCacheOrNull()
+            // 主线程装配只做无锁就绪探测；预热未完成时本次首播纯在线降级，绝不在主线程等 SimpleCache 构造。
+            val cache = manager.getCacheIfReadyOrNull()
+            if (cache == null) {
+                VodMediaCache.warmUpAsync(appContext)
+            }
             if (cache != null) {
                 val loadErrorPolicy = NoRetryOnClientErrorPolicy(fastFailStatuses = fastFailStatuses)
                 val urlSafetyCheck = vodUrlSafetyCheckOverride

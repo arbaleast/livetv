@@ -69,6 +69,7 @@ class VodDetailActivity : AppCompatActivity() {
     private var failedSeasonNumber: Int? = null
     private val loadedSeasons = HashMap<Int, VodSeason>()
     private var renderedPosterUrl: String? = null
+    private var renderedPosterSiteKey: String? = null
     private var navClickAtMs: Long = 0L
     private var detailTextLogged: Boolean = false
     private var detailTextPostPending: Boolean = false
@@ -481,10 +482,11 @@ class VodDetailActivity : AppCompatActivity() {
         return episodes[targetIdx]
     }
 
-    private fun bindPoster(siteKey: String, url: String) {
-        if (renderedPosterUrl == url) return
+    private fun bindPoster(siteKey: String, url: String, forceReload: Boolean = false) {
+        if (!forceReload && renderedPosterUrl == url) return
         val hasExisting = renderedPosterUrl != null
         renderedPosterUrl = url
+        renderedPosterSiteKey = siteKey
         val targetW = binding.vodDetailPoster.layoutParams?.width?.takeIf { it > 0 } ?: dpToPx(132)
         val targetH = binding.vodDetailPoster.layoutParams?.height?.takeIf { it > 0 } ?: (targetW * 3 / 2)
         posterLoader.load(
@@ -515,6 +517,13 @@ class VodDetailActivity : AppCompatActivity() {
         ) { loaded ->
             binding.vodDetailAmbientPoster.visibility = if (loaded) View.VISIBLE else View.GONE
         }
+    }
+
+    /** 退后台取消过的海报在回前台时重新绑定；已被取消的占位图不会因旧 tag 被跳过。 */
+    private fun resumeVisiblePosterLoads() {
+        val url = renderedPosterUrl ?: return
+        val siteKey = renderedPosterSiteKey ?: work.siteKey
+        bindPoster(siteKey, url, forceReload = true)
     }
 
     private fun renderMetaTags(tags: List<String>) {
@@ -695,6 +704,16 @@ class VodDetailActivity : AppCompatActivity() {
 
     private fun resolveMediaType(categoryId: String): String =
         if (categoryId.equals("movie", ignoreCase = true)) "movie" else "tv"
+
+    override fun onStart() {
+        super.onStart()
+        resumeVisiblePosterLoads()
+    }
+
+    override fun onStop() {
+        posterLoader.cancelScope(keepUrl = null)
+        super.onStop()
+    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
