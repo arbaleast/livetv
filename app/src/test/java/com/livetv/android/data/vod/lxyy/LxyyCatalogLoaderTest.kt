@@ -191,9 +191,9 @@ class LxyyCatalogLoaderTest {
 
     @Test
     fun `retry is limited to one retry per request and six attempts per detail load`() {
-        var attempts = 0
+        val attempts = AtomicInteger(0)
         val l = loader { url ->
-            attempts++
+            attempts.incrementAndGet()
             if (url.contains("action=search")) {
                 LxyyHttpResult(200, searchBody(row("mj"), row("360zy"), row("ik"), row("md")), emptyMap())
             } else {
@@ -204,7 +204,7 @@ class LxyyCatalogLoaderTest {
         val result = l.loadDetail(workId(), "") as VodDetailResult.Failure
         assertEquals(VodLoadError.TIMEOUT, result.error)
         assertEquals("timeout", result.detailCode)
-        assertEquals(6, attempts)
+        assertEquals(6, attempts.get())
     }
 
     @Test

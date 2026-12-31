@@ -19,6 +19,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CancellationException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
@@ -567,7 +568,15 @@ class TmdbMetadataClient(
             val waiters = synchronized(inFlightLock) {
                 inFlightCallbacks.remove(cacheKey).orEmpty()
             }
-            waiters.forEach { it.invoke(httpResult) }
+            waiters.forEach { waiter ->
+                try {
+                    waiter.invoke(httpResult)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    logSink.w(LogTag.VOD, e) { "background refresh waiter failed" }
+                }
+            }
         }
     }
 

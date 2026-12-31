@@ -258,6 +258,53 @@ class VodDiscoverySingleFlightTest {
     }
 
     @Test
+    fun `one throwing background waiter does not starve later waiters`() {
+        val dir = Files.createTempDirectory("vod-p1-waiter-isolation").toFile()
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            var now = 1_000L
+            val cache = VodMetadataDiskCache(dir = dir, clockMs = { now })
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val (httpClient, calls) = fakeHttpClient {
+                entered.countDown()
+                release.await(3, TimeUnit.SECONDS)
+                """{"results":[{"id":8,"name":"隔离刷新结果","vote_average":8.8}]}"""
+            }
+            val logs = RecordingLogSink()
+            val client = TmdbMetadataClient(
+                configStore = configuredStore(),
+                diskCache = cache,
+                httpClient = httpClient,
+                backgroundExecutor = pool,
+                logSink = logs,
+            )
+            cache.put("tmdb:discover:tv:1", """{"results":[{"id":8,"name":"旧值","vote_average":7.0}]}""")
+            now += VodMetadataDiskCache.CATALOG_FRESH_TTL_MS + 1_000L
+
+            val secondReceived = CountDownLatch(1)
+            val secondResults = CopyOnWriteArrayList<VodDiscoveryResult<List<VodDiscoveryItem>>>()
+            client.discover("tv", 1, onBackgroundRefresh = {
+                throw RuntimeException("first waiter failed")
+            })
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            client.discover("tv", 1, onBackgroundRefresh = {
+                secondResults += it
+                secondReceived.countDown()
+            })
+            release.countDown()
+
+            assertTrue("第二个 waiter 不得被第一个异常中断", secondReceived.await(3, TimeUnit.SECONDS))
+            assertEquals(1, calls.get())
+            assertEquals("隔离刷新结果", (secondResults.single() as VodDiscoveryResult.Success).data.single().metadata.titleZh)
+            assertTrue(logs.messages.any { it.contains("background refresh waiter failed") })
+        } finally {
+            pool.shutdownNow()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `timeout retries at most twice and logs attemptCount two`() {
         val dir = Files.createTempDirectory("vod-p1-timeout").toFile()
         try {

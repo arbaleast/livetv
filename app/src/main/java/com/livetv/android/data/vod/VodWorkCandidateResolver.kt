@@ -139,6 +139,9 @@ class VodWorkCandidateResolver(
         val siteResults = ArrayList<SiteQueryResult>()
         @Volatile
         var latestSnapshot: SeasonProgressSnapshot? = null
+        /** 仅在 [lock] 内读写；用于拒绝慢 worker 的旧快照倒退覆盖。 */
+        var snapshotSeq: Long = 0L
+        var latestSnapshotSeq: Long = 0L
         @Volatile
         var finished: Boolean = false
         @Volatile
@@ -693,7 +696,9 @@ class VodWorkCandidateResolver(
                         }
                     }
                     var progressToEmit: SeasonProgressSnapshot? = null
-                    var finalOutcome: SeasonQueryOutcome? = null
+                    var finalSnapshot: SeasonProgressSnapshot? = null
+                    var finalEntries: List<Pair<VodEpisodeKey, VodPlayCandidate>>? = null
+                    var finalReasons: Map<String, String>? = null
 
                     synchronized(lock) {
                         if (created.cancelled) return@withScope
@@ -712,44 +717,54 @@ class VodWorkCandidateResolver(
                             collectDeliveries(created, siteResult)
                         }
                         remaining -= 1
+                        val isComplete = remaining == 0 && failedSites.isEmpty()
+                        val snapshot = SeasonProgressSnapshot(
+                            availableEpisodes = availableEpisodes.toSet(),
+                            completedSites = completedSites.toSet(),
+                            failedSites = failedSites.toSet(),
+                            hasUnmappedSourceEntries = hasUnmapped,
+                            isComplete = isComplete,
+                        )
+                        val nextSeq = created.snapshotSeq + 1L
+                        created.snapshotSeq = nextSeq
+                        if (nextSeq > created.latestSnapshotSeq) {
+                            created.latestSnapshotSeq = nextSeq
+                            created.latestSnapshot = snapshot
+                        }
+                        if (remaining > 0) {
+                            progressToEmit = snapshot
+                        } else {
+                            // siteResults/allEntries 的锁内不可变拷贝；锁外只做纯索引构建。
+                            finalSnapshot = snapshot
+                            finalEntries = allEntries.toList()
+                            val siteResultsSnapshot = created.siteResults.toList()
+                            finalReasons = siteResultsSnapshot.associate { r ->
+                                r.siteKey to (r.droppedReason ?: if (r.succeeded) "lookup_ok" else "lookup_failed")
+                            }
+                        }
                     }
                     if (created.cancelled) return@withScope
-                    val isComplete = remaining == 0 && failedSites.isEmpty()
-                    val snapshot = SeasonProgressSnapshot(
-                        availableEpisodes = availableEpisodes.toSet(),
-                        completedSites = completedSites.toSet(),
-                        failedSites = failedSites.toSet(),
-                        hasUnmappedSourceEntries = hasUnmapped,
-                        isComplete = isComplete,
-                    )
-                    created.latestSnapshot = snapshot
-                    if (remaining > 0) {
-                        progressToEmit = snapshot
-                    } else {
-                        val index = VodEpisodePlayableIndex.build(allEntries, sitePriority)
-                        val reasons = created.siteResults.associate { r ->
-                            r.siteKey to (r.droppedReason ?: if (r.succeeded) "lookup_ok" else "lookup_failed")
+
+                    progressToEmit?.let { snap ->
+                        if (created.cancelled) return@withScope
+                        for (listener in created.listeners) {
+                            runCatching { listener(snap) }
                         }
-                        finalOutcome = SeasonQueryOutcome(
+                    }
+                    val snapshotForFinal = finalSnapshot
+                    if (snapshotForFinal != null) {
+                        val index = VodEpisodePlayableIndex.build(finalEntries.orEmpty(), sitePriority)
+                        val outcome = SeasonQueryOutcome(
                             playableIndex = index,
-                            snapshot = snapshot,
-                            siteDroppedReasons = reasons,
+                            snapshot = snapshotForFinal,
+                            siteDroppedReasons = finalReasons.orEmpty(),
+                        )
+                        completeSeasonQuery(
+                            query = created,
+                            outcome = outcome,
+                            cacheable = outcome.snapshot.isComplete || outcome.snapshot.availableEpisodes.isNotEmpty(),
                         )
                     }
-
-                progressToEmit?.let { snap ->
-                    if (created.cancelled) return@withScope
-                    for (listener in created.listeners) {
-                        runCatching { listener(snap) }
-                    }
-                }
-                finalOutcome?.let { outcome ->
-                    completeSeasonQuery(
-                        query = created,
-                        outcome = outcome,
-                        cacheable = outcome.snapshot.isComplete || outcome.snapshot.availableEpisodes.isNotEmpty(),
-                    )
-                }
                 }
             })
             created.siteFutures += siteFuture

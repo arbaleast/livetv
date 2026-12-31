@@ -58,6 +58,7 @@ class VodSessionCacheResolver(
         val session: VodResolvedSession?,
         val hit: Boolean,
         val epoch: Long,
+        val keyGeneration: Long,
     )
 
     /** accessOrder=true 实现 LRU；键为长度前缀的 sessionKey。所有访问受 [cacheLock] 保护。 */
@@ -69,6 +70,12 @@ class VodSessionCacheResolver(
 
     /** 失效/清空时递增；网络 I/O 前后比对，阻止在途旧结果写回。 */
     private var cacheEpoch: Long = 0L
+
+    /**
+     * 按缓存 key 隔离的强制刷新代次；只由 forceRefresh 递增。
+     * 这样 key1 的强刷不会阻断 key2 的正常并发写回，同时仍能阻止慢普通请求覆盖强刷结果。
+     */
+    private val keyGenerations = HashMap<String, Long>()
 
     override fun resolve(ref: VodEpisodeRef, forceRefresh: Boolean): VodResolveResult =
         resolveWithMeta(ref, forceRefresh).first
@@ -83,16 +90,20 @@ class VodSessionCacheResolver(
         // 命中判定与代次快照在锁内完成；网络 I/O 放到锁外。
         val probe = synchronized(cacheLock) {
             val epoch = cacheEpoch
+            val currentKeyGeneration = keyGenerations[key] ?: 0L
             if (!forceRefresh) {
                 val found = cache[key]
                 if (found != null && now < found.expiresAt) {
-                    return@synchronized Probe(found.session, true, epoch)
+                    return@synchronized Probe(found.session, true, epoch, currentKeyGeneration)
                 }
                 if (found != null) cache.remove(key)
+                Probe(null, false, epoch, currentKeyGeneration)
             } else {
                 cache.remove(key)
+                val nextKeyGeneration = currentKeyGeneration + 1L
+                keyGenerations[key] = nextKeyGeneration
+                Probe(null, false, epoch, nextKeyGeneration)
             }
-            Probe(null, false, epoch)
         }
         if (probe.hit) return VodResolveResult.Success(probe.session!!) to true
 
@@ -112,7 +123,9 @@ class VodSessionCacheResolver(
             if (expiresAt > clockMs()) {
                 synchronized(cacheLock) {
                     // 失效发生在在途期间则丢弃本次结果，防止旧会话复活。
-                    if (cacheEpoch == probe.epoch) {
+                    if (cacheEpoch == probe.epoch &&
+                        (keyGenerations[key] ?: 0L) == probe.keyGeneration
+                    ) {
                         cache[key] = Entry(session, expiresAt, ref.siteKey)
                     }
                 }
@@ -133,6 +146,7 @@ class VodSessionCacheResolver(
     fun clearAll() {
         synchronized(cacheLock) {
             cache.clear()
+            keyGenerations.clear()
             cacheEpoch++
         }
     }
