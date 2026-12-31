@@ -36,6 +36,12 @@ class DoubanMetadataClient(
     override fun fetchByDoubanId(
         doubanId: String,
         mediaType: DoubanMediaType,
+    ): DoubanGatewayResult = fetchByDoubanId(doubanId, mediaType, forceRefresh = false)
+
+    override fun fetchByDoubanId(
+        doubanId: String,
+        mediaType: DoubanMediaType,
+        forceRefresh: Boolean,
     ): DoubanGatewayResult {
         circuitRejected.remove()
         if (!isDoubanEnabled()) {
@@ -44,7 +50,7 @@ class DoubanMetadataClient(
         if (!IS_DOUBAN_ID.matches(doubanId)) {
             return emitClientLog("hot", "invalid", DoubanGatewayResult.TransientFailure)
         }
-        val result = singleFlight("subject:$doubanId") {
+        val result = singleFlight("subject:$doubanId", forceRefresh) {
             when (val result = executeWithCircuit(allowProbe = true) {
                 transport.subject(doubanId, mediaType)
             }) {
@@ -70,7 +76,13 @@ class DoubanMetadataClient(
     /**
      * 冷路径：先搜索，再由 [DoubanMatcher] 执行 P1–P4。冷搜索不可充当 HALF_OPEN 探针。
      */
-    override fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult {
+    override fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult =
+        matchAndFetch(anchor, forceRefresh = false)
+
+    override fun matchAndFetch(
+        anchor: DoubanMatchAnchor,
+        forceRefresh: Boolean,
+    ): DoubanGatewayResult {
         circuitRejected.remove()
         val rawMediaType = anchor.mediaType.trim().lowercase()
         val targetLabel = when (rawMediaType) {
@@ -103,7 +115,7 @@ class DoubanMetadataClient(
             return emitClientLog(preferredPath, targetLabel, DoubanGatewayResult.Disabled)
         }
         var usedPath = preferredPath
-        val result = singleFlight("match:${anchor.workKey}:${anchor.tmdbFingerprint}") {
+        val result = singleFlight("match:${anchor.workKey}:${anchor.tmdbFingerprint}", forceRefresh) {
             if (tryImdbFirst && imdbQuery != null) {
                 val imdbResult = executeWithCircuit(allowProbe = false) {
                     transport.search(imdbQuery, mediaType, year = null)
@@ -260,10 +272,12 @@ class DoubanMetadataClient(
 
     private fun singleFlight(
         key: String,
+        forceRefresh: Boolean = false,
         block: () -> DoubanGatewayResult,
     ): DoubanGatewayResult {
+        val effectiveKey = if (forceRefresh) "$key|force" else key
         val future = CompletableFuture<DoubanGatewayResult>()
-        val existing = inFlight.putIfAbsent(key, future)
+        val existing = inFlight.putIfAbsent(effectiveKey, future)
         if (existing != null) {
             return try {
                 existing.get()
@@ -279,7 +293,7 @@ class DoubanMetadataClient(
             future.completeExceptionally(IllegalStateException("douban gateway failure"))
             DoubanGatewayResult.TransientFailure
         } finally {
-            inFlight.remove(key, future)
+            inFlight.remove(effectiveKey, future)
         }
     }
 

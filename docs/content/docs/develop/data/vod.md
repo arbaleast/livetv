@@ -60,7 +60,7 @@ flowchart TD
 - **调度顺序**：后台反查把 `sitePriority` 中的可用站点并发提交，并按优先级整理候选；播放层故障转移另用默认优先级 `ikanbot → ncat22 → xingfan → xifang → jisuzhuiju`，跨站阶段按该顺序推进。选择候选前先通过 `EXACT_MATCH` 与可用性门禁。任何调度都不得仅凭片名把孤儿作品换到另一个同名提供者。
 - **反查门禁**：后台提供者从 `VodWork` 的规范化中文名、原名或别名、年份、`mediaType` 与 `seasonNumber` 反查候选，并用稳定外部 ID 校验作品与季集身份；缺少稳定身份、返回多个同等候选或季集冲突时拒绝自动匹配，保留待确认或失败状态。搜索页与目录页只作为后台反查入口，不构成前台作品来源。
 - **按集调度**：一集可能没有候选，也可能只有部分提供者命中；映射只覆盖实际命中的集，失败影响该集或该候选，不整站删除其他集的候选。
-- **整季并行检查与 L2 / L3 共享在途查询**：`VodWorkCandidateResolver` 对所有适用源并行执行按季反查并统一复用 `VodEpisodeNumberMatcher` 规范化集号对齐（严禁按数组下标归位），每完成一个源即渐进更新状态；L2 与 L3 共享按 `(workId, seasonNumber, siteGateVersion)` 的在途查询（Single-Flight）与有限 TTL 内存缓存（仅完整覆盖且无网络失败时缓存，严禁将失败或超时产生的 `UNKNOWN` 缓存为 `NO_MATCH`），点击进入 L3 时直接复用在途或缓存结果而不重复发网。最终播放解析、首帧验证与故障转移仍由 L3 执行；Non-Goal：客户端不做后台定时轮询巡检，L1 列表项不触发后台播放提供者探测。
+- **整季并行检查与 L2 / L3 共享在途查询**：`VodWorkCandidateResolver` 对所有适用源并行执行按季反查并统一复用 `VodEpisodeNumberMatcher` 规范化集号对齐（严禁按数组下标归位），每完成一个源即渐进更新状态；L2 与 L3 共享按 `(workId, seasonNumber, siteGateVersion)` 的在途查询（Single-Flight）与有限 TTL 内存缓存。完整且 `failedSites` 为空的快照按 300 秒完整缓存；含 `failedSites` 的残缺快照只允许缓存“已命中的健康剧集候选”供复用：查询目标集已全部落在 `availableEpisodes` 时直接命中，目标集缺失时必须放行网络重新补抓，严禁把残缺快照当 `isFinal = true` 判为无源，也严禁把失败或超时产生的 `UNKNOWN` 缓存为 `NO_MATCH`。点击进入 L3 时直接复用在途或可用缓存结果而不重复发网。最终播放解析、首帧验证与故障转移仍由 L3 执行；Non-Goal：客户端不做后台定时轮询巡检，L1 列表项不触发后台播放提供者探测。
 - **统一控制面与 xingfan 收编**：后台提供者的目录、搜索、详情、解析与播放页请求统一经 `PinnedHttp1ControlClient` 与 `DnsPinnedSocketConnector`，每跳重新解析并只按已校验地址建连；`xingfan` 的 `XingfanCatalogLoader` 与 `XingfanSourceAdapter` 默认取数实现使用同一控制面，测试仍通过 `XingfanHttpFetcher` 注入合成响应。重定向按 `followRedirects` 与 `allowedRedirectHosts` 的组合执行：`ikanbot` 与 `jisuzhuiju` 不跟随；`xingfan` 只允许 `www.xingfan.cc`、`xingfan.cc` 与 `new.playerla.com` 的 HTTPS 主机，拒绝 `back.playerla.com` 挑战主机、跨域目标与协议降级；`xifang` 只允许 `www.xifanys.com`；`ncat22` 的名单为空，仍受 HTTPS、地址安全与最大跳数校验约束。站点请求头仍只发送到 `VodSiteEndpointConfig.exactSiteHeaderHosts` 声明的精确主机。
 - **控制面响应与重试语义**：控制面客户端按响应 `Content-Type` 的 `charset` 解码正文（UTF-8、GBK、GB2312、GB18030、ISO-8859-1，缺失或未知时按 UTF-8），在响应体上限内解压 `gzip` 或 `deflate`，不支持或叠加未知编码时 fail-closed。瞬态 `GET` 只允许一次受总超时预算约束的重试；`4xx`、重定向拒绝、安全拦截与解码/契约错误不重试。控制面每次尝试以 `LTV.NetDiag` 输出同源脱敏字段，`xingfan` 站点与解析端点统一归入 `hostClass=xingfan`。
 
@@ -86,7 +86,7 @@ flowchart TD
 
 - **元数据入口三态**：元数据服务未配置时隐藏点播入口；已配置但网络暂不可用且存在本地缓存时，优先展示缓存，不隐藏已使用的入口；无缓存且请求失败时，展示错误与重试，不显示空壳详情。
 - **元数据缓存**：作品与季集元数据按经过验证的外部 ID 持久化缓存在 `filesDir/vod_metadata/`（`VodMetadataDiskCache`），记录来源与更新时间；读取采用 stale-while-revalidate（SWR），先返本地快照再按需后台静默刷新，失败保留旧值，详情见第 7 节。海报与背景图缓存遵循来源授权范围与图片缓存规则。
-- **候选映射缓存**：按集映射只在进程内保留短期结果，键包含作品、季、集与提供者维度；策略版本或提供者停用后相关结果失效。签名 URL 不进入缓存摘要。
+- **候选映射缓存**：按集映射只在进程内保留短期结果，键包含作品、季、集与提供者维度；策略版本或提供者停用后相关结果失效。残缺快照可保留已命中集引用，但每次以目标集是否在 `availableEpisodes` 决定“直接复用”还是“重新补抓”；完整快照（无 `failedSites`）保持 300 秒命中。签名 URL 不进入缓存摘要。
 - **三层缓存职责**：元数据磁盘缓存落在 `filesDir/vod_metadata/` 保存作品与季集快照，60 秒会话内存缓存由 `VodSessionCacheResolver` 持有解析会话，[VOD 磁盘媒体缓存]({{< relref "/docs/develop/player/vod-media-cache" >}})落在独立 `cacheDir/vod_media_cache/` 仅保存传输层媒体字节区间；三层互不替代，签名 URL、播放会话、AES-128 Key 与 `exo_redir` 重定向元数据严禁落盘。
 - **控制面解析复用**：`IkanbotCatalogLoader` 由站点装配与播放适配器共享同一进程内单例，对成功解析的播放源列表维护有界 LRU 内存缓存与同作品并发单飞（Single-flight）；采用单调时钟绝对过期（默认 60 秒，命中不续期），失败结果不缓存、严禁落盘与写敏感日志。403/410 触发重解析时，`VodSessionCacheResolver` 将 `forceRefresh = true` 全链路穿透至底层加载器以绕过内存缓存重新发网。
 - **会话缓存强刷隔离**：`VodSessionCacheResolver` 保留全局 `cacheEpoch` 处理按站失效与全局清空，并维护按缓存键隔离的 `keyGenerations`。`forceRefresh = true` 只递增目标键代次；写回同时校验全局 epoch 与目标键 generation，防止慢普通请求覆盖已完成的强刷结果，也不阻断其他键的并发有效写回。
@@ -107,7 +107,8 @@ flowchart TD
 
 - **fresh / stale / expired 三态**：缓存条目保留写入时间与最近一次有效载荷；发现页分类列表 fresh 窗口为 6 小时，作品详情与分季剧集 fresh 窗口为 7 天，最大保留期为 30 天；超过 fresh 窗口但未超过最大保留期的条目为 stale（不因过期立即删除），超期或损坏条目按 expired 清理。条目数超过上限时按最近访问时间淘汰最旧条目，避免无界增长。
 - **先读本地与后台静默刷新**：fresh 命中直接返回且零网络请求；stale 命中立即返回本地数据供首屏渲染，同时在后台 IO 线程发起静默刷新。用户主动点击刷新时以 `forceRefresh = true` 绕过 fresh 窗口强制拉取。
-- **并发合并与失败保旧**：同一缓存键的并发后台刷新合并为一次在途请求（Single-flight）；刷新成功则原子替换本地快照并通知界面无感更新；网络或反代失败时保留本地旧值不覆写，不把已有内容的页面刷成整页错误，仅回传非阻断提示状态；仅当无本地快照且网络失败时展示错误页与重试。会话缓存命中后的后台刷新等待者绑定发起方取消令牌，播放 `release()` 取消令牌后立即移除该等待者并停止共享查询，不在已释放会话后继续消耗站点预算。
+- **响应业务准入与防投毒**：TMDB 列表响应必须包含 `results` 数组与 `page` / `total_results` 基本分页字段，详情响应必须包含有效正数 `id` 与标题字段，分季响应必须包含 `episodes` 数组；含 `status_code` 非零、非空 `status_message`、`error` 或 `success=false` 的错误信封一律拒绝。结构合法但列表 `results` 为空的响应不写入 6 小时目录/搜索长缓存（搜索无结果仍正常返回空列表展示），仅结构合法且非空的列表响应进入长缓存；损坏/旧投毒缓存读取时按校验失败清理并按未命中处理。
+- **并发合并与失败保旧**：同一缓存键的并发后台刷新合并为一次在途请求（Single-flight）；后台 SWR 必须先通过同一业务级 `parser` 与结构校验、且列表结果非空，才允许覆盖磁盘快照；刷新返回空数组、错误信封或结构异常时保留本地旧值不覆盖，不把已有内容的页面刷成整页错误，仅回传非阻断 `refreshFailed` 状态。会话缓存命中后的后台刷新等待者绑定发起方取消令牌，播放 `release()` 取消令牌后立即移除该等待者并停止共享查询，不在已释放会话后继续消耗站点预算。
 - **世代与落盘边界**：后台刷新回包按分类/作品详情世代校验，旧世代结果不覆盖当前视图。写入前强拦截 Token、Cookie、`Authorization` 头与签名 URL 查询参数；容量与有效期见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})，存储归属见[数据架构存储边界总表]({{< relref "/docs/develop/data#storage-boundary-table" >}})。
 
 ## 8. 播放诊断事件模型

@@ -73,8 +73,8 @@ class VodMetadataAndLibraryStoreTest {
         try {
             var now = 10_000L
             val cache = VodMetadataDiskCache(dir = dir, ttlMs = 5_000L, clockMs = { now })
-            assertTrue(cache.put("tmdb:discover:tv:1", """{"results":[]}"""))
-            assertEquals("""{"results":[]}""", cache.get("tmdb:discover:tv:1"))
+            assertTrue(cache.put("tmdb:discover:tv:1", """{"page":1,"total_results":1,"results":[]}"""))
+            assertEquals("""{"page":1,"total_results":1,"results":[]}""", cache.get("tmdb:discover:tv:1"))
 
             now += 4_999L
             assertTrue(cache.hasFresh("tmdb:discover:tv:1"))
@@ -101,7 +101,7 @@ class VodMetadataAndLibraryStoreTest {
             store.setTmdbReadAccessToken("read-token")
             cache.put(
                 "tmdb:discover:tv:1",
-                """{"results":[{"id":12345,"name":"测试剧集","original_name":"Test Show","poster_path":"/p.jpg","vote_average":8.5}]}""",
+                """{"page":1,"total_results":1,"results":[{"id":12345,"name":"测试剧集","original_name":"Test Show","poster_path":"/p.jpg","vote_average":8.5}]}""",
             )
             val result = client.discover("tv", 1)
             assertTrue(result is VodDiscoveryResult.Success)

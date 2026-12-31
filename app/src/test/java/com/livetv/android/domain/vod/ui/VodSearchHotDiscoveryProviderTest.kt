@@ -80,7 +80,7 @@ class VodSearchHotDiscoveryProviderTest {
             val cache = VodMetadataDiskCache(dir = dir, clockMs = { 100_000L })
             val (httpClient, paths) = fakeHttpClient {
                 """
-                {"results":[
+                {"page":1,"total_results":1,"results":[
                   {"id":603,"title":"流浪地球2","media_type":"movie","vote_average":7.9,"release_date":"2023-01-22"},
                   {"id":1396,"name":"绝命毒师","media_type":"tv","vote_average":8.9},
                   {"id":287,"name":"布拉德·皮特","media_type":"person"},
@@ -120,8 +120,8 @@ class VodSearchHotDiscoveryProviderTest {
                 httpClient = httpClient,
                 backgroundExecutor = Executor { it.run() },
             )
-            cache.put("tmdb_hot_zh_tv", """{"results":[{"id":101,"name":"华语热剧","vote_average":8.1}]}""")
-            cache.put("tmdb_hot_trending", """{"results":[{"id":202,"title":"趋势电影","media_type":"movie"}]}""")
+            cache.put("tmdb_hot_zh_tv", """{"page":1,"total_results":1,"results":[{"id":101,"name":"华语热剧","vote_average":8.1}]}""")
+            cache.put("tmdb_hot_trending", """{"page":1,"total_results":1,"results":[{"id":202,"title":"趋势电影","media_type":"movie"}]}""")
 
             val zh = client.discoverZhHotTv() as VodDiscoveryResult.Success
             val trending = client.discoverTrending() as VodDiscoveryResult.Success
@@ -144,7 +144,7 @@ class VodSearchHotDiscoveryProviderTest {
         try {
             val cache = VodMetadataDiskCache(dir = dir, clockMs = { 100_000L })
             val (httpClient, paths) = fakeHttpClient {
-                """{"results":[{"id":303,"name":"繁花","vote_average":8.4}]}"""
+                """{"page":1,"total_results":1,"results":[{"id":303,"name":"繁花","vote_average":8.4}]}"""
             }
             val client = TmdbMetadataClient(
                 configStore = configuredStore(),

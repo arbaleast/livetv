@@ -603,6 +603,7 @@ class VodMetadataCoordinatorTest {
             val cache = VodMetadataDiskCache(dir = dir, clockMs = { now })
             val payload = """
                 {
+                  "id": 100,
                   "name": "缓存片名",
                   "original_name": "Cache Original",
                   "overview": "缓存简介",
@@ -1245,7 +1246,7 @@ class VodMetadataCoordinatorTest {
                     loadHook = {
                         tmdbStarted.countDown()
                         tmdbGate.await(5, TimeUnit.SECONDS)
-                        cache.put("tmdb:detail:v2:tv:A", """{"name":"作品 A"}""")
+                        cache.put("tmdb:detail:v2:tv:A", """{"id":1,"name":"作品 A"}""")
                         tmdbFinished.countDown()
                         VodDiscoveryResult.Success(detailA)
                     },

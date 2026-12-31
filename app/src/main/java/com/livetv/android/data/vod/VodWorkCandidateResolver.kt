@@ -284,6 +284,10 @@ class VodWorkCandidateResolver(
         }
     }
 
+    /** 完整快照：全部适用站点成功完成且无网络失败，才可对任意目标集判为最终结论。 */
+    private fun isCompleteOutcome(outcome: SeasonQueryOutcome): Boolean =
+        outcome.snapshot.isComplete && outcome.snapshot.failedSites.isEmpty()
+
     private fun buildAvailabilityResult(
         snapshot: SeasonProgressSnapshot,
         seasonNumber: Int,
@@ -485,9 +489,25 @@ class VodWorkCandidateResolver(
         )
         if (!request.forceRefresh) {
             getCachedOutcome(cacheKey)?.let { cached ->
-                val result = buildAvailabilityResult(cached.snapshot, seasonNum, expectedEps, isFinal = true)
-                if (!isCancelled()) onProgress?.invoke(result)
-                return result
+                val allExpectedAvailable = expectedEps.all { ep ->
+                    ep in cached.snapshot.availableEpisodes
+                }
+                // 完整快照可作最终结论；含 failedSites 的残缺快照只允许“已命中的健康剧集”复用，
+                // 目标集未全部命中时必须放行网络重新补抓，不能把残缺结果当 isFinal=true 锁死。
+                if (isCompleteOutcome(cached) ||
+                    (expectedEps.isNotEmpty() &&
+                        cached.snapshot.failedSites.isNotEmpty() &&
+                        allExpectedAvailable)
+                ) {
+                    val result = buildAvailabilityResult(
+                        cached.snapshot,
+                        seasonNum,
+                        expectedEps,
+                        isFinal = true,
+                    )
+                    if (!isCancelled()) onProgress?.invoke(result)
+                    return result
+                }
             }
         }
 
@@ -1035,6 +1055,11 @@ class VodWorkCandidateResolver(
 
         val seasonNum = request.seasonNumber.coerceAtLeast(1)
         val mediaType = parseMediaType(request.mediaType)
+        val targetKey = VodEpisodeKey(
+            seasonNumber = seasonNum,
+            episodeNumber = request.episodeNumber.coerceAtLeast(1),
+        )
+        val fallbackKey = if (mediaType == VodCrossSiteMediaType.MOVIE) VodEpisodeKey(1, 1) else null
         val cacheKey = SeasonCacheKey(
             workKey = effectiveWorkKey(request.workId, request.titleZh, request.year),
             seasonNumber = seasonNum,
@@ -1050,7 +1075,13 @@ class VodWorkCandidateResolver(
             return VodWorkLookupResult.Failed(LOOKUP_FAILED_REASON)
         }
         val cached = if (request.forceRefresh) null else getCachedOutcome(cacheKey)
-        val outcome = if (cached != null) {
+        val cachedCandidates = cached?.let {
+            candidatesForIndex(it.playableIndex, targetKey, fallbackKey)
+        }.orEmpty()
+        // 命中目标候选可直接复用；只有完整快照才允许用“无候选”的缓存直接判终态。
+        val useCachedOutcome = cached != null &&
+            (cachedCandidates.isNotEmpty() || isCompleteOutcome(cached))
+        val outcome = if (useCachedOutcome && cached != null) {
             cached
         } else {
             val inFlight = getOrStartSeasonQuery(
@@ -1082,12 +1113,11 @@ class VodWorkCandidateResolver(
         }
 
         val index = outcome.playableIndex
-        val targetKey = VodEpisodeKey(
-            seasonNumber = seasonNum,
-            episodeNumber = request.episodeNumber.coerceAtLeast(1),
-        )
-        val fallbackKey = if (mediaType == VodCrossSiteMediaType.MOVIE) VodEpisodeKey(1, 1) else null
-        val candidates = candidatesForIndex(index, targetKey, fallbackKey)
+        val candidates = if (useCachedOutcome) {
+            cachedCandidates
+        } else {
+            candidatesForIndex(index, targetKey, fallbackKey)
+        }
         return when {
             candidates.isNotEmpty() ->
                 VodWorkLookupResult.Success(playableIndex = index, candidates = candidates)
@@ -1268,6 +1298,10 @@ class VodWorkCandidateResolver(
                         },
                     )
                     onAllCompleted(summary)
+                    return
+                } else if (isCompleteOutcome(cached)) {
+                    // 完整且无失败的空结果缓存：300s 内直接给出终态摘要，不重复打满全部站点。
+                    onAllCompleted(summaryFor(cached, emptyList(), cacheHit = true))
                     return
                 }
             }

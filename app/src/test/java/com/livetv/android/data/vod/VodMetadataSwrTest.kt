@@ -84,14 +84,14 @@ class VodMetadataSwrTest {
         try {
             var now = 100_000L
             val cache = VodMetadataDiskCache(dir = dir, clockMs = { now })
-            val (httpClient, calls) = fakeHttpClient { """{"results":[{"id":1,"name":"新剧"}]}""" }
+            val (httpClient, calls) = fakeHttpClient { """{"page":1,"total_results":1,"results":[{"id":1,"name":"新剧"}]}""" }
             val client = TmdbMetadataClient(
                 configStore = configuredStore(),
                 diskCache = cache,
                 httpClient = httpClient,
                 backgroundExecutor = Executor { it.run() },
             )
-            cache.put("tmdb:discover:tv:1", """{"results":[{"id":1,"name":"缓存剧集","vote_average":8.2}]}""")
+            cache.put("tmdb:discover:tv:1", """{"page":1,"total_results":1,"results":[{"id":1,"name":"缓存剧集","vote_average":8.2}]}""")
 
             now += VodMetadataDiskCache.CATALOG_FRESH_TTL_MS - 1_000L
             val res = client.discover("tv", 1) as VodDiscoveryResult.Success
@@ -111,7 +111,7 @@ class VodMetadataSwrTest {
             var now = 1_000L
             val cache = VodMetadataDiskCache(dir = dir, clockMs = { now })
             val (httpClient, calls) = fakeHttpClient {
-                """{"results":[{"id":1,"name":"刷新后剧集","vote_average":9.1}]}"""
+                """{"page":1,"total_results":1,"results":[{"id":1,"name":"刷新后剧集","vote_average":9.1}]}"""
             }
             val client = TmdbMetadataClient(
                 configStore = configuredStore(),
@@ -119,7 +119,7 @@ class VodMetadataSwrTest {
                 httpClient = httpClient,
                 backgroundExecutor = Executor { it.run() },
             )
-            cache.put("tmdb:discover:tv:1", """{"results":[{"id":1,"name":"旧缓存剧集","vote_average":7.5}]}""")
+            cache.put("tmdb:discover:tv:1", """{"page":1,"total_results":1,"results":[{"id":1,"name":"旧缓存剧集","vote_average":7.5}]}""")
 
             // 超过 6h 进入 stale 态（仍在 30d 最大保留期内）
             now += VodMetadataDiskCache.CATALOG_FRESH_TTL_MS + 1_000L
@@ -160,7 +160,7 @@ class VodMetadataSwrTest {
                 httpClient = httpClient,
                 backgroundExecutor = Executor { it.run() },
             )
-            cache.put("tmdb:discover:movie:1", """{"results":[{"id":9,"title":"旧电影","vote_average":8.0}]}""")
+            cache.put("tmdb:discover:movie:1", """{"page":1,"total_results":1,"results":[{"id":9,"title":"旧电影","vote_average":8.0}]}""")
 
             now += VodMetadataDiskCache.CATALOG_FRESH_TTL_MS + 5_000L
             var bgResult: VodDiscoveryResult<List<VodDiscoveryItem>>? = null
@@ -195,7 +195,7 @@ class VodMetadataSwrTest {
             val (httpClient, calls) = fakeHttpClient {
                 entered.countDown()
                 release.await(3, TimeUnit.SECONDS)
-                """{"results":[{"id":7,"name":"合并刷新结果","vote_average":8.8}]}"""
+                """{"page":1,"total_results":1,"results":[{"id":7,"name":"合并刷新结果","vote_average":8.8}]}"""
             }
             val client = TmdbMetadataClient(
                 configStore = configuredStore(),
@@ -203,7 +203,7 @@ class VodMetadataSwrTest {
                 httpClient = httpClient,
                 backgroundExecutor = pool,
             )
-            cache.put("tmdb:discover:tv:1", """{"results":[{"id":7,"name":"旧值","vote_average":7.0}]}""")
+            cache.put("tmdb:discover:tv:1", """{"page":1,"total_results":1,"results":[{"id":7,"name":"旧值","vote_average":7.0}]}""")
             now += VodMetadataDiskCache.CATALOG_FRESH_TTL_MS + 1_000L
 
             val results = CopyOnWriteArrayList<VodDiscoveryResult<List<VodDiscoveryItem>>>()
@@ -296,7 +296,7 @@ class VodMetadataSwrTest {
                 requestedPaths += path
                 // 验证路径能被 java.net.URI 无异常解析
                 URI("https://proxy.example.com$path")
-                """{"results":[{"id":88,"name":"示例综艺","vote_average":8.1,"first_air_date":"2026-01-01"}]}"""
+                """{"page":1,"total_results":1,"results":[{"id":88,"name":"示例综艺","vote_average":8.1,"first_air_date":"2026-01-01"}]}"""
             }
             val client = TmdbMetadataClient(
                 configStore = configuredStore(),
@@ -326,9 +326,9 @@ class VodMetadataSwrTest {
             val (httpClient, _) = fakeHttpClient { path ->
                 if (path.contains("/discover/movie")) {
                     releaseOld.await(3, TimeUnit.SECONDS)
-                    """{"results":[{"id":10,"title":"迟到的电影刷新","vote_average":8.5}]}"""
+                    """{"page":1,"total_results":1,"results":[{"id":10,"title":"迟到的电影刷新","vote_average":8.5}]}"""
                 } else {
-                    """{"results":[{"id":20,"name":"最新电视剧","vote_average":9.0}]}"""
+                    """{"page":1,"total_results":1,"results":[{"id":20,"name":"最新电视剧","vote_average":9.0}]}"""
                 }
             }
             val client = TmdbMetadataClient(
@@ -337,7 +337,7 @@ class VodMetadataSwrTest {
                 httpClient = httpClient,
                 backgroundExecutor = pool,
             )
-            cache.put("tmdb:discover:movie:1", """{"results":[{"id":10,"title":"旧电影","vote_average":7.0}]}""")
+            cache.put("tmdb:discover:movie:1", """{"page":1,"total_results":1,"results":[{"id":10,"title":"旧电影","vote_average":7.0}]}""")
             now += VodMetadataDiskCache.CATALOG_FRESH_TTL_MS + 1_000L
 
             var activeGeneration = 1

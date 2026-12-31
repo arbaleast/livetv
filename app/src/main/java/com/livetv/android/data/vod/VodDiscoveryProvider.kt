@@ -149,6 +149,17 @@ class TmdbMetadataClient(
 
     private data class NetworkFetchResult(val result: ControlHttpResult, val attempts: Int)
 
+    private enum class TmdbPayloadKind {
+        LIST,
+        DETAIL,
+        SEASON,
+    }
+
+    private data class ParsedTmdbPayload<T>(
+        val value: T,
+        val cacheable: Boolean,
+    )
+
     override fun isConfigured(): Boolean = configStore.isConfigured()
 
     override fun discover(
@@ -179,6 +190,7 @@ class TmdbMetadataClient(
             freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
+            payloadKind = TmdbPayloadKind.LIST,
         ) { json ->
             parseListItems(json.optJSONArray("results"), endpointType)
         }
@@ -196,6 +208,7 @@ class TmdbMetadataClient(
         freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
         forceRefresh = forceRefresh,
         onBackgroundRefresh = onBackgroundRefresh,
+        payloadKind = TmdbPayloadKind.LIST,
     ) { json ->
         parseListItems(json.optJSONArray("results"), "tv")
     }
@@ -212,6 +225,7 @@ class TmdbMetadataClient(
         freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
         forceRefresh = forceRefresh,
         onBackgroundRefresh = onBackgroundRefresh,
+        payloadKind = TmdbPayloadKind.LIST,
     ) { json ->
         parseListItems(json.optJSONArray("results"), fallbackMediaType = null)
     }
@@ -236,6 +250,7 @@ class TmdbMetadataClient(
             freshTtlMs = VodMetadataDiskCache.CATALOG_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
+            payloadKind = TmdbPayloadKind.LIST,
         ) { json ->
             parseListItems(json.optJSONArray("results"), fallbackMediaType = null)
         }
@@ -263,6 +278,7 @@ class TmdbMetadataClient(
             freshTtlMs = VodMetadataDiskCache.DETAIL_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
+            payloadKind = TmdbPayloadKind.DETAIL,
         ) { json ->
             parseDetail(json, type, id)
         }
@@ -288,6 +304,7 @@ class TmdbMetadataClient(
             freshTtlMs = VodMetadataDiskCache.DETAIL_FRESH_TTL_MS,
             forceRefresh = forceRefresh,
             onBackgroundRefresh = onBackgroundRefresh,
+            payloadKind = TmdbPayloadKind.SEASON,
         ) { json ->
             parseSeason(json, id, seasonNumber)
         }
@@ -305,9 +322,11 @@ class TmdbMetadataClient(
             cacheKey,
             freshTtlMs = VodMetadataDiskCache.DETAIL_FRESH_TTL_MS,
         ) ?: return null
-        val parsed = runCatching {
-            parseDetail(JSONObject(entry.payload), type, id)
-        }.getOrNull()
+        val parsed = parseTmdbPayload(
+            payloadKind = TmdbPayloadKind.DETAIL,
+            parser = { json -> parseDetail(json, type, id) },
+            body = entry.payload,
+        )?.takeIf { it.cacheable }?.value
         if (parsed == null) {
             cache.remove(cacheKey)
             return null
@@ -328,6 +347,7 @@ class TmdbMetadataClient(
         freshTtlMs: Long,
         forceRefresh: Boolean,
         onBackgroundRefresh: ((VodDiscoveryResult<T>) -> Unit)?,
+        payloadKind: TmdbPayloadKind,
         parser: (JSONObject) -> T,
     ): VodDiscoveryResult<T> {
         val startNs = System.nanoTime()
@@ -340,7 +360,9 @@ class TmdbMetadataClient(
 
         val cachedEntry = diskCache?.getEntry(cacheKey, freshTtlMs = freshTtlMs)
         val parsedCache: T? = if (cachedEntry != null) {
-            val parsed = runCatching { parser(JSONObject(cachedEntry.payload)) }.getOrNull()
+            val parsed = parseTmdbPayload(payloadKind, parser, cachedEntry.payload)
+                ?.takeIf { it.cacheable }
+                ?.value
             if (parsed == null) diskCache?.remove(cacheKey)
             parsed
         } else {
@@ -366,6 +388,7 @@ class TmdbMetadataClient(
                 token = token,
                 staleFallback = parsedCache,
                 parser = parser,
+                payloadKind = payloadKind,
                 onBackgroundRefresh = onBackgroundRefresh,
                 requestId = requestId,
                 categoryId = categoryId,
@@ -399,7 +422,8 @@ class TmdbMetadataClient(
             }
             is ControlHttpResult.Success -> {
                 val body = networkResult.response.body
-                val parsed = runCatching { parser(JSONObject(body)) }.getOrElse {
+                val parsedPayload = parseTmdbPayload(payloadKind, parser, body)
+                if (parsedPayload == null) {
                     logRequest(
                         requestId, categoryId, page, "miss", 1, flight.attempts, startNs,
                         "failure-parse",
@@ -415,13 +439,58 @@ class TmdbMetadataClient(
                         VodDiscoveryResult.Failure(VodSiteError.ContractMismatch(stage, "json"))
                     }
                 }
-                diskCache?.put(cacheKey, body)
+                // 结构合法但列表结果为空（网关降级/空数组）不写入 6 小时长缓存；
+                // 结构非法已在上面拒绝。已有旧缓存不主动删除，避免强制刷新失败把有效快照清空。
+                if (parsedPayload.cacheable) {
+                    diskCache?.put(cacheKey, body)
+                }
                 logRequest(
                     requestId, categoryId, page, "miss", 1, flight.attempts, startNs, "success",
                 )
-                VodDiscoveryResult.Success(parsed, fromCache = false, isStale = false)
+                VodDiscoveryResult.Success(parsedPayload.value, fromCache = false, isStale = false)
             }
         }
+    }
+
+    /** 业务级响应准入：拒绝 TMDB 错误信封、缺失分页/标识/结果数组的降级响应。 */
+    private fun isValidTmdbPayload(payloadKind: TmdbPayloadKind, json: JSONObject): Boolean {
+        if (json.has("error") && !json.isNull("error")) return false
+        if (json.has("success") && !json.optBoolean("success", true)) return false
+        if (json.has("status_code") && json.optInt("status_code", 0) != 0) return false
+        if (optCleanString(json, "status_message") != null) return false
+        return when (payloadKind) {
+            TmdbPayloadKind.LIST -> {
+                json.optJSONArray("results") != null &&
+                    json.has("page") &&
+                    json.optInt("page", -1) >= 1 &&
+                    json.has("total_results") &&
+                    json.optInt("total_results", -1) >= 0
+            }
+
+            TmdbPayloadKind.DETAIL -> {
+                json.optInt("id", -1) > 0 &&
+                    (optCleanString(json, "title") != null || optCleanString(json, "name") != null)
+            }
+
+            TmdbPayloadKind.SEASON -> json.optJSONArray("episodes") != null
+        }
+    }
+
+    private fun <T> parseTmdbPayload(
+        payloadKind: TmdbPayloadKind,
+        parser: (JSONObject) -> T,
+        body: String,
+    ): ParsedTmdbPayload<T>? {
+        val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        if (!isValidTmdbPayload(payloadKind, json)) return null
+        val parsed = runCatching { parser(json) }.getOrNull() ?: return null
+        val emptyList = payloadKind == TmdbPayloadKind.LIST &&
+            (json.optJSONArray("results")?.length() ?: 0) == 0
+        // 分季正常但 episodes 为空可能是上游降级/未播占位，同样不写入 7 天详情长缓存。
+        val emptySeason = payloadKind == TmdbPayloadKind.SEASON &&
+            (json.optJSONArray("episodes")?.length() ?: 0) == 0
+        val cacheable = !emptyList && !emptySeason
+        return ParsedTmdbPayload(parsed, cacheable)
     }
 
     private fun nextRequestId(): String = "vod-${requestIdSeq.incrementAndGet()}"
@@ -505,6 +574,7 @@ class TmdbMetadataClient(
         token: String,
         staleFallback: T,
         parser: (JSONObject) -> T,
+        payloadKind: TmdbPayloadKind,
         onBackgroundRefresh: ((VodDiscoveryResult<T>) -> Unit)?,
         requestId: String,
         categoryId: String,
@@ -520,7 +590,11 @@ class TmdbMetadataClient(
                         refreshFailed = true,
                     )
                     is ControlHttpResult.Success -> {
-                        val parsed = runCatching { parser(JSONObject(httpResult.response.body)) }.getOrNull()
+                        val parsed = parseTmdbPayload(
+                            payloadKind = payloadKind,
+                            parser = parser,
+                            body = httpResult.response.body,
+                        )?.takeIf { it.cacheable }?.value
                         if (parsed != null) {
                             VodDiscoveryResult.Success(parsed, fromCache = false, isStale = false)
                         } else {
@@ -556,8 +630,14 @@ class TmdbMetadataClient(
             val flight = executeCoalescedNetworkFetch(cacheKey, pathAndQuery, stage, token)
             val httpResult = flight.result
             if (httpResult is ControlHttpResult.Success) {
-                val validJson = runCatching { JSONObject(httpResult.response.body) }.isSuccess
-                if (validJson) {
+                val parsedRefresh = parseTmdbPayload(
+                    payloadKind = payloadKind,
+                    parser = parser,
+                    body = httpResult.response.body,
+                )
+                // 后台 SWR 只有业务结构与空结果校验都通过才覆盖旧缓存；
+                // 空列表/错误 JSON 绝不允许覆盖已有非空有效缓存。
+                if (parsedRefresh != null && parsedRefresh.cacheable) {
                     diskCache?.put(cacheKey, httpResult.response.body)
                 }
             }

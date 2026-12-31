@@ -215,7 +215,7 @@ data class DetailSourceSlots(
 
 - 每个 `VodMetadataCoordinator.Request` 携带 `siteKey`、`workId`、`mediaType`、`generation`、`seed`、可选 `memoryDetail` 与 `forceRefresh`。
 - 事件携带 `workId`、`generation`、`requestId` 与 `networkAttempted`。
-- 同 `mediaType + workId` 的 TMDB 请求通过 `ConcurrentHashMap<String, Deferred<...>>` 合并；豆瓣请求按 `fetch:{doubanId}` 或 `match:{workKey}:{tmdbFingerprint}` 合并。
+- 同 `mediaType + workId` 的 TMDB 请求通过 `ConcurrentHashMap<String, Deferred<...>>` 合并；豆瓣请求按 `fetch:{doubanId}` 或 `match:{workKey}:{tmdbFingerprint}` 合并。普通 `forceRefresh=false` 请求按原 key 单飞；`forceRefresh=true` 使用追加 `|force` 的独立槽位，禁止加入旧的非强制 flight，避免用户“重试”拿到旧请求结果；该标志同时透传到 `DoubanMetadataGateway` / `DoubanMetadataClient` 的网关级 single-flight，强制刷新不会并入客户端侧在途旧请求。两条路径的 `finally` 均以 `remove(key, deferred)` 按值移除，旧 flight 晚结束不会误删新启动的强制刷新 flight。
 - 豆瓣结果写入详情缓存与 `DoubanLinkIndex` 的副作用在共享飞行协程内完成，切换作品或取消 UI 收集不会阻止已发请求落盘。
 - L2 世代继续使用 `VodCatalogCoordinator.nextDetailGeneration(siteKey, workId)`；`VodDetailUiReducer` 仅接受 `workId` 与 `detailGeneration` 同时匹配的事件。
 

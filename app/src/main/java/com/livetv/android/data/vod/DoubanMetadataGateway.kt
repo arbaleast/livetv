@@ -50,8 +50,24 @@ interface DoubanMetadataGateway {
         mediaType: DoubanMediaType = DoubanMediaType.UNKNOWN,
     ): DoubanGatewayResult
 
+    /**
+     * 强制刷新入口：默认实现保持既有二参契约；支持网关级缓存的实现必须据此绕过在途/缓存旧结果。
+     * 现有测试 fake 无需实现本重载，生产 [DoubanMetadataClient] 单独覆盖。
+     */
+    fun fetchByDoubanId(
+        doubanId: String,
+        mediaType: DoubanMediaType,
+        forceRefresh: Boolean,
+    ): DoubanGatewayResult = fetchByDoubanId(doubanId, mediaType)
+
     /** 冷路径：按 TMDB 锚点匹配并取详情。 */
     fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult
+
+    /** 冷路径强制刷新入口；默认实现保持既有契约。 */
+    fun matchAndFetch(
+        anchor: DoubanMatchAnchor,
+        forceRefresh: Boolean,
+    ): DoubanGatewayResult = matchAndFetch(anchor)
 }
 
 /** 默认关闭实现：线上零豆瓣网络请求。 */

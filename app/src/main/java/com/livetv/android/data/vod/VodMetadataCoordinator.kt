@@ -330,6 +330,7 @@ class VodMetadataCoordinator(
         val doubanDeferred = if (needsDoubanRefresh && doubanGatewayEnabled && !doubanId.isNullOrBlank()) {
             doubanFetchDeferred(
                 key = "fetch:$doubanId",
+                forceRefresh = request.forceRefresh,
                 sideEffect = doubanSideEffect(
                     workKey = run.workKey,
                     anchor = initialAnchor,
@@ -340,6 +341,7 @@ class VodMetadataCoordinator(
                 doubanGateway.fetchByDoubanId(
                     doubanId = doubanId,
                     mediaType = DoubanMediaType.fromWire(request.mediaType),
+                    forceRefresh = request.forceRefresh,
                 )
             }
         } else {
@@ -492,11 +494,13 @@ class VodMetadataCoordinator(
         ) {
             doubanFetchDeferred(
                 key = "fetch:$offlineDoubanId",
+                forceRefresh = request.forceRefresh,
                 sideEffect = doubanOfflineCacheSideEffect(),
             ) {
                 doubanGateway.fetchByDoubanId(
                     doubanId = offlineDoubanId,
                     mediaType = mediaType,
+                    forceRefresh = request.forceRefresh,
                 )
             }
         } else {
@@ -646,6 +650,7 @@ class VodMetadataCoordinator(
         )
         val result = doubanMatchDeferred(
             anchor = anchor,
+            forceRefresh = run.request.forceRefresh,
             sideEffect = doubanSideEffect(
                 workKey = run.workKey,
                 anchor = anchor,
@@ -653,7 +658,7 @@ class VodMetadataCoordinator(
                 fallbackFingerprint = null,
             ),
         ) {
-            doubanGateway.matchAndFetch(anchor)
+            doubanGateway.matchAndFetch(anchor, forceRefresh = run.request.forceRefresh)
         }.await()
         collector.applyDoubanResult(
             run = run,
@@ -743,6 +748,7 @@ class VodMetadataCoordinator(
             }
             val result = doubanFetchDeferred(
                 key = "fetch:${linkAfter.doubanId}",
+                forceRefresh = run.request.forceRefresh,
                 sideEffect = doubanSideEffect(
                     workKey = run.workKey,
                     anchor = anchor,
@@ -753,6 +759,7 @@ class VodMetadataCoordinator(
                 doubanGateway.fetchByDoubanId(
                     doubanId = linkAfter.doubanId,
                     mediaType = DoubanMediaType.fromWire(run.request.mediaType),
+                    forceRefresh = run.request.forceRefresh,
                 )
             }.await()
             collector.applyDoubanResult(
@@ -786,6 +793,7 @@ class VodMetadataCoordinator(
         }
         val result = doubanMatchDeferred(
             anchor = anchor,
+            forceRefresh = run.request.forceRefresh,
             sideEffect = doubanSideEffect(
                 workKey = run.workKey,
                 anchor = anchor,
@@ -793,7 +801,7 @@ class VodMetadataCoordinator(
                 fallbackFingerprint = null,
             ),
         ) {
-            doubanGateway.matchAndFetch(anchor)
+            doubanGateway.matchAndFetch(anchor, forceRefresh = run.request.forceRefresh)
         }.await()
         collector.applyDoubanResult(
             run = run,
@@ -1007,7 +1015,9 @@ class VodMetadataCoordinator(
         tmdbId: String,
         forceRefresh: Boolean,
     ): Deferred<VodDiscoveryResult<VodDiscoveryDetail>> {
-        val key = "${mediaType.trim().lowercase()}:$tmdbId"
+        // forceRefresh 使用独立槽位：不得加入正在执行的非强制旧 flight，避免“重试”拿到旧结果。
+        val baseKey = "${mediaType.trim().lowercase()}:$tmdbId"
+        val key = if (forceRefresh) "$baseKey|force" else baseKey
         val deferred = tmdbFlights.computeIfAbsent(key) {
             flightScope.async {
                 runCatching {
@@ -1027,26 +1037,31 @@ class VodMetadataCoordinator(
 
     private fun doubanFetchDeferred(
         key: String,
+        forceRefresh: Boolean = false,
         sideEffect: (DoubanGatewayResult) -> Unit = {},
         block: () -> DoubanGatewayResult,
     ): Deferred<DoubanGatewayResult> {
-        val deferred = doubanFlights.computeIfAbsent(key) {
+        // 与 TMDB 同理：forceRefresh 使用独立槽位，避免用户重试被旧非强制 flight 合并。
+        val flightKey = if (forceRefresh) "$key|force" else key
+        val deferred = doubanFlights.computeIfAbsent(flightKey) {
             flightScope.async {
                 val result = runCatching { block() }.getOrElse { DoubanGatewayResult.TransientFailure }
                 runCatching { sideEffect(result) }
                 result
             }
         }
-        deferred.invokeOnCompletion { doubanFlights.remove(key, deferred) }
+        deferred.invokeOnCompletion { doubanFlights.remove(flightKey, deferred) }
         return deferred
     }
 
     private fun doubanMatchDeferred(
         anchor: DoubanMatchAnchor,
+        forceRefresh: Boolean = false,
         sideEffect: (DoubanGatewayResult) -> Unit = {},
         block: () -> DoubanGatewayResult,
     ): Deferred<DoubanGatewayResult> = doubanFetchDeferred(
         key = "match:${anchor.workKey}:${anchor.tmdbFingerprint}",
+        forceRefresh = forceRefresh,
         sideEffect = sideEffect,
         block = block,
     )
