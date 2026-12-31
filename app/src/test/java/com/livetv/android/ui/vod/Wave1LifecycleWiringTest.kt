@@ -39,23 +39,29 @@ class Wave1LifecycleWiringTest {
         val onStartBlock = source.substring(onStartStart, onPauseStart)
         assertTrue(onStartBlock.contains("hostForeground = true"))
         assertTrue(onStartBlock.contains("coordinator.onHostStarted()"))
-        assertTrue(onStartBlock.contains("startProgressLoop()"))
-        assertTrue(onStartBlock.contains("render()"))
+        assertTrue(!onStartBlock.contains("startProgressLoop()"))
 
         val onStopStart = source.indexOf("override fun onStop()")
         val onStopEnd = source.indexOf("private fun handleStartupEvent", onStopStart)
         val onStopBlock = source.substring(onStopStart, onStopEnd)
         assertTrue(onStopBlock.contains("VodHostLifecyclePolicy.shouldRunBackgroundStop"))
         assertTrue(onStopBlock.contains("hostForeground = false"))
-        assertTrue(onStopBlock.contains("progressJob?.cancel()"))
+        assertTrue(!onStopBlock.contains("progressJob?.cancel()"))
         assertTrue(onStopBlock.contains("coordinator.onHostStopped()"))
 
         val renderStart = source.indexOf("private fun render()")
         val renderBlock = source.substring(renderStart, renderStart + 700)
         assertTrue(renderBlock.contains("VodHostLifecyclePolicy.shouldRender"))
-        val progressStart = source.indexOf("private fun startProgressLoop()")
-        val progressBlock = source.substring(progressStart, progressStart + 500)
-        assertTrue(progressBlock.contains("VodHostLifecyclePolicy.shouldRunProgressTicks"))
+
+        assertTrue(source.contains("registerProgressLoop()"))
+        assertTrue(source.contains("VodProgressLoop.start("))
+        assertTrue(source.contains("onStarted = { render() }"))
+        val loop = read("src/main/java/com/livetv/android/ui/vod/VodProgressLoop.kt")
+        assertTrue(loop.contains("lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED)"))
+        assertTrue(loop.contains("onStarted()"))
+        assertTrue(loop.contains("while (isActive)"))
+        assertTrue(!loop.contains("shouldRunProgressTicks"))
+        assertTrue(!loop.contains("break"))
     }
 
     @Test

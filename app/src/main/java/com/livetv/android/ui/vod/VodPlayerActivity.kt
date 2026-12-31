@@ -79,8 +79,6 @@ import com.livetv.android.util.VideoEnhanceRuntimeState
 import com.livetv.android.util.VideoEnhanceRuntimeStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -132,7 +130,6 @@ class VodPlayerActivity : AppCompatActivity() {
     private var lastFatalFailure: VodFatalFailure? = null
     private var state: VodPlaybackUiState = VodPlaybackUiReducer.initial(0L)
     private var lastRenderedView: VodPlaybackViewState? = null
-    private var progressJob: Job? = null
     /** 仅宿主处于前台（onStart~onStop 且非配置变更）时渲染与跑进度 tick。 */
     private var hostForeground: Boolean = false
     private var fullscreen = true
@@ -622,6 +619,7 @@ class VodPlayerActivity : AppCompatActivity() {
         playCurrent()
         updateVideoEnhanceUi(showHud = false)
         refreshVideoInfoOverlay()
+        registerProgressLoop()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1271,41 +1269,40 @@ class VodPlayerActivity : AppCompatActivity() {
         render()
     }
 
-    private fun startProgressLoop() {
-        if (progressJob?.isActive == true) return
-        progressJob = lifecycleScope.launch {
-            while (isActive) {
-                if (!VodHostLifecyclePolicy.shouldRunProgressTicks(
-                        hostForeground = hostForeground,
-                        lifecycleStarted = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-                    )
-                ) {
-                    break
-                }
-                val tickMs = if (lastUpNextState.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN && upNextCardShown) {
+    private fun registerProgressLoop() {
+        VodProgressLoop.start(
+            scope = lifecycleScope,
+            lifecycle = lifecycle,
+            dispatcher = Dispatchers.Main.immediate,
+            tickIntervalMs = {
+                if (lastUpNextState.phase == com.livetv.android.domain.vod.ui.VodUpNextPhase.COUNTDOWN && upNextCardShown) {
                     150L
                 } else {
                     PROGRESS_TICK_MS
                 }
-                delay(tickMs)
-                val exo: ExoPlayer? = binding.vodPlayerView.player as? ExoPlayer
-                if (exo != null &&
-                    state.view != VodPlaybackViewState.ENDED &&
-                    state.view != VodPlaybackViewState.FATAL
-                ) {
-                    val durationRaw = exo.duration
-                    val duration = if (durationRaw == C.TIME_UNSET) null else durationRaw
-                    val position = exo.currentPosition.coerceAtLeast(0L)
-                    dispatch(
-                        VodPlaybackEvent.Progress(
-                            sessionGeneration,
-                            position,
-                            duration,
-                        ),
-                    )
-                    coordinator.onPlaybackProgress(position, duration)
-                }
-            }
+            },
+            onStarted = { render() },
+            onTick = { tickProgress() },
+        )
+    }
+
+    private fun tickProgress() {
+        val exo: ExoPlayer? = binding.vodPlayerView.player as? ExoPlayer
+        if (exo != null &&
+            state.view != VodPlaybackViewState.ENDED &&
+            state.view != VodPlaybackViewState.FATAL
+        ) {
+            val durationRaw = exo.duration
+            val duration = if (durationRaw == C.TIME_UNSET) null else durationRaw
+            val position = exo.currentPosition.coerceAtLeast(0L)
+            dispatch(
+                VodPlaybackEvent.Progress(
+                    sessionGeneration,
+                    position,
+                    duration,
+                ),
+            )
+            coordinator.onPlaybackProgress(position, duration)
         }
     }
 
@@ -1563,8 +1560,6 @@ class VodPlayerActivity : AppCompatActivity() {
                     generation = sessionGeneration,
                 )
             }
-            startProgressLoop()
-            render()
         }
     }
 
@@ -1582,8 +1577,6 @@ class VodPlayerActivity : AppCompatActivity() {
         )
         if (backgroundStop) {
             hostForeground = false
-            progressJob?.cancel()
-            progressJob = null
         }
         if (::diagnosticLogs.isInitialized) diagnosticLogs.clearNow()
         binding.universalLoadingOverlay.clear()
@@ -1778,7 +1771,6 @@ class VodPlayerActivity : AppCompatActivity() {
             coordinator.onHostStopped()
             coordinator.release()
         }
-        progressJob?.cancel()
         if (::chrome.isInitialized) chrome.release()
         if (::playerManager.isInitialized) {
             playerManager.onPlayerChanged = null
