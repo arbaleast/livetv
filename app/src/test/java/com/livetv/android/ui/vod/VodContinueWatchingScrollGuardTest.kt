@@ -6,9 +6,10 @@ import org.junit.Test
 import java.io.File
 
 /**
- * 继续观看横幅纵向手势的静态守卫：
- * - AppBarLayout.Behavior 不得绕过海报列表直接拖拽；
- * - 横幅纵向接力必须通过海报 RecyclerView 的嵌套滚动完成，并保留锁步预滚动方向规则。
+ * 继续观看 Hero 的 AppBar/手势守卫：
+ * - 使用标准 AppBarLayout 直接拖拽，不再禁用 canDrag；
+ * - 不保留旧的纵向 nested-scroll relay；
+ * - Hero 显隐不再触发列表 paddingTop 同步。
  */
 class VodContinueWatchingScrollGuardTest {
 
@@ -19,39 +20,38 @@ class VodContinueWatchingScrollGuardTest {
     }
 
     @Test
-    fun `appbar direct drag is disabled and banner relay uses nested scrolling`() {
+    fun `appbar uses standard drag and has no padding sync path`() {
         val controller = read("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
-        assertTrue(controller.contains("setupAppBarDragLock()"))
-        assertTrue(controller.contains("setDragCallback("))
-        assertTrue(controller.contains("VodCatalogScrollLockPolicy.APP_BAR_DIRECT_DRAG_ALLOWED"))
-        assertTrue(controller.contains("override fun canDrag(appBarLayout: AppBarLayout): Boolean ="))
-        assertTrue(controller.contains("startNestedScroll("))
-        assertTrue(controller.contains("dispatchNestedPreScroll("))
-        assertTrue(controller.contains("stopNestedScroll("))
-        assertTrue(controller.contains("recycler.scrollBy(0, remaining)"))
-        assertTrue(controller.contains("VodCatalogScrollLockPolicy.preScrollAppBarFirst(dy)"))
-
-        val relay = controller.substringAfter("private fun setupContinueVerticalDragRelay")
-            .substringBefore("private fun renderContinueWatching")
-        assertTrue(relay.contains("onVerticalDragStart = ::beginContinueVerticalDrag"))
-        assertTrue(relay.contains("onVerticalDrag = ::scrollCurrentPageBy"))
-        assertTrue(relay.contains("onVerticalDragEnd = ::endContinueVerticalDrag"))
-
-        val scroll = controller.substringAfter("private fun scrollCurrentPageBy(dy: Int)")
-            .substringBefore("private fun renderContinueWatching")
-        assertFalse(scroll.contains("setExpanded("))
-        assertFalse(scroll.contains("setTopAndBottomOffset("))
+        assertFalse(controller.contains("setupAppBarDragLock"))
+        assertFalse(controller.contains("setDragCallback("))
+        assertFalse(controller.contains("APP_BAR_DIRECT_DRAG_ALLOWED"))
+        assertFalse(controller.contains("appBarCollapsePx"))
+        assertFalse(controller.contains("lastAppBarOffset"))
+        assertFalse(controller.contains("updateRecyclerTopPaddings("))
+        assertFalse(controller.contains("mobileRecyclerTopPadding("))
+        assertFalse(controller.contains("dispatchNestedPreScroll("))
+        assertFalse(controller.contains("startNestedScroll("))
+        assertFalse(controller.contains("recycler.scrollBy(0, remaining)"))
+        assertTrue(controller.contains("setupAppBarHeaderSync()"))
+        assertTrue(controller.contains("VodCatalogHeaderExpansionPolicy"))
     }
 
     @Test
-    fun `continue recycler disallows parent intercept and signals drag lifecycle`() {
+    fun `continue recycler no longer consumes vertical drag for relay`() {
         val recycler = read("src/main/java/com/livetv/android/ui/vod/ContinueWatchingRecyclerView.kt")
-        assertTrue(recycler.contains("onVerticalDragStart"))
-        assertTrue(recycler.contains("onVerticalDragEnd"))
-        assertTrue(recycler.contains("override fun onInterceptTouchEvent"))
-        assertTrue(recycler.contains("override fun onTouchEvent"))
-        // 必须只在父级禁止拦截，不能给 RecyclerView 自身设置 disallow，否则会跳过自身的横滑拦截。
-        assertTrue(recycler.contains("parent?.requestDisallowInterceptTouchEvent(true)"))
-        assertTrue(recycler.contains("parent?.requestDisallowInterceptTouchEvent(false)"))
+        assertTrue(recycler.contains("class ContinueWatchingRecyclerView"))
+        assertFalse(recycler.contains("onVerticalDrag"))
+        assertFalse(recycler.contains("onVerticalDragStart"))
+        assertFalse(recycler.contains("onVerticalDragEnd"))
+        assertFalse(recycler.contains("dispatchTouchEvent"))
+        assertFalse(recycler.contains("onInterceptTouchEvent"))
+        assertFalse(recycler.contains("onTouchEvent"))
+    }
+
+    @Test
+    fun `history visibility expansion policy is wired`() {
+        val controller = read("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
+        assertTrue(controller.contains("maybeExpandAppBarForHistory()"))
+        assertTrue(controller.contains("appBarLayout?.setExpanded(true, false)"))
     }
 }

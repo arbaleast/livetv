@@ -4,55 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 /**
- * 手机端影视极简文字顶栏纯几何：列表让位、顶部遮罩高度、指示条居中与外层顶栏收起位移。
+ * 手机端影视极简文字顶栏纯几何：指示条居中与外层顶栏收起位移。
+ * 列表让位已交给 AppBar + ScrollingViewBehavior，不再有手算 paddingTop 公式。
  */
 class VodMinimalTopBarMetricsTest {
-
-    @Test
-    fun `list top padding keeps first poster row clear of bar and continue row`() {
-        // 状态栏 28 + 6dp 顶部偏移 = 34，Tab 栏 44，间距 8：第一排海报从 86 开始。
-        assertEquals(
-            86,
-            VodMinimalTopBarMetrics.listTopPaddingPx(
-                barTopOffsetPx = 34,
-                barHeightPx = 44,
-                continueHeightPx = 0,
-                topGapPx = 8,
-            ),
-        )
-        // 继续观看区显示时额外预留 110dp。
-        assertEquals(
-            196,
-            VodMinimalTopBarMetrics.listTopPaddingPx(
-                barTopOffsetPx = 34,
-                barHeightPx = 44,
-                continueHeightPx = 110,
-                topGapPx = 8,
-            ),
-        )
-    }
-
-    @Test
-    fun `scrim height extends from screen top to below the bar`() {
-        assertEquals(
-            210,
-            VodMinimalTopBarMetrics.scrimHeightPx(
-                barTopOffsetPx = 34,
-                barHeightPx = 44,
-                continueHeightPx = 110,
-                bottomExtensionPx = 22,
-            ),
-        )
-        assertEquals(
-            100,
-            VodMinimalTopBarMetrics.scrimHeightPx(
-                barTopOffsetPx = 34,
-                barHeightPx = 44,
-                continueHeightPx = 0,
-                bottomExtensionPx = 22,
-            ),
-        )
-    }
 
     @Test
     fun `indicator is centered under selected tab`() {

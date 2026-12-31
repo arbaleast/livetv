@@ -59,9 +59,13 @@ class MobileHomeLayoutGuardTest {
         assertTrue("频道砖微高光与焦点描边必须使用 drawRoundRect 贴合圆角", adapter.contains("canvas.drawRoundRect("))
 
         val vodPane = File("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt").readText(Charsets.UTF_8)
-        assertTrue(
-            "竖屏分类栏可见时海报列表不得重复叠加 headerInsetPx",
+        assertFalse(
+            "列表顶部间距不得再按分类栏可见性动态叠加 headerInsetPx",
             vodPane.contains("if (inlineCategoryBarVisible) baseTopPx else baseTopPx + lastTopInsetPx"),
+        )
+        assertFalse(
+            "旧 AppBar/Hero 手算 paddingTop 路径必须移除",
+            vodPane.contains("mobileRecyclerTopPadding"),
         )
     }
 

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  手机端影视目录分页独立布局（方案 B：极简文字 Tab + 悬浮顶部渐隐遮罩）。
-  与 TV / 独立页共享的 view_vod_catalog_pane 隔离：分类页 ViewPager2 全出血铺满至屏幕顶端，
-  上覆渐隐遮罩与极简文字 Tab；继续观看区仍在 AppBarLayout 内，上滑先收起继续观看区，
-  Tab 栏保持悬浮，海报从遮罩下方滑过并渐隐。
+  手机端影视目录分页独立布局（AppBar + ScrollingViewBehavior）。
+  继续观看 Hero 与分类 Tab 仍是 AppBarLayout 内的全局唯一结构，位于 ViewPager2 之外；
+  分类页 ViewPager2 通过 appbar_scrolling_view_behavior 严格排在 AppBar 下方，
+  不再由控制器按 AppBar 偏移或 Hero 高度手算 RecyclerView.paddingTop。
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
@@ -23,30 +23,20 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
-            <!-- 底层：海报网格全出血铺满，上边界延展至屏幕顶端 0dp -->
+            <!-- 底层：分类页通过 ScrollingViewBehavior 严格位于 AppBar 下方 -->
             <androidx.viewpager2.widget.ViewPager2
                 android:id="@+id/vodCategoryPager"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
+                app:layout_behavior="@string/appbar_scrolling_view_behavior"
                 android:overScrollMode="never" />
 
-            <!-- 中层：顶部渐隐遮罩，不拦截任何点击与滑动 -->
-            <View
-                android:id="@+id/vodPaneTopScrim"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_gravity="top"
-                android:background="@drawable/bg_mobile_vod_top_scrim"
-                android:clickable="false"
-                android:focusable="false"
-                android:importantForAccessibility="no" />
-
-            <!-- 顶层：极简文字 Tab 容器，仅 Tab 本身响应点击，右侧空白触摸穿透 -->
+            <!-- 顶层：全局唯一的继续观看 Hero + 吸顶 Tab 容器 -->
             <com.google.android.material.appbar.AppBarLayout
                 android:id="@+id/vodAppBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@android:color/transparent"
+                android:background="@color/cb_canvas"
                 android:clipChildren="true"
                 android:clipToPadding="true"
                 app:elevation="0dp">
@@ -62,7 +52,7 @@
                     android:paddingEnd="16dp"
                     android:paddingBottom="10dp"
                     android:visibility="gone"
-                    app:layout_scrollFlags="scroll|exitUntilCollapsed">
+                    app:layout_scrollFlags="scroll">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -111,6 +101,7 @@
                     android:id="@+id/vodCategoryScroll"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:background="@color/cb_canvas"
                     android:clipToPadding="false"
                     android:paddingStart="@dimen/mobile_home_grid_content_edge"
                     android:paddingEnd="8dp"
@@ -153,6 +144,16 @@
                     android:focusable="false"
                     android:importantForAccessibility="no"
                     android:visibility="gone" />
+
+                <!-- 兼容共享控制器入口：手机端只作为 AppBar 底部细分隔线，不覆盖海报。 -->
+                <View
+                    android:id="@+id/vodPaneTopScrim"
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/cb_drawer_glass_edge"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:importantForAccessibility="no" />
             </com.google.android.material.appbar.AppBarLayout>
         </androidx.coordinatorlayout.widget.CoordinatorLayout>
     </LinearLayout>

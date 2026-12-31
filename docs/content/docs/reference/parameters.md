@@ -191,7 +191,7 @@ aliases: ["/docs/develop/parameters"]
 | `SEARCH_REVEAL_START_RATIO` / `searchRevealStartDelayMs()` / `SEARCH_FADE_IN_DURATION_MS` / `SEARCH_FADE_OUT_DURATION_MS` | `0.25` / `50 ms` / `150 ms` / `80 ms` | `domain/vod/ui/VodPortraitDockPolicy`、`ui/mobile/MobileMainActivity` | 搜索图标展开时延（`EXPAND_DURATION_MS × 0.25`）、展开淡入与收起淡出时长；搜索显隐使用独立进度，反向打断从当前 alpha / 位移 / 缩放继续 |
 | `SEARCH_INTERACTIVE_THRESHOLD` | `0.5` | `domain/vod/ui/VodPortraitDockPolicy`、`VodPortraitDockExpandState` | 影视目标下恢复搜索点击、焦点与无障碍暴露的展开进度阈值；收起目标立即关闭 |
 | `SEARCH_TRANSLATION_DP` / `SEARCH_MIN_SCALE` | `10 dp` / `0.85f` | `domain/vod/ui/VodPortraitDockPolicy` | 搜索图标展开位移起点与缩放起点 |
-| 手机影视极简文字顶栏 | `mobile_vod_top_tab_text_size` `17 sp`；`mobile_vod_top_tab_touch_height` `44 dp`；`mobile_vod_top_tab_horizontal_padding` `11 dp`；`mobile_vod_top_tab_vertical_padding` `8 dp`；`mobile_vod_top_tab_top_offset` `6 dp`；`mobile_vod_top_tab_list_gap` `8 dp`；`mobile_vod_top_tab_indicator_width` / `height` / `radius` / `bottom_margin`：`18` / `3` / `1.5` / `4 dp`；`mobile_vod_top_scrim_bottom_extension` `22 dp` | `res/values/dimens.xml`、`ui/vod/VodMinimalTopBarMetrics`、`ui/vod/VodCatalogPaneController` | 选中与未选中统一字号，字重 `600` / `400`，指示条 `200 ms` 平滑位移，系统关闭动画或不可见时直接落位；顶栏左缘与海报网格首列对齐（复用 `mobile_home_grid_content_edge`），列表顶部让位与遮罩高度按实际安全区、Tab 行高与继续观看可见高度计算 |
+| 手机影视极简文字顶栏 | `mobile_vod_top_tab_text_size` `17 sp`；`mobile_vod_top_tab_touch_height` `44 dp`；`mobile_vod_top_tab_horizontal_padding` `11 dp`；`mobile_vod_top_tab_vertical_padding` `8 dp`；`mobile_vod_top_tab_top_offset` `6 dp`；`mobile_vod_top_tab_indicator_width` / `height` / `radius` / `bottom_margin`：`18` / `3` / `1.5` / `4 dp` | `res/values/dimens.xml`、`ui/vod/VodMinimalTopBarMetrics`、`ui/vod/VodCatalogPaneController` | 选中与未选中统一字号，字重 `600` / `400`，指示条 `200 ms` 平滑位移；顶栏左缘与海报网格首列对齐（复用 `mobile_home_grid_content_edge`）；列表与 AppBar 由 `appbar_scrolling_view_behavior` 衔接，列表顶部固定间距 `8 dp`，不再手算 paddingTop 或遮罩高度 |
 {#ui-visual-token-table .wide}
 
 ### 央视流本地解密（已落地，参数经真机验证）
@@ -333,7 +333,7 @@ aliases: ["/docs/develop/parameters"]
 | 参数 / 规则 | 当前设定值 | 归属类 / 资源 | 作用说明 |
 |---|---|---|---|
 | 横幅历史字段 | `backdropUrl`、`titleLogoUrl` 可空；`schemaVersion = 2` | `VodWatchHistoryEntry`、`VodWatchHistoryJson`、`VodWorkSummary`、`VodWorkDetail` | v2 向后兼容扩展，不升级 v3；播放写入时从详情 / 元数据链路透传，存量记录由 `requestMetadataBackfill()` 异步回填；快照兼容旧 8 列、第 9 列 `year` 及可选两列 |
-| 横幅区段与卡片高度 | `vod_continue_section_height = 206 dp`；`vod_continue_hero_card_height = 162 dp` | `res/values/dimens.xml`、`VodCatalogPaneController` | 区段含标题栏与横幅；`mobileRecyclerTopPadding` 按 AppBar 实际折叠高度动态计算 |
+| 横幅区段与卡片高度 | `vod_continue_section_height = 206 dp`；`vod_continue_hero_card_height = 162 dp`；列表顶部固定间距 `8 dp` | `res/values/dimens.xml`、`VodCatalogPaneController`、`item_vod_catalog_page.xml` | 区段含标题栏与横幅；`vodContinueContainer` 使用 `layout_scrollFlags="scroll"` 随列表滚出，Tab 行无 scroll flag 自动吸顶；列表顶部间距固定，AppBar 偏移与 Hero 显隐不再改写 |
 | 横幅卡片圆角与描边 | 圆角 `22 dp`；描边 `1 dp` / `#24FFFFFF`（`cb_vod_hero_outline`） | `ShapeAppearanceLiveTvVodContinueHero`、`bg_vod_continue_hero_border.xml`、`res/values/dimens.xml` | 独立 `ShapeAppearanceModel` 显式指定，不依赖 Material3 主题属性；不修改全局 `Theme.LiveTv.Mobile` |
 | 小卡宽度参数 | `smallItemSizeMin = 44 dp`、`smallItemSizeMax = 54 dp` | `VodCatalogPaneController`、`HeroCarouselStrategy` | 通过 `CarouselStrategy.setSmallItemSizeMin/Max` 约束右侧预告卡宽度 |
 | 兜底小竖海报 | `48 x 72 dp`；圆角 `stage_radius_sm`（`10 dp`）；`marginEnd = 16 dp` | `item_vod_continue_hero_card.xml`、`res/values/dimens.xml`、`ShapeAppearanceLiveTvVodContinuePoster` | 仅兜底底图模式显示；2:3 竖版清晰海报，位于横幅右侧 |
@@ -343,7 +343,7 @@ aliases: ["/docs/develop/parameters"]
 | 底部渐变暗角与压暗 | 顶部透明，`centerY = 0.35` 处 `#4D000000`，底部 `#D9000000`；兜底模式叠加 `backdrop_dim = #66000000` | `bg_vod_continue_hero_scrim.xml`、`res/values/colors.xml` | 暗角覆盖下半区域并柔和过渡，提升 Logo、白字与胶囊对比度；兜底海报模式额外压暗底图 |
 | 遮罩淡出与点击阈值 | 淡出区间 `0.55f` 至 `0.82f`；主展开点击阈值 `0.75f` | `VodContinueHeroPolicy`、`VodContinueHeroAdapter` | `visibleRatio = maskRect.width() / width`；线性 alpha，并同步 `contentOverlay.translationX = maskRect.left`；`visibleRatio >= 0.75f` 续播，低于阈值先 `smoothScrollToPosition` 展开 |
 | 手机门禁 | `smallestScreenWidthDp < 600` | `MobileMainActivity`、`VodCatalogPaneController` | `enableContinueWatching` 在手机窄屏为 `true`；手机横屏由 `inlineCategoryBarVisible` 动态隐藏、返回竖屏恢复；`w600dp` 平板与 TV 不启用 |
-| AppBar 直接拖拽与纵向锁步 | `canDrag = false`；向上推先预滚动 AppBar，向下拉先滚海报列表 | `VodCatalogScrollLockPolicy`、`VodCatalogPaneController`、`ContinueWatchingRecyclerView` | `AppBarLayout.Behavior.DragCallback` 禁止脱离列表拖拽；纵向手势经海报 `RecyclerView` 的 `startNestedScroll` / `dispatchNestedPreScroll` / 嵌套滚动 / `stopNestedScroll` 完成锁步；横向手势仍由 Carousel 处理 |
+| AppBar 与 ScrollingViewBehavior | 标准 `AppBarLayout.Behavior` 直接拖拽；`ViewPager2` 绑定 `@string/appbar_scrolling_view_behavior`；列表顶部间距固定 `8 dp` | `view_mobile_vod_catalog_pane.xml`、`VodCatalogPaneController`、`ContinueWatchingRecyclerView` | 不保留 `canDrag=false`、旧纵向 relay、`appBarCollapsePx` 与动态 `paddingTop`；Hero 上下拖动由 AppBar 折叠/展开，横向手势由 Carousel 处理，Hero 位于 ViewPager2 之外不随分类横滑 |
 | 横幅底图解码 | 目标尺寸上限 `640 x 360 px` | `VodContinueHeroAdapter` | 按控件尺寸桶解码并封顶，避免多张 `w1280` 位图挤占共享海报内存 LRU |
 | 横幅刷新动画 | `vodContinueRecycler.supportsChangeAnimations = false` | `VodCatalogPaneController` | 消除返回刷新闪烁；历史页复用的 `VodHistoryListAdapter` 不受影响 |
 | 数量与短播保护 | `CONTINUE_LIMIT = 8`；`MIN_VALID_PLAYBACK_MS = 5000 ms` | `VodWatchHistoryPolicy` | 首屏最多 8 部；短播保护沿用上表规则 |

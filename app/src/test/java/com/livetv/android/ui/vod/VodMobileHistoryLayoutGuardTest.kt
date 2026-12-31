@@ -1,13 +1,14 @@
 package com.livetv.android.ui.vod
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 /**
- * 锁定移动端影视历史布局与 TV / 独立页的边界：
- * 手机端继续观看使用独立 AppBarLayout 布局，TV 共享布局不承受历史模块。
+ * 锁定手机端影视布局新的标准 AppBar + ScrollingViewBehavior 结构：
+ * Hero/Tab 是 AppBar 内全局唯一结构，列表通过 Behavior 衔接，不再手算 paddingTop。
  */
 class VodMobileHistoryLayoutGuardTest {
 
@@ -18,29 +19,61 @@ class VodMobileHistoryLayoutGuardTest {
     }
 
     @Test
-    fun `mobile vod layout hosts scroll collapsing continue row and sticky category bar`() {
+    fun `mobile vod layout uses appbar scrolling behavior with global continue and tabs`() {
         val layout = read("src/main/res/layout/view_mobile_vod_catalog_pane.xml")
         assertTrue(layout.contains("androidx.coordinatorlayout.widget.CoordinatorLayout"))
         assertTrue(layout.contains("com.google.android.material.appbar.AppBarLayout"))
-        assertTrue(layout.contains("android:id=\"@+id/vodContinueContainer\""))
-        assertTrue(layout.contains("app:layout_scrollFlags=\"scroll|exitUntilCollapsed\""))
         assertTrue(layout.contains("android:id=\"@+id/vodCategoryPager\""))
-        // 方案 B：分类页全出血铺满至屏幕顶端，不再由 ScrollingViewBehavior 压到顶栏下方。
-        assertFalse(layout.contains("appbar_scrolling_view_behavior"))
+        assertTrue(
+            "分类 ViewPager2 必须绑定 appbar_scrolling_view_behavior",
+            layout.contains("app:layout_behavior=\"@string/appbar_scrolling_view_behavior\""),
+        )
+        assertTrue(layout.contains("android:id=\"@+id/vodContinueContainer\""))
+        assertTrue(layout.contains("android:id=\"@+id/vodCategoryScroll\""))
+        assertTrue(layout.contains("android:id=\"@+id/vodAppBar\""))
         assertTrue(layout.contains("android:id=\"@+id/vodStatusBarMask\""))
         assertTrue(layout.contains("android:id=\"@+id/vodCategoryIndicator\""))
-        assertTrue(layout.contains("@drawable/bg_mobile_vod_top_scrim"))
-        assertTrue(layout.contains("@dimen/mobile_home_grid_content_edge"))
         assertTrue(
-            "继续观看无记录时必须默认 GONE",
+            "继续观看区必须是可滚出的全局 AppBar 子项",
+            layout.contains("app:layout_scrollFlags=\"scroll\""),
+        )
+        assertFalse("不得再使用旧 exitUntilCollapsed 折叠配置", layout.contains("exitUntilCollapsed"))
+        assertEquals(
+            "只有继续观看区设置 scroll flag，Tab 行不得滚动",
+            1,
+            layout.split("layout_scrollFlags").size - 1,
+        )
+        assertFalse("旧悬浮遮罩不得再覆盖海报", layout.contains("@drawable/bg_mobile_vod_top_scrim"))
+        val appBarIndex = layout.indexOf("android:id=\"@+id/vodAppBar\"")
+        val continueIndex = layout.indexOf("android:id=\"@+id/vodContinueContainer\"")
+        val categoryIndex = layout.indexOf("android:id=\"@+id/vodCategoryScroll\"")
+        assertTrue("继续观看区必须位于全局 vodAppBar 内", continueIndex > appBarIndex)
+        assertTrue("Tab 行必须位于全局 vodAppBar 内", categoryIndex > appBarIndex)
+        assertTrue(
+            "Tab 行应位于继续观看区之后",
+            categoryIndex > continueIndex,
+        )
+        assertTrue(
+            "Header 默认隐藏，等待历史异步到达",
             Regex("""android:id="@\+id/vodContinueContainer"[\s\S]*?android:visibility="gone"""")
                 .containsMatchIn(layout),
         )
-        val pagerIndex = layout.indexOf("android:id=\"@+id/vodCategoryPager\"")
-        val scrimIndex = layout.indexOf("android:id=\"@+id/vodPaneTopScrim\"")
-        val appBarIndex = layout.indexOf("android:id=\"@+id/vodAppBar\"")
-        assertTrue("图层顺序：海报网格 → 顶部渐隐遮罩 → 文字 Tab 容器", pagerIndex in 0 until scrimIndex)
-        assertTrue("顶部渐隐遮罩必须压在 Tab 容器之下", scrimIndex in 0 until appBarIndex)
+        val page = read("src/main/res/layout/item_vod_catalog_page.xml")
+        assertTrue("列表顶部间距必须是固定常量", page.contains("android:paddingTop=\"8dp\""))
+    }
+
+    @Test
+    fun `controller has no dynamic paddingTop or appbar offset synchronization`() {
+        val controller = read("src/main/java/com/livetv/android/ui/vod/VodCatalogPaneController.kt")
+        assertFalse(controller.contains("appBarCollapsePx"))
+        assertFalse(controller.contains("lastAppBarOffset"))
+        assertFalse(controller.contains("mobileRecyclerTopPadding("))
+        assertFalse(controller.contains("updateRecyclerTopPaddings("))
+        assertFalse(controller.contains("listTopPaddingPx"))
+        assertFalse(controller.contains("setupAppBarDragLock"))
+        assertFalse(controller.contains("VodCatalogScrollLockPolicy"))
+        assertTrue(controller.contains("VodCatalogHeaderExpansionPolicy"))
+        assertTrue(controller.contains("appBarLayout?.setExpanded(true, false)"))
     }
 
     @Test
@@ -90,9 +123,6 @@ class VodMobileHistoryLayoutGuardTest {
         assertTrue(controller.contains("CarouselLayoutManager"))
         assertTrue(controller.contains("HeroCarouselStrategy"))
         assertTrue(controller.contains("CarouselSnapHelper"))
-        assertTrue(controller.contains("setSmallItemSizeMin"))
-        assertTrue(controller.contains("setSmallItemSizeMax"))
-        assertTrue(controller.contains("supportsChangeAnimations = false"))
         assertFalse(controller.contains("VodContinueWatchingAdapter("))
     }
 

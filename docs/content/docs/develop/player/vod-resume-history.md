@@ -16,14 +16,14 @@ params:
 - 手机竖屏影视首屏在分类芯片上方展示「继续观看」Hero 横幅，汇总电影、电视剧、动漫的观看记录，按作品去重并按最近播放时间倒序。
 - 主展开卡点击进入续播解析，右侧被挤压窄卡点击先滑入展开；长按卡片打开统一暗炭色圆角 BottomSheet，提供「查看作品详情」与「删除此条记录」。
 - 顶栏不放置常驻观看历史入口；完整历史从「继续观看」标题行右侧「全部 ›」进入 `VodWatchHistoryActivity`。
-- 没有观看记录或清空后，继续观看区整体 `GONE`，AppBar 恢复展开且列表顶部间距归零，分类芯片直接回到首屏顶部；删除或清空后立即同步首屏与历史页。
+- 没有观看记录或清空后，继续观看区整体 `GONE`，AppBar 恢复展开；分类芯片与下方 `ViewPager2` 由 `ScrollingViewBehavior` 重新衔接，不再有列表 `paddingTop` 归零逻辑；删除或清空后立即同步首屏与历史页。
 
 ### 1.2 布局隔离
 
-- 手机竖屏影视页使用独立布局 `view_mobile_vod_catalog_pane.xml`：`CoordinatorLayout`、`AppBarLayout`、吸顶分类芯片与 `ViewPager2` 组成嵌套滚动结构。继续观看横幅属于 `AppBarLayout`，向上滚动时滚出视口，分类芯片停靠在状态栏安全区下方。
+- 手机竖屏影视页使用独立布局 `view_mobile_vod_catalog_pane.xml`：`CoordinatorLayout` + `AppBarLayout` 承载全局唯一的继续观看 Hero 与吸顶分类 Tab，`ViewPager2` 通过 `app:layout_behavior="@string/appbar_scrolling_view_behavior"` 严格排在 AppBar 下方。向上滚动时继续观看区（`layout_scrollFlags="scroll"`）滚出视口，Tab 行无 scroll flag 自动吸顶；不再由控制器按 AppBar 偏移或 Hero 高度改写 `RecyclerView.paddingTop`。
 - 电视端与独立目录页继续使用 `view_vod_catalog_pane.xml`。`VodCatalogPaneViews` 为两种布局提供共同接口，`SharedVodCatalogPaneViews` 不包含继续观看与 AppBar 字段，`MobileVodCatalogPaneViews` 绑定手机布局。
 - `VodCatalogPaneController` 的 `enableContinueWatching` 仅在手机宿主（`smallestScreenWidthDp < 600`）为 `true`；独立目录页、`w600dp` 平板与电视端使用默认 `false`，不订阅移动端观看历史，不改动原有焦点、按键、滚动与视图树。手机横屏由 `inlineCategoryBarVisible` 动态隐藏继续观看区，返回竖屏后恢复。
-- `MobileMainActivity` 仍负责外层顶栏回缩与安全区：状态栏区域按安全区裁剪，列表滚动消耗 AppBar 折叠后再交给 `HomeHeaderScrollPolicy`；底部安全区由网格与历史列表的底部 padding 承担。
+- `MobileMainActivity` 仍负责外层顶栏回缩与安全区：状态栏/外置顶栏的 top inset 统一收口到 `vodPaneContent` 的顶部边界（`AppBarLayout` 不再单独设置 `paddingTop`）；底部安全区由网格底部 padding 承担。
 
 ## 2. 数据模型与持久化
 
@@ -114,11 +114,11 @@ params:
 ### 4.1 继续观看 Hero 横幅
 
 - 标题行左侧为「继续观看」，右侧为「全部 ›」；横幅位于分类芯片上方，左右边距与下方海报网格对齐。继续观看与历史页按作品去重后最多展示 8 部作品。
-- `vodContinueContainer` 位于 `view_mobile_vod_catalog_pane.xml` 的 `CoordinatorLayout` + `AppBarLayout` 内，保留 `scroll|exitUntilCollapsed` 与原有层序；`vod_continue_section_height`、卡片高度、圆角、小卡宽度、标题 Logo 上下限、胶囊字号、进度条与暗角参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。`mobileRecyclerTopPadding` 按 AppBar 实际折叠高度动态计算。
+- `vodContinueContainer` 位于 `view_mobile_vod_catalog_pane.xml` 的全局 `vodAppBar` 内，使用 `app:layout_scrollFlags="scroll"`；下方 `vodCategoryScroll` 不设置 scroll flag，自动吸顶，AppBar 背景与 Tab 背景保持不透明。`vod_continue_section_height`、卡片高度、圆角、小卡宽度、标题 Logo 上下限、胶囊字号、进度条与暗角参数见[版本基线与运行参数]({{< relref "/docs/reference/parameters" >}})。不再存在按 AppBar 折叠高度计算的 `mobileRecyclerTopPadding`。
 - `vodContinueRecycler` 使用 Material `1.12.0` 的 `CarouselLayoutManager(HeroCarouselStrategy(), ALIGNMENT_START)`、`CarouselSnapHelper` 与 `MaskableFrameLayout`；卡片由 `VodContinueHeroAdapter`（`ListAdapter` + `DiffUtil` + payload）与 `item_vod_continue_hero_card.xml` 承载，`supportsChangeAnimations` 保持关闭。Material 版本与全局 `Theme.LiveTv.Mobile` 主题保持不变；卡片圆角由 `ShapeAppearanceLiveTvVodContinueHero` 显式指定，不依赖 Material3 主题属性。历史页复用的 `VodHistoryListAdapter` 保持不变。
 - 两级底图：优先加载 `backdropUrl`（TMDB `w1280` 横版剧照）；`backdropUrl` 缺失、加载失败或来源不是 TMDB 时，使用 `posterUrl` 经纯 Kotlin 降采样与盒式模糊、压暗铺满底图，并由 `VodContinueBlurCache` 维护独立内存缓存。兜底模式在右侧叠加清晰的 2:3 圆角小竖海报，避免竖版海报直接 `centerCrop` 裁切人像或主体；横版底图模式释放 `contentOverlay` 右侧宽度，只有兜底小竖海报可见时才避让海报与间距。
 - 前景信息：`titleLogoUrl` 可用时显示透明标题 Logo（`fitStart`、限宽限高、左对齐、位于底部渐变暗角之上）；缺失或加载失败时回退为粗体白字片名。标题下方显示半透明圆角胶囊（季 / 集与剩余分钟摘要），底部悬浮 `3 dp` 细进度条并复用 `bg_vod_seek_progress`，左右保留安全内边距避免被 `22 dp` 圆角裁切；`durationMs <= 0` 时隐藏进度条轨道。兜底竖海报可见时，内容区右侧避让参数由参数表登记。
-- 1 条记录时由 `HeroCarouselStrategy` 自动铺满全宽；0 条记录时 `vodContinueContainer` 置 `GONE`、`appBarLayout.setExpanded(true, false)` 且顶部间距归零。切换电影、电视剧、动漫分类只切换下方 `ViewPager2` 页面，横幅保持原实例。
+- 1 条记录时由 `HeroCarouselStrategy` 自动铺满全宽；0 条记录时 `vodContinueContainer` 置 `GONE`、`appBarLayout.setExpanded(true, false)`。切换电影、电视剧、动漫分类只切换下方 `ViewPager2` 页面，横幅与 Tab 保持全局唯一、不随分类横滑；`ScrollingViewBehavior` 负责列表与 AppBar 的上下衔接。
 
 #### 4.1.1 遮罩、点击与长按
 
@@ -127,11 +127,12 @@ params:
 - 长按卡片调用 `showContinueActions`，提供「查看作品详情」与「删除此条记录」。
 - `VodContinueHeroAdapter` 通过 DiffUtil payload 局部更新进度与文案，不重置当前 `visibleRatio`、遮罩 alpha、`translationX` 与底图；全量绑定与回收时重置遮罩状态并取消在途图片回调，避免复用串图与错位。
 
-#### 4.1.2 纵向手势与 AppBar 锁步
+#### 4.1.2 标准 AppBar 手势与单坐标系
 
-- 通过 `AppBarLayout.Behavior.DragCallback` 让 `canDrag` 始终返回 false（由 `VodCatalogScrollLockPolicy.APP_BAR_DIRECT_DRAG_ALLOWED` 固定），禁止 `vodAppBar` 脱离底层海报 `RecyclerView` 单独拖拽；该限制覆盖横幅、横幅残留边、标题行与吸顶分类芯片栏。
-- 横幅纵向拖动由 `ContinueWatchingRecyclerView` 识别，并在手势开始时对当前分类海报 `RecyclerView` 调用 `startNestedScroll`；向上推先 `dispatchNestedPreScroll` 让 AppBar 收拢，再滚动海报列表；向下拉先滚动海报列表，回顶后的剩余位移再展开 AppBar；手势结束调用 `stopNestedScroll`。方向规则由 `VodCatalogScrollLockPolicy.preScrollAppBarFirst(dy)` 固化，避免 AppBar 与海报墙脱节。
-- 纵向拖拽阶段由 `ContinueWatchingRecyclerView` 拦截并消费事件，向子卡片发送取消，避免拖动触发点击或长按 BottomSheet；`requestDisallowInterceptTouchEvent` 只作用于父级，不阻断 Carousel 自身的横向拦截。横向切换仍由 Hero Carousel 处理，不与 `vodCategoryPager` 的横滑冲突。
+- 不再禁用 `AppBarLayout.Behavior` 的直接拖拽：Hero 区域上下拖动由 AppBar 自身顺滑折叠/展开，下方 `ViewPager2` 通过 `ScrollingViewBehavior` 自动跟随；海报列表 `RecyclerView` 只保留固定顶部间距（`item_vod_catalog_page.xml` 的 `8dp`）与底部 Dock 留白，AppBar 偏移或 Hero 显隐不再修改列表 `paddingTop`。
+- `ContinueWatchingRecyclerView` 不再实现纵向 relay，也不拦截垂直手势；横向拖动由 Hero Carousel 自己处理，因 Hero 位于 `ViewPager2` 之外，不会触发分类横滑。
+- `renderContinueWatching()` 与显隐切换只更新 `vodContinueContainer` 可见性；当历史从隐藏变为显示且当前页仍在列表顶部（`!canScrollVertically(-1)`）或 AppBar 存在残留非零偏移时，`VodCatalogHeaderExpansionPolicy` 决策调用 `appBarLayout.setExpanded(true, false)`，保证 Hero 完整展开而不卡半截。
+- 分类切 Tab 只切换 `ViewPager2` 页面；`onSaveInstanceState` / `onRestoreInstanceState` 保存的是列表自身滚动锚点，不再受旧 `paddingTop` 动态漂移影响。
 
 ### 4.2 观看历史二级页
 
@@ -160,22 +161,22 @@ params:
 - `VodWatchHistoryRepositoryTest`：同作品聚合与倒序、首屏上限、短播不覆盖、删除与清空后的迟到写回拒绝、JSON 往返与重启恢复；v2 可空 `backdropUrl` / `titleLogoUrl` 往返且版本保持 2；v1 迁移按快照回填元数据并规范化 workKey、`legacy:` 存量条目回填成功后落盘且不重复请求、回填失败保留占位且不死循环；非 TMDB 条目带海报时不追横幅元数据。
 - `VodWatchHistoryTargetResolverTest`：原站点解析、TMDB 剧集按需加载与跨季完播衔接、禁用源时严格匹配切换、无匹配时降级详情、无 `originSiteKey` 的 legacy 数字 ID 走 TMDB 详情续播。
 - `VodContinueHeroPolicyTest`：遮罩在 `0`、`0.55`、`0.685`、`0.82`、`1` 的 alpha 映射，`0.749` / `0.75` 点击阈值，以及横版剧照、模糊海报和无底图的两级裁决。
-- `VodCatalogScrollLockPolicyTest`：AppBar 直接拖拽固定禁用；向上推先预滚动 AppBar、向下拉先滚动海报列表的方向规则。
-- `VodContinueWatchingScrollGuardTest`：控制器通过 `DragCallback` 禁用 AppBar 直接拖拽，纵向接力使用 `startNestedScroll`、`dispatchNestedPreScroll`、`scrollBy` 与 `stopNestedScroll`；手势生命周期回调、父级 `requestDisallowInterceptTouchEvent` 与禁止滚动路径直接调用 `setExpanded` / `setTopAndBottomOffset` 的源码守卫。
-- `VodMobileHistoryLayoutGuardTest`：手机布局保留继续观看折叠区与吸顶分类芯片；共享电视布局不引用继续观看；手机宿主按 `smallestScreenWidthDp < 600` 门控继续观看，使用 `VodContinueHeroAdapter`、`CarouselLayoutManager`、`HeroCarouselStrategy` 与 `CarouselSnapHelper`；独立目录页保持默认关闭。
+- `VodCatalogHeaderExpansionPolicyTest`：Hero 显隐时位于顶部/存在残留偏移的展开决策，以及已滚离顶部且正常折叠时不强制跳回顶部。
+- `VodContinueWatchingScrollGuardTest`：标准 AppBar 结构下不得保留 `setupAppBarDragLock`、`appBarCollapsePx`、`updateRecyclerTopPaddings` 或旧纵向 relay；Hero 列表不再消费纵向事件。
+- `VodMobileHistoryLayoutGuardTest`：手机布局的 `ViewPager2` 绑定 `appbar_scrolling_view_behavior`，继续观看与 Tab 位于全局 `vodAppBar` 内，`vodContinueContainer` 使用 `scroll` flag，`vodCategoryScroll` 不设置 scroll flag；共享电视布局不引用继续观看；手机宿主按 `smallestScreenWidthDp < 600` 门控继续观看，使用 `VodContinueHeroAdapter`、`CarouselLayoutManager`、`HeroCarouselStrategy` 与 `CarouselSnapHelper`；独立目录页保持默认关闭。
 
 ### 5.2 真机手测清单
 
 1. 无记录启动影视页，确认顶部直接展示分类芯片，没有空白占位。
 2. 分别观看电影与动漫后返回影视页，确认继续观看横幅统一出现在芯片上方；切换电影、电视剧、动漫子 Tab 时横幅不重建、不闪烁。
-3. 竖向滑动海报网格，确认继续观看区平滑收起且分类芯片吸顶；横向滑动 Hero Carousel 正常切换卡片且不误触子 Tab 切换；部分收起后在横幅残边上下拖拽，横幅与海报墙保持锁步，不出现 AppBar 覆盖海报。
+3. 竖向滑动海报网格，确认继续观看区平滑收起且分类芯片吸顶；横向滑动 Hero Carousel 正常切换卡片且不误触分类切换；在 Hero 区域上下拖动可平滑折叠/展开 AppBar，不出现覆盖海报或裁切 Hero。
 4. 点击主展开横幅直接续播；点击右侧被挤压窄卡先滑入展开；播放不足 5 秒退出后确认旧断点未被覆盖；播至片尾后再次点击确认进入下一集。
 5. 通过长按横幅、历史页 `⋮` 删除单条及顶栏「清空」，确认列表、分组头与首屏横幅即时同步，清空后重启不恢复；确认清空不影响收藏。
 6. 360 dp 窄屏下横幅、标题 Logo、胶囊与进度条无截断错位，兜底小竖海报不遮挡前景信息。
 7. 关闭原站点或使其解析失败后点击历史记录，确认尝试严格匹配其他源并提示，匹配失败时打开作品详情页。
 8. 电视端进入影视目录，确认焦点移动、按键切换、返回与滚动行为保持原状。
 9. 在旧版本设备上留下 v1 记录后升级启动，确认继续观看与历史页不显示纯数字 workId、海报自动补齐，回填前短暂显示「加载中…」；有季号的剧集显示「第 X 季 第 Y 集」，无总时长记录隐藏进度条并显示「已看 MM:SS」或「已看完」。
-10. 完全折叠后按住分类栏下拉，确认 AppBar 不单独展开；折叠态切换分类 Tab 不与分类栏重叠；无横版剧照的记录显示模糊竖海报与右侧清晰小竖海报；有横版剧照且无标题 Logo 时回退为粗体白字片名。
+10. 分类栏吸顶后按住继续观看区域下拉，确认 AppBar 平滑展开、Hero 标题行完整显示且分类 Tab 不与第一行海报重叠；无横版剧照的记录显示模糊竖海报与右侧清晰小竖海报；有横版剧照且无标题 Logo 时回退为粗体白字片名。
 
 ## 6. 参数唯一权威
 

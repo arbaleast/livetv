@@ -212,10 +212,8 @@
     <dimen name="mobile_vod_top_tab_horizontal_padding">11dp</dimen>
     <dimen name="mobile_vod_top_tab_vertical_padding">8dp</dimen>
     <dimen name="mobile_vod_top_tab_top_offset">6dp</dimen>
-    <dimen name="mobile_vod_top_tab_list_gap">8dp</dimen>
     <dimen name="mobile_vod_top_tab_indicator_width">18dp</dimen>
     <dimen name="mobile_vod_top_tab_indicator_height">3dp</dimen>
     <dimen name="mobile_vod_top_tab_indicator_radius">1.5dp</dimen>
     <dimen name="mobile_vod_top_tab_indicator_bottom_margin">4dp</dimen>
-    <dimen name="mobile_vod_top_scrim_bottom_extension">22dp</dimen>
 </resources>
