@@ -137,6 +137,8 @@ flowchart TD
 - 清单候选：生产默认链依次为自有主源、三个公共代理拼接的 GitHub Release 清单、GitHub 清单直连。Debug 人工覆写只访问覆写地址，不混入公网候选。
 - 安装包候选：本地测试地址保持原顺序并去重。公网场景先放自定义非 GitHub 直连源，再放内置代理与清单已有加速源，裸 GitHub 直连统一垫底。重复代理前缀会折叠，不生成双层代理。
 - 响应守卫：清单与安装包都拦截 `text/html`、`application/xhtml+xml` 和 HTML 正文前缀。安装包写入临时文件前还要校验 `PK\x03\x04` 本地文件头；大小不符、下载超限或 SHA-256 不符都会切换下一个源。
+- 安装校验：`ApkInstaller` 在拉起系统安装器前，用单次读取的已安装与待装 `PackageInfo` 先校验包名与版本，再比对签名证书。包名必须严格等于当前应用包名；待装版本号必须大于 0、不低于当前安装版本，并与更新清单目标版本一致（目标版本由 `cacheDir/updates/update-<versionCode>.apk` 命名约定绑定）。包名或版本缺失、不一致、降级、目标不符及归档读取失败均按 fail-closed 拒绝。
+- 缓存清理：`clearCache()` 取消在途下载、递增缓存代次、删除 `cacheDir/updates/` 全部 APK 与 `.tmp`，并将状态流同步复位为 `Idle`；在途任务在重命名与状态发布前校验代次，避免清缓存后迟到写回或残留指向已删 APK 的待安装状态。
 - 发版契约：Release 工作流在签名校验通过后，从构建元数据读取版本、从实际 APK 计算大小与摘要，生成 `update.json`，并把清单与 APK 一起上传为 Release 资产。清单同时写回仓库的 `config/update.json`，由 Workers 静态资源部署发布到清单主源地址，保证发版后客户端立即读到新版本；不再依赖人工同步 CDN。
 
 ```mermaid
@@ -179,7 +181,7 @@ flowchart TD
 | 频道目录 | `ChannelCatalogStore` 全局快照、双源最新槽位 | 随包 assets 静态名录，只读 | `LiveTvApplication` / `CompositeCatalogCoordinator` | 不保留 | 每次冷启动重新组装，不落盘 |
 | 直播流 | 会话缓存、有效期快照、节点轨迹 | 匿名设备标识 | `StreamRefreshCoordinator` / `MgtvDeviceId` | 内存不保留，设备标识长期保留 | 切台、停播、刷新失败重置会话缓存 |
 | 节目单 | TTL 缓存、在途回调表 | 无 | `CctvEpgStore` | 不保留 | 有效期到期或时钟回拨失效 |
-| 应用更新 | 检查状态机、在途标志、会话内自动检查去重标记 | 私有目录 APK 与临时文件、偏好时间戳与自动检查开关 | `AppUpdateCoordinator` / `AppUpdatePolicy` / `AppUpdateFlowController` | 保留 | 安装或清理时结束，清缓存会取消下载 |
+| 应用更新 | 检查状态机、在途标志、会话内自动检查去重标记 | 私有目录 APK 与临时文件、偏好时间戳与自动检查开关 | `AppUpdateCoordinator` / `AppUpdatePolicy` / `AppUpdateFlowController` | 保留 | 安装或清理时结束，清缓存会取消下载并复位 `Idle` |
 | 网页资源与尾帧 | 央视网页核心脚本 16 MB LRU 缓存、跨引擎单次尾帧 Bitmap | 无 | `CctvWebStaticResourceCache` / `PlayerTransitionHelper` | 不保留 | 进程销毁即清空 |
 | Hero 尾帧缓存 | `HeroFrameCache.memory` 与 `ambientMemory` 各自 `LruCache`（每档 `2` 条） | `cacheDir/hero_frames/frame_<sha256(channelId)>.jpg` 与同名 `.meta`；写入先落 `.tmp`，成功后原子改名 | `HeroFrameCache` / `HeroFrameCachePolicy` | 内存不保留，磁盘保留 | `clear(channelId)` 同步清内存与磁盘条目；超出 `30` 条或 `2 MB` 时按最近写入裁剪，并清理残留 `.tmp` 与无图 `.meta`；随清应用缓存或卸载回收 |
 | 加载提示文案 | 无 | 切台过渡提示短文案配置缓存 | `LoadingCopyRepository` | 保留 | 随远程更新覆盖 |
@@ -216,6 +218,8 @@ flowchart TD
 - **JSON 信封与白名单**：顶层包含 `schemaVersion`（当前 `1`）、`exportedAtMs`、`appVersionName`、`playerUi`（8 项：`video_enhance_mode`、`vod_video_enhance_mode`、`ad_auto_mute_enabled`、`loading_character_style`、`vod_media_cache_max_bytes`、`video_info_visible`、`cctv_web_controls_visible`、`auto_check_update_enabled`）与 `vodMetadata`（7 项：`tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`、`douban_proxy_base_url`、`douban_proxy_enabled`、`douban_proxy_token`、`douban_transport_mode`），白名单共 15 项。`douban_proxy_token` 与 `tmdb_read_access_token` 采用同一敏感字段策略：只进入用户显式确认的本地备份文件，不写入日志、摘要或诊断面板。导入旧版无 `douban_transport_mode` 的备份时按代理开关与合法基址兼容恢复 `PROXY` / `OFF`。
 - **严格黑名单**：用户资产（`favorite_channel_ids`、`VodLocalLibraryStore`、`VodSearchHistoryStore`）、运行态（`last_played_channel_id`、`cctv_channel_freq`、`cctv_channel_transitions`、`last_update_check_ms`、`ignored_update_version_code`）、调试态（`debug_loading_copy_override_url`、`debug_update_manifest_override_url`）、设备标识（`MgtvDeviceId`）与个人豆瓣 Cookie（`douban_direct_cookie`）绝不导出；`douban_direct_cookie` 同时绝不从备份导入，也不出现在备份预览中，导入 JSON 中出现按未知键跳过并计数。
 - **体积上限与两阶段校验**：导入流式读取上限 `256 KiB`（262,144 字节）；非法 JSON 或不支持的 `schemaVersion` 整体拒绝且零写入；单字段类型/枚举/URL 安全校验失败仅跳过该字段并计数；省略键保持原值不变，`vodMetadata` 显式 `null`/空串清空对应项；先生成预览摘要经 `MobileAppDialogs.showConfirm` 确认后才写入，严禁将 JSON 原文、TMDB Token、豆瓣代理 Token 或豆瓣个人 Cookie 打印到日志或诊断面板。
+
+**与系统自动备份的边界**：`AndroidManifest` 关闭 `allowBackup` 与 `fullBackupContent`，并通过 `data_extraction_rules` 在云备份与 Android 12+ 设备间迁移中排除全部 `root`、`file`、`database`、`sharedpref`、`external` 域；`vod_metadata_config_prefs`、`vod_douban_breaker_prefs`、`livetv_mgtv` 与 `app_webview/` 不随系统备份或换机带出。系统自动备份与本节的 `SettingsBackupCodec` 用户显式 SAF 导入导出是两条独立链路，后者只按白名单导出用户确认的设置项。
 
 ## 改完跑哪些单测
 

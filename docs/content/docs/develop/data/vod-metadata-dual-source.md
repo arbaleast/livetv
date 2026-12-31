@@ -154,7 +154,7 @@ fun matchAndFetch(anchor: DoubanMatchAnchor): DoubanGatewayResult
 
 配置变更通过 `VodMetadataConfigStore` 监听器传播：模式、Cookie、基址、Token 或旧开关变化时，`DoubanMetadataClient` 清空在途表并调用 `DoubanCircuitBreaker.reset()`；`VodHostWiring` 同时绑定熔断重置监听。
 
-设置备份遵循 `SettingsBackupCodec` 的 `vodMetadata` 白名单：`tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`、`douban_proxy_base_url`、`douban_proxy_enabled`、`douban_proxy_token` 与 `douban_transport_mode` 随 `schemaVersion = 1` 备份/恢复（白名单共 15 项：8 项 `playerUi` + 7 项 `vodMetadata`）。`douban_proxy_token` 与 `tmdb_read_access_token` 采用同一敏感策略：仅在用户显式确认的本地备份文件中保存，预览只暴露 `hasDoubanProxyToken` / `includesDoubanSecret` 标记，不写入日志、摘要或诊断面板；省略键保持原值，显式 `null`/空串清空，非法 URL 或类型跳过并计数。旧版无 `douban_transport_mode` 的备份按恢复后的代理开关与合法基址兼容推导 `PROXY` / `OFF`。`douban_direct_cookie` 绝不导出、导入或进入预览，导入 JSON 中出现该键按黑名单跳过。
+设置备份遵循 `SettingsBackupCodec` 的 `vodMetadata` 白名单：`tmdb_read_access_token`、`tmdb_custom_api_base_url`、`tmdb_custom_image_base_url`、`douban_proxy_base_url`、`douban_proxy_enabled`、`douban_proxy_token` 与 `douban_transport_mode` 随 `schemaVersion = 1` 备份/恢复（白名单共 15 项：8 项 `playerUi` + 7 项 `vodMetadata`）。`douban_proxy_token` 与 `tmdb_read_access_token` 采用同一敏感策略：仅在用户显式确认的本地备份文件中保存，预览只暴露 `hasDoubanProxyToken` / `includesDoubanSecret` 标记，不写入日志、摘要或诊断面板；省略键保持原值，显式 `null`/空串清空，非法 URL 或类型跳过并计数。旧版无 `douban_transport_mode` 的备份按恢复后的代理开关与合法基址兼容推导 `PROXY` / `OFF`。`douban_direct_cookie` 绝不导出、导入或进入预览，导入 JSON 中出现该键按黑名单跳过。Android 系统自动备份与 Android 12+ 设备间迁移在清单层整体关闭，并通过 `data_extraction_rules` 排除全部应用数据域，`vod_metadata_config_prefs` 与 `vod_douban_breaker_prefs` 不随系统备份或换机带出；敏感配置仅保留本节 `SettingsBackupCodec` 的用户显式本地导入导出链路。
 
 ## 3. L2 渐进式加载
 

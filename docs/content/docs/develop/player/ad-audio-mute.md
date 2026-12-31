@@ -24,7 +24,7 @@ params:
 
 `AdAudioTapProcessor` 通过 `DefaultAudioSink.Builder.setAudioProcessors` 挂载到音频渲染链路，仅对 `C.ENCODING_PCM_16BIT` 做旁路采样：按 `65_536` shorts 环形缓冲、`4_096` shorts 分块，把多声道混音并线性降采样为 `16 kHz` 单声道 PCM，推入名为 `livetv-ad-audio` 的低优先级后台 daemon 线程调用 `SherpaOnnxAdAudioDetector.processPcm16k`。
 
-`onFlush`、`onReset` 与 `setEnabled(false)` 都递增代次、清空缓冲并调用 `detector.reset()`，避免旧音频块在切台或重连后触发误判。
+`onFlush`、`onReset`、`setEnabled(false)` 与 `resetForPlayback()` 都递增代次；worker 在安全点清空读指针并调用 `detector.reset()`。`processPcm16k` 返回后仅在代次未变化且处理器未释放时派发静音信号，丢弃切台或停止瞬间旧 PCM 的迟到结果；`release()` 后调用 `resetForPlayback()` 为安全空操作。
 
 ### 2.2 SherpaOnnxAdAudioDetector
 
@@ -51,7 +51,7 @@ stateDiagram-v2
     MUTED_BY_AD --> DISABLED: setAdAutoMuteEnabled(false)
 ```
 
-源码默认常量：`DEFAULT_STRONG_SCORE_THRESHOLD = 0.85f`（或命中 A 级强词即立即静音）、`DEFAULT_WEAK_HIT_WINDOW_MS = 10_000L`（10 秒滑窗）、`DEFAULT_WEAK_HIT_THRESHOLD = 2`（累计 2 次触发）、`DEFAULT_UNMUTE_SILENCE_MS = 8_000L`（8 秒静默恢复 `VOLUME_FULL = 1.0f`）、`DEFAULT_COOLDOWN_MS = 30_000L`（手动调音后 30 秒冷却）。切台与停止事件清空滑窗、静默计时与冷却，回到 `MONITORING` 并恢复 `1.0f`。
+源码默认常量：`DEFAULT_STRONG_SCORE_THRESHOLD = 0.85f`（或命中 A 级强词即立即静音）、`DEFAULT_WEAK_HIT_WINDOW_MS = 10_000L`（10 秒滑窗）、`DEFAULT_WEAK_HIT_THRESHOLD = 2`（累计 2 次触发）、`DEFAULT_UNMUTE_SILENCE_MS = 8_000L`（8 秒静默恢复 `VOLUME_FULL = 1.0f`）、`DEFAULT_COOLDOWN_MS = 30_000L`（手动调音后 30 秒冷却）。切台与停止事件清空滑窗、静默计时与冷却，回到 `MONITORING` 并恢复 `1.0f`；`PlayerManager.resetAdMuteState()` 同时调用 `AdAudioTapProcessor.resetForPlayback()`，在切台、停止、快速失败与 Fatal 清理路径清空旧 PCM 缓冲并推进代次。
 
 `PlayerManager` 执行音量变化时按 `AD_VOLUME_FADE_MS = 200L`、`AD_VOLUME_FADE_STEPS = 10` 做每步 `20 ms` 的平滑渐变至 `VOLUME_MUTED = 0.0f` 或 `1.0f`；在 `MUTED_BY_AD` 与 `USER_OVERRIDDEN_COOLDOWN` 状态下通过 `adMuteTickRunnable` 按 `AD_MUTE_TICK_INTERVAL_MS = 1_000L` 周期推进状态机时钟与恢复判定。
 
